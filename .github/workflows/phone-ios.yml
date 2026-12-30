@@ -32,7 +32,7 @@ defaults:
     working-directory: apps/desktop
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
   SHOTS: ${{ github.workspace }}/shots
   # These builds are only tested: with little optimization they take a fraction of the time.
   CARGO_PROFILE_RUNNER_LTO: "off"
@@ -70,7 +70,9 @@ jobs:
           axe --version
           rustup target add aarch64-apple-ios-sim
           device=$(xcrun simctl list devices available -j | jq -r '.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-2"][] | select(.name == "iPhone 17") | .udid')
-          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          # Fails here, and not after the long builds, if the tool does not fit this Xcode.
+          axe describe-ui --udid "$device" > /dev/null
           # Its Mac keyboard would keep the software keyboard away.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
       - run: npm ci --ignore-scripts

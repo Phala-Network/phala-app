@@ -22,6 +22,11 @@ export function createLock(user: PhoneUser, away: () => boolean, now: () => numb
   /** The phone asks by itself once for each time the app locks. */
   let ask = locked();
   let left: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const lock = () => {
+    locked.set(true);
+    ask = true;
+  };
 
   const unlock = async () => {
     if (asking()) return;
@@ -41,15 +46,17 @@ export function createLock(user: PhoneUser, away: () => boolean, now: () => numb
     untracked(() => {
       const after = lockAfter.value();
       if (gone) {
-        if (after !== "off" && !locked()) left ??= now();
+        if (after === "off" || locked()) return;
+        left ??= now();
+        // An app that reads aloud goes on while it is away, and the lock ends that.
+        timer ??= setTimeout(lock, Number(after) * 60_000);
         return;
       }
+      clearTimeout(timer);
+      timer = undefined;
       const time = left === undefined ? 0 : now() - left;
       // A clock that was set back does not keep the app open.
-      if (left !== undefined && after !== "off" && (time < 0 || time >= Number(after) * 60_000)) {
-        locked.set(true);
-        ask = true;
-      }
+      if (left !== undefined && after !== "off" && (time < 0 || time >= Number(after) * 60_000)) lock();
       left = undefined;
       if (ask) {
         ask = false;

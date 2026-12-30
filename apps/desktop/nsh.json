@@ -18,7 +18,8 @@
     "chat-host": {
       "path": "./ext/chat-host",
       "features": [
-        "microphone"
+        "microphone",
+        "voices"
       ],
       "targets": [
         "macos",

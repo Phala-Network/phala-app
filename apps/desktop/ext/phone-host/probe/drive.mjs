@@ -29,6 +29,7 @@ async function test(name, work) {
   console.log(`\n${name}`);
   const started = Date.now();
   await work();
+  phone.assertHealthy();
   phone.kill();
   console.log(`ok: ${name} (${Date.now() - started} ms)`);
 }
@@ -58,7 +59,7 @@ try {
     launch();
     assert.equal((await step("samples")).same, true);
     const { state, before, copied } = await step("saved");
-    assert.deepEqual([state, before, copied], ["ready", null, null]);
+    assert.deepEqual([state, before, copied], ["ready", 0, null]);
     assert.equal((await step("signIn")).ok, true);
     assert.equal((await step("confirm")).error, "verification");
     assert.equal((await step("models")).error, "verification");
@@ -70,7 +71,7 @@ try {
   await test("the keys and the sign-in survive a restart, and the app is killed in a reply", async () => {
     launch();
     const { state, before, copied } = await step("saved");
-    assert.deepEqual([state, before, copied], ["ready", "private words 1", "7"]);
+    assert.deepEqual([state, before, copied], ["ready", 1, "7"]);
     for (const secret of ["private words", "mock-token"]) assert.deepEqual(phone.readable(secret), [], `a file has "${secret}"`);
     // Android backs up nothing of the app (allowBackup in nsh.json).
     if (platform === "ios") for (const folder of ["chats", "chat-copy"]) assert.ok(phone.excluded(folder), `backups have ${folder}`);
@@ -154,24 +155,28 @@ try {
     assert.deepEqual(phone.logged(/private (words|计划)/), []);
   });
 
-  const wrappedKeys = platform === "android" ? await damaged() : undefined;
+  if (platform === "android") {
+    const wrappedKeys = await damaged();
+    await test("wrapped keys that came without their Keystore key are not replaced", async () => {
+      phone.uninstall();
+      phone.install(app);
+      // Before the first start, in which the app would make a Keystore key.
+      const prefs = path.dirname(wrappedKeys);
+      phone.shell(`mkdir -m 771 ${prefs} && cat /data/local/tmp/kept.xml > ${wrappedKeys} && chown -R $(stat -c %u:%g ${path.dirname(prefs)}) ${prefs} && restorecon -R ${prefs}`);
+      launch();
+      assert.equal((await step("saved")).state, "storeUnavailable");
+    });
+  }
 
   await test("a reinstalled app starts without keys and sign-in", async () => {
     phone.uninstall();
     phone.install(app);
     launch();
     const { state, before } = await step("saved");
-    assert.deepEqual([state, before], ["ready", null]);
+    assert.deepEqual([state, before], ["ready", 0]);
     assert.equal((await step("signIn")).ok, true);
   });
 
-  if (wrappedKeys) {
-    await test("wrapped keys that came without their Keystore key are not replaced", async () => {
-      phone.shell(`cat /data/local/tmp/kept.xml > ${wrappedKeys}`);
-      launch();
-      assert.equal((await step("saved")).state, "storeUnavailable");
-    });
-  }
   console.log("\nall passed");
 } catch (error) {
   console.log(phone.crash());

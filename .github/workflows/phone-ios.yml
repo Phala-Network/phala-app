@@ -8,6 +8,7 @@ on:
     branches: [feat/chat-phone]
     paths:
       - .github/workflows/phone-ios.yml
+      - apps/desktop/apple-speech/**
       - apps/desktop/chat-channel/**
       - apps/desktop/chat-recorder/**
       - apps/desktop/chat-records/**
@@ -97,10 +98,13 @@ jobs:
           app="$(echo "$RUNNER_TEMP"/chat/*.app)"
           plutil -p "$app/Info.plist" | tee "$RUNNER_TEMP/info.txt"
           # A face for the app's lock, the camera for a photo and the microphone for dictation.
-          if grep -E 'UsageDescription|UIBackgroundModes' "$RUNNER_TEMP/info.txt" | grep -vE 'NS(FaceID|Camera|Microphone)UsageDescription'; then exit 1; fi
+          if grep UsageDescription "$RUNNER_TEMP/info.txt" | grep -vE 'NS(FaceID|Camera|Microphone)UsageDescription'; then exit 1; fi
+          # In the background it reads aloud, and does nothing else.
+          test "$(plutil -extract UIBackgroundModes json -o - "$app/Info.plist")" = '["audio"]'
           plutil -p "$app/zh-Hans.lproj/InfoPlist.strings"
-          if grep -raE 'private-ai-proxy|Local API|local gateway' "$app"; then exit 1; fi
+          if grep -raoE '.{0,40}(private-ai-proxy|Local API|local gateway).{0,40}' "$app"; then exit 1; fi
       - name: The Mac's PDF program reads files, and can do nothing else
+        if: ${{ !cancelled() }}
         run: cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml --target-dir ext/phone-host/target
       - name: Test the phone module
         if: ${{ !cancelled() }}

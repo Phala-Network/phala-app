@@ -1,7 +1,7 @@
 // One phone for the tests, the same for both systems: an Android emulator
 // through adb, or a booted iPhone simulator through simctl and AXe.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -32,12 +32,16 @@ function android(app) {
       // has just started may refuse it.
       await until(() => { try { return adb("root") || "done"; } catch { return undefined; } }, "adb has no root");
       adb("wait-for-device");
+      // On a slow machine the system reports its own apps, over the one that is tested.
+      shell("settings put global hide_error_dialogs 1");
       // The shared storage comes later than the rest of the system.
       await until(() => { try { return shell("mkdir -p /sdcard/Download /sdcard/Pictures && echo ready"); } catch { return undefined; } }, "no shared storage");
       for (const port of ports) adb("reverse", `tcp:${port}`, `tcp:${port}`);
     },
     log: (onLine) => follow("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], onLine),
     logged: (pattern) => adb("logcat", "-d", "-b", "all").split("\n").filter((line) => pattern.test(line)),
+    /** Each crash and each freeze of the app that the system noted. */
+    crashes: () => adb("logcat", "-d", "-b", "events", "-s", "am_crash", "am_anr").split("\n").filter((line) => line.includes(app)),
     crash: () => adb("logcat", "-d", "-b", "crash,main", "-t", "150", "*:W"),
     install: (file) => adb("install", "-r", file),
     uninstall: () => adb("uninstall", app),
@@ -52,11 +56,13 @@ function android(app) {
       shell("input keyevent KEYCODE_ENTER");
     },
     async refuse() {
-      // The first may close only the keyboard.
-      while (/Confirm/.test(focus())) {
+      const asking = focus();
+      // The first may close only the keyboard. Whatever comes after this screen stays.
+      await until(async () => {
         shell("input keyevent KEYCODE_BACK");
         await sleep(1000);
-      }
+        return focus() !== asking;
+      }, "the lock's screen stays");
     },
     /** Shows the notifications that came. */
     notifications: () => shell("cmd statusbar expand-notifications"),
@@ -88,7 +94,7 @@ function android(app) {
     },
     /** Chooses a file in the system's file picker. */
     chooseFile(name) { return this.press(name); },
-    exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean),
+    exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f 2>/dev/null || true`).split("\n").filter(Boolean),
     /** The app's files that have this text. */
     readable: (text) => shell(`grep -rl '${text}' /data/data/${app} || true`).split("\n").filter(Boolean),
     nodes() {
@@ -163,6 +169,12 @@ function ios(app) {
       return run("xcrun", logs("show", "--info", "--debug", "--last", `${minutes}m`, "--predicate", 'eventMessage CONTAINS "private"'), { timeout: 240_000 })
         .split("\n").map(message).filter((line) => pattern.test(line));
     },
+    /** Each crash of the app that the Mac noted. */
+    crashes() {
+      const reports = path.join(homedir(), "Library/Logs/DiagnosticReports");
+      return existsSync(reports) ? readdirSync(reports).map((file) => path.join(reports, file))
+        .filter((file) => file.endsWith(".ips") && statSync(file).mtime > started && readFileSync(file, "utf8").includes(app)) : [];
+    },
     crash: () => run("xcrun", ["simctl", "spawn", udid, "log", "show", "--last", "2m", "--style", "compact", "--predicate", `processImagePath CONTAINS "${app}" OR subsystem == "${app}" OR eventMessage CONTAINS "${app}"`]).split("\n").slice(-150).join("\n"),
     install: (file) => simctl("install", udid, file),
     uninstall: () => simctl("uninstall", udid, app),
@@ -188,7 +200,8 @@ function ios(app) {
     },
     /** The banner shows by itself. */
     notifications() {},
-    addPhoto: (file) => simctl("addmedia", udid, file),
+    /** The first use of the simulator's photo library can hang. */
+    addPhoto: (file) => until(() => { try { simctl("addmedia", udid, file); return true; } catch { return false; } }, "no photo library", 300),
     photo: /^(Photo|Screenshot),/,
     allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */
@@ -291,6 +304,7 @@ export function device(platform, build) {
   const phone = { android, ios }[platform](`${id}.${build}`);
   const matches = (label) => typeof label === "string" ? (node) => node.label === label : (node) => label.test(node.label);
   const visible = ({ width, height }) => width > 0 && height > 0;
+  let known = 0;
   return Object.assign(phone, {
     find: (label) => phone.nodes().filter(visible).find(matches(label)),
     see: (label, seconds) => until(() => phone.find(label),
@@ -299,6 +313,12 @@ export function device(platform, build) {
       const { x, y, width, height } = await phone.see(label, seconds);
       phone.tapAt(x + width / 2, y + height / 2);
       await sleep(400);
+    },
+    /** Fails if the app crashed or froze since the last call. The system's own dialog for it is hidden. */
+    assertHealthy() {
+      const all = phone.crashes(), fresh = all.slice(known);
+      known = all.length;
+      if (fresh.length) throw new Error(`the app crashed or froze: ${fresh.join("; ")}`);
     },
     /** Moves the page up by half a screen. */
     async scroll() {

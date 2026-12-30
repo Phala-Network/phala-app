@@ -8,7 +8,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 function phone(after: string, passcode = true) {
   lockAfter.set(after);
   const away = signal(false);
-  const state = { asked: 0, passes: true, covered: false, now: 0 };
+  const state = { away, asked: 0, passes: true, covered: false, now: 0 };
   const lock = createLock({
     available: async () => passcode,
     unlock: async () => { state.asked += 1; return state.passes; },
@@ -45,6 +45,23 @@ test("asks by itself once, then waits for the button", async () => {
   state.passes = true;
   await lock.unlock();
   expect(lock.locked()).toBe(false);
+});
+
+test("locks while the app is still away, as when it reads aloud", async () => {
+  const { state, lock } = phone("1");
+  await settle();
+  const { setTimeout } = globalThis;
+  let minute = () => {};
+  globalThis.setTimeout = ((run: () => void, ms: number) => ms === 60_000 ? (minute = run, 1) : setTimeout(run, ms)) as typeof setTimeout;
+  state.away.set(true);
+  await settle();
+  globalThis.setTimeout = setTimeout;
+  minute();
+  await settle();
+  expect([lock.locked(), state.asked]).toEqual([true, 1]);
+  state.away.set(false);
+  await settle();
+  expect([lock.locked(), state.asked]).toEqual([false, 2]);
 });
 
 test("a clock that was set back locks", async () => {

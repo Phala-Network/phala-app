@@ -96,8 +96,9 @@ async function samples() {
 async function saved() {
   const values = deviceValues(ChatValues);
   const { state, items } = await values.open("probe");
-  const before = items?.find(([key]) => key === "draft")?.[1] ?? null;
-  if (state === "ready") await values.set("probe", "draft", `private words ${Number(before?.split(" ").at(-1) ?? 0) + 1}`);
+  // The log gets the number alone: the driver looks for the words there.
+  const before = Number(items?.find(([key]) => key === "draft")?.[1].split(" ").at(-1) ?? 0);
+  if (state === "ready") await values.set("probe", "draft", `private words ${before + 1}`);
   // The service's ciphertext, so it may be readable.
   const copy = nativeCopy(host, sealed.record.account);
   const copied = await copy.getItem("cursor/");

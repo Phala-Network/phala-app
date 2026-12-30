@@ -43,6 +43,10 @@ It takes these records at Apple. None was made for this app yet:
 3. A key for push (APNs), kept by the service.
 4. The app's record in App Store Connect, for TestFlight later.
 
+For App Review, about the background mode `audio`: "Phala reads a reply aloud when
+the user asks for it, and the reading goes on while the screen is off or another
+app is in front."
+
 And on `chat.phala.com`, which need no account at Apple or Google:
 
 - `/.well-known/apple-app-site-association` names `<team>.com.phala.app`, the

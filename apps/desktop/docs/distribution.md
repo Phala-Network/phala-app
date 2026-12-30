@@ -667,21 +667,27 @@ and `<os>-<arch>-<installer>` keys. Its `version` must belong to the feed.
 Versioned GitHub releases still host the packages, signed with the updater
 key and verified before installation.
 
-### macOS update packages
+### Support for 0.17.0 and earlier
 
-A release holds the same signed and notarized macOS app in two update packages:
+Through 0.17.0 the macOS app was `Private AI Proxy.app`. The NSH updater gives
+the installed app the folder name in the update package, and 0.17.0 restarts by
+opening the path that it started from, so a package that holds `Phala.app` would
+leave it closed after the update. A release therefore holds the same signed and
+notarized app twice:
 
 | Feed key | Package | App folder in it | Read by |
 | --- | --- | --- | --- |
 | `darwin-aarch64` | `.app.tar.gz` | `Private AI Proxy.app` | 0.17.0 and earlier |
 | `darwin-aarch64-phala` | `.phala.app.tar.gz` | `Phala.app` | Later versions |
 
-The NSH updater gives the installed app the folder name in the package. 0.17.0
-restarts by opening the path that it started from, so a new folder name would
-leave it closed after the update. Its package keeps the old name. Later versions
-open the app where the updater put it, so an app updated from 0.17.0 becomes
-`Phala.app` with the update after that. Keep `darwin-aarch64` for as long as
-0.17.0 can update.
+An app updated from 0.17.0 gets the name `Phala.app` with the update after that,
+and opens itself there.
+
+Remove the following together, once 0.17.0 and earlier no longer need to update:
+
+- `ext/pap-host/src/previous/` and `tests/update_reopen.rs`
+- `scripts/macos-update.mjs`, its test, and the `darwin-aarch64` package in
+  `scripts/release-artifacts.mjs` and `scripts/stage-and-inspect-macos.sh`
 
 `desktop-macos-upgrade.yml` checks this path: it builds 0.17.0 and the current
 version with a key made for the run, and updates one to the other from a local
@@ -759,7 +765,7 @@ agent settings.
 
 | Installation | Update key or source | How it updates | Backend and restart |
 | --- | --- | --- | --- |
-| macOS DMG app | `darwin-<arch>-phala` (`.phala.app.tar.gz`); up to 0.17.0, `darwin-<arch>` (`.app.tar.gz`) | In-app: the NSH updater replaces the app bundle. See [macOS update packages](#macos-update-packages) | The owned backend is stopped first. The relaunched app starts the new backend using the same LaunchAgent when enabled |
+| macOS DMG app | `darwin-<arch>-phala` (`.phala.app.tar.gz`); up to 0.17.0, `darwin-<arch>` (`.app.tar.gz`) | In-app: the NSH updater replaces the app bundle. See [Support for 0.17.0 and earlier](#support-for-0170-and-earlier) | The owned backend is stopped first. The relaunched app starts the new backend using the same LaunchAgent when enabled |
 | Windows desktop via WinGet | WinGet or the signed NSIS updater | Upgrade with WinGet or in the desktop app | Close the desktop window for package manager upgrades. On supported installs, the setup restarts a running backend and resumes protection. A stopped backend stays stopped |
 | Windows CLI via WinGet | WinGet stable package | `phala-ai update` prints the WinGet upgrade command | Existing processes must close before upgrading |
 | Windows NSIS (current user) | `windows-<arch>` (the updater falls back from `windows-<arch>-nsis`) | Run the signed setup manually, or update in-app with `/P /UPDATE /R` | In-place manual setup restarts a running backend on supported installs. In-app updates stop the owned backend first and relaunch the app to resume protection. If an in-app installer check fails before file replacement, it relaunches the installed app |

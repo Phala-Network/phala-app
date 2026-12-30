@@ -5,7 +5,7 @@
 //! reopened from the new bundle, it writes down where it runs.
 
 #[cfg(target_os = "macos")]
-#[path = "../src/reopen.rs"]
+#[path = "../src/previous/reopen.rs"]
 mod reopen;
 
 #[cfg(target_os = "macos")]
@@ -39,15 +39,13 @@ mod macos {
         let executable = env::current_exe().unwrap();
         let bundle = executable.ancestors().nth(3).unwrap();
         match fs::read_to_string(bundle.join("Contents/Resources/role")).as_deref() {
-            Ok("0.17.0") => {
-                // It keeps its path from startup, installs and restarts.
+            Ok(version @ ("0.17.0" | "current")) => {
+                // NSH keeps the path from startup, and restarts from it.
                 restart::remember_program();
                 install(&executable, bundle);
-                restart::spawn_after_exit().unwrap();
-            }
-            Ok("current") => {
-                let updated = install(&executable, bundle);
-                reopen::open_after_exit(updated.ancestors().nth(3).unwrap()).unwrap();
+                if version == "0.17.0" || !reopen::open_renamed().unwrap() {
+                    restart::spawn_after_exit().unwrap();
+                }
             }
             Ok("new") => fs::write(
                 bundle.with_file_name(OPENED),
@@ -58,11 +56,11 @@ mod macos {
         }
     }
 
-    fn install(executable: &Path, bundle: &Path) -> PathBuf {
+    fn install(executable: &Path, bundle: &Path) {
         Installation::directory(bundle, executable)
             .unwrap()
             .install(&bundle.with_file_name(ARCHIVE))
-            .unwrap()
+            .unwrap();
     }
 
     fn tests() {

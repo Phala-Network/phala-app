@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { packageRenamedApp } from "./macos-update.mjs";
 
 test("the update for 0.17.0 holds the same app under its old folder name", { skip: process.platform === "win32" }, async (t) => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "pap-macos-update-"));
+  const directory = await mkdtemp(path.join(os.tmpdir(), "macos-update-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const key = path.join(directory, "key");
   execFileSync(process.execPath, ["node_modules/@tauri-apps/cli/tauri.js", "signer", "generate", "--ci", "--password", "test", "--write-keys", key]);

@@ -323,7 +323,7 @@ inference, not backend administration. Old beta configuration is not migrated.
 Updating 0.17.0 on macOS keeps the app's folder, `Private AI Proxy.app`. The
 next update renames it to `Phala.app` in place, and the new version moves its
 command links and login item to the new path. See
-[macOS update packages](distribution.md#macos-update-packages).
+[Support for 0.17.0 and earlier](distribution.md#support-for-0170-and-earlier).
 
 Windows uses the official Tauri NSIS template with branded artwork. Its hooks
 rename the shortcuts and the Installed apps entry of earlier versions. Linux

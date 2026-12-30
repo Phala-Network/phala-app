@@ -12,7 +12,7 @@ mod permission;
 #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
 mod previous;
 #[cfg(target_os = "macos")]
-mod reopen;
+mod previous;
 mod supervision;
 mod tray;
 mod update;
@@ -460,7 +460,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                     #[cfg(target_os = "linux")]
                     desktop::restart();
                     #[cfg(target_os = "macos")]
-                    update::restart();
+                    previous::restart();
                 }
                 _ => return Ok(value),
             }

@@ -1,0 +1,260 @@
+//! The rows of runs. A running one belongs to its instance while its lease lasts.
+
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgPool};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::Writer;
+use crate::error::{ErrorKind, Result};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    Done,
+    Stopped,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct Run {
+    pub id: Uuid,
+    pub instance: String,
+    pub state: RunState,
+    #[serde(with = "time::serde::timestamp::milliseconds")]
+    pub started_at: OffsetDateTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_id: Option<Uuid>,
+}
+
+/// A new run, or an id that must never start.
+pub struct NewRun<'a> {
+    pub id: Uuid,
+    /// The chat and the reply record; none for a temporary chat.
+    pub reply: Option<(Uuid, Uuid)>,
+    pub instance: &'a str,
+    pub state: RunState,
+    pub lease_seconds: f64,
+}
+
+const RUN: &str =
+    "select id, instance, state, created_at as started_at, error, chat_id, record_id from runs";
+
+/// A run whose instance stopped renewing its lease is over.
+async fn expire_runs(pool: &PgPool) -> Result<()> {
+    sqlx::query(
+        "update runs set state = 'interrupted', ended_at = now() where state = 'running' and lease_until < clock_timestamp()",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn find_run(pool: &PgPool, vault: Uuid, id: Uuid) -> Result<Option<Run>> {
+    expire_runs(pool).await?;
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{RUN} where vault_id = $1 and id = $2"
+    )))
+    .bind(vault)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn active_runs(pool: &PgPool, vault: Uuid) -> Result<Vec<Run>> {
+    expire_runs(pool).await?;
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{RUN} where vault_id = $1 and state = 'running' order by created_at"
+    )))
+    .bind(vault)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// The revision of a run's stored reply.
+pub async fn reply_revision(pool: &PgPool, vault: Uuid, run: &Run) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "select revision from records where vault_id = $1 and chat_id = $2 and id = $3",
+    )
+    .bind(vault)
+    .bind(run.chat_id)
+    .bind(run.record_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Ends the runs that an earlier process at this address left behind.
+pub async fn interrupt_instance(pool: &PgPool, instance: &str) -> Result<()> {
+    sqlx::query("update runs set state = 'interrupted', ended_at = now() where instance = $1 and state = 'running'")
+        .bind(instance)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Renews the leases of these runs and returns those that are still running. A
+/// lease that ran out is never renewed: someone may have written since.
+pub async fn renew_leases(
+    pool: &PgPool,
+    runs: &[(Uuid, Uuid)],
+    lease_seconds: f64,
+) -> Result<Vec<(Uuid, Uuid)>> {
+    let (vaults, ids): (Vec<_>, Vec<_>) = runs.iter().copied().unzip();
+    Ok(sqlx::query_as(
+        "update runs set lease_until = clock_timestamp() + make_interval(secs => $3)
+         where state = 'running' and lease_until >= clock_timestamp() and (vault_id, id) in (select * from unnest($1::uuid[], $2::uuid[]))
+         returning vault_id, id",
+    )
+    .bind(vaults)
+    .bind(ids)
+    .bind(lease_seconds)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Which of these runs belong to a chat or a vault that was deleted.
+pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(Uuid, Uuid)>> {
+    let (vaults, ids): (Vec<_>, Vec<_>) = runs.iter().copied().unzip();
+    Ok(sqlx::query_as(
+        "select held.vault_id, held.id
+         from unnest($1::uuid[], $2::uuid[]) as held (vault_id, id)
+         left join runs on runs.vault_id = held.vault_id and runs.id = held.id
+         left join chats on chats.vault_id = runs.vault_id and chats.id = runs.chat_id
+           and chats.deleted_at is null
+         where runs.id is null or (runs.chat_id is not null and chats.id is null)",
+    )
+    .bind(vaults)
+    .bind(ids)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// A run is known for twice as long as its id could start it.
+pub(super) async fn purge_runs(pool: &PgPool) -> Result<()> {
+    expire_runs(pool).await?;
+    sqlx::query(
+        "delete from runs where state <> 'running' and created_at < now() - interval '48 hours'",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+impl Writer {
+    pub async fn run(&mut self, id: Uuid) -> Result<Option<Run>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{RUN} where vault_id = $1 and id = $2"
+        )))
+        .bind(self.vault)
+        .bind(id)
+        .fetch_optional(&mut *self.tx)
+        .await?)
+    }
+
+    /// Runs started in the last minute, and the chats of those still active.
+    pub async fn run_load(&mut self) -> Result<(i64, Vec<Option<Uuid>>)> {
+        let recent = sqlx::query_scalar(
+            "select count(*) from runs where vault_id = $1 and created_at > now() - interval '1 minute'",
+        )
+        .bind(self.vault)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        let active = sqlx::query_scalar(
+            "select chat_id from runs where vault_id = $1 and state = 'running'",
+        )
+        .bind(self.vault)
+        .fetch_all(&mut *self.tx)
+        .await?;
+        Ok((recent, active))
+    }
+
+    /// The lease counts from now, however long this transaction has waited.
+    pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
+        let (chat, record) = run.reply.unzip();
+        Ok(sqlx::query_as(
+            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at)
+             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end)
+             returning id, instance, state, created_at as started_at, error, chat_id, record_id",
+        )
+        .bind(self.vault)
+        .bind(run.id)
+        .bind(chat)
+        .bind(record)
+        .bind(run.instance)
+        .bind(run.state)
+        .bind(run.lease_seconds)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    /// Sets the state of a run whose lease still holds; the state it has if not.
+    pub async fn set_run_state(
+        &mut self,
+        id: Uuid,
+        state: RunState,
+        error: Option<ErrorKind>,
+    ) -> Result<Result<(), RunState>> {
+        let updated = sqlx::query(
+            "update runs set state = $3, error = $4, ended_at = case when $3 = 'running' then null else now() end
+             where vault_id = $1 and id = $2 and state = 'running' and lease_until >= clock_timestamp()",
+        )
+        .bind(self.vault)
+        .bind(id)
+        .bind(state)
+        .bind(error.map(ErrorKind::name))
+        .execute(&mut *self.tx)
+        .await?;
+        if updated.rows_affected() == 1 {
+            return Ok(Ok(()));
+        }
+        let state: Option<RunState> =
+            sqlx::query_scalar("select state from runs where vault_id = $1 and id = $2")
+                .bind(self.vault)
+                .bind(id)
+                .fetch_optional(&mut *self.tx)
+                .await?;
+        Ok(Err(match state {
+            // Its lease ran out, and nobody has written that down yet.
+            Some(RunState::Running) => RunState::Interrupted,
+            Some(state) => state,
+            // Gone with its vault.
+            None => RunState::Stopped,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::a_vault;
+    use std::time::Duration;
+
+    #[sqlx::test]
+    async fn a_lease_that_runs_out_during_a_save_ends_it(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        let id = Uuid::now_v7();
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        let run = NewRun {
+            id,
+            reply: None,
+            instance: "here",
+            state: RunState::Running,
+            lease_seconds: 1.0,
+        };
+        writer.insert_run(run).await.unwrap();
+        let set = writer.set_run_state(id, RunState::Running, None).await;
+        assert_eq!(set.unwrap(), Ok(()));
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        for state in [RunState::Running, RunState::Done] {
+            let set = writer.set_run_state(id, state, None).await;
+            assert_eq!(set.unwrap(), Err(RunState::Interrupted), "{state:?}");
+        }
+    }
+}

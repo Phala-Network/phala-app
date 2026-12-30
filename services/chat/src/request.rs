@@ -1,0 +1,255 @@
+//! What a client sends to start a run, checked before anything is built from it.
+
+use std::borrow::Cow;
+
+use serde::Deserialize;
+use serde_json::{Value, value::RawValue};
+use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::error::{Error, ErrorKind, Result};
+use crate::gateway::reply_request;
+use crate::registry::{Registry, Room};
+use crate::reply::ENTRY;
+use crate::store::RECORD_LIMIT;
+use crate::title;
+
+const MESSAGES: usize = 10_000;
+const MODEL_LENGTH: usize = 256;
+/// How deep JSON from a client may be nested. Every reader takes this much.
+const DEPTH: usize = 64;
+/// What the reply a run continues may hold in memory. A save copies it.
+const BASE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The messages and parts stay in the request's buffer.
+#[derive(Deserialize)]
+struct RunStart<'a> {
+    model: String,
+    #[serde(borrow)]
+    messages: &'a RawValue,
+    #[serde(default)]
+    title: bool,
+    #[serde(borrow)]
+    parts: Option<&'a RawValue>,
+    store: Option<StoreIn>,
+}
+
+#[derive(Deserialize)]
+pub struct StoreIn {
+    pub chat_id: Uuid,
+    pub chat_key: SecretText,
+    pub new_chat: Option<ChatKeyIn>,
+    pub reply: ReplyIn,
+    #[serde(default)]
+    pub records: Vec<RecordIn>,
+}
+
+/// Wiped when dropped.
+#[derive(Deserialize)]
+#[serde(transparent)]
+pub struct SecretText(pub String);
+
+impl Drop for SecretText {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ChatKeyIn {
+    #[serde(deserialize_with = "crate::routes::wrapped_key")]
+    pub wrapped_key: Vec<u8>,
+    pub key_version: i32,
+}
+
+#[derive(Deserialize)]
+pub struct ReplyIn {
+    pub record_id: Uuid,
+    pub parent_id: Uuid,
+    pub created_at: i64,
+    #[serde(default)]
+    pub base_revision: i64,
+    #[serde(default)]
+    pub append: bool,
+}
+
+#[derive(Deserialize)]
+pub struct RecordIn {
+    pub id: Uuid,
+    pub revision: i64,
+    #[serde(deserialize_with = "crate::routes::from_base64")]
+    pub ciphertext: Vec<u8>,
+}
+
+/// What a start asks for, checked as far as that needs no database.
+pub struct Prepared {
+    pub model: String,
+    pub request: Zeroizing<Vec<u8>>,
+    pub title_prompt: Option<Zeroizing<String>>,
+    /// The reply so far of a temporary chat.
+    pub parts: Vec<Value>,
+    pub store: Option<StoreIn>,
+}
+
+pub fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prepared> {
+    #[derive(Deserialize)]
+    struct Message<'a> {
+        #[serde(borrow)]
+        role: Cow<'a, str>,
+        #[serde(borrow)]
+        content: Option<&'a RawValue>,
+    }
+    let invalid = |_| Error::from(ErrorKind::InvalidRequest);
+    let start: RunStart<'_> = serde_json::from_slice(body).map_err(invalid)?;
+    if start.model.len() > MODEL_LENGTH {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    check_list(start.messages, MESSAGES)?;
+    let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
+    if messages.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    let title_prompt = start.title.then(|| {
+        let asked = messages.iter().rev().find(|message| message.role == "user");
+        title::prompt(asked.and_then(|message| message.content))
+    });
+    let mut parts = Vec::new();
+    // A stored reply is continued from its record.
+    if let (Some(input), None) = (start.parts, &start.store) {
+        if input.get().len() > RECORD_LIMIT {
+            return Err(ErrorKind::TooLarge.into());
+        }
+        check_list(input, RECORD_LIMIT)?;
+        reserve_base(registry, room, input.get().as_bytes())?;
+        parts = serde_json::from_str(input.get()).map_err(invalid)?;
+        if !parts.iter().all(Value::is_object) {
+            return Err(ErrorKind::InvalidRequest.into());
+        }
+    }
+    Ok(Prepared {
+        request: reply_request(&start.model, start.messages)?,
+        model: start.model,
+        title_prompt,
+        parts,
+        store: start.store,
+    })
+}
+
+/// Checks a list before anything is built from it. Its syntax is known to be
+/// valid, but neither its length nor its depth is.
+fn check_list(json: &RawValue, items: usize) -> Result<()> {
+    let shape = Shape::of(json.get().as_bytes());
+    if shape.depth > DEPTH {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    if shape.commas >= items {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    Ok(())
+}
+
+/// Takes the memory for a reply before it is built, and for the copy of a save.
+pub fn reserve_base(registry: &Registry, room: &mut Room, json: &[u8]) -> Result<()> {
+    let bytes = Shape::of(json).bytes;
+    if bytes > BASE_BYTES {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    room.grow(registry.room(2 * bytes)?);
+    Ok(())
+}
+
+/// What can be told of JSON without building it.
+#[derive(Default)]
+struct Shape {
+    depth: usize,
+    /// Of the outermost list.
+    commas: usize,
+    /// At most about this much memory holds it as values.
+    bytes: usize,
+}
+
+impl Shape {
+    fn of(json: &[u8]) -> Self {
+        let mut shape = Self {
+            bytes: json.len(),
+            ..Self::default()
+        };
+        let (mut depth, mut quoted, mut escaped) = (0_usize, false, false);
+        for byte in json {
+            if quoted {
+                match byte {
+                    _ if escaped => escaped = false,
+                    b'\\' => escaped = true,
+                    b'"' => quoted = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match byte {
+                b'"' => quoted = true,
+                b'[' | b'{' => {
+                    depth += 1;
+                    shape.depth = shape.depth.max(depth);
+                    shape.bytes += 4 * ENTRY;
+                }
+                b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' => {
+                    shape.commas += usize::from(depth == 1);
+                    shape.bytes += 2 * ENTRY;
+                }
+                _ => {}
+            }
+        }
+        shape
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reply::ReplyLog;
+
+    #[test]
+    fn memory_is_taken_before_a_reply_is_built() {
+        const MIB: usize = 1024 * 1024;
+        let registry = Registry::with_memory(8 * MIB, 0);
+        let kind = |parts: String| {
+            let body = format!(r#"{{"model":"m","messages":[{{"role":"user"}}],"parts":{parts}}}"#);
+            let mut room = registry.room(0).unwrap();
+            let prepared = prepare(body.as_bytes(), &registry, &mut room);
+            let parts = prepared.map(|prepared| Value::Array(prepared.parts));
+            let left = registry.room(8 * MIB).is_ok();
+            (parts.map_err(|error| error.kind), left)
+        };
+        let small = |count: usize| format!("[{}{{}}]", r#"{"":0},"#.repeat(count));
+        // More than the instance has now, and more than a reply may ever hold.
+        assert_eq!(kind(small(10_000)).0, Err(ErrorKind::Service));
+        assert_eq!(kind(small(50_000)).0, Err(ErrorKind::TooLarge));
+        let (parts, left) = kind(small(1000));
+        assert!(!left, "the memory is held");
+        // What was taken covers what was built.
+        let mut log = ReplyLog::new(Uuid::nil(), 0, String::new(), None);
+        let empty = log.weight();
+        let Ok(Value::Array(parts)) = parts else {
+            panic!("the parts fit")
+        };
+        log.continue_parts(parts);
+        assert!(log.weight() - empty <= Shape::of(small(1000).as_bytes()).bytes);
+    }
+
+    #[test]
+    fn a_list_is_checked_before_it_is_built() {
+        let check = |json: String| {
+            let json = RawValue::from_string(json).unwrap();
+            check_list(&json, 3).map_err(|error| error.kind)
+        };
+        let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(check(nested(DEPTH)), Ok(()));
+        assert_eq!(check(nested(DEPTH + 1)), Err(ErrorKind::InvalidRequest));
+        assert_eq!(
+            check(r#"["[[,,\\", "\",,", {"a":[1,2,3,4]}]"#.into()),
+            Ok(())
+        );
+        assert_eq!(check("[1,2,3,4]".into()), Err(ErrorKind::TooLarge));
+    }
+}

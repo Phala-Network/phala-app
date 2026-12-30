@@ -19,7 +19,6 @@ pub enum ErrorKind {
     Unauthorized,
     Forbidden,
     Locked,
-    Replaced,
     NotFound,
     InvalidRequest,
     Conflict,
@@ -43,12 +42,11 @@ impl ErrorKind {
             Self::Unauthorized => "Sign in again.",
             Self::Forbidden => "This is not allowed.",
             Self::Locked => "Unlock your chats first.",
-            Self::Replaced => "Somebody started fresh with this account.",
             Self::NotFound => "This does not exist.",
             Self::InvalidRequest => "The request is not valid.",
             Self::Conflict => "Something newer is stored.",
             Self::TooLarge => "This is too large.",
-            Self::StorageFull => "The account's storage is full.",
+            Self::StorageFull => "The vault's storage is full.",
             Self::Quota => "The credit is used up.",
             Self::RateLimit => "Too many requests.",
             Self::Busy => "Another reply is still being written.",
@@ -70,7 +68,7 @@ impl ErrorKind {
             Self::InvalidRequest | Self::ContextTooLong | Self::ModelUnavailable => {
                 StatusCode::BAD_REQUEST
             }
-            Self::Conflict | Self::Busy | Self::Replaced => StatusCode::CONFLICT,
+            Self::Conflict | Self::Busy => StatusCode::CONFLICT,
             Self::TooLarge | Self::StorageFull => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Quota => StatusCode::PAYMENT_REQUIRED,
             Self::RateLimit => StatusCode::TOO_MANY_REQUESTS,

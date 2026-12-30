@@ -17,7 +17,7 @@ use axum::{
         IntoResponse, Response, Sse,
         sse::{self, KeepAlive},
     },
-    routing::{delete, get, post, put},
+    routing::{get, post, put},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::Stream;
@@ -31,12 +31,13 @@ use crate::access::{AccessSecret, Owner};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
+use crate::job::end_event;
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
-use crate::runs::{self, ChatKeyIn, Started, end_event};
+use crate::request::ChatKeyIn;
+use crate::runs::{self, Started};
 use crate::store::{
-    self, ACCOUNT_LIMIT, Account, BLOB_LIMIT, ChangesFilter, KeyWrap, RECORD_LIMIT, RunState,
-    Writer,
+    self, BLOB_LIMIT, ChangesFilter, KeyWrap, NewVault, RECORD_LIMIT, RunState, Vault, Writer,
 };
 use crate::{App, now_ms};
 
@@ -48,13 +49,12 @@ const WAIT_LIMIT: u64 = 50;
 
 pub fn router(app: App) -> Router {
     Router::new()
-        .route("/v1/session", get(session))
-        .route("/v1/account", delete(delete_account))
-        .route("/v1/account/fresh", post(start_fresh))
-        .route("/v1/account/restore", post(restore_account))
+        .route("/v1/vaults", get(vaults))
+        .route("/v1/vaults/{vault}", put(create_vault))
+        .route("/v1/vaults/{vault}/deletion", post(ask_deletion))
+        .route("/v1/vault", get(vault).delete(delete_vault))
         .route("/v1/models", get(models))
-        .route("/v1/keys", get(keys))
-        .route("/v1/keys/{version}", put(set_key))
+        .route("/v1/keys/{version}", put(rotate_key))
         .route(
             "/v1/keys/{version}/wraps/{wrap}",
             put(add_wrap).delete(remove_wrap),
@@ -136,10 +136,6 @@ impl Caller {
             .strip_prefix("Bearer ")
             .filter(|credential| !credential.is_empty())
     }
-
-    async fn accounts(&self, app: &App) -> Result<Vec<Account>> {
-        store::accounts(&app.pool, self.issuer.name(), &self.subject).await
-    }
 }
 
 impl FromRequestParts<App> for Caller {
@@ -160,63 +156,28 @@ impl FromRequestParts<App> for Caller {
     }
 }
 
-/// A caller who has unlocked one of their accounts, perhaps a replaced one: the
-/// access secret says which.
-struct Holder {
-    caller: Caller,
-    account: Account,
-    owner: Owner,
-}
-
-impl FromRequestParts<App> for Holder {
-    type Rejection = Error;
-
-    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let caller = Caller::from_request_parts(parts, app).await?;
-        let accounts = caller.accounts(app).await?;
-        if accounts.is_empty() {
-            return Err(ErrorKind::NotFound.into());
-        }
-        let secret = AccessSecret::from_headers(&parts.headers).ok_or(ErrorKind::Locked)?;
-        let opened = accounts.into_iter().find(|account| {
-            let verifier = account.access_verifier.as_deref();
-            verifier.is_some_and(|verifier| secret.opens(verifier))
-        });
-        let account = opened.ok_or(ErrorKind::Locked)?;
-        let owner = Owner::new(caller.issuer.name(), caller.subject.clone(), &secret);
-        Ok(Self {
-            caller,
-            account,
-            owner,
-        })
-    }
-}
-
-/// A caller who has unlocked the current account. What a sign-in key alone may
-/// do takes a `Caller` instead.
+/// A caller who has unlocked one of their vaults: the access secret says which.
+/// What a sign-in key alone may do takes a `Caller` instead.
 struct Member {
     caller: Caller,
-    account: Uuid,
     owner: Owner,
+    secret: AccessSecret,
+    vault: Vault,
 }
 
 impl FromRequestParts<App> for Member {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let Holder {
-            caller,
-            account,
-            owner,
-        } = Holder::from_request_parts(parts, app).await?;
-        if account.kept_until.is_some() {
-            return Err(ErrorKind::Replaced.into());
-        }
-        let account = account.id;
+        let caller = Caller::from_request_parts(parts, app).await?;
+        let secret = AccessSecret::from_headers(&parts.headers).ok_or(ErrorKind::Locked)?;
+        let issuer = caller.issuer.name();
+        let vault = store::unlock(&app.pool, issuer, &caller.subject, &secret).await?;
         Ok(Self {
+            owner: Owner::new(issuer, caller.subject.clone(), &secret),
             caller,
-            account,
-            owner,
+            secret,
+            vault,
         })
     }
 }
@@ -299,48 +260,72 @@ fn check_wrap(wrap: &KeyWrap) -> Result<()> {
     Ok(())
 }
 
-async fn session(State(app): State<App>, caller: Caller) -> Result<Response> {
-    store::open_account(&app.pool, caller.issuer.name(), &caller.subject).await?;
-    session_of(&app, &caller).await
+#[derive(Deserialize)]
+struct VaultsQuery {
+    after: Option<Uuid>,
 }
 
-async fn session_of(app: &App, caller: &Caller) -> Result<Response> {
-    let mut accounts = caller.accounts(app).await?;
-    let replaced = accounts.split_off(accounts.len().min(1));
-    let account = accounts
-        .pop()
-        .filter(|account| account.kept_until.is_none());
-    let mut body = json!(account.ok_or(ErrorKind::NotFound)?);
-    body["replaced"] = json!(replaced);
-    body["issuer"] = caller.issuer.name().into();
+/// To unlock one, so before there is an access secret.
+async fn vaults(
+    State(app): State<App>,
+    caller: Caller,
+    Asked(query): Asked<VaultsQuery>,
+) -> Result<Response> {
+    let issuer = caller.issuer.name();
+    let (vaults, more) = store::vaults(&app.pool, issuer, &caller.subject, query.after).await?;
+    Ok(Json(json!({ "vaults": vaults, "more": more })).into_response())
+}
+
+#[derive(Deserialize)]
+struct CreateVault {
+    #[serde(with = "hex::serde")]
+    access_verifier: [u8; 32],
+    wraps: Vec<KeyWrap>,
+    seen: Vec<Uuid>,
+}
+
+async fn create_vault(
+    State(app): State<App>,
+    caller: Caller,
+    Params(id): Params<Uuid>,
+    Body(body): Body<CreateVault>,
+) -> Result<StatusCode> {
+    body.wraps.iter().try_for_each(check_wrap)?;
+    let new = NewVault {
+        id,
+        access_verifier: body.access_verifier,
+        wraps: &body.wraps,
+        seen: &body.seen,
+    };
+    store::create_vault(&app.pool, caller.issuer.name(), &caller.subject, new).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn ask_deletion(
+    State(app): State<App>,
+    caller: Caller,
+    Params(id): Params<Uuid>,
+) -> Result<Response> {
+    let issuer = caller.issuer.name();
+    let day = store::ask_deletion(&app.pool, issuer, &caller.subject, id).await?;
+    Ok(Json(json!({ "deletes_on": day })).into_response())
+}
+
+async fn vault(member: Member) -> Response {
+    let mut body = json!(member.vault);
     body["limits"] = json!({
-        "account_bytes": ACCOUNT_LIMIT,
+        "vault_bytes": member.vault.limit_bytes,
         "record_bytes": RECORD_LIMIT,
         "blob_bytes": BLOB_LIMIT,
         "request_bytes": REQUEST_LIMIT,
     });
-    Ok(Json(body).into_response())
+    Json(body).into_response()
 }
 
-async fn delete_account(State(app): State<App>, holder: Holder) -> Result<StatusCode> {
-    let account = holder.account.id;
-    store::delete_account(&app.pool, account).await?;
-    runs::drop_deleted(&app, &app.registry.held_by(account)).await?;
+async fn delete_vault(State(app): State<App>, member: Member) -> Result<StatusCode> {
+    store::delete_vault(&app.pool, member.vault.id).await?;
+    runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn start_fresh(State(app): State<App>, caller: Caller) -> Result<Response> {
-    store::start_fresh(&app.pool, caller.issuer.name(), &caller.subject).await?;
-    session_of(&app, &caller).await
-}
-
-async fn restore_account(State(app): State<App>, holder: Holder) -> Result<Response> {
-    let Holder {
-        caller, account, ..
-    } = holder;
-    let issuer = caller.issuer.name();
-    store::restore_account(&app.pool, issuer, &caller.subject, account.id).await?;
-    session_of(&app, &caller).await
 }
 
 async fn models(caller: Caller) -> Result<Response> {
@@ -354,27 +339,7 @@ async fn gateway_report(member: Member, Params(digest): Params<String>) -> Resul
 }
 
 #[derive(Deserialize)]
-struct KeysQuery {
-    account: Option<Uuid>,
-}
-
-/// To unlock, so before there is an access secret.
-async fn keys(
-    State(app): State<App>,
-    caller: Caller,
-    Asked(query): Asked<KeysQuery>,
-) -> Result<Response> {
-    let account = caller.accounts(&app).await?.into_iter().find(|account| {
-        let current = account.kept_until.is_none();
-        query.account.map_or(current, |asked| account.id == asked)
-    });
-    let account = account.ok_or(ErrorKind::NotFound)?.id;
-    let (version, wraps) = store::keys(&app.pool, account).await?;
-    Ok(Json(json!({ "version": version, "wraps": wraps })).into_response())
-}
-
-#[derive(Deserialize)]
-struct SetKey {
+struct RotateKey {
     #[serde(with = "hex::serde")]
     access_verifier: [u8; 32],
     wraps: Vec<KeyWrap>,
@@ -385,25 +350,20 @@ struct SetKey {
 #[serde(transparent)]
 struct WrappedKey(#[serde(deserialize_with = "wrapped_key")] Vec<u8>);
 
-async fn set_key(
+async fn rotate_key(
     State(app): State<App>,
-    caller: Caller,
+    member: Member,
     Params(version): Params<i32>,
-    headers: HeaderMap,
-    Body(body): Body<SetKey>,
+    Body(body): Body<RotateKey>,
 ) -> Result<StatusCode> {
     let chat_keys = body.chat_keys.into_iter();
     let chat_keys = chat_keys.map(|(chat, key)| (chat, key.0)).collect();
     body.wraps.iter().try_for_each(check_wrap)?;
-    let secret = AccessSecret::from_headers(&headers);
-    let current = caller.accounts(&app).await?.into_iter().next();
-    let current = current.filter(|account| account.kept_until.is_none());
-    let account = current.ok_or(ErrorKind::NotFound)?.id;
-    let mut writer = Writer::begin(&app.pool, account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer
-        .set_key(
+        .rotate_key(
             version,
-            secret.as_ref(),
+            &member.secret,
             body.access_verifier,
             &body.wraps,
             &chat_keys,
@@ -423,7 +383,7 @@ async fn add_wrap(
     if wrap.id != id {
         return Err(ErrorKind::InvalidRequest.into());
     }
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer.add_wrap(version, &wrap).await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -441,7 +401,7 @@ async fn remove_wrap(
     Params((version, id)): Params<(i32, Uuid)>,
     Body(body): Body<RemoveWrap>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer
         .remove_wrap(version, id, &body.removal_secret)
         .await?;
@@ -473,7 +433,7 @@ async fn changes(
     // Listen before looking, so that no change falls in between.
     let mut changed = app.changed.subscribe();
     loop {
-        let found = store::changes(&app.pool, member.account, query.after, filter).await?;
+        let found = store::changes(&app.pool, member.vault.id, query.after, filter).await?;
         let none = found.chats.is_empty() && found.records.is_empty();
         if !none || tokio::time::Instant::now() >= until {
             return Ok(Json(found).into_response());
@@ -481,7 +441,7 @@ async fn changes(
         let _ = tokio::time::timeout_at(until, async {
             loop {
                 match changed.recv().await {
-                    Ok(account) if account != member.account => {}
+                    Ok(vault) if vault != member.vault.id => {}
                     // Something may have been missed: look.
                     Ok(_) | Err(RecvError::Lagged(_)) => return,
                     Err(RecvError::Closed) => std::future::pending().await,
@@ -498,7 +458,7 @@ async fn create_chat(
     Params(chat): Params<Uuid>,
     Body(key): Body<ChatKeyIn>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer
         .create_chat(chat, &key.wrapped_key, key.key_version)
         .await?;
@@ -511,11 +471,11 @@ async fn delete_chat(
     member: Member,
     Params(chat): Params<Uuid>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer.delete_chat(chat).await?;
     writer.commit().await?;
     // The other instances are told by the commit.
-    runs::drop_deleted(&app, &app.registry.held_by(member.account)).await?;
+    runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -532,7 +492,7 @@ async fn write_record(
     Params((chat, record)): Params<(Uuid, Uuid)>,
     Body(body): Body<RecordWrite>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer
         .write_record(chat, record, body.revision, &body.ciphertext)
         .await?;
@@ -549,7 +509,7 @@ async fn write_blob(
     if body.len() > BLOB_LIMIT + OVERHEAD {
         return Err(ErrorKind::TooLarge.into());
     }
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer.write_blob(chat, blob, &body).await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -560,7 +520,7 @@ async fn read_blob(
     member: Member,
     Params((chat, blob)): Params<(Uuid, Uuid)>,
 ) -> Result<Response> {
-    let ciphertext = store::read_blob(&app.pool, member.account, chat, blob).await?;
+    let ciphertext = store::read_blob(&app.pool, member.vault.id, chat, blob).await?;
     Ok((
         [(header::CONTENT_TYPE, "application/octet-stream")],
         ciphertext,
@@ -573,14 +533,14 @@ async fn delete_blob(
     member: Member,
     Params((chat, blob)): Params<(Uuid, Uuid)>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
+    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
     writer.delete_blob(chat, blob).await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn active_runs(State(app): State<App>, member: Member) -> Result<Response> {
-    let runs = store::active_runs(&app.pool, member.account).await?;
+    let runs = store::active_runs(&app.pool, member.vault.id).await?;
     Ok(Json(json!({ "runs": runs })).into_response())
 }
 
@@ -592,13 +552,14 @@ async fn start_run(
 ) -> Result<Response> {
     let Member {
         caller,
-        account,
+        vault,
         owner,
+        ..
     } = member;
     let Caller {
         issuer, credential, ..
     } = caller;
-    let started = runs::start(app, issuer, credential, owner, account, id, body).await?;
+    let started = runs::start(app, issuer, credential, owner, vault.id, id, body).await?;
     Ok(match started {
         Started::Now(run) => (StatusCode::CREATED, Json(run)).into_response(),
         Started::Before(run) => Json(run).into_response(),
@@ -606,7 +567,7 @@ async fn start_run(
 }
 
 async fn run(State(app): State<App>, member: Member, Params(id): Params<Uuid>) -> Result<Response> {
-    let run = store::find_run(&app.pool, member.account, id)
+    let run = store::find_run(&app.pool, member.vault.id, id)
         .await?
         .ok_or(ErrorKind::NotFound)?;
     Ok(Json(run).into_response())
@@ -617,7 +578,7 @@ async fn cancel_run(
     member: Member,
     Params(id): Params<Uuid>,
 ) -> Result<Response> {
-    Ok(Json(runs::cancel(&app, &member.owner, member.account, id).await?).into_response())
+    Ok(Json(runs::cancel(&app, &member.owner, member.vault.id, id).await?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -632,7 +593,7 @@ async fn follow_run(
     Params(id): Params<Uuid>,
     Asked(query): Asked<FollowQuery>,
 ) -> Result<Response> {
-    let key = (member.account, id);
+    let key = (member.vault.id, id);
     // Another instance may have deleted the chat a moment ago.
     if app.registry.get(key).is_some() {
         runs::drop_deleted(&app, &[key]).await?;
@@ -643,7 +604,7 @@ async fn follow_run(
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
             .into_response());
     }
-    let run = store::find_run(&app.pool, member.account, id)
+    let run = store::find_run(&app.pool, member.vault.id, id)
         .await?
         .ok_or(ErrorKind::NotFound)?;
     let state = match run.state {
@@ -660,7 +621,7 @@ async fn follow_run(
     let error = run.error.clone().map(ErrorKind::from_name);
     let mut event = end_event(state, error.map(Into::into));
     if let crate::reply::Event::End { revision, .. } = &mut event {
-        *revision = store::reply_revision(&app.pool, member.account, &run).await?;
+        *revision = store::reply_revision(&app.pool, member.vault.id, &run).await?;
     }
     let end = sse_event(&RunEvent {
         cursor: query.after + 1,
@@ -730,14 +691,9 @@ mod tests {
     #[sqlx::test]
     async fn a_slow_follower_reads_nothing_of_a_chat_deleted_meanwhile(pool: PgPool) {
         let app = App::idle(pool.clone(), Timing::default());
-        let account = store::open_account(&pool, "redpill", "alice").await;
-        let account = account.unwrap().id;
+        let vault = store::a_vault(&pool).await;
         let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
-        sqlx::query("update accounts set key_version = 1, access_verifier = '\\x00'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let mut writer = Writer::begin(&pool, account).await.unwrap();
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
         writer.create_chat(chat, b"wrapped", 1).await.unwrap();
         let run = NewRun {
             id,
@@ -766,7 +722,7 @@ mod tests {
             log,
             app.registry.room(1).unwrap(),
         ));
-        app.registry.insert((account, id), active.clone());
+        app.registry.insert((vault, id), active.clone());
         let follower = app.registry.follow(&active).unwrap();
         let mut body = Sse::new(events(active.clone(), follower, 0))
             .into_response()
@@ -775,13 +731,13 @@ mod tests {
         assert!(first.starts_with(b"id: 1"));
 
         // The registry lets go of the finished run while the follower is slow.
-        app.registry.finish((account, id), &active);
+        app.registry.finish((vault, id), &active);
         drop(active);
-        app.registry.release((account, id));
-        let mut writer = Writer::begin(&pool, account).await.unwrap();
+        app.registry.release((vault, id));
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
         writer.delete_chat(chat).await.unwrap();
         writer.commit().await.unwrap();
-        let held = app.registry.held_by(account);
+        let held = app.registry.held_by(vault);
         runs::drop_deleted(&app, &held).await.unwrap();
 
         let rest = body.collect().await.unwrap().to_bytes();

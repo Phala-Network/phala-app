@@ -30,7 +30,7 @@ function reinstallInstructions(version) {
 }
 
 function fail(message) {
-  console.error(`private-ai-proxy: ${message}`);
+  console.error(`phala-app: ${message}`);
   process.exitCode = 1;
 }
 
@@ -67,7 +67,7 @@ function main(command) {
   const installedVersion = require(manifestPath).version;
   if (installedVersion !== expectedVersion) {
     fail(`the installed native binaries are private-ai-proxy@${installedVersion}, expected ${expectedVersion}. `
-      + `Stop any running private-ai-proxy processes. ${reinstallInstructions(version)}`);
+      + `Stop any running Phala processes. ${reinstallInstructions(version)}`);
     return;
   }
 

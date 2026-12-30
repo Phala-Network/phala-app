@@ -60,7 +60,7 @@ pub(super) fn render(action: &Action, value: &Value) -> String {
             command: App::Open { .. },
         } => match value["url"].as_str() {
             Some(url) => format!(
-                "Web UI (sign in with `pap web-ui password show`):\n{}{}",
+                "Web UI (sign in with `phala-app web-ui password show`):\n{}{}",
                 safe(url),
                 if value["browserOpened"] == true {
                     "\nOpened in your browser."
@@ -79,14 +79,14 @@ pub(super) fn render(action: &Action, value: &Value) -> String {
             Profiles::Export { .. } => exported(value),
             Profiles::Use { id } => format!("Selected profile: {}\n{}", safe(id), status(value)),
             Profiles::Login(_) => format!(
-                "Account saved. Use pap start to enable protection.\n{}",
+                "Account saved. Use phala-app start to enable protection.\n{}",
                 status(value)
             ),
             Profiles::Remove { id } => format!("Deleted profile: {}", safe(id)),
             Profiles::Add { .. } | Profiles::Verify { .. } | Profiles::Edit { .. } => {
                 let mut result = format!("Profile verified and saved.\n{}", status(value));
                 if value["sessionActive"] != true {
-                    result.push_str("\nStart protection with pap start.");
+                    result.push_str("\nStart protection with phala-app start.");
                 }
                 result
             }
@@ -228,7 +228,7 @@ fn status(value: &Value) -> String {
         if let Some(status) = login_service {
             result.push_str(&format!("\nStarts at login: {status}"));
         }
-        result.push_str("\nStart protection: pap start\nStart background service (resumes saved protection): pap service start\nRestore agents without it: pap stop --offline");
+        result.push_str("\nStart protection: phala-app start\nStart background service (resumes saved protection): phala-app service start\nRestore agents without it: phala-app stop --offline");
         return result;
     }
     let state = value.get("gateway").unwrap_or(value);
@@ -1203,11 +1203,11 @@ mod tests {
     fn delegated_update_prints_every_command_in_order() {
         let value = serde_json::json!({
             "installation": "npm",
-            "commands": ["private-ai-proxy --yes service stop", "npm install --global private-ai-proxy"],
+            "commands": ["phala-app --yes service stop", "npm install --global private-ai-proxy"],
         });
         assert_eq!(
             render(&Action::Update, &value),
-            "private-ai-proxy --yes service stop\nnpm install --global private-ai-proxy"
+            "phala-app --yes service stop\nnpm install --global private-ai-proxy"
         );
     }
 

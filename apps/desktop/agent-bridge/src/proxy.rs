@@ -565,7 +565,7 @@ impl ProxyState {
                 "gateway_not_verified",
                 format!(
                     "{PRODUCT_NAME} is not protecting right now, so the request was not sent. \
-                     It is retried automatically; `pap status` shows the reason"
+                     It is retried automatically; `phala-app status` shows the reason"
                 ),
             )
             .retry_after(
@@ -601,7 +601,7 @@ impl ProxyState {
                 "unauthorized",
                 format!(
                     "The agent token is not active. If protection is off, start it \
-                         (`pap start`); otherwise reconnect the agent in {PRODUCT_NAME}"
+                         (`phala-app start`); otherwise reconnect the agent in {PRODUCT_NAME}"
                 ),
             )
         })?;
@@ -1018,7 +1018,7 @@ fn check_catalog(
         Rejection::new(
             StatusCode::NOT_FOUND,
             MODEL_NOT_FOUND,
-            format!("`{model}` is not in the verified model list; `pap models list` shows the available ones"),
+            format!("`{model}` is not in the verified model list; `phala-app models list` shows the available ones"),
         )
     })?;
     if !entry.supports(surface) {
@@ -1189,7 +1189,7 @@ async fn verifier_rejection(response: Response, refusal: VerifierRefusal) -> Rej
             "upstream_unreachable",
             format!(
                 "{PRODUCT_NAME} could not reach the service ({reason}); check the network. \
-                 `pap status` shows details"
+                 `phala-app status` shows details"
             ),
             None,
         ),
@@ -1222,8 +1222,8 @@ async fn service_key_rejection(response: Response) -> Rejection {
         "service_key_rejected",
         format!(
             "The provider rejected the API key saved in {PRODUCT_NAME}{reason}; the agent's \
-             token is fine. Replace the key (`pap profiles verify <profile> --replace-key`) \
-             or sign in again (`pap profiles login <profile>`)"
+             token is fine. Replace the key (`phala-app profiles verify <profile> --replace-key`) \
+             or sign in again (`phala-app profiles login <profile>`)"
         ),
     )
 }

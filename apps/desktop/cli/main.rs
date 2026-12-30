@@ -1,7 +1,7 @@
 //! Unified Phala CLI, including the ACI protocol commands.
 mod manage;
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use desktop_core::client::CallError;
 use private_ai_proxy::{args::Command as Aci, audit, curl, safe, send, serve, sessions, verify};
 use std::{ffi::OsStr, io::IsTerminal, path::Path};
@@ -62,7 +62,11 @@ async fn main() {
         }
         return;
     }
-    let Cli { global, command } = Cli::try_parse().and_then(|cli| {
+    let parsed = invocation_command()
+        .0
+        .try_get_matches()
+        .and_then(|matches| Cli::from_arg_matches(&matches));
+    let Cli { global, command } = parsed.and_then(|cli| {
         if let Command::Manage(action) = &cli.command {
             manage::validate_arguments(action)?;
         }
@@ -82,7 +86,7 @@ async fn main() {
         Command::Aci(Aci::Audit(a)) => (aci(audit::run(a).await), 1),
         Command::Aci(Aci::Sessions(a)) => (aci(sessions::run(a).await), 1),
         Command::Aci(Aci::Send(a)) => (aci(send::run(a).await), 1),
-        // Keep pap's own failures apart from curl's exit codes.
+        // Keep the CLI's own failures apart from curl's exit codes.
         Command::Aci(Aci::Curl(a)) => (aci(curl::run(a).await), curl::PAP_FAILURE_EXIT_CODE),
         Command::Aci(Aci::Serve(mut a)) => {
             a.json_events |= json;
@@ -127,7 +131,7 @@ fn json_error(error: CallError) -> serde_json::Value {
 }
 
 /// `aci` is a legacy alias of this executable. Interactive use gets a one-line
-/// nudge toward `phala-app` and `pap`; machine-readable modes and redirected stderr never do.
+/// nudge toward `phala-app`; machine-readable modes and redirected stderr never do.
 fn legacy_alias_hint() {
     if invoked_as_aci(
         std::env::args_os().next().as_deref(),
@@ -135,7 +139,7 @@ fn legacy_alias_hint() {
     ) && !machine_output(&["--json", "--json-events"])
         && std::io::stderr().is_terminal()
     {
-        eprintln!("note: `aci` is a legacy alias; use `phala-app` or `pap` instead.");
+        eprintln!("note: `aci` is a legacy alias; use `phala-app` instead.");
     }
 }
 
@@ -144,7 +148,13 @@ fn invocation_command() -> (clap::Command, &'static str) {
     let argv0 = std::env::args_os().next();
     let alias = std::env::var_os(desktop_core::launch::ALIAS_ENV);
     let name = invocation_name(argv0.as_deref(), alias.as_deref());
-    (Cli::command().bin_name(name), name)
+    let mut command = Cli::command().bin_name(name);
+    // Installers and scripts compare the `private-ai-proxy <version>` line of
+    // the older names.
+    if name == desktop_core::distribution::PHALA_APP {
+        command = command.display_name(name);
+    }
+    (command, name)
 }
 
 fn invocation_name(argv0: Option<&OsStr>, alias: Option<&OsStr>) -> &'static str {
@@ -156,7 +166,7 @@ fn invocation_name(argv0: Option<&OsStr>, alias: Option<&OsStr>) -> &'static str
             }
         }
     }
-    desktop_core::distribution::CLI
+    desktop_core::distribution::PHALA_APP
 }
 
 /// Symlinks and the npm launcher name the alias in `argv[0]`; Windows `.cmd`
@@ -172,7 +182,7 @@ mod tests {
     #[test]
     fn every_alias_channel_is_recognized() {
         let name = |value: &'static str| Some(OsStr::new(value));
-        // Linux packages and `pap cli install` symlinks, and the npm launcher's argv0.
+        // Linux packages and `phala-app cli install` symlinks, and the npm launcher's argv0.
         assert!(invoked_as_aci(name("/usr/bin/aci"), None));
         assert!(invoked_as_aci(name("aci"), None));
         // A Windows `.cmd` shim runs the executable by its own path.

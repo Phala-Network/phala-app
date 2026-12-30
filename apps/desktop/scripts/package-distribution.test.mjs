@@ -78,7 +78,7 @@ esac
   const invalid = run("0.13.0\n0.13.1");
   assert.ifError(invalid.error);
   assert.equal(invalid.status, 1, invalid.stderr);
-  assert.equal(invalid.stderr.trimEnd(), "private-ai-proxy installer: invalid version for the stable channel");
+  assert.equal(invalid.stderr.trimEnd(), "Phala installer: invalid version for the stable channel");
 });
 
 test("Unix installer uses arm64 under Rosetta and stops on Intel Macs", async (t) => {
@@ -153,7 +153,7 @@ esac
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual((await readdir(versions)).sort(), ["0.0.1", version]);
   assert.match(result.stderr, /fixture restart error/);
-  assert.match(result.stderr, /Run 'pap start' if protection is down/);
+  assert.match(result.stderr, /Run 'phala-app start' if protection is down/);
   assert.match(result.stderr, /If the old background service is still running, rerun this installer with the same options/);
   for (const name of ["private-ai-proxy", ...aliases]) {
     if (foreignPhalaApp && name === "phala-app") continue;

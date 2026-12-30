@@ -94,9 +94,11 @@ jobs:
           scripts/install-private-ai-proxy.sh --version "$PREVIOUS" --install-dir "$root" --bin-dir "$bin"
           test "$("$bin/pap" --version)" = "private-ai-proxy $PREVIOUS"
           scripts/install-private-ai-proxy.sh --install-dir "$root" --bin-dir "$bin"
-          for command in phala-app pap private-ai-proxy aci; do
+          for command in pap private-ai-proxy aci; do
             test "$("$bin/$command" --version)" = "private-ai-proxy $LATEST"
           done
+          # Releases up to 0.17.0 print the old name.
+          "$bin/phala-app" --version | grep -E "^(phala-app|private-ai-proxy) ${LATEST//./\\.}$"
           test ! -d "$root/versions/$PREVIOUS"
           test "$(cat "$root/versions/$LATEST/.private-ai-proxy-receipt")" = "$(printf 'unix-script\n%s\n%s' "$LATEST" "$root")"
       - name: Install from the beta feed

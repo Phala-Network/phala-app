@@ -2,7 +2,7 @@
 
 Phala runs AI coding agents through a local, user-owned gateway that
 verifies confidential-computing evidence before forwarding requests. This
-package installs its `pap` CLI together with the per-user background service and
+package installs its `phala-app` CLI together with the per-user background service and
 the agent credential helper.
 
 ## Install
@@ -22,23 +22,23 @@ explains both and lists other ways to install, including the desktop app.
 ## Use
 
 ```sh
-pap --help
-pap profiles login work
-pap start
-pap status
+phala-app --help
+phala-app profiles login work
+phala-app start
+phala-app status
 ```
 
-`pap` is the preferred command. `private-ai-proxy` and the legacy `aci` run the
-same CLI.
+The CLI's [old names](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/apps/desktop/docs/cli.md#old-names)
+keep working.
 
 The service can also serve its management UI to a browser on `127.0.0.1`. It is
 off by default. To set it up before enabling protection, start the background
-service with `pap service start`.
+service with `phala-app service start`.
 
 ```sh
-pap settings set web-ui.enabled true
-pap web-ui password show    # the generated sign-in password
-pap app open --web
+phala-app settings set web-ui.enabled true
+phala-app web-ui password show    # the generated sign-in password
+phala-app app open --web
 ```
 
 [Web UI](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/apps/desktop/docs/cli.md#web-ui)

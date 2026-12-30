@@ -24,8 +24,8 @@ Options:
   --channel stable|beta  Release channel for discovery and version validation.
   --version VERSION      Install an exact published version.
   --install-dir PATH     Versioned installation root.
-  --bin-dir PATH         Directory for the phala-app, pap, private-ai-proxy, and aci links.
-  --skip-service-stop    Used by pap update after it stops and locks the background service.
+  --bin-dir PATH         Directory for the phala-app command and its aliases.
+  --skip-service-stop    Used by phala-app update after it stops and locks the background service.
   -h, --help             Show this help.
 
 The installer does not require root and never edits shell startup files.
@@ -33,7 +33,7 @@ USAGE
 }
 
 fail() {
-  printf 'private-ai-proxy installer: %s\n' "$*" >&2
+  printf 'Phala installer: %s\n' "$*" >&2
   exit 1
 }
 
@@ -219,7 +219,7 @@ for command_name in $COMMANDS; do
       # Added after 0.17.0: another program's file must not block an update, and
       # older installers leave this link at the version they replace.
       if ! read_managed_link "$command_path"; then
-        printf 'Skipping the phala-app command: %s. Use pap instead.\n' "$link_error" >&2
+        printf 'Skipping the phala-app command: %s. Run %s/private-ai-proxy instead.\n' "$link_error" "$BIN_DIR" >&2
         COMMANDS="private-ai-proxy pap aci"
       fi
       continue
@@ -282,7 +282,7 @@ if [ "$restart_backend" = true ]; then
   # A failed restart may leave the old backend running from its version directory.
   PATH="$BIN_DIR:$PATH" "$BIN_DIR/private-ai-proxy" service installer-restart ||
     fail "cannot restart the existing Phala service. Version $VERSION is installed." \
-      "Run 'pap start' if protection is down." \
+      "Run 'phala-app start' if protection is down." \
       "If the old background service is still running, rerun this installer with the same options."
 fi
 
@@ -296,12 +296,14 @@ if [ -n "$old_executable" ]; then
 fi
 
 printf 'Installed Phala %s\n' "$VERSION"
-printf 'Commands in %s: %s\n' "$BIN_DIR" "$COMMANDS"
+case " $COMMANDS " in
+  *' phala-app '*) printf 'Command: %s/phala-app\n' "$BIN_DIR" ;;
+esac
 case ":${PATH:-}:" in
   *:"$BIN_DIR":*) ;;
   *) printf 'Add %s to PATH, then open a new shell.\n' "$BIN_DIR" ;;
 esac
 printf 'Next:\n'
-printf '  pap profiles login <id>     sign in to RedPill or Phala (or: pap profiles add)\n'
-printf '  pap start                   verify the service and start protection\n'
-printf '  pap agents connect <agent>  route a coding agent through it (pap agents list)\n'
+printf '  phala-app profiles login <id>     sign in to RedPill or Phala (or: phala-app profiles add)\n'
+printf '  phala-app start                   verify the service and start protection\n'
+printf '  phala-app agents connect <agent>  route a coding agent through it (phala-app agents list)\n'

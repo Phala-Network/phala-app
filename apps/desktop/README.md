@@ -7,7 +7,7 @@
 Phala is the local client for confidential AI services. It
 verifies an ACI service, exposes a machine-local API, and projects that API into
 supported coding agents without giving those agents the provider credential.
-It ships as a desktop app and the `pap` CLI, which both manage one per-user
+It ships as a desktop app and the `phala-app` CLI, which both manage one per-user
 background service. This directory holds all of them and their packaging.
 
 On macOS, closing the main window with the red button or ⌘W keeps Phala
@@ -27,7 +27,7 @@ describes the boundary.
 Using Phala:
 
 - [Install](../../docs/private-ai-proxy-install.md): the CLI and the desktop app
-- [CLI reference](docs/cli.md): every `pap` command, including connecting agents
+- [CLI reference](docs/cli.md): every `phala-app` command, including connecting agents
 - [Settings files](docs/configuration.md): profiles, credentials, and listeners
 - [Account login](docs/account-login.md): Phala and RedPill sign-in
 - [Changelog](CHANGELOG.md)
@@ -54,7 +54,7 @@ Working on it:
 | `src/shared` | Generated contracts, transports and shared presentation logic |
 | `ext/pap-host` | Native Shell Rust bridge, operating system integration and updates |
 | `src-tauri` | Installer metadata, artwork and platform hooks for the prebuilt NSH executable |
-| [`cli`](cli/README.md) | The `pap` CLI, the only command-line surface (arguments, output, completions), ACI relying-party verifier, local streaming proxy, and the `private-ai-proxy-service` entry point |
+| [`cli`](cli/README.md) | The `phala-app` CLI, the only command-line surface (arguments, output, completions), ACI relying-party verifier, local streaming proxy, and the `private-ai-proxy-service` entry point |
 | `core` | Client side shared by the app, CLI and background service: contracts, the management API and its client, the local endpoint, the `config.toml` model, paths |
 | `runtime` | Persistent background service: controller, settings files, the management API server, verifier sessions, usage, account login, web UI |
 | `agent-bridge` | Coding-agent bridge: Local API proxy, agent tokens, catalog, reversible agent configuration, and the `private-ai-proxy-helper` binary |
@@ -80,7 +80,7 @@ Identity, policy, credential ownership, and model admission gate request
 delivery. Response bytes stream immediately. Signed receipts are fetched and
 audited afterward; an audit failure updates Usage but cannot retract bytes that
 were already delivered. Usage keeps each checked receipt, shown in the request's
-receipt details and printed by [`pap usage show <id> --receipt`](docs/cli.md#coverage).
+receipt details and printed by [`phala-app usage show <id> --receipt`](docs/cli.md#coverage).
 
 The Local API exposes `GET /v1/models` and `GET /v1/usage`, plus
 `POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/messages/count_tokens`,
@@ -116,7 +116,7 @@ are captured when reported by the service, with a 64 MiB capture limit for
 image responses. Usage also records the images a successful response returned
 (`len(data)`, which the gateway bills), and a transcription's billed seconds
 (`usage.seconds` when `usage.type` is `duration`); the app and
-`pap usage list` show them in place of a media request's zero token counts.
+`phala-app usage list` show them in place of a media request's zero token counts.
 Missing usage is not estimated. The request body limit is
 32 MiB and the upstream call timeout is 660 seconds.
 
@@ -143,7 +143,7 @@ routes, reject duplicate or invalid Content-Type headers and Connection
 nominations of Content-Type or X-ACI-Provider.
 
 Only agents that are both linked and currently protected are authorized on the
-Local API. Stopping protection, Stop Background Service and Quit, `pap service stop`, Reset
+Local API. Stopping protection, Stop Background Service and Quit, `phala-app service stop`, Reset
 settings, or disconnecting restores the owned configuration; quitting the app
 from the tray or menu leaves the background service running and the agents pointed at it.
 A verification failure or block, a network loss, and a restart for an update,
@@ -159,7 +159,7 @@ retryable.
 
 A background service that is not running restores nothing, so agents it left projected
 (for example after an update installed without relaunching the app) keep
-pointing at the Local API until `pap stop --offline` restores them without a
+pointing at the Local API until `phala-app stop --offline` restores them without a
 background service. The Windows uninstaller and Linux package removal hooks attempt
 cleanup automatically. Before moving the macOS app to the Trash, choose
 **Stop Background Service and Quit** and turn off login supervision if enabled, or run these
@@ -167,9 +167,9 @@ commands as the user who ran Phala. If login supervision is
 unavailable, continue with the last two commands.
 
 ```sh
-pap --yes service disable --for-uninstall
-pap --yes service stop
-pap --yes stop --offline --for-uninstall
+phala-app --yes service disable --for-uninstall
+phala-app --yes service stop
+phala-app --yes stop --offline --for-uninstall
 ```
 
 See the [uninstall guide](../../docs/private-ai-proxy-install.md#uninstall)
@@ -200,7 +200,7 @@ Build a local package:
 npm run dist
 ```
 
-Build only the `pap` CLI:
+Build only the `phala-app` CLI:
 
 ```bash
 cd apps/desktop
@@ -284,14 +284,14 @@ the app, and connected agents' pickers.
 
 After verification the app also reads the gateway's `/v1/embeddings/models`
 through the verifier and shows those models on the Models page, in the
-Embeddings example and in `pap models list`, under a catalog revision that
+Embeddings example and in `phala-app models list`, under a catalog revision that
 covers both lists. Verification never waits for that list: if it is slow or
 fails, the app shows the main catalog and logs a warning. Agents call no
 embedding models, so it does not change their catalog or rewrite their
 configuration. A model the service marks `uncensored: true` shows an
 Uncensored badge next to TEE.
 
-The app's Models page and `pap models list` give each model a kind, derived
+The app's Models page and `phala-app models list` give each model a kind, derived
 from `output_modalities` in the RedPill web catalog's order: `decisions`,
 `embeddings`, `transcription`, then `image` for a model that outputs images
 but no text, with `speech` and `rerank` selected from their explicit output
@@ -305,7 +305,7 @@ a model's details (description, modalities, context, max output, capabilities
 and every price) when its row is clicked.
 
 The catalog is read when a session is verified and again every 10 minutes
-while it is protected (`pap models list --refresh` reads it at once). A request
+while it is protected (`phala-app models list --refresh` reads it at once). A request
 for a model it lacks also reads it again, at most once a minute, so a model the
 service just added works on its first request. A failed
 refresh keeps the catalog the session has. When the catalog changes, connected

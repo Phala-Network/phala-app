@@ -58,7 +58,7 @@ export const linuxPackages = {
   },
   cli: {
     name: cliName,
-    description: `${tauri.productName} command line client and user backend`,
+    description: "Phala command line client and user backend",
     other: desktopName,
     provides: false,
     depends: { deb: [], rpm: [], archlinux: [] },

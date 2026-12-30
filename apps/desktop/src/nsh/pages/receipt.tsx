@@ -258,7 +258,7 @@ export function readableReceipt(receipt: string): string {
   return exact ? JSON.stringify(document, null, 2) : receipt;
 }
 
-/** The receipt document the audit checked. Copy takes it as the service returned it, ready for `pap audit --receipt`. */
+/** The receipt document the audit checked. Copy takes it as the service returned it, ready for `phala-app audit --receipt`. */
 function SignedReceipt(props: { recordId: string }): JSX.Element {
   const receipt = resource(() => props.recordId, (id) => api.getUsageReceipt(id));
   const { copy, isCopied } = useCopy();

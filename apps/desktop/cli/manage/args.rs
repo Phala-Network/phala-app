@@ -31,7 +31,7 @@ pub enum Action {
         /// Refused while the background service is running; use `stop` or `service stop` instead.
         #[arg(long)]
         offline: bool,
-        /// Purge PAP-created provider entries as part of uninstall cleanup.
+        /// Purge Phala-created provider entries as part of uninstall cleanup.
         #[arg(long, requires = "offline", hide = true)]
         for_uninstall: bool,
     },
@@ -76,7 +76,7 @@ pub enum Action {
         #[command(subcommand)]
         command: WebUi,
     },
-    /// Manage installation of the private-ai-proxy command.
+    /// Manage installation of the phala-app command.
     Cli {
         #[command(subcommand)]
         command: Registration,
@@ -148,15 +148,15 @@ pub enum App {
 
 #[derive(Subcommand)]
 pub enum Registration {
-    /// Show whether private-ai-proxy is registered on PATH.
+    /// Show whether phala-app is registered on PATH.
     Status,
-    /// Register private-ai-proxy in a user-writable directory.
+    /// Register phala-app in a user-writable directory.
     Install {
         /// Installation directory; omit to use the platform default.
         #[arg(long)]
         directory: Option<PathBuf>,
     },
-    /// Remove a private-ai-proxy registration previously installed by this app.
+    /// Remove a phala-app registration previously installed by this app.
     Uninstall {
         /// Registration directory; omit to use the platform default.
         #[arg(long)]
@@ -407,7 +407,7 @@ pub enum Agents {
     List,
     /// Connect an agent to the Local API.
     Connect {
-        /// Agent ID reported by `pap agents list`.
+        /// Agent ID reported by `phala-app agents list`.
         id: String,
         /// Optional default model from the verified catalog.
         #[arg(long)]
@@ -421,7 +421,7 @@ pub enum Agents {
     },
     /// Disconnect an agent and restore its managed configuration.
     Disconnect {
-        /// Agent ID reported by `pap agents list`.
+        /// Agent ID reported by `phala-app agents list`.
         id: String,
         /// Preview changes and return a revision without applying them.
         #[arg(long, conflicts_with = "revision")]

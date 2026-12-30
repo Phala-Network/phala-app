@@ -70,8 +70,10 @@ impl DesktopRuntime {
         }
         Err(Error::invalid_state(match self.settings.files().error {
             Some(error) => format!("The web UI password is unavailable: {error}"),
-            None => "No web UI password is saved. Run `pap web-ui password rotate` to create one."
-                .into(),
+            None => {
+                "No web UI password is saved. Run `phala-app web-ui password rotate` to create one."
+                    .into()
+            }
         }))
     }
 

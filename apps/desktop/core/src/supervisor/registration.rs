@@ -59,7 +59,7 @@ pub(super) fn exists(record: &Path, path: &Path, contents: &str) -> Result<bool,
         .is_some_and(|receipt| receipt == Ownership::new(path, &metadata));
     if !metadata.is_file() || !owned {
         return Err(format!(
-            "{} has no PAP ownership record for this file",
+            "{} has no Phala ownership record for this file",
             path.display()
         ));
     }
@@ -130,8 +130,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("registration");
         let record = directory.path().join("receipt");
-        let other = "PAP generated\n/previous-prefix/bin/pap service run\n";
-        let expected = "PAP generated\n/new-prefix/bin/pap service run\n";
+        let other = "Phala generated\n/previous-prefix/bin/pap service run\n";
+        let expected = "Phala generated\n/new-prefix/bin/pap service run\n";
         create(&record, &path, other).unwrap();
         assert!(create(&record, &path, expected).is_err());
         assert!(remove(&record, &path, expected).is_err());
@@ -146,7 +146,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("registration");
         let record = directory.path().join("receipt");
-        let contents = "PAP generated\n/path/to/pap service run\n";
+        let contents = "Phala generated\n/path/to/pap service run\n";
         fs::write(&path, contents).unwrap();
         assert!(exists(&record, &path, contents).is_err());
         assert!(create(&record, &path, contents).is_err());

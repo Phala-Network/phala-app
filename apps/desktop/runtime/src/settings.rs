@@ -759,7 +759,8 @@ pub fn parse_credentials(text: &str) -> Result<Parsed<Credentials>, String> {
         if !crate::web_ui::password::is_hash(hash) {
             return Err(invalid(
                 vec!["web-ui", "password-hash"],
-                "Expected an Argon2id hash; replace it with `pap web-ui password rotate`".into(),
+                "Expected an Argon2id hash; replace it with `phala-app web-ui password rotate`"
+                    .into(),
             ));
         }
     }

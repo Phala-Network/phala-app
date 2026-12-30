@@ -1021,14 +1021,14 @@ test("the web UI installs only an update its service offers to install", async (
   await expect(install).toHaveCount(0);
 
   // Refused or failed before the service stopped.
-  Object.assign(notice, { installation: "installScript", commands: ["private-ai-proxy update"], canInstall: true });
+  Object.assign(notice, { installation: "installScript", commands: ["phala-app update"], canInstall: true });
   const failed = Promise.withResolvers();
   answer = async (route) => {
     await failed.promise;
     await route.fulfill({ status: 500, json: { error: { code: "operation_failed", message: "Could not download SHA256SUMS." } } });
   };
   await page.reload();
-  await expect(page.getByText("private-ai-proxy update", { exact: true })).toBeVisible();
+  await expect(page.getByText("phala-app update", { exact: true })).toBeVisible();
   await start();
   await expect(progress).toBeVisible();
   await expect(install).toHaveCount(0);
@@ -1073,7 +1073,7 @@ for (const { name, install, bootstrap, outcome } of [
     AbortSignal.timeout = (delay) => timeout(delay === 10 * 60_000 ? 4_000 : delay);
   });
   await serveApp(page);
-  await page.route("**/api/rpc/get_update_notice", (route) => route.fulfill({ json: { result: { installation: "installScript", channel: "stable", currentVersion: app.version, version: "99.0.0", commands: ["private-ai-proxy update"], canInstall: true } } }));
+  await page.route("**/api/rpc/get_update_notice", (route) => route.fulfill({ json: { result: { installation: "installScript", channel: "stable", currentVersion: app.version, version: "99.0.0", commands: ["phala-app update"], canInstall: true } } }));
   await page.route("**/api/rpc/install_update", async (route) => {
     if (bootstrap) await page.route("**/api/bootstrap", bootstrap);
     await install(route);

@@ -1,4 +1,4 @@
-//! `private-ai-proxy sessions`: audit the attested sessions a service currently serves from.
+//! `phala-app sessions`: audit the attested sessions a service currently serves from.
 //!
 //! Verifies the service identity (spec 9.1, fail closed), lists the current
 //! sessions, fetches each full record by id, and runs the spec 9.2 audit
@@ -210,7 +210,7 @@ fn sessions_url(base_url: &str, model: Option<&str>) -> Result<url::Url, String>
 }
 
 /// List the service's current sessions and audit each full record (spec 9.2)
-/// against `now` plus the claims policy. Shared with `private-ai-proxy serve
+/// against `now` plus the claims policy. Shared with `phala-app serve
 /// --require-claim`, which pins the accepted ids.
 pub async fn audit_current_sessions(
     client: &AciClient,

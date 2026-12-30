@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ path });
   });
   await page.goto("https://preview.test/");
-  await expect(page.getByRole("heading", { name: "PAP components" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Phala components" })).toBeVisible();
 });
 
 for (const theme of ["Light", "Dark"]) {

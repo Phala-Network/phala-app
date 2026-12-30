@@ -37,7 +37,7 @@ const PROXY_ENVIRONMENT: &[&str] = &[
     "REQUEST_METHOD",
 ];
 
-/// Records that the user turned this off, so `pap start` does not turn it on
+/// Records that the user turned this off, so `phala-app start` does not turn it on
 /// again.
 fn declined() -> Option<PathBuf> {
     Some(crate::paths::app_data_dir().ok()?.join("login-service-off"))
@@ -177,7 +177,7 @@ fn process_environment() -> EnvironmentOverrides {
         .filter(|name| is_set(name))
         .collect();
     let mut agent = crate::paths::agent_environment::supervision_overrides();
-    // On Linux this variable also selects PAP's own settings directory.
+    // On Linux this variable also selects Phala's own settings directory.
     if cfg!(target_os = "linux") && crate::paths::xdg_home_overridden(crate::paths::XDG_CONFIG_HOME)
     {
         agent.push(crate::paths::XDG_CONFIG_HOME);
@@ -253,7 +253,7 @@ fn record_automatic_skip_notice(data: &std::path::Path, names: &[&str]) -> Optio
         names => format!("{} are set", names.join(", ")),
     };
     Some(format!(
-        "Automatic supervision was skipped because {variables}. To keep protection across logins, set those variables in the service manager's environment first, then run `pap service enable`."
+        "Automatic supervision was skipped because {variables}. To keep protection across logins, set those variables in the service manager's environment first, then run `phala-app service enable`."
     ))
 }
 
@@ -343,7 +343,7 @@ pub fn login_service_status() -> LoginServiceStatus {
     if relocated() {
         return LoginServiceStatus::unavailable(
             Reason::PathOverrides,
-            "Unavailable with PAP path overrides",
+            "Unavailable with Phala path overrides",
         );
     }
     if !supported() {
@@ -384,7 +384,7 @@ pub fn login_service_status() -> LoginServiceStatus {
             AutomaticBlockers::Eligible => (None, "Disabled".into()),
             AutomaticBlockers::Declined => (
                 Some(Reason::DisabledByUser),
-                "Disabled by pap service disable".into(),
+                "Disabled by phala-app service disable".into(),
             ),
             AutomaticBlockers::Unsupported => (
                 Some(Reason::AutomaticRegistrationUnavailable),
@@ -424,7 +424,8 @@ pub fn start() -> Result<bool, String> {
     }
     if !platform::start() {
         return Err(
-            "Cannot start the background service through its login startup. Run pap doctor.".into(),
+            "Cannot start the background service through its login startup. Run phala-app doctor."
+                .into(),
         );
     }
     Ok(true)
@@ -474,7 +475,7 @@ mod tests {
         let notice = record_automatic_skip_notice(&data, &["CODEX_HOME", "HTTPS_PROXY"])
             .expect("first start should show the notice");
         assert!(notice.contains("CODEX_HOME, HTTPS_PROXY"));
-        assert!(notice.contains("pap service enable"));
+        assert!(notice.contains("phala-app service enable"));
         assert!(notice.contains("environment first, then run"));
         assert!(record_automatic_skip_notice(&data, &["CODEX_HOME", "HTTPS_PROXY"]).is_none());
     }
@@ -1187,7 +1188,7 @@ mod platform {
     }
 
     /// Runs `arguments` at login and again whenever it exits with a failure;
-    /// a clean exit, as `pap service stop` causes, is left alone.
+    /// a clean exit, as `phala-app service stop` causes, is left alone.
     pub(super) fn plist(label: &str, arguments: &[&str]) -> String {
         let escape = |text: &str| {
             text.replace('&', "&amp;")

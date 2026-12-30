@@ -18,7 +18,7 @@ pub(crate) fn at_startup(client: &Client) -> Option<String> {
         ),
         Ok(false) => None,
         Err(error) => {
-            tracing::warn!("Cannot enable PAP backend supervision: {error}");
+            tracing::warn!("Cannot enable Phala backend supervision: {error}");
             None
         }
     }

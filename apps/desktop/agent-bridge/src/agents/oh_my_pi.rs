@@ -127,7 +127,7 @@ pub(super) fn validate_settings(
     if let Some(reason) = model_filter_notice(&global, &ids, false) {
         return Ok(Some(format!("Oh My Pi enabledModels {reason}.")));
     }
-    // A scope adds to the global list. When a global selector matches a PAP
+    // A scope adds to the global list. When a global selector matches a Phala
     // model, further selectors cannot exclude it.
     Ok(scoped
         .iter()
@@ -143,7 +143,7 @@ fn filter_array(settings: &ConfigDoc, key: &str) -> Vec<Value> {
 }
 
 // settings.ts@v19.1.1 resolvePathScopedArray adds applicable scoped strings
-// to the unscoped strings. PAP has no Oh My Pi session cwd, so it reports a
+// to the unscoped strings. Phala has no Oh My Pi session cwd, so it reports a
 // possible scope conflict without treating it as a global provider block.
 fn filter_values<'a>(entries: &'a [Value], value_key: &str) -> (Vec<&'a str>, Vec<Vec<&'a str>>) {
     let mut global = Vec::new();

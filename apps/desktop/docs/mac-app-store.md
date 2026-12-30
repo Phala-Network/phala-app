@@ -5,7 +5,7 @@ credential design and the [Agent Integrations activation flow](distribution.md#a
 
 ## Review decision
 
-PAP is a free local proxy client that connects to independent Phala and RedPill
+The app is a free local proxy client that connects to independent Phala and RedPill
 cloud accounts. It does not sell or unlock app features. The balance button may
 open the selected provider's external billing page in the system browser, but
 only when that provider returns `canTopUp` and a validated account scope. The
@@ -227,7 +227,7 @@ References: [SDK requirements](https://developer.apple.com/support/third-party-S
   service can resolve access under its actual signature and every start has a
   matching stop; failed restoration must withdraw Agent token authority without
   touching inaccessible configuration. Disconnect and Reset retain Home access.
-- Connect all supported Agents using Home token files without any PAP helper.
+- Connect all supported Agents using Home token files without any Phala helper.
   Check 0600/0700 permissions, no provider secrets in Home, disconnect/reconnect
   rotation, config drift, restoration failure and recovery after relaunch.
 - Quit and crash the GUI with protection active. Verify the service exits, the

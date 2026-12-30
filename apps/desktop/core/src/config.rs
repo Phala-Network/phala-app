@@ -45,9 +45,9 @@ const MAX_KEY_LEN: usize = 512;
 pub const CONFIG_HEADER: &str = "#:schema ./config.schema.json
 # Phala settings. Saved edits apply immediately; an invalid edit is
 # reported and the previous settings stay in effect. The app and
-# `pap settings set` edit this file in place and keep your comments.
+# `phala-app settings set` edit this file in place and keep your comments.
 # Secrets never go here: API keys and the web UI password live in
-# credentials.toml. Reference: `pap settings schema`.
+# credentials.toml. Reference: `phala-app settings schema`.
 ";
 
 /// Phala settings (`config.toml`).
@@ -63,7 +63,7 @@ pub struct Config {
     /// Release channel for update checks. Defaults to the channel of the running build.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<UpdateChannel>,
-    /// Register the `pap` command when the desktop app starts (macOS). Defaults to true.
+    /// Register the `phala-app` command when the desktop app starts (macOS). Defaults to true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_cli_registration: Option<bool>,
     #[serde(with = "NotificationsTable")]
@@ -156,7 +156,7 @@ impl Default for NotificationPreferences {
 
 /// The service-hosted browser UI. It is off until the user enables it and
 /// listens on loopback unless network access is explicitly allowed. Browsers
-/// sign in with a generated password (`pap web-ui password show`).
+/// sign in with a generated password (`phala-app web-ui password show`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 #[ts(optional_fields)]
@@ -234,7 +234,7 @@ struct ListenTable {
 
 /// The service-hosted browser UI. It is off until the user enables it and
 /// listens on loopback unless network access is explicitly allowed. Browsers
-/// sign in with a generated password (`pap web-ui password show`).
+/// sign in with a generated password (`phala-app web-ui password show`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(
     remote = "WebUiConfig",

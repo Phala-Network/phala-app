@@ -181,7 +181,7 @@ pub(super) async fn execute(
         return Ok(json!(info));
     };
     if managed {
-        // Arch packages use pap update (signed SHA256SUMS), or the configured repository.
+        // Arch packages use phala-app update (signed SHA256SUMS), or the configured repository.
         let notice = updates::check(feed, channel, BUILD_VERSION, installation).await?;
         info.channel = notice.channel;
         info.version = notice.version;

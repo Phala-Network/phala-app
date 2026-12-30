@@ -6,8 +6,8 @@ The npm release uses a single package name, `private-ai-proxy`, the way
 [`@openai/codex`](https://www.npmjs.com/package/@openai/codex) does. Every
 Phala release publishes seven versions of it:
 
-- the wrapper `private-ai-proxy@<version>`, which provides the `pap`,
-  `private-ai-proxy` and `aci` commands; its [package README](private-ai-proxy/README.md)
+- the wrapper `private-ai-proxy@<version>`, which provides the `phala-app`
+  command and its [old names](../docs/cli.md#old-names); its [package README](private-ai-proxy/README.md)
   is the npm page
 - one platform version per target, `private-ai-proxy@<version>-<os>-<cpu>` for
   `darwin-arm64`, `linux-arm64`, `linux-x64`, `win32-arm64` and

@@ -1,4 +1,4 @@
-//! NSH operations run on the UI executor. PAP's client and timers run on Tokio.
+//! NSH operations run on the UI executor. Phala's client and timers run on Tokio.
 #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
 use desktop_core::agent_access;
 mod alerts;
@@ -47,7 +47,7 @@ fn native(registry: &mut Registry) {
     registry.module::<PapHost>();
 }
 
-/// Native services available to the PAP desktop application.
+/// Native services available to the Phala desktop application.
 #[module]
 pub struct PapHost;
 

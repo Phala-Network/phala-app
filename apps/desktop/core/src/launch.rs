@@ -1,4 +1,4 @@
-//! Explicit, platform-native launch of the persistent PAP service.
+//! Explicit, platform-native launch of the persistent Phala service.
 
 use std::{
     io::{self, Read},
@@ -161,11 +161,11 @@ pub(crate) fn spawn_background_with_args(args: &[&str]) -> Result<BackgroundServ
     detach(&mut command);
     let mut child = command
         .spawn()
-        .map_err(|error| format!("Cannot start PAP service: {error}"))?;
+        .map_err(|error| format!("Cannot start Phala service: {error}"))?;
     let stderr = child
         .stderr
         .take()
-        .ok_or("Cannot capture PAP service startup diagnostics")?;
+        .ok_or("Cannot capture Phala service startup diagnostics")?;
     let diagnostics = Arc::new(Mutex::new(Vec::new()));
     let captured = diagnostics.clone();
     let stderr_reader = std::thread::spawn(move || capture_stderr(stderr, captured));
@@ -305,7 +305,9 @@ fn observe_exit_native(pid: u32) -> Result<ExitObserver, String> {
             // Kernels before 5.3, and seccomp filters that deny the call, as
             // std's `Command` falls back on them.
             Some(libc::ENOSYS | libc::EPERM) => Ok(ExitObserver::Polling),
-            _ => Err(format!("Cannot observe PAP service process {pid}: {error}")),
+            _ => Err(format!(
+                "Cannot observe Phala service process {pid}: {error}"
+            )),
         };
     }
     // SAFETY: the successful syscall returned a new descriptor owned here.
@@ -335,7 +337,7 @@ fn wait_for_pidfd(pid: u32, pid_fd: std::os::fd::OwnedFd, timeout: Duration) -> 
                 return Ok(());
             }
             return Err(format!(
-                "Unexpected pidfd event {} for PAP service process {pid}",
+                "Unexpected pidfd event {} for Phala service process {pid}",
                 descriptor.revents
             ));
         }
@@ -348,7 +350,7 @@ fn wait_for_pidfd(pid: u32, pid_fd: std::os::fd::OwnedFd, timeout: Duration) -> 
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {
             return Err(format!(
-                "Cannot wait for PAP service process {pid}: {error}"
+                "Cannot wait for Phala service process {pid}: {error}"
             ));
         }
     }
@@ -366,7 +368,7 @@ fn observe_exit_native(pid: u32) -> Result<ExitObserver, String> {
     let raw_queue = unsafe { libc::kqueue() };
     if raw_queue == -1 {
         return Err(format!(
-            "Cannot create a PAP service process observer: {}",
+            "Cannot create a Phala service process observer: {}",
             io::Error::last_os_error()
         ));
     }
@@ -388,7 +390,9 @@ fn observe_exit_native(pid: u32) -> Result<ExitObserver, String> {
         if error.raw_os_error() == Some(libc::ESRCH) {
             return Ok(ExitObserver::Exited);
         }
-        return Err(format!("Cannot observe PAP service process {pid}: {error}"));
+        return Err(format!(
+            "Cannot observe Phala service process {pid}: {error}"
+        ));
     }
     Ok(ExitObserver::Kqueue(queue))
 }
@@ -419,7 +423,7 @@ fn wait_for_kqueue(pid: u32, queue: std::os::fd::OwnedFd, timeout: Duration) -> 
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {
             return Err(format!(
-                "Cannot wait for PAP service process {pid}: {error}"
+                "Cannot wait for Phala service process {pid}: {error}"
             ));
         }
     }
@@ -440,7 +444,9 @@ fn observe_exit_native(pid: u32) -> Result<ExitObserver, String> {
         if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
             return Ok(ExitObserver::Exited);
         }
-        return Err(format!("Cannot observe PAP service process {pid}: {error}"));
+        return Err(format!(
+            "Cannot observe Phala service process {pid}: {error}"
+        ));
     }
     // SAFETY: OpenProcess returned a unique owned kernel handle.
     Ok(ExitObserver::Process(unsafe {
@@ -474,13 +480,13 @@ fn wait_for_process(
             }
             WAIT_FAILED => {
                 return Err(format!(
-                    "Cannot wait for PAP service process {pid}: {}",
+                    "Cannot wait for Phala service process {pid}: {}",
                     io::Error::last_os_error()
                 ));
             }
             result => {
                 return Err(format!(
-                    "Unexpected wait result {result} for PAP service process {pid}"
+                    "Unexpected wait result {result} for Phala service process {pid}"
                 ));
             }
         }
@@ -509,7 +515,9 @@ fn wait_for_exit_polling(pid: u32, timeout: Duration) -> Result<(), String> {
                 return Ok(());
             }
             if error.raw_os_error() != Some(libc::EPERM) {
-                return Err(format!("Cannot observe PAP service process {pid}: {error}"));
+                return Err(format!(
+                    "Cannot observe Phala service process {pid}: {error}"
+                ));
             }
         }
 
@@ -560,7 +568,7 @@ fn remaining_windows_millis(started: Instant, timeout: Duration) -> u32 {
 #[cfg(any(unix, windows))]
 fn exit_timeout(pid: u32, timeout: Duration) -> String {
     format!(
-        "Timed out after {} ms waiting for PAP service process {pid} to exit",
+        "Timed out after {} ms waiting for Phala service process {pid} to exit",
         timeout.as_millis()
     )
 }

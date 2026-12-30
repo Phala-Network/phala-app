@@ -138,7 +138,7 @@ struct Connection {
     /// Last catalog reconciled, including failed attempts, to avoid repeated writes.
     #[serde(default)]
     catalog_revision: Option<String>,
-    /// Compatible PAP model IDs for restoring edited bare selectors offline.
+    /// Compatible Phala model IDs for restoring edited bare selectors offline.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     catalog_model_ids: Vec<String>,
     config_path: PathBuf,
@@ -161,7 +161,7 @@ struct Connection {
     empty_original: Option<EmptyOriginal>,
     /// The agent is not authorized (disconnect in progress).
     disabled: bool,
-    /// An uninstall requested removal of provider fields PAP created.
+    /// An uninstall requested removal of provider fields Phala created.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     purge_provider: bool,
     /// A disconnect started; the record stays until token, parked secrets,

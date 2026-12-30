@@ -198,7 +198,7 @@ impl VerifierLauncher for InProcessVerifierLauncher {
 }
 
 /// Why the service failed verification, for the user and the service log:
-/// each failed check as `pap verify` prints it, then what to do. Protection
+/// each failed check as `phala-app verify` prints it, then what to do. Protection
 /// stays off either way.
 fn rejection(transcript: &Transcript) -> String {
     // What blocks the verdict: a failure, or a hardware root that did not

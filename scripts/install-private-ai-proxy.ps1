@@ -185,7 +185,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Cannot register the Phala CLI in the user PATH" }
     $InstalledVersion = (& (Join-Path $InstallDir "pap.cmd") --version).Trim()
     if ($LASTEXITCODE -ne 0 -or $InstalledVersion -ne "private-ai-proxy $Version") {
-        throw "Installed pap command failed its version check"
+        throw "Installed phala-app command failed its version check"
     }
 
     if ($RestartBackend) {

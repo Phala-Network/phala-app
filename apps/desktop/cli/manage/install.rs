@@ -1,4 +1,4 @@
-//! `pap cli status|install|uninstall`: registers this executable on PATH.
+//! `phala-app cli status|install|uninstall`: registers this executable on PATH.
 
 use std::path::PathBuf;
 
@@ -238,7 +238,7 @@ mod platform {
         let executable = current_executable()?;
         if directory.is_none() && managed_system_directory(&executable).is_some() {
             return Err(
-                "The private-ai-proxy command is owned by a system package; uninstall the package to remove it"
+                "The phala-app command is owned by a system package; uninstall the package to remove it"
                     .to_string(),
             );
         }
@@ -412,8 +412,7 @@ mod platform {
                 .any(|part| part == Component::ParentDir)
         {
             return Err(
-                "The private-ai-proxy command directory must be an absolute normalized path"
-                    .to_string(),
+                "The phala-app command directory must be an absolute normalized path".to_string(),
             );
         }
         let directory = validate_owned_directory(&directory)?;
@@ -424,7 +423,7 @@ mod platform {
             Ok(directory)
         } else {
             Err(
-                "The private-ai-proxy command directory must be inside the current user's home"
+                "The phala-app command directory must be inside the current user's home"
                     .to_string(),
             )
         }
@@ -707,7 +706,7 @@ mod platform {
         if let Some(owner) = read_ownership()? {
             if !same_path_text(&owner, &directory) {
                 return Err(format!(
-                    "Another private-ai-proxy installation owns the PATH registration at {owner}"
+                    "Another Phala installation owns the PATH registration at {owner}"
                 ));
             }
         }
@@ -723,8 +722,7 @@ mod platform {
         write_user_path(&updated, value_type)?;
         if let Err(error) = write_ownership(&directory_text) {
             write_user_path(&path_value, value_type).map_err(|_| {
-                "Cannot record or roll back private-ai-proxy PATH registration ownership"
-                    .to_string()
+                "Cannot record or roll back phala-app PATH registration ownership".to_string()
             })?;
             return Err(error);
         }
@@ -754,8 +752,7 @@ mod platform {
             write_user_path(&updated, value_type)?;
             if let Err(error) = delete_ownership() {
                 write_user_path(&path_value, value_type).map_err(|_| {
-                    "Cannot remove or roll back private-ai-proxy PATH registration ownership"
-                        .to_string()
+                    "Cannot remove or roll back phala-app PATH registration ownership".to_string()
                 })?;
                 return Err(error);
             }
@@ -890,22 +887,21 @@ mod platform {
         let key = match CURRENT_USER.open(sub_key) {
             Ok(key) => key,
             Err(error) if missing_key_allowed && not_found(&error) => return Ok(None),
-            Err(_) => return Err("Cannot open private-ai-proxy registration settings".to_string()),
+            Err(_) => return Err("Cannot open phala-app registration settings".to_string()),
         };
         let value = match key.get_value(value_name) {
             Ok(value) => value,
             Err(error) if not_found(&error) => return Ok(None),
-            Err(_) => return Err("Cannot read private-ai-proxy registration settings".to_string()),
+            Err(_) => return Err("Cannot read phala-app registration settings".to_string()),
         };
         let value_type = value.ty();
         if !matches!(value_type, Type::String | Type::ExpandString) {
             return Err(
-                "A private-ai-proxy registration setting has an unsupported registry type"
-                    .to_string(),
+                "A phala-app registration setting has an unsupported registry type".to_string(),
             );
         }
         let text = String::try_from(value)
-            .map_err(|_| "Cannot read private-ai-proxy registration settings".to_string())?;
+            .map_err(|_| "Cannot read phala-app registration settings".to_string())?;
         Ok(Some((text, value_type)))
     }
 
@@ -916,7 +912,7 @@ mod platform {
 
     fn write_ownership(value: &str) -> Result<(), String> {
         write_registry_string(OWNERSHIP_KEY, OWNERSHIP_VALUE, value, Type::String, true)
-            .map_err(|_| "Cannot record private-ai-proxy PATH registration ownership".to_string())
+            .map_err(|_| "Cannot record phala-app PATH registration ownership".to_string())
     }
 
     fn write_registry_string(
@@ -946,7 +942,7 @@ mod platform {
             .and_then(|key| key.remove_value(OWNERSHIP_VALUE));
         match removed {
             Err(error) if !not_found(&error) => {
-                Err("Cannot remove private-ai-proxy PATH registration ownership".to_string())
+                Err("Cannot remove phala-app PATH registration ownership".to_string())
             }
             _ => Ok(()),
         }

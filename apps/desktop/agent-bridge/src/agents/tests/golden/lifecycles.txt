@@ -56,7 +56,7 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token claude-code: rotated; ~ .claude/settings.json (600) sha256:3b51ddb610a0; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:0db152352304; parked secrets: [("restore:claude-code:b8cb082df7a4bce85613f86d7627fb807b86e4bb77ff1de07d3a00a7679c9984", "old-helper"), ("restore:claude-code:d252e6a746e5d43b08d2d45522d887b098a1acf3c2c6a5e8446bed988dca2c31", "old-secret")]
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["claude-code"]
 disconnect all => token claude-code: revoked; ~ .claude/settings.json (600) sha256:bd497dd9d3dc; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; parked secrets: []
-# claude-code uninstall purges PAP providers
+# claude-code uninstall purges Phala providers
 connect claude-code catalog=0bf0a8e4: changes sha256:f02d89456f79 [env.ANTHROPIC_BASE_URL, env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, modelPicker, *apiKeyHelper, env.CLAUDE_CODE_AUTO_MODE_SERVER, model, env.ANTHROPIC_DEFAULT_OPUS_MODEL, env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME, env.ANTHROPIC_DEFAULT_SONNET_MODEL, env.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME, env.ANTHROPIC_DEFAULT_HAIKU_MODEL, env.ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME, env.ANTHROPIC_DEFAULT_FABLE_MODEL, env.ANTHROPIC_DEFAULT_FABLE_MODEL_NAME, *env.CLAUDE_CODE_MAX_CONTEXT_TOKENS], note sha256:8ee77eb41816; applied: installed, recorded, connected, authorized => token claude-code: issued; + .claude/settings.json (600) sha256:0866e85edd5f; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:7eb9e8250758; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:731be343799b
 reconcile no-catalog => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .claude/settings.json
@@ -107,7 +107,7 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token codex: rotated; ~ .codex/config.toml (600) sha256:876baef973c3; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:47a45cc1d3c0
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["codex"]
 disconnect all => token codex: revoked; ~ .codex/config.toml (600) sha256:f46f0c9ed285; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:a38dccd9492b
-# codex uninstall purges PAP providers
+# codex uninstall purges Phala providers
 connect codex catalog=0bf0a8e4: changes sha256:71f68726c8c4 [model_provider, model_providers.private_ai_proxy.name, model_providers.private_ai_proxy.base_url, model_providers.private_ai_proxy.wire_api, model_catalog_json, model_providers.private_ai_proxy.auth.command, model_providers.private_ai_proxy.auth.args, model_providers.private_ai_proxy.auth.timeout_ms, model_providers.private_ai_proxy.auth.refresh_interval_ms, model], note sha256:33c51653b2b9; applied: installed, recorded, connected, authorized => token codex: issued; + .codex/config.toml (600) sha256:7a872c07aa31; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:783fad08c99e; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc; + org.dstack.private-ai-proxy/codex-model-catalog.json (600) sha256:a9b1b2928f6c
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:e26d3c3319bb
 reconcile no-catalog => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .codex/config.toml
@@ -124,12 +124,12 @@ scan catalog=64885a69: installed, recorded, connected, authorized | proxy accept
 reconcile catalog=64885a69
 disconnect codex no-catalog: changes sha256:d9e65decf71c [model_provider, model_catalog_json, model], note sha256:c91bc60c4f9d; applied: installed => token codex: revoked; ~ .codex/config.toml (600) sha256:ab5c6acf8b71; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:8144b18a3261
 # dsh lifecycle
-connect dsh catalog=0bf0a8e4: changes sha256:204b785cd11c [llm-pi-ai.config, agent-default-model.config, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:650d063794c4; applied: installed, recorded, connected, authorized => token dsh: issued; + .dsh/.credentials.yaml (600) sha256:851ce0797b05; + .dsh/cordis.patch.yml (600) sha256:452e500b3f0e; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1c0153357437; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
+connect dsh catalog=0bf0a8e4: changes sha256:204b785cd11c [llm-pi-ai.config, agent-default-model.config, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:36dcca8d8921; applied: installed, recorded, connected, authorized => token dsh: issued; + .dsh/.credentials.yaml (600) sha256:851ce0797b05; + .dsh/cordis.patch.yml (600) sha256:452e500b3f0e; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1c0153357437; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 scan catalog=0bf0a8e4: installed, recorded, connected, authorized | proxy accepts ["dsh"]
 disconnect dsh no-catalog: changes sha256:b0e4634cdf47 [llm-pi-ai, agent-default-model, acp, web-search-deepseek, credentials, *refs.PRIVATE_AI_PROXY_DSH_TOKEN, refs], note sha256:c91bc60c4f9d; applied: installed => token dsh: revoked; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .dsh/.credentials.yaml; - .dsh/cordis.patch.yml
 write .dsh/cordis.patch.yml (600) sha256:06de138161c4
 write .dsh/.credentials.yaml (600) sha256:108f89a3132a
-connect dsh model="openai/gpt-oss-120b" catalog=64885a69: changes sha256:28c897af485d [llm-pi-ai.config, agent-default-model.config.provider, agent-default-model.config.model, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:650d063794c4; applied: installed, recorded, connected, authorized => token dsh: issued; ~ .dsh/.credentials.yaml (600) sha256:a97013539e62; ~ .dsh/cordis.patch.yml (600) sha256:d2611ba0e611; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:ca9989e5f54b
+connect dsh model="openai/gpt-oss-120b" catalog=64885a69: changes sha256:28c897af485d [llm-pi-ai.config, agent-default-model.config.provider, agent-default-model.config.model, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:36dcca8d8921; applied: installed, recorded, connected, authorized => token dsh: issued; ~ .dsh/.credentials.yaml (600) sha256:a97013539e62; ~ .dsh/cordis.patch.yml (600) sha256:d2611ba0e611; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:ca9989e5f54b
 show .dsh/cordis.patch.yml
     | # user patches
     | - id: session-telemetry-otel
@@ -148,7 +148,7 @@ show .dsh/.credentials.yaml
     | refs:
     |   DEEPSEEK_API_KEY: sk-user
     |   PRIVATE_AI_PROXY_DSH_TOKEN: <token:dsh:1>
-connect dsh model="gpt-5.4" catalog=64885a69: changes sha256:d448d8a85eae [agent-default-model.config.model, acp.config], note sha256:650d063794c4; applied: installed, recorded, connected, authorized => ~ .dsh/cordis.patch.yml (600) sha256:ac6a8c9bb142; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:ca8992561be0
+connect dsh model="gpt-5.4" catalog=64885a69: changes sha256:d448d8a85eae [agent-default-model.config.model, acp.config], note sha256:36dcca8d8921; applied: installed, recorded, connected, authorized => ~ .dsh/cordis.patch.yml (600) sha256:ac6a8c9bb142; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:ca8992561be0
 reconcile catalog=239ed8a0 => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:3173a7207789
 move the Local API to http://127.0.0.1:5190
 retarget catalog=239ed8a0 => ~ .dsh/cordis.patch.yml (600) sha256:a529424deffe; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:ee9d312d54c8
@@ -157,8 +157,8 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token dsh: rotated; ~ .dsh/.credentials.yaml (600) sha256:81284ae42348; ~ .dsh/cordis.patch.yml (600) sha256:c52e165658b9; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:aab65b8a8ced
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["dsh"]
 disconnect all => token dsh: revoked; ~ .dsh/.credentials.yaml (600) sha256:108f89a3132a; ~ .dsh/cordis.patch.yml (600) sha256:06de138161c4; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3
-# dsh uninstall purges PAP providers
-connect dsh catalog=0bf0a8e4: changes sha256:204b785cd11c [llm-pi-ai.config, agent-default-model.config, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:650d063794c4; applied: installed, recorded, connected, authorized => token dsh: issued; + .dsh/.credentials.yaml (600) sha256:851ce0797b05; + .dsh/cordis.patch.yml (600) sha256:452e500b3f0e; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1c0153357437; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
+# dsh uninstall purges Phala providers
+connect dsh catalog=0bf0a8e4: changes sha256:204b785cd11c [llm-pi-ai.config, agent-default-model.config, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:36dcca8d8921; applied: installed, recorded, connected, authorized => token dsh: issued; + .dsh/.credentials.yaml (600) sha256:851ce0797b05; + .dsh/cordis.patch.yml (600) sha256:452e500b3f0e; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1c0153357437; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1c324166d02e
 reconcile no-catalog => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .dsh/.credentials.yaml; - .dsh/cordis.patch.yml
 scan no-catalog: installed | proxy accepts []
@@ -166,12 +166,12 @@ scan no-catalog: installed | proxy accepts []
 use home credentials
 write .dsh/cordis.patch.yml (600) sha256:06de138161c4
 write .dsh/.credentials.yaml (600) sha256:108f89a3132a
-connect dsh model="openai/gpt-oss-120b" catalog=64885a69: changes sha256:28c897af485d [llm-pi-ai.config, agent-default-model.config.provider, agent-default-model.config.model, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:650d063794c4; applied: installed, recorded, connected, authorized => token dsh: issued; ~ .dsh/.credentials.yaml (600) sha256:7b33103ba732; ~ .dsh/cordis.patch.yml (600) sha256:d2611ba0e611; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:2f5793e55deb; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
+connect dsh model="openai/gpt-oss-120b" catalog=64885a69: changes sha256:28c897af485d [llm-pi-ai.config, agent-default-model.config.provider, agent-default-model.config.model, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:36dcca8d8921; applied: installed, recorded, connected, authorized => token dsh: issued; ~ .dsh/.credentials.yaml (600) sha256:7b33103ba732; ~ .dsh/cordis.patch.yml (600) sha256:d2611ba0e611; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:2f5793e55deb; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 disconnect dsh no-catalog: changes sha256:27bc87589fbe [llm-pi-ai, acp, web-search-deepseek, credentials, agent-default-model.config.provider, agent-default-model.config.model, *refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:c91bc60c4f9d; applied: installed => token dsh: revoked; ~ .dsh/.credentials.yaml (600) sha256:108f89a3132a; ~ .dsh/cordis.patch.yml (600) sha256:06de138161c4; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3
 # dsh record without an endpoint
 write .dsh/cordis.patch.yml (600) sha256:06de138161c4
 write .dsh/.credentials.yaml (600) sha256:108f89a3132a
-connect dsh model="openai/gpt-oss-120b" catalog=64885a69: changes sha256:28c897af485d [llm-pi-ai.config, agent-default-model.config.provider, agent-default-model.config.model, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:650d063794c4; applied: installed, recorded, connected, authorized => token dsh: issued; ~ .dsh/.credentials.yaml (600) sha256:7b33103ba732; ~ .dsh/cordis.patch.yml (600) sha256:d2611ba0e611; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:2f5793e55deb; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
+connect dsh model="openai/gpt-oss-120b" catalog=64885a69: changes sha256:28c897af485d [llm-pi-ai.config, agent-default-model.config.provider, agent-default-model.config.model, acp.config, web-search-deepseek.disabled, credentials.disabled, *.credentials.yaml refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:36dcca8d8921; applied: installed, recorded, connected, authorized => token dsh: issued; ~ .dsh/.credentials.yaml (600) sha256:7b33103ba732; ~ .dsh/cordis.patch.yml (600) sha256:d2611ba0e611; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:2f5793e55deb; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 scan catalog=64885a69: installed, recorded, connected, authorized | proxy accepts ["dsh"]
 reconcile catalog=64885a69
 disconnect dsh no-catalog: changes sha256:27bc87589fbe [llm-pi-ai, acp, web-search-deepseek, credentials, agent-default-model.config.provider, agent-default-model.config.model, *refs.PRIVATE_AI_PROXY_DSH_TOKEN], note sha256:c91bc60c4f9d; applied: installed => token dsh: revoked; ~ .dsh/.credentials.yaml (600) sha256:108f89a3132a; ~ .dsh/cordis.patch.yml (600) sha256:06de138161c4; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3
@@ -207,7 +207,7 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token hermes: rotated; ~ .hermes/config.yaml (600) sha256:a78d896d4775; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1d8f32891275
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["hermes"]
 disconnect all => token hermes: revoked; ~ .hermes/config.yaml (600) sha256:7c22057ed6cb; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:623a9daa5383
-# hermes uninstall purges PAP providers
+# hermes uninstall purges Phala providers
 connect hermes catalog=0bf0a8e4: changes sha256:5cb3b7610fd6 [providers.private-ai-proxy.models, providers.private-ai-proxy.name, providers.private-ai-proxy.api, providers.private-ai-proxy.transport, providers.private-ai-proxy.discover_models, providers.private-ai-proxy.key_cmd, model.provider, providers.private-ai-proxy.default_model, model.default], note sha256:eb690e2b0659; applied: installed, recorded, connected, authorized => token hermes: issued; + .hermes/config.yaml (600) sha256:37bfc00e8f7e; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:07aab048f3fe; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:8384a5950752
 reconcile no-catalog => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .hermes/config.yaml
@@ -294,7 +294,7 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token pi: rotated; ~ .pi/agent/models.json (600) sha256:648e14c5499f; ~ .pi/agent/settings.json (600) sha256:06c16f113633; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:819f9641c935
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["pi"]
 disconnect all => token pi: revoked; ~ .pi/agent/models.json (600) sha256:7b25b1c14fcb; ~ .pi/agent/settings.json (600) sha256:185e1a5554f6; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1cf5143a857a
-# pi uninstall purges PAP providers
+# pi uninstall purges Phala providers
 connect pi catalog=0bf0a8e4: changes sha256:aacc03f8a888 [providers.private-ai-proxy, defaultProvider, defaultModel], note sha256:5051b5d097d7; applied: installed, recorded, connected, authorized => token pi: issued; + .pi/agent/models.json (600) sha256:fb3a09211d05; + .pi/agent/settings.json (600) sha256:7c622036f97e; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:dc6143b8b777; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:fad7a2be4f1c
 reconcile no-catalog => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .pi/agent/models.json; - .pi/agent/settings.json
@@ -338,7 +338,7 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token oh-my-pi: rotated; ~ .omp/agent/config.yml (600) sha256:6bbf7cb89755; ~ .omp/agent/models.yml (600) sha256:b791cd8bc8d3; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:276ef3aa0841
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["oh-my-pi"]
 disconnect all => token oh-my-pi: revoked; ~ .omp/agent/config.yml (600) sha256:17c568ce8399; ~ .omp/agent/models.yml (600) sha256:547256a85c81; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:40d8bb1a33a6
-# oh-my-pi uninstall purges PAP providers
+# oh-my-pi uninstall purges Phala providers
 connect oh-my-pi catalog=0bf0a8e4: changes sha256:6d38caf248a0 [providers.private-ai-proxy, modelRoles.default], note sha256:3751441ce30e; applied: installed, recorded, connected, authorized => token oh-my-pi: issued; + .omp/agent/config.yml (600) sha256:1aa09bd8212a; + .omp/agent/models.yml (600) sha256:8a7351d31fb5; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:5d9e364f5a59; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:e427fa1af824
 reconcile no-catalog => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .omp/agent/config.yml; - .omp/agent/models.yml
@@ -435,7 +435,7 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token opencode: rotated; ~ .config/opencode/opencode.json (600) sha256:a42084f7d2ce; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:c22ddcb9f5bc
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["opencode"]
 disconnect all => token opencode: revoked; ~ .config/opencode/opencode.json (600) sha256:30b5e3e3428e; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:5ce2bb07830f
-# opencode uninstall purges PAP providers
+# opencode uninstall purges Phala providers
 connect opencode catalog=0bf0a8e4: changes sha256:7328d54e866e [provider.private-ai-proxy, model], note sha256:226ab026c4b9; applied: installed, recorded, connected, authorized => token opencode: issued; + .config/opencode/opencode.json (600) sha256:e03779b4a0d4; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:55058a348557; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:02931f209a82
 reconcile no-catalog => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3; - .config/opencode/opencode.json
@@ -533,7 +533,7 @@ scan no-catalog: installed, recorded | proxy accepts []
 reconcile catalog=239ed8a0 => token openclaw: rotated; ~ .openclaw/openclaw.json (600) sha256:13ed1eaa342d; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:c617c0219481
 scan catalog=239ed8a0: installed, recorded, connected, authorized | proxy accepts ["openclaw"]
 disconnect all => token openclaw: revoked; ~ .openclaw/openclaw.json (600) sha256:b7b97793cd6b; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:31f0a616fb54
-# openclaw uninstall purges PAP providers
+# openclaw uninstall purges Phala providers
 connect openclaw catalog=0bf0a8e4: changes sha256:cbb0ecb218da [models.providers.private-ai-proxy, secrets.providers.private-ai-proxy, agents.defaults.model.primary], note sha256:ce917b9a775d; applied: installed, recorded, connected, authorized => token openclaw: issued; + .openclaw/openclaw.json (600) sha256:54936e26464b; + org.dstack.private-ai-proxy/agent-connections.json (600) sha256:1676f26e095f; + org.dstack.private-ai-proxy/apply.lock sha256:e3b0c44298fc
 mark uninstall => ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:fd9c94e2dd45
 reconcile no-catalog => ~ .openclaw/openclaw.json (600) sha256:64bd81c801b5; ~ org.dstack.private-ai-proxy/agent-connections.json (600) sha256:44136fa355b3

@@ -79,7 +79,7 @@ pub(super) fn codex_catalog(catalog: &Catalog) -> Result<serde_json::Value, Stri
                 // Codex's own tool search, which the service declares as a
                 // function to models that take tools.
                 "supports_search_tool": model.supports_tools() == Some(true),
-                // PAP provides streaming HTTP Responses, not Codex-specific transports
+                // Phala provides streaming HTTP Responses, not Codex-specific transports
                 // or reasoning-effort configuration_update items.
                 "use_responses_lite": false,
                 "supports_experimental_context": false,

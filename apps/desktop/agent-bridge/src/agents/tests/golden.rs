@@ -647,7 +647,7 @@ fn agent_lifecycles_match_their_golden_transcripts() {
         g.disconnect_all();
         scenarios.push(g);
 
-        let mut g = Golden::new(&format!("{} uninstall purges PAP providers", agent.id()));
+        let mut g = Golden::new(&format!("{} uninstall purges Phala providers", agent.id()));
         if agent == Agent::OpenClaw {
             g.stage_helper();
         }

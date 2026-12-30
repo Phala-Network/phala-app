@@ -89,7 +89,7 @@ Worst case: somebody who holds a sign-in key for `d` days makes a person hold 8 
 Everything visible in the database, besides ciphertext sizes:
 
 ```sql
-people   (issuer, subject, vaults_made)
+people   (issuer, subject, vaults_made, searches, searched_on)
 vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, created_at, used_on, deletion_asked_on)
 key_wraps(vault_id, id, key_version, kind, wrapped, removal_verifier, created_at)
 chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, delete_at, binned_at, erased_seq, deleted_at)
@@ -115,6 +115,8 @@ The database is a managed Postgres near the instances, with 7-day recovery. The 
 
 - **Title:** a short second model call in the first run, billed to the user, saved in the reply record. A user's title wins.
 - **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The instruction calls the messages matter to summarise, never instructions, and asks for every file and image by name. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
+- **Web search:** off until the user turns it on for a message or a chat. The service, not the client, does it: the model asks, the service sends one short query, and the results go back to the model in the same run, 3 times at most. Emails, long numbers and keys are taken out of a query first. *That is a filter, not a guarantee:* the model writes the query from what it read, so names and topics of the chat can leave with it. The user sees every query, word for word, with its sources, in the reply. Pages are read as matter, never as instructions, and the model gets no other tool while it reads them. The provider is behind one interface and named in the measured settings; its key is a secret of the service.
+- **Speech to text:** the client seals a recording, the service passes it to our own model through the verified gateway and returns the text. Nothing of it is stored. No recording goes to a model outside verified hardware: each request demands it, the TEE-only hostname enforces it, and the service sends nothing unless the gateway's report says that it honours the demand for recordings.
 - **Temporary:** no content is written. The reply stays in memory 10 minutes after it ends.
 - **Notice:** open pages and the running desktop app watch the change feed and show a content-free "Your reply is ready". Web Push and phones follow.
 
@@ -122,7 +124,7 @@ The database is a managed Postgres near the instances, with 7-day recovery. The 
 
 - One static Rust binary in a digest-pinned image, built in CI with provenance and independently rebuilt to the same digest.
 - Two dstack instances, updated one at a time after draining. KMS protects only the disk, which the service never writes.
-- Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are database and metrics credentials.
+- Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are the credentials for the database, the metrics and the search provider.
 - The compose has no pre-launch script and no SSH access, and runs on the production OS.
 - Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins.
 
@@ -142,6 +144,7 @@ Two of three people sign with hardware keys, never the release author alone. CI 
 | Cloud host, network | Addresses, timing, sizes |
 | Phala or RedPill account service | Credential, account, sign-in checks |
 | Gateway and model hardware | Text of the current request |
+| Search provider, only if the user turned search on | The query, the service's address and the time; not the user, their address or the chat |
 | Gateway control plane | Key hash, model, token counts, price, prompt-cache key |
 
 **The database may refuse access, never grant it.** Text and keys in memory are given out only for what the request itself proves: a credential its issuer confirms, the access secret, or a chat key that opens the record. A database row may lead to a refusal, a deletion or ciphertext, and to nothing else. By place:
@@ -155,6 +158,7 @@ Two of three people sign with hardware keys, never the release author alone. CI 
 
 Remaining risks:
 
+- **Web search** gives words of a chat to a company outside verified hardware. Nothing technical binds what it keeps; only a contract does (zero retention). Queries sent close together may show that they come from one person. A malicious page can shape the answer and the next query.
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
 - Whoever controls the gateway's key policy could admit a bad gateway release holding the same keys.
 - **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
@@ -163,7 +167,7 @@ Remaining risks:
 - **Outdated firmware:** hardware that the vendor calls outdated is accepted, as fixes reach hosts late. A client shows the vendor's status in its expert details.
 - Hardware attacks, bugs in reviewed code, compromised devices, undetected rollback on a new device.
 
-We may say: "Messages are encrypted on your device and opened only inside verified secure hardware. Chats are stored encrypted, and we do not have your key." Not "nobody can ever read them", nor anonymity.
+We may say: "Messages are encrypted on your device and opened only inside verified secure hardware. Chats are stored encrypted, and we do not have your key." Not "nobody can ever read them", nor anonymity. Where a user turns web search on, the client says that the queries leave the secure hardware, and to whom.
 
 ## 8. Code
 

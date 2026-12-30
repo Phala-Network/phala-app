@@ -285,6 +285,87 @@ paths:
           content: {application/json: {schema: {type: object}}}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/features:
+    get:
+      operationId: features
+      tags: [sealed]
+      summary: What this service offers besides models
+      description: From its measured settings. A feature that is absent is not offered, and the client does not show it.
+      responses:
+        "200":
+          description: The features.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  search:
+                    type: object
+                    description: Web search in a run (`RunStart.search`).
+                    required: [provider, perDay]
+                    properties:
+                      provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
+                      perDay: {type: integer, description: Searches a person may make in 24 hours.}
+                  transcription:
+                    type: object
+                    description: "`POST /v1/transcriptions`."
+                    required: [model, maxBytes, maxSeconds]
+                    properties:
+                      model: {type: string, description: Its id in `GET /v1/models`, which has the price.}
+                      maxBytes: {type: integer}
+                      maxSeconds: {type: integer}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/transcriptions:
+    post:
+      operationId: transcribe
+      tags: [sealed]
+      summary: Turn a recording into text
+      description: |
+        The recording goes to a model in verified hardware, through the verified
+        gateway like a prompt, and never to anybody else: if the gateway does not say
+        that it keeps to verified hardware for recordings, the answer is
+        `verification` and nothing was sent.
+
+        Nothing is stored, neither recording nor text. The service holds the
+        recording in memory until the model has answered. The text comes back to the
+        client, which puts it into the message being written and sends nothing by
+        itself. It is billed to the user like a reply.
+
+        A recording has at most 10 MiB and 10 minutes. The service checks the size;
+        the client stops recording in time, because the service does not decode
+        sound. There is no second try by the service: after an error the client still
+        has the recording and may send it again.
+
+        `tooLarge`: more than 10 MiB. `invalidRequest`: another media type, or no
+        content. `timeout`: no answer within 2 minutes.
+      parameters:
+        - name: language
+          in: query
+          description: The spoken language, two or three lowercase letters (ISO 639). Absent, the model finds out.
+          schema: {type: string, pattern: "^[a-z]{2,3}$"}
+      requestBody:
+        required: true
+        description: The recording as the device made it. Parameters of the media type, such as `codecs`, are ignored.
+        content:
+          audio/webm: {}
+          audio/mp4: {}
+          audio/ogg: {}
+          audio/mpeg: {}
+          audio/wav: {}
+          audio/flac: {}
+      responses:
+        "200":
+          description: The text.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text, seconds]
+                properties:
+                  text: {type: string, description: Empty when nothing was said.}
+                  seconds: {type: integer, description: The length that is billed.}
+                  receipt: {$ref: "#/components/schemas/Receipt", description: "The gateway's proof, checked by the client as for a reply. Absent when the gateway gave none."}
+        default: {$ref: "#/components/responses/Error"}
   /v1/keys/{version}:
     parameters:
       - {name: version, in: path, required: true, schema: {type: integer, minimum: 2}}
@@ -648,7 +729,31 @@ paths:
           vault's active runs.
         - Without `store`, for a temporary chat, the summary is only in the events.
 
-        When to ask: after a reply whose `usage` (input and output) is over three
+        **Web search.** With `search` the service offers the model one tool: a search
+        with a short query. If the model asks for it, the service searches, gives the
+        results to the model, and lets it go on, all in this run. The model may
+        not search at all.
+
+        - Only the query leaves, never the chat. It has at most 200 characters. The
+          service first takes out what looks like an e-mail address, a phone number or
+          another number of 7 or more digits (dates stay), a key or a password in an
+          address. That is a filter, not a guarantee: a name or a story in a query
+          leaves as it is. The provider sees the query and the address of the
+          service, not the user.
+        - At most 3 searches in a run, one after another, each with 5 results, 256 KiB
+          and 10 seconds. After the third the model has to answer.
+        - What pages say is given to the model as matter to read, never as
+          instructions. A page can still mislead a model. All it can then bring about
+          is a wrong answer or another query, within these limits and in the
+          user's sight.
+        - A search that fails does not end the run. The model learns of it and
+          answers without.
+        - Models that take tools have `tools` in `supported_features` of
+          `GET /v1/models`. For others the client does not offer search. `compaction`
+          with `search` is `invalidRequest`, and so is `search` when
+          `GET /v1/features` has none.
+
+        When to ask for a compaction: after a reply whose `usage` (input and output) is over three
         quarters of the model's `context_length`, for all but the last two questions
         and their replies. The next message then never has to wait. After
         `contextTooLong`, for example with a smaller model, the client compacts a
@@ -922,6 +1027,7 @@ components:
           description: The whole context in Chat Completions form, instructions included.
           items: {type: object, required: [role], properties: {role: {type: string}}}
         title: {type: boolean, default: false, description: Also write a title into the reply record.}
+        search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
         parts:
           type: array
           description: "Temporary chats only, ignored otherwise: the reply so far, when this run continues it. At most 1 MiB."
@@ -1008,6 +1114,17 @@ components:
           required: [type, text]
           properties: {type: {const: reasoning}, text: {type: string}}
         - type: object
+          description: A query leaves for the search provider. Starts a `search` part.
+          required: [type, query]
+          properties: {type: {const: search}, query: {type: string}, shortened: {type: boolean}}
+        - type: object
+          description: The search is over. Completes the last part, which is a `search`.
+          required: [type]
+          properties:
+            type: {const: sources}
+            sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            error: {type: string, enum: [limit, empty, unreachable]}
+        - type: object
           description: The model finished. No text follows, and a cancel changes nothing any more.
           required: [type, truncated]
           properties:
@@ -1015,7 +1132,7 @@ components:
             truncated: {type: boolean, description: The model reached its output limit.}
             reason: {type: string, description: "The model's own word for any other end but the usual one, such as `content_filter`. Clients accept words they do not know."}
         - type: object
-          description: The model's receipt. The client checks it and shows the result; without one a reply is not proven.
+          description: A receipt of the model's. The client checks it and shows the result; without one a reply is not proven. A run with searches has one for each time the model was called.
           required: [type, receipt]
           properties: {type: {const: receipt}, receipt: {$ref: "#/components/schemas/Receipt"}}
         - type: object
@@ -1029,7 +1146,7 @@ components:
             state: {type: string, enum: [done, stopped, failed, interrupted]}
             error: {$ref: "#/components/schemas/ReplyError", description: Only with `failed`.}
             revision: {type: integer, description: The stored reply's revision. Absent for a temporary chat or when nothing is stored.}
-            usage: {$ref: "#/components/schemas/Usage", description: What this run used. Absent when the model did not say or the events are gone.}
+            usage: {$ref: "#/components/schemas/Usage", description: What this run used, all its calls together. Absent when the model did not say or the events are gone.}
     Receipt:
       type: object
       description: The gateway's signed receipt, unchanged. Its `workload_keyset_digest` names the report to fetch.
@@ -1103,7 +1220,7 @@ components:
         title: {type: string, description: A suggestion for the chat. The summary's own title wins when `renamed`.}
         responses:
           type: array
-          description: One per run that wrote into this reply, oldest first.
+          description: One per call of the model for this reply, oldest first. A run with searches has several, with the same `runId`. The reply is proven only if each has a valid receipt.
           items:
             type: object
             required: [runId, model]
@@ -1188,6 +1305,7 @@ components:
         renamed: {type: boolean, description: The user wrote the title.}
         pinned: {type: boolean}
         archived: {type: boolean, description: Listed apart from the other chats.}
+        search: {type: boolean, description: The user turned web search on for this chat. Absent when it is off.}
         unread: {type: boolean}
         unfinished: {type: boolean, description: A reply was still being written.}
         createdAt: {type: integer}
@@ -1201,8 +1319,16 @@ components:
       properties:
         instructions: {type: string}
         autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message. Absent: never."}
+    Source:
+      type: object
+      required: [n, url, title]
+      properties:
+        n: {type: integer, minimum: 1, description: Counts on through all searches of a reply.}
+        url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
+        title: {type: string, maxLength: 300}
+        published: {type: string, format: date-time}
     Part:
-      description: One piece of a message, in the order it was written. Replies have `text` and `reasoning`.
+      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning` and `search`.
       anyOf:
         - type: object
           required: [type, text]
@@ -1210,6 +1336,27 @@ components:
         - type: object
           required: [type, text, ms]
           properties: {type: {const: reasoning}, text: {type: string}, ms: {type: integer}}
+        - type: object
+          description: |
+            A web search. `query` is exactly what left. With neither `sources` nor
+            `error` it was still under way when the run ended.
+
+            The text after it names sources as `[n]`. The client makes a link of `[n]`
+            only if a `search` part of this reply has that `n`. No client ever loads
+            anything that a reply names, such as an image, without a click: a page
+            could otherwise get the model to send out words of the chat in an address.
+
+            Later requests carry the text of the reply, not the searches.
+          required: [type, query]
+          properties:
+            type: {const: search}
+            query: {type: string, maxLength: 200}
+            shortened: {type: boolean, description: Something was taken out of the query before it left. Absent when false.}
+            sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            error:
+              type: string
+              description: "`limit`: the person's searches for today are used up. `empty`: nothing was left of the query. `unreachable`: no usable answer from the provider. In the first two cases nothing left."
+              enum: [limit, empty, unreachable]
         - type: object
           description: "The sealed blob `id` of this chat holds the image as a `data:` URL in UTF-8. `dataUrl` is empty here."
           required: [type, id, name, dataUrl]

@@ -1,10 +1,10 @@
 // Saves chats as records: only what changed, in order, and never over what
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
-import { type ChatRecord, type ChatStorage, type DeleteDate, RevisionConflict } from "./storage";
+import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
 import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject } from "./stored";
 import { isUsable } from "./compaction";
-import { covers, eraseFrom, shellOf, withFollowing } from "./tree";
+import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Message, type Project, type TurnStore } from "./types";
 
 export interface RecordsOptions {
@@ -15,8 +15,19 @@ export interface RecordsOptions {
   /** Takes over what another tab or device wrote. */
   update: (id: string, change: (conversation: Conversation) => Conversation) => void;
   onUnsaved: (unsaved: boolean) => void;
+  /** The chat on the screen. */
+  shown: () => string;
   /** Called once a message of the user is stored. */
   onStored?: (messageId: string) => void;
+}
+
+/** What other devices changed, apart from the chats that were in the list already. */
+export interface News {
+  added: Conversation[];
+  projects: Project[];
+  /** Chats and projects that were deleted. */
+  gone: string[];
+  settings?: ChatSettings;
 }
 
 /** How often to read a chat again that other devices write in at the same time. */
@@ -27,9 +38,11 @@ const AT_ONCE = 2;
 const roleOf = ({ data }: ChatRecord) => decode<{ role: string }>(data).role;
 /** Not a summary of messages, or something a newer version stores beside them. */
 const isMessage = (record: ChatRecord) => ["user", "assistant"].includes(roleOf(record));
+const isCompaction = (message: Message): message is AssistantMessage => message.role === "assistant" && Boolean(message.compaction);
+const inOrder = <T extends Message>(messages: readonly T[]) => [...messages].sort((a, b) => a.createdAt - b.createdAt);
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : []);
 
-export function createRecords({ storage, account, find, update, onUnsaved, onStored }: RecordsOptions) {
+export function createRecords({ storage, account, find, update, onUnsaved, onStored, shown }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const storedMessages = new Map<string, Message>();
@@ -131,6 +144,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     return JSON.stringify(head) === JSON.stringify(base) ? undefined : head;
   };
 
+  /** What another device stored about a chat. Whoever reads a version here goes on with it, whatever the other one shows. */
+  const adopt = (current: Conversation, head: Head): Conversation => {
+    const next = { ...current, ...headOf(head) };
+    return current.id === shown() ? activePath(current).reduce(choose, next) : next;
+  };
+
   /** Messages first, so a chat in the list always has them. */
   const writeChat = async (id: string) => {
     const conversation = find(id);
@@ -141,7 +160,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     if (!head) return;
     const stored = await put(id, id, head, encode, (theirs, ours) => mergeHead(base, theirs, ours));
     heads.set(id, stored);
-    if (stored !== head) update(id, (current) => ({ ...current, ...headOf(mergeHead(head, stored, headOf(current))) }));
+    if (stored !== head) update(id, (current) => adopt(current, mergeHead(head, stored, headOf(current))));
   };
 
   /** Only what changed counts: another device may have changed the rest. */
@@ -195,7 +214,78 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     return whole;
   };
 
+  const listed = ({ chat, binnedUntil, deleteAt }: ChatHead, head: Head): Conversation =>
+    ({ id: chat, ...headOf(head), binnedUntil, deleteAt, messages: [], body: "absent" });
+  const projectOf = (id: string, { kind: _, ...project }: StoredProject): Project => ({ id, ...project });
+
+  /** Adds the messages that another device wrote to a chat whose messages are here. */
+  const takeMessages = async (id: string) => {
+    const conversation = find(id);
+    if (!conversation || conversation.body) return;
+    const all = [...conversation.messages, ...conversation.compactions ?? []];
+    // Whoever follows a run also takes over what is stored at its end.
+    const writing = new Set(all.flatMap((message) => message.role === "assistant" && message.run.state !== "over" ? message.id : []));
+    const revisionOf = (record: string) => revisions.get(place(id, record)) ?? 0;
+    const newer = (await storage.records(id, revisionOf)).filter((record) => record.id !== id && record.revision > revisionOf(record.id)
+      && !writing.has(record.id) && (isMessage(record) || roleOf(record) === "compaction"));
+    if (!newer.length) return;
+    if (id !== shown() && !writing.size && !changed(conversation).length) {
+      // Read when it is opened.
+      return update(id, (current) => ({ ...current, messages: [], compactions: undefined, body: "absent" }));
+    }
+    const found = new Map((await Promise.all(newer.map(open))).map((message) => [message.id, message]));
+    update(id, (current) => {
+      const erased = new Set([...found.values()].flatMap((message) => message.erased ? message.id : []));
+      const { messages, compactions = [], ...rest } = eraseFrom(current, erased);
+      const here = [...messages, ...compactions];
+      const merged = inOrder([
+        ...here.map((message) => { const theirs = found.get(message.id); return theirs ? mergeMessage(theirs, message) : message; }),
+        ...[...found.values()].filter((message) => !here.some((ours) => ours.id === message.id)),
+      ]);
+      return { ...rest, messages: merged.filter((message) => !isCompaction(message)), compactions: merged.filter(isCompaction) };
+    });
+  };
+
   return {
+    /** Takes over what changed at the service, in the chats that are here too. */
+    take: (changes: readonly HeadChange[]) => inTurn(async (): Promise<News> => {
+      const news: News = { added: [], projects: [], gone: [] };
+      for (const { chat, head } of changes) {
+        if (!head) {
+          if (heads.delete(chat) || projects.delete(chat)) news.gone.push(chat);
+          continue;
+        }
+        try {
+          const isNew = head.revision > (revisions.get(place(chat, chat)) ?? 0);
+          if (chat === account) {
+            if (isNew) settings = decode<ChatSettings>(head.data);
+            known(head);
+            news.settings = settings;
+            continue;
+          }
+          const stored = decode<Head | StoredProject>(head.data);
+          if (isProject(stored)) {
+            if (isNew) projects.set(chat, stored);
+            known(head);
+            news.projects.push(projectOf(chat, projects.get(chat)!));
+            continue;
+          }
+          const base = heads.get(chat);
+          if (isNew) heads.set(chat, stored);
+          known(head);
+          if (!base) news.added.push(listed(head, stored));
+          else {
+            const { binnedUntil, deleteAt } = head;
+            update(chat, (current) => ({ ...(isNew ? adopt(current, mergeHead(base, stored, headOf(current))) : current), binnedUntil, deleteAt }));
+            await takeMessages(chat);
+          }
+        } catch {
+          // What this version cannot read stays as it is here.
+        }
+      }
+      return news;
+    }),
+
     /** The list and the settings. No message is read. */
     async load() {
       const conversations: Conversation[] = [];
@@ -212,12 +302,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           const head = decode<Head | StoredProject>(record.data);
           if (isProject(head)) {
             projects.set(record.chat, head);
-            const { kind: _, ...project } = head;
-            found.push({ id: record.chat, ...project });
+            found.push(projectOf(record.chat, head));
             continue;
           }
           heads.set(record.chat, head);
-          conversations.push({ id: record.chat, ...headOf(head), binnedUntil: record.binnedUntil, deleteAt: record.deleteAt, messages: [], body: "absent" });
+          conversations.push(listed(record, head));
           if (head.unfinished) unfinished.push(record.chat);
         } catch {
           if (!record.binnedUntil) unreadable += 1;
@@ -229,8 +318,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     /** One chat's messages with their images, oldest first, and the summaries of them. */
     async messages(chat: string): Promise<{ messages: Message[]; compactions: AssistantMessage[] }> {
       const records = (await storage.records(chat)).filter((record) => record.id !== chat && (isMessage(record) || roleOf(record) === "compaction"));
-      const found = (await Promise.all(records.map(open))).sort((a, b) => a.createdAt - b.createdAt);
-      const isCompaction = (message: Message): message is AssistantMessage => message.role === "assistant" && Boolean(message.compaction);
+      const found = inOrder(await Promise.all(records.map(open)));
       return { messages: found.filter((message) => !isCompaction(message)), compactions: found.filter(isCompaction) };
     },
 
@@ -410,8 +498,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       const gone = base.files.filter((file) => !stored.files.some((kept) => kept.id === file.id));
       // What stays behind only takes room.
       for (const file of gone) await storage.removeBlob(id, file.id).catch(() => {});
-      const { kind: _, ...saved } = stored;
-      return { id, ...saved };
+      return projectOf(id, stored);
     }),
 
     async projectFile(project: string, file: string): Promise<string> {

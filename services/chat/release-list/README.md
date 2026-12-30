@@ -50,10 +50,32 @@ Needed: a repository made from [tuf-on-ci-template](https://github.com/theupdate
 ## A release
 
 1. Its author adds `targets/gateway-<name>.json` on a branch `sign/<name>` and pushes it. The author's own signature is never one of the two; the tool does not check that, so whoever merges does.
-2. Two holders run `tuf-on-ci-sign sign/<name>`. Before the PIN, each compares the compose hash with what they computed themselves from the released source and image.
+2. Two holders run `tuf-on-ci-sign sign/<name>`. Before the PIN, each works out the values of the entry themselves (below) and compares them.
 3. The pull request is merged. CI signs and publishes. The service reads the list every hour, clients daily and when they meet a release they do not know.
 4. The rollout may start, with one check before any traffic moves (below). Both the old and the new release stay listed while both answer.
 5. After the rollout the old file is removed in the same way.
+
+**Working out the values.** None of them is asked of the machine that is to be listed.
+
+| Value | How |
+| --- | --- |
+| Compose hash | SHA-256 of the `app-compose.json`, made from the released source and image |
+| OS image | Download and unpack `dstack-<version>.tar.gz` from the release `os-v<version>` of `Dstack-TEE/dstack`. Check its `sha256sum.txt` and files with the commands below. The image hash is the SHA-256 of `sha256sum.txt` |
+| Boot registers (MRTD, RTMR 0 to 2) | Build `dstack-mr-cli` from the same tag and let it measure the image for the machine's CPUs, memory and QEMU version |
+| KMS key | `kmsInfo().caPubkey` of the KMS's contract, asked of two independent nodes at the block `finalized` |
+
+```sh
+# in the unpacked directory
+gh attestation verify sha256sum.txt -R Dstack-TEE/dstack \
+  --signer-workflow Dstack-TEE/dstack/.github/workflows/mkosi-build.yml \
+  --source-ref refs/tags/os-v<version> --source-digest <git revision>   # says nothing; the exit code counts
+sha256sum -c sha256sum.txt
+sha256sum sha256sum.txt                     # the image hash
+cargo build --release -p dstack-mr-cli      # in dstack/ of the source at that tag
+dstack-mr measure --json --cpu 4 --memory 8G --qemu-version 10.2.1 <unpacked directory>/metadata.json
+```
+
+What this leaves open: the QEMU version is the host's, so it is known only from the host's operator. A KMS without a contract, such as "Phala KMS", gives no independent source for its key. The way was compared with a real machine only for dstack OS 0.6.9 with 4 CPUs, 8 GB and QEMU 10.2.1.
 
 **The check before traffic moves.** Chat stops if its gateway changes to a release that is not listed. So whoever rolls a gateway out runs the example `release_list` of `aci-client`, with the `measurements.json` that the new replica was checked against:
 

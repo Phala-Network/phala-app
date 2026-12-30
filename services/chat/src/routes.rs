@@ -28,12 +28,12 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::access::{AccessSecret, Owner};
+use crate::allowances::{Allowance, Turn};
 use crate::answer::{self, Asker};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::end_event;
-use crate::people::{Person, Turn};
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::request::ChatKeyIn;
@@ -163,15 +163,16 @@ impl SignIn {
             .filter(|credential| !credential.is_empty())
     }
 
-    /// Whose limits the request, and what it is answered, count towards.
-    fn person(&self, parts: &Parts, app: &App, unlocked: bool) -> Arc<Person> {
-        let person = app
-            .people
-            .person(self.issuer.name(), &self.subject, unlocked);
+    /// What the request, and its answer, count towards.
+    fn allowance(&self, parts: &Parts, app: &App, secret: Option<&AccessSecret>) -> Arc<Allowance> {
+        let verifier = secret.map(AccessSecret::verifier);
+        let allowance = app
+            .allowances
+            .of(self.issuer.name(), self.subject.clone(), verifier);
         if let Some(asker) = parts.extensions.get::<Asker>() {
-            asker.is(&person);
+            asker.is(&allowance);
         }
-        person
+        allowance
     }
 }
 
@@ -187,7 +188,7 @@ impl FromRequestParts<App> for Caller {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
         let sign_in = SignIn::of(parts, app).await?;
         Ok(Self {
-            _turn: sign_in.person(parts, app, false).turn().await?,
+            _turn: sign_in.allowance(parts, app, None).turn().await?,
             sign_in,
         })
     }
@@ -196,7 +197,8 @@ impl FromRequestParts<App> for Caller {
 /// Somebody who has unlocked one of their vaults: the access secret says which.
 struct Member {
     sign_in: SignIn,
-    person: Arc<Person>,
+    allowance: Arc<Allowance>,
+    asker: Asker,
     /// None while the request only waits.
     turn: Option<Turn>,
     owner: Owner,
@@ -210,18 +212,19 @@ impl FromRequestParts<App> for Member {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
         let sign_in = SignIn::of(parts, app).await?;
         let secret = AccessSecret::from_headers(&parts.headers).ok_or(ErrorKind::Locked)?;
+        // Counted by the secret before it is known to open anything. A wrong one
+        // counts for itself.
+        let allowance = sign_in.allowance(parts, app, Some(&secret));
+        let turn = Some(allowance.turn().await?);
         let (issuer, subject) = (sign_in.issuer.name(), &sign_in.subject);
         let requests = &app.database.requests;
-        // Without a turn, as it is not known yet whose it would be. It is short, and
-        // waits for no lock.
         let vault = store::unlock(requests, issuer, subject, &secret).await?;
-        let person = sign_in.person(parts, app, true);
-        let turn = Some(person.turn().await?);
         store::note_use(requests, &vault).await?;
         Ok(Self {
             owner: Owner::new(issuer, subject.clone(), &secret),
             sign_in,
-            person,
+            allowance,
+            asker: parts.extensions.get().cloned().unwrap_or_default(),
             turn,
             secret,
             vault,
@@ -308,6 +311,7 @@ fn check_wrap(wrap: &KeyWrap) -> Result<()> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct VaultsQuery {
     after: Option<Uuid>,
 }
@@ -330,6 +334,7 @@ async fn vaults(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateVault {
     #[serde(with = "hex::serde")]
     access_verifier: [u8; 32],
@@ -383,8 +388,10 @@ async fn vault(member: Member) -> Response {
 }
 
 async fn delete_vault(State(app): State<App>, member: Member) -> Result<StatusCode> {
-    store::delete_vault(&app.database.requests, member.vault.id).await?;
+    let requests = &app.database.requests;
+    store::delete_vault(requests, member.vault.id, false).await?;
     runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
+    store::remove_deleted(requests, member.vault.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -404,6 +411,7 @@ async fn gateway_report(member: Member, Params(digest): Params<String>) -> Resul
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RotateKey {
     #[serde(with = "hex::serde")]
     access_verifier: [u8; 32],
@@ -455,6 +463,7 @@ async fn add_wrap(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RemoveWrap {
     #[serde(deserialize_with = "from_base64")]
     removal_secret: Vec<u8>,
@@ -475,6 +484,7 @@ async fn remove_wrap(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ChangesQuery {
     #[serde(default)]
     after: i64,
@@ -498,8 +508,15 @@ async fn changes(
     // Listen before looking, so that no change falls in between.
     let mut changed = app.changed.subscribe();
     loop {
-        let found =
-            store::changes(&app.database.requests, member.vault.id, query.after, filter).await?;
+        let room = |bytes| member.asker.make_room(&app, bytes);
+        let found = store::changes(
+            &app.database.requests,
+            member.vault.id,
+            query.after,
+            filter,
+            room,
+        )
+        .await?;
         let none = found.chats.is_empty() && found.records.is_empty();
         if !none || tokio::time::Instant::now() >= until {
             return Ok(Json(found).into_response());
@@ -517,7 +534,7 @@ async fn changes(
             }
         })
         .await;
-        member.turn = Some(member.person.turn().await?);
+        member.turn = Some(member.allowance.turn().await?);
     }
 }
 
@@ -540,11 +557,13 @@ async fn delete_chat(
     member: Member,
     Params(chat): Params<Uuid>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let requests = &app.database.requests;
+    let mut writer = Writer::begin(requests, member.vault.id).await?;
     writer.delete_chat(chat).await?;
     writer.commit().await?;
     // The other instances are told by the commit.
     runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
+    store::remove_deleted(requests, member.vault.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -571,6 +590,7 @@ async fn restore_chat(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeleteDates {
     chats: Vec<DeleteDate>,
 }
@@ -604,15 +624,18 @@ async fn erase(
     {
         return Err(ErrorKind::TooLarge.into());
     }
-    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let requests = &app.database.requests;
+    let mut writer = Writer::begin(requests, member.vault.id).await?;
     writer.erase(chat, &erasure).await?;
     writer.commit().await?;
     // The other instances are told by the commit.
     runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
+    store::remove_deleted(requests, member.vault.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RecordWrite {
     revision: i64,
     #[serde(deserialize_with = "from_base64")]
@@ -650,7 +673,9 @@ async fn read_blob(
     member: Member,
     Params((chat, blob)): Params<(Uuid, Uuid)>,
 ) -> Result<Response> {
-    let ciphertext = store::read_blob(&app.database.requests, member.vault.id, chat, blob).await?;
+    let room = |bytes| member.asker.make_room(&app, bytes);
+    let requests = &app.database.requests;
+    let ciphertext = store::read_blob(requests, member.vault.id, chat, blob, room).await?;
     Ok((
         [(header::CONTENT_TYPE, "application/octet-stream")],
         ciphertext,
@@ -682,7 +707,7 @@ async fn start_run(
 ) -> Result<Response> {
     let Member {
         sign_in,
-        person,
+        allowance,
         turn: _turn,
         owner,
         vault,
@@ -692,7 +717,7 @@ async fn start_run(
         issuer, credential, ..
     } = sign_in;
     let key = (vault.id, id);
-    let started = runs::start(app, issuer, credential, person, owner, key, body).await?;
+    let started = runs::start(app, issuer, credential, allowance, owner, key, body).await?;
     Ok(match started {
         Started::Now(run) => (StatusCode::CREATED, Json(run)).into_response(),
         Started::Before(run) => Json(run).into_response(),
@@ -715,6 +740,7 @@ async fn cancel_run(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FollowQuery {
     #[serde(default)]
     after: usize,
@@ -840,12 +866,12 @@ mod tests {
         ] {
             log.push(1, event);
         }
-        let person = Arc::<Person>::default();
+        let allowance = Arc::<Allowance>::default();
         let active = Arc::new(ActiveRun::new(
             Owner::alice(),
-            person.clone(),
+            allowance.clone(),
             log,
-            app.registry.room(&person, 1).unwrap(),
+            app.registry.room(&allowance, 1).unwrap(),
         ));
         app.registry.insert((vault, id), active.clone());
         let follower = app.registry.follow(&active).unwrap();

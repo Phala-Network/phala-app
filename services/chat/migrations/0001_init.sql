@@ -18,9 +18,12 @@ create table vaults (
   -- The last day, in UTC, on which its access secret was shown.
   used_on date not null default (now() at time zone 'utc')::date,
   -- Set by a user who has lost the key. Any use clears it.
-  deletion_asked_on date
+  deletion_asked_on date,
+  -- From then on it is gone for everybody. Its rows go bit by bit, this one last.
+  deleted_at timestamptz
 );
-create unique index vaults_opened on vaults (issuer, subject, access_verifier);
+create unique index vaults_opened on vaults (issuer, subject, access_verifier) where deleted_at is null;
+create index vaults_deleted on vaults (deleted_at) where deleted_at is not null;
 
 -- What limits making vaults. Apart from them, so that deleting one resets nothing.
 create table people (
@@ -84,10 +87,13 @@ create table blobs (
   chat_id uuid not null,
   id uuid not null,
   ciphertext bytea not null,
+  -- With its message: gone for everybody, and soon removed.
+  erased boolean not null default false,
   created_at timestamptz not null default now(),
   primary key (vault_id, chat_id, id),
   foreign key (vault_id, chat_id) references chats on delete cascade
 );
+create index blobs_erased on blobs (vault_id) where erased;
 
 create table runs (
   vault_id uuid not null references vaults on delete cascade,

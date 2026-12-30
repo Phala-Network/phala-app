@@ -6,7 +6,7 @@ import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
-import { BIN, type ChatStorage, type KeyValues } from "./storage";
+import { BIN, type ChatStorage, type HeadChange, type KeyValues } from "./storage";
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
@@ -138,7 +138,7 @@ export function createChatEngine(options: EngineOptions) {
     change(id, (conversation) => changeReply(conversation, replyId, update));
 
   const records = createRecords({
-    storage, account: options.account, find, update: change, onStored: options.onStored,
+    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state.selectedId,
     onUnsaved: (unsaved) => {
       if (Boolean(state.history.unsaved) !== unsaved) publish({ ...state, history: { ...state.history, unsaved: unsaved || undefined } });
     },
@@ -159,10 +159,42 @@ export function createChatEngine(options: EngineOptions) {
         conversations: [...state.conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       renewDates();
+      void watch();
       await Promise.all(unfinished.map((id) => read(id).then(() => catchUp(id))));
     } catch {
       publish({ ...state, history: { ...state.history, state: "failed", unreadable: 0 } });
     }
+  };
+
+  let watching = false;
+  /** Shows what other devices change, as long as this engine lives. */
+  const watch = async () => {
+    if (watching || !storage.changes) return;
+    watching = true;
+    for (let attempts = 0; !lifetime.signal.aborted;) {
+      try {
+        if (!open()) throw new ChatError("network", "There is no channel.");
+        const changes = await storage.changes();
+        attempts = 0;
+        if (changes.length && !lifetime.signal.aborted) await take(changes);
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts++)));
+      }
+    }
+  };
+  const take = async (changes: readonly HeadChange[]) => {
+    const { added, projects, gone, settings } = await records.take(changes);
+    const isListed = ({ id }: { id: string }) => Boolean(find(id));
+    const goneHere = state.conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
+    if (goneHere.length) drop(goneHere);
+    publish({
+      ...state, settings: settings ?? state.settings,
+      conversations: [...state.conversations, ...added.filter((conversation) => !isListed(conversation))],
+      projects: [...state.projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
+    });
+    const { selectedId } = state;
+    if (find(selectedId)?.body) void read(selectedId);
+    else if (changes.some(({ chat }) => chat === selectedId)) goOnWith(selectedId);
   };
 
   /** Another device may have changed the setting, or written while it did not know of the change. What fails is done at the next start. */
@@ -199,11 +231,17 @@ export function createChatEngine(options: EngineOptions) {
     const task = reading.get(id) ?? records.messages(id).then(({ messages, compactions }) => {
       change(id, (conversation) => ({ ...conversation, body: undefined, compactions, messages: messages.map((message) =>
         message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) }));
-      for (const message of [...messages, ...compactions]) if (message.role === "assistant" && message.run.state === "open") void follow(id, message.id);
-      prove(id);
+      goOnWith(id);
     }, () => change(id, (conversation) => ({ ...conversation, body: "failed" }))).finally(() => reading.delete(id));
     reading.set(id, task);
     return task;
+  };
+
+  /** Follows the runs that a chat's messages still wait for, and checks the replies that are whole. */
+  const goOnWith = (id: string) => {
+    const { messages = [], compactions = [] } = find(id) ?? {};
+    for (const message of [...messages, ...compactions]) if (message.role === "assistant" && message.run.state === "open") void follow(id, message.id);
+    prove(id);
   };
 
   const verify = async () => {

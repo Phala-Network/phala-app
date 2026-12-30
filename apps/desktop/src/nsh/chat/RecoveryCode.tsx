@@ -1,6 +1,7 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
 import { effect, Storage, Text, View } from "nsh";
 import { Button, icons, Section, Sheet } from "../ui";
+import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { t } from "./i18n";
@@ -44,14 +45,16 @@ export function RecoveryCodeSheet(props: { vault: VaultStore; saveFile?: SaveFil
   const { vault } = props;
   const code = () => open(vault)?.code;
   const later = () => { vault.back(); props.onClose(); };
-  effect(() => { if (!open(vault)?.codeMissing) props.onClose(); });
+  /** The code shown takes the place of another. */
+  const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;
+  effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
-      <Button size="md" variant="ghost" label={t("vault.later")} disabled={vault.busy()} onPress={later} />
+      <Button size="md" variant="ghost" label={t(replaces() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
       <Button size="md" variant="primary" label={t(code() ? "vault.codeSaved" : "vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
-        <Text class="text-sm leading-5 text-muted-foreground">{t(code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
+        <Text class="text-sm leading-5 text-muted-foreground">{t(replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
         <If when={code()}>{(shown) => <CodeBox code={shown()} saveFile={props.saveFile} />}</If>
         <VaultError vault={vault} />
       </View>
@@ -59,13 +62,21 @@ export function RecoveryCodeSheet(props: { vault: VaultStore; saveFile?: SaveFil
   );
 }
 
-/** In the settings until there is a code. */
-export function CodeMissing(props: { vault: VaultStore; onSave: () => void }) {
+/** In the settings: to save the code while there is none, or to replace it. */
+export function CodeSettings(props: { vault: VaultStore; onShow: () => void }) {
+  const { vault } = props;
+  const missing = () => open(vault)?.codeMissing;
+  const replace = async () => {
+    if (!await confirmed({ title: t("vault.replaceTitle"), description: t("vault.replaceAbout"), confirm: t("vault.replaceConfirm"), cancel: t("common.cancel") })) return;
+    vault.replaceCode();
+    props.onShow();
+  };
   return (
-    <If when={open(props.vault)?.codeMissing}>
+    // While the service cannot be reached there are no sets, and nothing to change.
+    <If when={open(vault)?.vaults.length}>
       <Section title={t("vault.codeLabel")}>
-        <SettingRow wrap last title={t("vault.codeMissing")} description={t("vault.codeOffer")}>
-          <Button label={t("vault.code")} onPress={props.onSave} />
+        <SettingRow wrap last title={t(missing() ? "vault.codeMissing" : "vault.codeThere")} description={t(missing() ? "vault.codeOffer" : "vault.codeLost")}>
+          <Button label={t(missing() ? "vault.code" : "vault.replace")} disabled={vault.busy()} onPress={() => missing() ? props.onShow() : void replace()} />
         </SettingRow>
       </Section>
     </If>

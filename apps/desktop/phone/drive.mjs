@@ -96,12 +96,13 @@ await test("the list is one step back, and its menu moves a chat to the bin and 
   await hold(CHAT);
   await shot("chat-menu");
   await press("Move to the bin");
-  const undo = await see("Undo");
-  await shot("undo");
-  const { height } = phone.nodes()[0];
-  console.log(`  Undo ends ${Math.round(height - undo.y - undo.height)} above the bottom of ${height}`);
+  // At once: the offer goes away after a few seconds, which a picture can take.
   await press("Undo");
   await see(CHAT);
+  await hold("Why the orders query is slow");
+  await press("Move to the bin");
+  await see("Undo");
+  await shot("undo");
 });
 
 await test("a chat opens from the list, and is exported through the share sheet", async () => {

@@ -143,6 +143,12 @@ function ios(app) {
   const logs = (action, ...args) => ["simctl", "spawn", udid, "log", action, "--style", "ndjson", ...args];
   const message = (line) => line.startsWith("{") ? JSON.parse(line).eventMessage ?? "" : "";
   const started = new Date();
+  /** The folder of an app group. */
+  const groupFolder = (name) => {
+    const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
+    return path.join(groups, readdirSync(groups).find((group) =>
+      run("plutil", ["-extract", "MCMMetadataIdentifier", "raw", path.join(groups, group, ".com.apple.mobile_container_manager.metadata.plist")]).trim() === name));
+  };
   return {
     name: "ios", app,
     async prepare() {},
@@ -185,10 +191,7 @@ function ios(app) {
     allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */
     addFile(file) {
-      const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
-      const storage = readdirSync(groups).find((group) =>
-        run("plutil", ["-extract", "MCMMetadataIdentifier", "raw", path.join(groups, group, ".com.apple.mobile_container_manager.metadata.plist")]).trim() === "group.com.apple.FileProvider.LocalStorage");
-      const folder = path.join(groups, storage, "File Provider Storage");
+      const folder = path.join(groupFolder("group.com.apple.FileProvider.LocalStorage"), "File Provider Storage");
       mkdirSync(folder, { recursive: true });
       copyFileSync(file, path.join(folder, path.basename(file)));
     },
@@ -237,6 +240,31 @@ function ios(app) {
     },
     sharing() {
       return this.nodes().some(({ label }) => label === "Copy" || label === "Save to Files");
+    },
+    /** Chooses an app in the share sheet, which may show it only behind "More". */
+    async shareTo(name) {
+      const { x, y, width, height } = await until(() => {
+        const nodes = this.nodes();
+        return nodes.find(({ label }) => label === name) ?? nodes.find(({ label }) => label === "More");
+      }, () => `no ${name} in ${JSON.stringify(this.nodes().map(({ label }) => label).filter(Boolean))}`);
+      this.tapAt(x + width / 2, y + height / 2);
+      await sleep(1500);
+      if (this.find("Ready in Phala")) return;
+      const listed = this.find(name);
+      if (listed) await this.press(name);
+    },
+    openPage: (url) => simctl("openurl", udid, url),
+    /** Safari has its share button in the page's menu, or beside it. */
+    async sharePage() {
+      const button = await this.see(/^(Share|More)$/);
+      await this.press(button.label);
+      if (button.label === "More") await this.press("Share");
+    },
+    /** What the share extension left for the app, and how much of it has `text`. */
+    sharedSealed(text) {
+      const folder = path.join(groupFolder("group.com.phala.app"), "Shared");
+      const items = readdirSync(folder).filter((file) => file !== "key").map((file) => readFileSync(path.join(folder, file)));
+      return { items: items.length, readable: items.filter((item) => item.includes(text)).length };
     },
     async closeShare() {
       const close = this.nodes().find(({ label }) => /^(Close|Done)$/.test(label));

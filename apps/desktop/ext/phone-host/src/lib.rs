@@ -10,6 +10,8 @@ mod key_store;
 mod lock;
 #[cfg(feature = "mock-service")]
 mod probe;
+#[cfg(any(target_os = "ios", test))]
+mod shared;
 
 #[native_module("phone-host")]
 fn module(registry: &mut Registry) {

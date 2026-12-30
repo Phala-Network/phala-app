@@ -5,7 +5,7 @@ import { batch, cleanup, signal } from "nsh";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
-import type { ServicePlatform } from "./service/channel";
+import { NotVerified, type ServicePlatform } from "./service/channel";
 import { vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
@@ -132,7 +132,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
   };
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
-    else if (failure instanceof ChatError && failure.kind === "verification") show({ state: "failed", detail: failure.message });
+    else if (failure instanceof NotVerified) show({ state: "failed", detail: failure.message, check: failure.check });
     else show({ state: "unreachable" });
   };
 
@@ -168,7 +168,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
       error.set(await task() ?? undefined);
     } catch (failure) {
       if (failure instanceof Tampered) show({ state: "tampered" });
-      else error.set("failed");
+      else { console.error(failure); error.set("failed"); }
     } finally {
       busy.set(false);
     }

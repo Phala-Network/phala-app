@@ -2,6 +2,12 @@
   "version": 2,
   "packages": [
     {
+      "name": "chat-host",
+      "version": "0.1.0",
+      "path": "./ext/chat-host",
+      "module": "chat-host"
+    },
+    {
       "name": "pap-host",
       "version": "0.17.0",
       "path": "./ext/pap-host",

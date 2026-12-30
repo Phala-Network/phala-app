@@ -3,6 +3,7 @@
 use desktop_core::agent_access;
 mod alerts;
 mod autostart;
+mod chat;
 mod cli;
 mod clipboard;
 mod distribution;
@@ -47,6 +48,7 @@ fn native(registry: &mut Registry) {
     // executable before Restart App. Linux then reports its path as "(deleted)".
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     nsh_core::restart::remember_program();
+    chat_host::sign_in_with(chat::sign_in);
     registry.module::<PapHost>();
     #[cfg(not(target_os = "macos"))]
     registry.module::<Microphone>();
@@ -537,22 +539,26 @@ async fn save(dialog: SaveDialog, content: String) -> Result<(), String> {
     }
     Ok(())
 }
+fn values() -> Result<&'static SealedValues, String> {
+    static VALUES: OnceLock<SealedValues> = OnceLock::new();
+    if let Some(values) = VALUES.get() {
+        return Ok(values);
+    }
+    let dir = desktop_core::paths::app_data_dir()?.join("chats");
+    Ok(VALUES.get_or_init(|| SealedValues::new(dir, credential_store())))
+}
 /// The sealed values of one account, for the chat's own storage.
 async fn sealed_values(name: &str, params: &Value) -> Result<Value, String> {
-    static VALUES: OnceLock<SealedValues> = OnceLock::new();
     let name = name.to_owned();
     let account: String = field(params, "account")?;
     let key: Option<String> = field(params, "key")?;
     let data: Option<String> = field(params, "data")?;
     // The credential store may ask the user, so nothing else waits for it.
     blocking(move || {
-        let values = match VALUES.get() {
-            Some(values) => values,
-            None => {
-                let dir = desktop_core::paths::app_data_dir()?.join("chats");
-                VALUES.get_or_init(|| SealedValues::new(dir, credential_store()))
-            }
-        };
+        let values = values()?;
+        if account == chat::SIGN_IN {
+            return Err(INVALID.into());
+        }
         let done = match (name.as_str(), key, data) {
             ("sealed_values_open", None, None) => values.open(&account).map(|opened| json!(opened)),
             ("sealed_values_set", Some(key), Some(data)) => {
@@ -601,6 +607,12 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
             blocking(move || client.shutdown()).await?;
             #[cfg(any(windows, target_os = "macos"))]
             update::install_at_quit(host.0).await;
+        }
+        "chat_sign_in" => {
+            chat::finish_login(&client, &params).await?;
+        }
+        "chat_sign_out" => {
+            chat::sign_out(&client).await?;
         }
         "export_profiles" => {
             return Ok(json!(

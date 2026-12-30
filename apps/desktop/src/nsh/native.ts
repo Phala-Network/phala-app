@@ -98,6 +98,10 @@ export async function createBackend(): Promise<Backend> {
       remove: (account, key) => invoke("sealed_values_remove", { account, key }),
       clear: (account) => invoke("sealed_values_clear", { account }),
     },
+    chatSignIn: {
+      finish: (id, profile, workspaceId) => invoke("chat_sign_in", { id, profile, workspaceId }),
+      signOut: () => invoke("chat_sign_out"),
+    },
     requestNotificationPermission: () => invoke("request_notification_permission"),
     openNotificationSettings: () => invoke("open_notification_settings"),
     revealSettingsFile: () => invoke("reveal_settings_file"),

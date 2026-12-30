@@ -29,9 +29,9 @@ async function signIn(page, user, provider = "RedPill") {
 /** Makes the user's first chats, and returns the recovery code. */
 async function setUp(page, user, provider) {
   await signIn(page, user, provider);
-  await page.getByRole("button", { name: "Create" }).click();
+  await page.getByRole("button", { name: "Create recovery code" }).click();
   const code = await page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
-  await page.getByRole("button", { name: "I saved it" }).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
   await page.getByRole("button", { name: "Not now" }).click();
   await expect(encrypted(page)).toBeVisible();
   return code;
@@ -126,13 +126,13 @@ test("a reply goes on while the page is closed, and another device follows it on
     await other.getByRole("button", { name: "A title from the model" }).first().click();
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
   }
-  await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
+  await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 20_000 });
   await expect(reply(other, "Encrypted")).toHaveCount(2);
 
   const back = await context.newPage();
   await back.goto("/");
   await back.getByRole("button", { name: "A title from the model" }).first().click();
-  await expect(back.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
+  await expect(back.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 20_000 });
   await expect(reply(back, "Encrypted")).toHaveCount(2);
 });
 
@@ -144,7 +144,7 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
   await page.context().setOffline(true);
   await page.waitForTimeout(1000);
   await page.context().setOffline(false);
-  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
+  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 20_000 });
 
   await send(page, "Again");
   await expect(page.getByText(/\bn3\b/).nth(1)).toBeVisible();
@@ -176,9 +176,10 @@ test("without the code there are only new chats, and the old ones stay", async (
   await signIn(other, user);
   await other.getByRole("textbox", { name: "Recovery code" }).fill(code.replace(/^.{5}/, "00000"));
   await other.getByRole("button", { name: "Unlock" }).click();
-  await expect(other.getByText("Trouble: wrongCode")).toBeVisible();
-  await other.getByRole("button", { name: "Start new" }).click();
-  await other.getByRole("button", { name: "I saved it" }).click();
+  await expect(other.getByText("This code opens none of your chats. Check it and try again.")).toBeVisible();
+  await other.getByRole("button", { name: "I cannot open these chats" }).click();
+  await other.getByRole("button", { name: "Start new chats" }).click();
+  await other.getByRole("button", { name: "I have saved it" }).click();
   await other.getByRole("button", { name: "Not now" }).click();
   await expect(encrypted(other)).toBeVisible();
   await expect(other.getByText("The old chat")).toHaveCount(0);
@@ -196,9 +197,9 @@ test("a passkey opens the chats on a device without the key", async ({ page }) =
     isUserVerified: true, automaticPresenceSimulation: true,
   } });
   await signIn(page, user);
-  await page.getByRole("button", { name: "Create" }).click();
-  await page.getByRole("button", { name: "I saved it" }).click();
-  await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: "Create recovery code" }).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: "Add a passkey" }).click();
   await send(page, "Kept by a passkey");
   await expect(reply(page, "Encrypted")).toBeVisible();
 
@@ -247,6 +248,25 @@ test("signs in with Phala as well", async ({ page }) => {
   await expect(page.getByText("You said: Hello")).toBeVisible();
 });
 
+test("a long chat is summarised, and the next question carries the summary", async ({ page }) => {
+  test.fixme(true, "The service does not know `kind` yet, and keeps the summary as an ordinary reply.");
+  await setUp(page, newUser());
+  await useModel(page, "Small");
+  const read = (from) => page.getByText(new RegExp(`I read from: ${from}`));
+  for (const number of [1, 2, 3, 4]) {
+    await send(page, `Question ${number}: ${"word ".repeat(24)}`);
+    await expect(read("Question 1")).toHaveCount(number);
+    await expect(reply(page, "Encrypted")).toHaveCount(number);
+  }
+  await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();
+  await send(page, "Question 5: and now?");
+  await expect(read("Summary of the earlier conversation")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();
+  await expect(read("Summary of the earlier conversation")).toBeVisible();
+});
+
 test("nothing is sent to a service that is not the released one", async ({ page }) => {
   const { releases } = JSON.parse(await readFile(".nsh/run/service.json", "utf8"));
   const expected = releases.service[0].app.compose_hash;
@@ -257,7 +277,7 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   const sealed = [];
   page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/ohttp-gateway")) sealed.push(request); });
   await signIn(page, newUser());
-  await expect(page.getByText(/^State: failed/)).toBeVisible();
+  await expect(page.getByText("This is not a version that Phala has released, so nothing was sent.")).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
 });

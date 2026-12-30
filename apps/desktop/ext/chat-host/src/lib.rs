@@ -4,6 +4,7 @@
 
 mod channel;
 mod copy;
+#[cfg(feature = "microphone")]
 mod microphone;
 mod records;
 
@@ -20,8 +21,9 @@ fn module(registry: &mut Registry) {
         .class::<channel::ChatRequest>()
         .class::<copy::ChatCopy>()
         .module::<channel::ChatReceipts>()
-        .module::<microphone::Microphone>()
         .module::<records::ChatRecords>();
+    #[cfg(feature = "microphone")]
+    registry.module::<microphone::Microphone>();
 }
 
 fn failure(code: &'static str, message: impl ToString) -> JsError {

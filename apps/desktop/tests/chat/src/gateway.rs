@@ -127,12 +127,14 @@ async fn receipt(State(gateway): State<Gateway>, Path(id): Path<String>) -> Resp
 }
 
 async fn models() -> Json<Value> {
-    let model = |id: &str, name: &str| json!({ "id": id, "name": name, "input_modalities": ["text", "image"], "context_length": 100_000 });
+    let sized = |id: &str, name: &str, size: u32| json!({ "id": id, "name": name, "input_modalities": ["text", "image"], "context_length": size });
+    let model = |id, name| sized(id, name, 100_000);
     Json(json!({ "data": [
         model("echo", "Echo"),
         model("slow", "Slow"),
         model("forged", "Forged receipt"),
         model("poor", "No credit"),
+        sized("small", "Small", 1_000),
     ] }))
 }
 
@@ -165,8 +167,9 @@ impl Gateway {
     }
 }
 
-/// `echo` repeats the last message at once, `slow` counts to 60 in six seconds,
-/// `forged` signs its receipt wrongly and `poor` has no credit.
+/// `echo` repeats the last message at once, `slow` counts to 60 in twelve seconds,
+/// `forged` signs its receipt wrongly and `poor` has no credit. For `small` a character
+/// is a token, and it tells how the first question it reads begins.
 async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     let last = request["messages"]
@@ -191,6 +194,21 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         let error = json!({ "error": { "message": "no credit", "code": "insufficient_quota" } });
         return (StatusCode::PAYMENT_REQUIRED, Json(error)).into_response();
     }
+    let sent = request["messages"].as_array().cloned().unwrap_or_default();
+    let texts = sent.iter().map(|message| {
+        (
+            &message["role"],
+            message["content"].as_str().unwrap_or_default(),
+        )
+    });
+    let (used, begins) = if model == "small" {
+        let first = texts.clone().find(|(role, _)| **role == "user");
+        let begins = first.map_or("", |(_, text)| text.split(':').next().unwrap_or_default());
+        let used = texts.map(|(_, text)| text.len()).sum();
+        (used, format!(" I read from: {begins}"))
+    } else {
+        (9, String::new())
+    };
     let mut id = [0; 8];
     getrandom::fill(&mut id).unwrap();
     let id = hex::encode(id);
@@ -206,14 +224,14 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         yield event(delta(json!({ "reasoning_content": "Thinking." })));
         if model == "slow" {
             for number in 1..=60 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
                 yield event(delta(json!({ "content": format!("n{number} ") })));
             }
         } else {
-            yield event(delta(json!({ "content": format!("You said: {asked}") })));
+            yield event(delta(json!({ "content": format!("You said: {asked}{begins}") })));
         }
         yield event(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }).to_string());
-        yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }).to_string());
+        yield event(json!({ "choices": [], "usage": { "prompt_tokens": used, "completion_tokens": 7 } }).to_string());
         let done = event("[DONE]".into());
         let receipt = gateway.sign(&receipt_id, &model, &body, &received);
         gateway.receipts.lock().unwrap().insert(receipt_id.clone(), receipt);

@@ -136,7 +136,7 @@ impl ChatRequest {
         });
         let request =
             request.ok_or_else(|| js_error(ChannelError::UnsupportedRequest("it was sent")))?;
-        let source = SIGN_IN.get().copied().unwrap_or(|| SignIn::Out);
+        let source = SIGN_IN.get().copied().unwrap_or(nobody);
         let signed_in = on_network(async move { tokio::task::spawn_blocking(source).await })
             .await
             .map_err(js_error)?;
@@ -174,6 +174,20 @@ impl ChatRequest {
             reply.take();
         }
     }
+}
+
+#[cfg(not(feature = "test-root"))]
+fn nobody() -> SignIn {
+    SignIn::Out
+}
+
+/// A test without the app's own host has the sign-in in CHAT_TEST_SIGN_IN.
+#[cfg(feature = "test-root")]
+fn nobody() -> SignIn {
+    let credential = std::env::var("CHAT_TEST_SIGN_IN").ok();
+    credential
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .map_or(SignIn::Out, SignIn::In)
 }
 
 async fn until_cancelled<T: Send + 'static>(

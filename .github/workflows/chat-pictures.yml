@@ -32,7 +32,10 @@ jobs:
       - uses: ./.github/actions/desktop-node
       - name: Take pictures
         shell: pwsh
-        run: apps/desktop/scripts/picture-windows.ps1 "$env:RUNNER_TEMP/pictures"
+        # NSH compiles all that an app depends on for speed. A picture needs none, and compiling takes most of the job.
+        run: |
+          Add-Content "$env:CARGO_HOME/config.toml" "`n[profile.dev.package.`"*`"]`nopt-level = 0`ndebug = false"
+          apps/desktop/scripts/picture-windows.ps1 "$env:RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

@@ -44,6 +44,8 @@ pub enum Fault {
     Cut,
     /// A byte of each answer is changed on the way.
     Tampered,
+    /// Takes requests and never answers.
+    Silent,
 }
 
 struct Inside {
@@ -132,6 +134,9 @@ fn inner(inside: Arc<Inside>) -> Router {
 async fn sealed(State(inside): State<Arc<Inside>>, headers: HeaderMap, body: Bytes) -> Response {
     const KEY_PROBLEM: &str = "https://iana.org/assignments/http-problem-types#ohttp-key";
     let fault = *inside.fault.lock().unwrap();
+    if fault == Fault::Silent {
+        std::future::pending::<()>().await;
+    }
     if fault == Fault::KeyRefused {
         return problem(KEY_PROBLEM);
     }

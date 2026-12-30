@@ -8,6 +8,8 @@ import type { VaultChats } from "./chats";
 import { lacking } from "./receipts";
 import { type Ask, refusedWith, type Service, type VaultService } from "./service";
 
+const REPORT_WAIT = 5_000;
+
 interface WireRun {
   instance: string;
   started_at: number;
@@ -23,7 +25,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
   const instances = new Map<string, string>();
   /** Asks the instance that holds the run. */
   const askRun = async (id: string, ask: Omit<Ask, "path" | "secret">, path = ""): Promise<SealedReply> => {
-    const send = () => inVault.send({ ...ask, path: `/v1/runs/${id}${path}`, instance: instances.get(id) });
+    const send = () => inVault.open({ ...ask, path: `/v1/runs/${id}${path}`, instance: instances.get(id) });
     try {
       return await send();
     } catch (error) {
@@ -37,7 +39,13 @@ export function serviceTransport({ service, inVault, chats, platform }: {
   const reportOf = (digest: string) => {
     let report = reports.get(digest);
     if (!report) {
-      report = inVault.ask<GatewayReport>({ method: "GET", path: `/v1/gateway-reports/${digest}` });
+      const ask = () => inVault.ask<GatewayReport>({ method: "GET", path: `/v1/gateway-reports/${digest}` });
+      // Another gateway signed it, and the service gets its report in a moment.
+      report = ask().catch(async (error) => {
+        if (!refusedWith(error, "notFound")) throw error;
+        await new Promise((resolve) => setTimeout(resolve, REPORT_WAIT));
+        return ask();
+      });
       reports.set(digest, report);
       report.catch(() => reports.delete(digest));
     }
@@ -71,12 +79,18 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     async *follow(id, after, signal) {
       const { body } = await askRun(id, { method: "GET", signal }, `/events?after=${after}`);
       try {
-        for await (const data of sseData(body)) yield data === undefined ? "alive" : JSON.parse(data) as RunEvent;
+        const items = sseData(body);
+        for await (const data of items) {
+          const item = data === undefined ? "alive" : JSON.parse(data) as RunEvent;
+          // Nothing comes after it but the end of the answer, which the engine does not wait for.
+          if (item !== "alive" && item.event.type === "end") void items.next().catch(() => {});
+          yield item;
+        }
       } catch (error) {
         throw error instanceof ChatError ? error : new ChatError("interrupted", "The connection was lost.");
       }
     },
-    cancel: async (id) => void await askRun(id, { method: "POST" }, "/cancel"),
+    cancel: async (id) => void await readAll((await askRun(id, { method: "POST" }, "/cancel")).body),
     async check(receipt: Receipt, model) {
       const missing = lacking(receipt, model);
       if (missing) return { state: "failed", detail: missing };

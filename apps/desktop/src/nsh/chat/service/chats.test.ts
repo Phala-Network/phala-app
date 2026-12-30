@@ -25,6 +25,7 @@ async function vaultWith(count: number) {
   const asked: string[] = [];
   const service: VaultService = {
     send: () => Promise.reject(new Error("Nothing is sent here.")),
+    open: () => Promise.reject(new Error("Nothing is sent here.")),
     async ask<T>({ path }: { path: string }) {
       asked.push(path);
       const query = new URLSearchParams(path.split("?")[1]);

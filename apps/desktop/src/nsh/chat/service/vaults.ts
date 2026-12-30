@@ -100,7 +100,7 @@ export const askDeletion = async (service: Service, vault: string): Promise<stri
 
 /** At once, and for good. */
 export const deleteVault = async (service: Service, key: AccountKey) =>
-  void await service.send({ method: "DELETE", path: "/v1/vault", secret: (await accessSecret(key)).secret });
+  service.send({ method: "DELETE", path: "/v1/vault", secret: (await accessSecret(key)).secret });
 
 export const addWrap = async (service: Service, key: AccountKey, wrap: KeyWrap) =>
-  void await service.send({ method: "PUT", path: `/v1/keys/${key.version}/wraps/${wrap.id}`, secret: (await accessSecret(key)).secret, body: wrap });
+  service.send({ method: "PUT", path: `/v1/keys/${key.version}/wraps/${wrap.id}`, secret: (await accessSecret(key)).secret, body: wrap });

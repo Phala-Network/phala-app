@@ -9,7 +9,7 @@ declare module "*/web/verifier.js" {
     report?: Readonly<Record<string, unknown>>;
     nonce?: string | null;
   }
-  export function createOhttpFetch(options: { gateway: string; acceptedReleases: readonly object[] }): {
+  export function createOhttpFetch(options: { gateway: string; acceptedReleases: readonly object[]; fetch?: typeof fetch }): {
     fetch: (url: string, init: RequestInit) => Promise<Response>;
     confirm: () => Promise<{ keyConfig: string; transcript: Transcript }>;
   };

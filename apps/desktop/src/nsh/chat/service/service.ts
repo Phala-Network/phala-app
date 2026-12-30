@@ -2,9 +2,9 @@
 // and refusals mean. services/chat/openapi.yaml has the API.
 import { ChatError, type ChatErrorKind, type ChannelProof } from "../engine/types";
 import { fromUtf8, readAll, utf8 } from "./bytes";
-import type { SealedChannel, SealedReply, SealedRequest, ServicePlatform } from "./channel";
+import { answerTime, type SealedChannel, type SealedReply, type SealedRequest, type ServicePlatform, Unanswered } from "./channel";
 
-/** Longer than any answer but a stream takes. */
+/** Longer than any answer but a stream takes, once its first byte is there. */
 const TIME_LIMIT = 60_000;
 
 const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
@@ -28,6 +28,12 @@ class ServiceError extends ChatError {
 
 export const refusedWith = (error: unknown, code: string): error is ServiceError => error instanceof ServiceError && error.code === code;
 
+/** Once more when no answer came, as from a connection that hangs. Every request names what it writes, so one that arrived after all changes nothing. */
+const twice = <T>(attempt: () => Promise<T>, signal?: AbortSignal): Promise<T> => attempt().catch((error) => {
+  if (!(error instanceof Unanswered) || signal?.aborted) throw error;
+  return attempt();
+});
+
 export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
   /** Sent as JSON, unless it is bytes. */
   body?: object | Uint8Array;
@@ -49,15 +55,15 @@ export function createService(platform: ServicePlatform, address: string) {
   let home: Promise<string> | undefined;
 
   /** The list is not trusted: whichever instance is used proves itself first. */
-  const list = async (origin: string): Promise<{ url: string; accepting: boolean }[]> => {
+  const list = (origin: string): Promise<{ url: string; accepting: boolean }[]> => twice(async () => {
     try {
-      const answer = await fetch(new URL("/v1/instances", origin), { credentials: "omit", signal: AbortSignal.timeout(TIME_LIMIT) });
+      const answer = await fetch(new URL("/v1/instances", origin), { credentials: "omit", signal: AbortSignal.timeout(answerTime()) });
       const { instances }: { instances: { url: string; accepting: boolean }[] } = await answer.json();
       return instances.filter(({ url }) => new URL(url).protocol === new URL(address).protocol);
     } catch {
-      throw new ChatError("network", "The service could not be reached.");
+      throw new Unanswered();
     }
-  };
+  });
   const oneOf = (listed: readonly { url: string }[]) => listed[Math.floor(Math.random() * listed.length)]?.url;
   const choose = async (): Promise<string> => {
     const listed = await list(address);
@@ -75,16 +81,19 @@ export function createService(platform: ServicePlatform, address: string) {
     return channel;
   };
 
-  const send = async ({ method, path, body, type, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
+  /** The caller reads the answer to its end: a connection with the rest of one takes no other request. */
+  const open = (ask: Ask): Promise<SealedReply> => twice(() => sendOnce(ask), ask.signal);
+  const sendOnce = async ({ method, path, body, type, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
     const origin = other ?? await instance();
     const bytes = body instanceof Uint8Array;
+    const content = body && (bytes ? body : utf8(JSON.stringify(body)));
     let reply: SealedReply;
     try {
       reply = await channelTo(origin).send({
         method, path,
         headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }) },
-        body: body && (bytes ? body : utf8(JSON.stringify(body))),
-      }, signal ?? AbortSignal.timeout(TIME_LIMIT));
+        body: content,
+      }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {
       // The next request may find another instance.
       if (!other && error instanceof ChatError && error.kind === "network") home = undefined;
@@ -101,10 +110,14 @@ export function createService(platform: ServicePlatform, address: string) {
     throw new ServiceError(answer);
   };
 
+  const read = async (ask: Ask) => readAll((await open(ask)).body);
+
   return {
-    send,
+    open,
+    /** For an answer that says nothing more. */
+    send: async (ask: Ask) => void await read(ask),
     /** Sends, and reads the answer's JSON. */
-    ask: async <T>(ask: Ask): Promise<T> => JSON.parse(fromUtf8(await readAll((await send(ask)).body))),
+    ask: async <T>(ask: Ask): Promise<T> => JSON.parse(fromUtf8(await read(ask))),
     /** After a refused run: goes to another instance if this one takes none before its update, which only it knows. False when it stays. */
     async leaveDraining(): Promise<boolean> {
       const from = await instance();
@@ -116,17 +129,20 @@ export function createService(platform: ServicePlatform, address: string) {
     },
     /** Checks the service anew, even if it passed before. */
     async verify(signal: AbortSignal, report: (proof: ChannelProof) => void) {
-      home = undefined;
-      const origin = await instance();
-      channels.delete(origin);
-      await channelTo(origin).confirm(signal, report);
+      await twice(async () => {
+        home = undefined;
+        const origin = await instance();
+        channels.delete(origin);
+        await channelTo(origin).confirm(signal, report);
+      }, signal);
     },
   };
 }
 
 /** Requests with the access secret of one vault. */
 export interface VaultService {
-  send(ask: Omit<Ask, "secret">): Promise<SealedReply>;
+  open(ask: Omit<Ask, "secret">): Promise<SealedReply>;
+  send(ask: Omit<Ask, "secret">): Promise<void>;
   ask<T>(ask: Omit<Ask, "secret">): Promise<T>;
 }
 
@@ -137,6 +153,7 @@ export function inVault(service: Service, secret: Promise<string>, onLocked: () 
     throw error;
   };
   return {
+    open: async (ask) => service.open({ ...ask, secret: await secret }).catch(noticed),
     send: async (ask) => service.send({ ...ask, secret: await secret }).catch(noticed),
     ask: async <T>(ask: Omit<Ask, "secret">) => service.ask<T>({ ...ask, secret: await secret }).catch(noticed),
   };

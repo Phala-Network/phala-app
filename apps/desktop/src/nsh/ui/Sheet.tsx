@@ -67,8 +67,8 @@ export function SheetFrame(props: FrameProps): JSX.Element {
           <Text class="text-sm text-muted-foreground">{props.description}</Text>
         </If>
       </View>
-      {props.children}
       <If when={props.open}><Notifications inSheet /></If>
+      {props.children}
     </Panel>
   );
 }

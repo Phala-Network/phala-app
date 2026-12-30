@@ -12,7 +12,7 @@ publish = false
 test-root = ["aci-client/test-root"]
 
 [dependencies]
-aci-client = { path = "../aci-client" }
+aci-client = { path = "../aci-client", features = ["release-list"] }
 bhttp = { version = "0.9", features = ["stream"] }
 bytes = "1"
 futures-util = { version = "0.3", features = ["io"] }

@@ -33,7 +33,7 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
             onChange={() => {
               if (props.value !== option().value) props.onChange(option().value);
             }}
-            class="flex-row items-center gap-1.5 justify-center rounded-(--radius-control) checked:bg-primary checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            class="flex-row items-center gap-1.5 justify-center rounded-(--radius-control) checked:bg-brand checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             classList={{
               "min-h-8 min-w-20 flex-1 px-1": !!props.fullWidth,
               "min-h-7 px-3": !props.fullWidth,
@@ -43,11 +43,11 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
             <If when={option().mark}>{(mark) => <BrandMark source={mark()} selected={props.value === option().value} />}</If>
             <If when={option().icon}>
               {(source) => <View class={props.iconOnly ? "" : "hidden sm:flex"}>
-                <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "primary-foreground" : "muted-foreground")} />
+                <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "brand-foreground" : "muted-foreground")} />
               </View>}
             </If>
             <If when={!props.iconOnly}>
-              <Text class="text-sm text-muted-foreground" classList={{ "text-primary-foreground": props.value === option().value }}>{option().label}</Text>
+              <Text class="text-sm text-muted-foreground" classList={{ "text-brand-foreground": props.value === option().value }}>{option().label}</Text>
             </If>
           </Radio>
         )}

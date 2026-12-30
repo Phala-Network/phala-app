@@ -13,7 +13,7 @@ export function toneColor(tone: Tone) {
 }
 
 const TONE_DOT: Record<Tone, string> = {
-  success: "bg-primary",
+  success: "bg-brand",
   warning: "bg-warning",
   danger: "bg-destructive",
   neutral: "bg-muted-foreground",

@@ -80,8 +80,8 @@ export function Privacy(): JSX.Element {
     <View>
       <Each of={facts(state())} key={(fact) => fact.title}>
         {(fact) => <Row title={fact().title} description={fact().detail} leading={
-          <View class={`size-5 items-center justify-center rounded-full ${fact().ok ? "bg-primary" : "bg-warning/10"}`}>
-            <Icon source={fact().ok ? icons.check : icons.lockOpen} size={12} color={token(fact().ok ? "primary-foreground" : "warning")} />
+          <View class={`size-5 items-center justify-center rounded-full ${fact().ok ? "bg-brand" : "bg-warning/10"}`}>
+            <Icon source={fact().ok ? icons.check : icons.lockOpen} size={12} color={token(fact().ok ? "brand-foreground" : "warning")} />
           </View>
         } />}
       </Each>

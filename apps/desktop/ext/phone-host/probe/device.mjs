@@ -1,0 +1,159 @@
+// One phone for the tests, the same for both systems: an Android emulator
+// through adb, or a booted iPhone simulator through simctl and AXe.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const run = (command, args, options) =>
+  execFileSync(command, args, { encoding: "utf8", timeout: 90_000, maxBuffer: 1 << 28, ...options });
+
+/** Calls `onLine` for each line a command prints. */
+function follow(command, args, onLine) {
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "inherit"] });
+  let rest = "";
+  child.stdout.setEncoding("utf8").on("data", (text) => {
+    const lines = (rest + text).split("\n");
+    rest = lines.pop();
+    lines.forEach(onLine);
+  });
+  return child;
+}
+
+function android(id) {
+  const adb = (...args) => run("adb", args);
+  const shell = (command) => adb("shell", command);
+  // NSH writes the hyphens of nsh.json's id as underscores on Android.
+  const app = id.replaceAll("-", "_");
+  const focus = () => shell("dumpsys window | grep mCurrentFocus || true");
+  return {
+    name: "android", app, shell,
+    prepare(port) {
+      // Restarts adb on the device, which ends whatever used it.
+      adb("root");
+      adb("wait-for-device");
+      if (port) adb("reverse", `tcp:${port}`, `tcp:${port}`);
+    },
+    log: (onLine) => follow("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], onLine),
+    logged: (pattern) => adb("logcat", "-d", "-b", "all").split("\n").filter((line) => pattern.test(line)),
+    crash: () => adb("logcat", "-d", "-b", "crash,main", "-t", "150", "*:W"),
+    install: (file) => adb("install", "-r", file),
+    uninstall: () => adb("uninstall", app),
+    launch: () => shell(`monkey -p ${app} -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1`),
+    kill: () => shell(`am force-stop ${app}`),
+    background: () => shell("input keyevent KEYCODE_HOME"),
+    exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean),
+    nodes() {
+      const tree = shell("uiautomator dump /data/local/tmp/screen.xml > /dev/null && cat /data/local/tmp/screen.xml");
+      const value = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
+      return [...tree.matchAll(/<node [^>]*>/g)].map(([node]) => {
+        const [left, top, right, bottom] = value(node, "bounds").match(/-?\d+/g).map(Number);
+        return { label: value(node, "content-desc") || value(node, "text"), id: value(node, "resource-id"), x: left, y: top, width: right - left, height: bottom - top };
+      });
+    },
+    tapAt: (x, y) => shell(`input tap ${Math.round(x)} ${Math.round(y)}`),
+    type: (text) => shell(`input text '${text.replaceAll(" ", "%s")}'`),
+    back: () => shell("input keyevent KEYCODE_BACK"),
+    screenshot: (file) => run("sh", ["-c", 'adb exec-out screencap -p > "$1"', "sh", file]),
+    dark: (on) => shell(`cmd uimode night ${on ? "yes" : "no"}`),
+    largeText: (on) => shell(`settings put system font_scale ${on ? 1.8 : 1.0}`),
+    landscape: (on) => shell(`settings put system accelerometer_rotation 0; settings put system user_rotation ${on ? 1 : 0}`),
+    /** The top of the keyboard, while it shows. */
+    keyboardTop() {
+      const frame = /type=ime[^\n]*frame=\[\d+,(\d+)\]\[\d+,(\d+)\][^\n]*visible=true/.exec(shell("dumpsys window | grep 'type=ime' || true"));
+      return frame && Number(frame[2]) > Number(frame[1]) ? Number(frame[1]) : undefined;
+    },
+    sharing: () => /Chooser|Resolver/.test(focus()),
+    closeShare: () => shell("input keyevent KEYCODE_BACK"),
+    /** Shares with the first app of the sheet. */
+    async share() {
+      const apps = this.nodes().filter((node) => node.id.endsWith(":id/text1"));
+      console.log(`  offered to: ${apps.map(({ label }) => label).join(", ")}`);
+      const [{ x, y, width, height }] = apps;
+      this.tapAt(x + width / 2, y + height / 2);
+    },
+  };
+}
+
+function ios(app) {
+  const simctl = (...args) => run("xcrun", ["simctl", ...args]);
+  const { udid } = Object.values(JSON.parse(simctl("list", "devices", "booted", "-j")).devices).flat()[0];
+  const axe = (...args) => run("axe", [...args, "--udid", udid]);
+  const logs = (action, ...args) => ["simctl", "spawn", udid, "log", action, "--style", "ndjson", ...args];
+  const message = (line) => line.startsWith("{") ? JSON.parse(line).eventMessage ?? "" : "";
+  const started = new Date();
+  return {
+    name: "ios", app,
+    prepare() {},
+    log: (onLine) => follow("xcrun", logs("stream", "--level", "info", "--predicate", `subsystem == "${app}"`), (line) => {
+      const text = message(line);
+      if (text) onLine(text);
+    }),
+    logged(pattern) {
+      const minutes = Math.ceil((Date.now() - started) / 60_000) + 1;
+      return run("xcrun", logs("show", "--info", "--debug", "--last", `${minutes}m`, "--predicate", 'eventMessage CONTAINS "private"'), { timeout: 240_000 })
+        .split("\n").map(message).filter((line) => pattern.test(line));
+    },
+    crash: () => run("xcrun", ["simctl", "spawn", udid, "log", "show", "--last", "2m", "--style", "compact", "--predicate", `processImagePath CONTAINS "${app}" OR subsystem == "${app}" OR eventMessage CONTAINS "${app}"`]).split("\n").slice(-150).join("\n"),
+    install: (file) => simctl("install", udid, file),
+    uninstall: () => simctl("uninstall", udid, app),
+    launch: () => simctl("launch", udid, app),
+    kill() {
+      try { simctl("terminate", udid, app); } catch { /* It was not running. */ }
+    },
+    background: () => simctl("launch", udid, "com.apple.Preferences"),
+    exports() {
+      const caches = path.join(simctl("get_app_container", udid, app, "data").trim(), "Library/Caches");
+      return existsSync(caches) ? readdirSync(caches, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.parentPath.includes("/exports/"))
+        .map((entry) => path.join(entry.parentPath, entry.name)) : [];
+    },
+    nodes() {
+      const nodes = [];
+      const visit = (node) => {
+        const { x, y, width, height } = node.frame ?? { x: 0, y: 0, width: 0, height: 0 };
+        nodes.push({ label: node.AXLabel || node.AXValue || "", id: node.AXUniqueId ?? "", x, y, width, height });
+        node.children?.forEach(visit);
+      };
+      [JSON.parse(axe("describe-ui"))].flat().forEach(visit);
+      return nodes;
+    },
+    tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
+    type: (text) => axe("type", text),
+    screenshot: (file) => simctl("io", udid, "screenshot", file),
+    dark: (on) => simctl("ui", udid, "appearance", on ? "dark" : "light"),
+    largeText: (on) => simctl("ui", udid, "content_size", on ? "accessibility-large" : "large"),
+    landscape: (on) => axe("rotate", on ? "left" : "right"),
+    keyboardTop() {
+      const keys = this.nodes().filter(({ label }) => /^[qQ]$/.test(label));
+      return keys.length ? keys[0].y : undefined;
+    },
+    sharing() {
+      return this.nodes().some(({ label }) => label === "Copy" || label === "Save to Files");
+    },
+    async closeShare() {
+      const close = this.nodes().find(({ label }) => /^(Close|Done)$/.test(label));
+      if (close) return this.tapAt(close.x + close.width / 2, close.y + close.height / 2);
+      const { width, height } = this.nodes()[0];
+      this.tapAt(width / 2, height * 0.08);
+    },
+    /** Copies the file, which needs no other app. */
+    async share() {
+      const nodes = this.nodes();
+      console.log(`  offered: ${nodes.map(({ label }) => label).filter(Boolean).join(", ")}`);
+      const copy = nodes.find(({ label }) => label === "Copy");
+      this.tapAt(copy.x + copy.width / 2, copy.y + copy.height / 2);
+    },
+  };
+}
+
+export const device = (platform, id) => ({ android, ios })[platform](id);
+
+/** Asks until `find` answers. `what` names it in the error. */
+export async function until(find, what, seconds = 30) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(200)) {
+    const found = await find();
+    if (found) return found;
+  }
+  throw new Error(`timed out: ${typeof what === "function" ? what() : what}`);
+}

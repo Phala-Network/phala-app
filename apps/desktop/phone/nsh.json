@@ -1,0 +1,18 @@
+{
+  "name": "Phala Test",
+  "id": "org.dstack.phala-chat-test",
+  "version": "0.0.1",
+  "locales": ["zh"],
+  "entry": "App.tsx",
+  "theme": "src/nsh/theme.json",
+  "dependencies": {
+    "phone-host": { "path": "../../ext/phone-host" }
+  },
+  "capabilities": {
+    "clipboard": true,
+    "picker": true,
+    "share": true,
+    "openUrl": { "schemes": ["https"] }
+  },
+  "android": { "allowBackup": false }
+}

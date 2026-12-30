@@ -7,6 +7,8 @@
 //!   each secret; the app keeps only the wrapped form, out of every backup
 //!   (`allowBackup` in `nsh.json`).
 //!
+//! An app deleted and installed again starts without secrets on both.
+//!
 //! A secret is made only after the storage said that there is none. Every other
 //! answer is reported, and nothing is ever kept in a readable form instead.
 
@@ -18,6 +20,12 @@ use zeroize::Zeroizing;
 
 /// The service name of every entry. It stays the same if the app's id changes.
 const SERVICE: &str = "phala-chat";
+/// The key that opens every chat of this phone.
+pub const ACCOUNT_KEY: &str = "account-key";
+/// The issuer and token of the sign-in, as JSON.
+pub const CREDENTIAL: &str = "credential";
+/// Everything the app keeps here, for `clear`.
+const NAMES: [&str; 2] = [ACCOUNT_KEY, CREDENTIAL];
 
 pub type Secret = Zeroizing<Vec<u8>>;
 
@@ -72,11 +80,13 @@ impl Secrets {
         write(&self.entry(&mut self.lock(), name)?, secret)
     }
 
-    pub fn remove(&self, name: &str) -> Result<(), SecretError> {
-        match self.entry(&mut self.lock(), name)?.delete_credential() {
-            Ok(()) | Err(Error::NoEntry) => Ok(()),
-            Err(error) => Err(reason(&error)),
+    /// Forgets every secret, the damaged ones included.
+    pub fn clear(&self) -> Result<(), SecretError> {
+        let mut store = self.lock();
+        for name in NAMES {
+            remove(&self.entry(&mut store, name)?).map_err(|error| reason(&error))?;
         }
+        Ok(())
     }
 
     /// Android's store answers "no entry" for a value it cannot decode, so there
@@ -145,6 +155,13 @@ fn write(entry: &Entry, secret: &[u8]) -> Result<(), SecretError> {
     }
 }
 
+fn remove(entry: &Entry) -> Result<(), Error> {
+    match entry.delete_credential() {
+        Err(Error::NoEntry) => Ok(()),
+        removed => removed,
+    }
+}
+
 fn reason(error: &Error) -> SecretError {
     match error {
         Error::NoStorageAccess(_) => SecretError::Locked,
@@ -160,7 +177,11 @@ fn reason(error: &Error) -> SecretError {
 
 #[cfg(target_os = "ios")]
 mod ios {
-    use std::collections::HashMap;
+    use std::{collections::HashMap, fs, path::PathBuf};
+
+    use keyring_core::{api::CredentialStoreApi, Error};
+
+    use super::{remove, NAMES, SERVICE};
 
     /// `errSecInteractionNotAllowed`: not unlocked since the phone started.
     const INTERACTION_NOT_ALLOWED: i32 = -25308;
@@ -169,6 +190,25 @@ mod ios {
         error
             .downcast_ref::<security_framework::base::Error>()
             .is_some_and(|error| error.code() == INTERACTION_NOT_ALLOWED)
+    }
+
+    /// The keychain outlives a deleted app, and the app's files do not. So
+    /// without this file, whatever the keychain has is from an earlier install:
+    /// the user deleted that app and expects its chats and sign-in to be gone.
+    pub(super) fn forget_earlier_install(store: &dyn CredentialStoreApi) -> Result<(), Error> {
+        let failed = |error: std::io::Error| Error::NoStorageAccess(Box::new(error));
+        let home = std::env::var_os("HOME")
+            .ok_or_else(|| Error::NotSupportedByStore("no home directory".into()))?;
+        let folder = PathBuf::from(home).join("Library/Application Support");
+        let installed = folder.join("phala-chat.installed");
+        if !installed.try_exists().map_err(failed)? {
+            for name in NAMES {
+                remove(&store.build(SERVICE, name, Some(&modifiers()))?)?;
+            }
+            fs::create_dir_all(folder).map_err(failed)?;
+            fs::write(installed, []).map_err(failed)?;
+        }
+        Ok(())
     }
 
     pub(super) fn modifiers() -> HashMap<&'static str, &'static str> {
@@ -194,6 +234,7 @@ pub fn phone_store() -> Result<Arc<CredentialStore>, Error> {
     #[cfg(target_os = "ios")]
     {
         let store = apple_native_keyring_store::protected::Store::new()?;
+        ios::forget_earlier_install(store.as_ref())?;
         Ok(store)
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -225,9 +266,17 @@ mod tests {
         assert_eq!(secrets.create("account"), Ok(false));
         assert_eq!(secrets.read("account").unwrap().unwrap(), key);
         assert_eq!(secrets.read("another"), Ok(None));
-        secrets.remove("account").unwrap();
-        secrets.remove("account").unwrap();
-        assert_eq!(secrets.read("account"), Ok(None));
+    }
+
+    #[test]
+    fn signing_out_forgets_every_secret() {
+        let secrets = Secrets::new(mock_store);
+        secrets.create(ACCOUNT_KEY).unwrap();
+        secrets.write(CREDENTIAL, b"token").unwrap();
+        secrets.clear().unwrap();
+        secrets.clear().unwrap();
+        assert_eq!(secrets.read(ACCOUNT_KEY), Ok(None));
+        assert_eq!(secrets.read(CREDENTIAL), Ok(None));
     }
 
     #[test]

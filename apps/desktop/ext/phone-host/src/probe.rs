@@ -6,8 +6,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    native::{stored, CREDENTIAL, SECRETS},
+    native::{stored, SECRETS},
     records::{open, seal, Place, SealError},
+    secrets::{ACCOUNT_KEY, CREDENTIAL},
 };
 
 #[derive(Deserialize)]
@@ -95,7 +96,7 @@ impl PhoneProbe {
 
     /// A short fingerprint of the phone's key, to see whether it stayed the same.
     pub async fn key_fingerprint() -> Result<Option<String>, String> {
-        stored(|| SECRETS.read("account-key"))
+        stored(|| SECRETS.read(ACCOUNT_KEY))
             .await
             .map(|key| key.map(|key| aci_protocol::digest::sha256_bare_hex(&key)[..16].to_owned()))
             .map_err(|error| error.to_string())

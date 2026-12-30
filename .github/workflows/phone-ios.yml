@@ -1,0 +1,95 @@
+# The phone app and its own module in an iPhone simulator. One job on a standard
+# runner, and a newer push takes its place, so that the desktop's checks get Macs.
+name: Phone iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/chat-phone]
+    paths:
+      - .github/workflows/phone-ios.yml
+      - apps/desktop/ext/pdf-text/**
+      - apps/desktop/ext/phone-host/**
+      - apps/desktop/phone/**
+      - apps/desktop/scripts/stage-*.mjs
+      - apps/desktop/src/nsh/chat/**
+      - services/chat/fixtures/sealed.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-ios
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/desktop
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app
+  SHOTS: ${{ github.workspace }}/shots
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &cache |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.nsh/builds
+            apps/desktop/ext/phone-host/target
+          key: &key phone-ios-${{ github.sha }}
+          restore-keys: phone-ios-
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.10.0 }
+      - name: AXe, which touches and reads the simulator's screen
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/axe.tar.gz" https://github.com/cameroncooke/AXe/releases/download/v2.4.1/AXe-macOS-v2.4.1-universal.tar.gz
+          echo "8863d3a5dea5d03347dcea593591556b71dec601b307135e659ac1848eb951bb  $RUNNER_TEMP/axe.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/axe" && tar -xzf "$RUNNER_TEMP/axe.tar.gz" -C "$RUNNER_TEMP/axe"
+          dirname "$(find "$RUNNER_TEMP/axe" -name axe -type f -perm +111 | head -1)" >> "$GITHUB_PATH"
+      - name: Boot the simulator
+        run: |
+          axe --version
+          rustup target add aarch64-apple-ios-sim
+          device=$(xcrun simctl list devices available -j | jq -r '.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-2"][] | select(.name == "iPhone 17") | .udid')
+          xcrun simctl boot "$device"
+          # Its Mac keyboard would keep the software keyboard away.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+      - run: npm ci --ignore-scripts
+      - name: Build the mock service
+        working-directory: apps/desktop/ext/phone-host
+        run: cargo build --locked --example mock-service --features mock-service
+      - name: Package both apps
+        run: |
+          cp ext/phone-host/{channel,files}.ts ext/phone-host/probe/
+          nsh package ext/phone-host/probe --target ios-simulator --out "$RUNNER_TEMP/probe"
+          node scripts/stage-phone.mjs
+          nsh package .nsh/chat-pilot --target ios-simulator --out "$RUNNER_TEMP/chat"
+          du -sh "$RUNNER_TEMP"/{probe,chat}/*.app
+      # Before the tests, so that a failing one does not lose a long build.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: *cache, key: *key }
+      - name: The app has no proxy and asks for nothing
+        run: |
+          app="$(echo "$RUNNER_TEMP"/chat/*.app)"
+          plutil -p "$app/Info.plist"
+          ! plutil -p "$app/Info.plist" | grep -E 'UsageDescription|UIBackgroundModes'
+          ! grep -raE 'private-ai-proxy|Local API|local gateway' "$app"
+      - name: Test the phone module
+        run: node ext/phone-host/probe/drive.mjs ios "$(echo "$RUNNER_TEMP"/probe/*.app)" ext/phone-host/target/debug/examples/mock-service
+      - name: Use Chat
+        if: ${{ !cancelled() }}
+        run: node phone/drive.mjs ios "$(echo "$RUNNER_TEMP"/chat/*.app)" "$SHOTS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: iphone-pictures, path: shots, if-no-files-found: ignore }

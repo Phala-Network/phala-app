@@ -23,6 +23,8 @@ Rules:
   every service is refused. The shared verifier is not linked yet.
 - A request that may have run is not sent again. A lost answer is `incomplete`,
   and the UI follows the run from where it was.
+- An app deleted and installed again starts without keys. The iPhone keychain
+  outlives a deleted app, so the first start after an install empties it.
 - An export is written to the app's private cache and deleted when the sheet
   closes. Android does not say when the chosen app has read the file, so there it
   is deleted at the next start. Errors and logs never name it.
@@ -38,5 +40,7 @@ cargo run --example mock-service --features mock-service -- 127.0.0.1:8790
 ```
 
 `probe/` is a small app that uses the module on a phone; `probe/drive.mjs`
-starts, kills, damages and reinstalls it on an emulator, in the *Phone host*
-workflow.
+starts, kills, damages and reinstalls it on an Android emulator and an iPhone
+simulator, in the *Phone host* and *Phone iOS*
+workflows. `../../phone/` is the app itself; its `drive.mjs` uses Chat and takes
+pictures.

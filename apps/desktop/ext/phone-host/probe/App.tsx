@@ -121,6 +121,10 @@ async function run() {
     const reply = await follow(await startRun("mock/long"));
     return { ...reply, ms: Date.now() - started };
   });
+  await attempt("signOut", async () => ({
+    state: await PhoneKey.clear(),
+    models: await api("/models").then(() => "answered", (error: { code?: string }) => error.code),
+  }));
   await files();
 }
 

@@ -9,14 +9,10 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::{
     attest::Attestor,
     channel::{on_network, Channel, ChannelError, Credential, Reply, Request},
-    secrets::{phone_store, SecretError, Secrets},
+    secrets::{phone_store, SecretError, Secrets, ACCOUNT_KEY, CREDENTIAL},
 };
 
 pub(crate) static SECRETS: Secrets = Secrets::new(phone_store);
-/// The key that opens every chat of this phone.
-const ACCOUNT_KEY: &str = "account-key";
-/// The issuer and token of the sign-in, as JSON.
-pub(crate) const CREDENTIAL: &str = "credential";
 
 /// The phone's key for its chats.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
@@ -63,6 +59,14 @@ impl PhoneKey {
     /// Makes a key if there is none. A locked or lost key is never replaced.
     pub async fn create() -> KeyState {
         stored(|| SECRETS.create(ACCOUNT_KEY).map(|_| KeyState::Ready))
+            .await
+            .unwrap_or_else(KeyState::from)
+    }
+
+    /// Forgets the key and the sign-in on this phone, a lost key included. For
+    /// signing out: the chats open again only with a passkey or recovery code.
+    pub async fn clear() -> KeyState {
+        stored(|| SECRETS.clear().map(|()| KeyState::Absent))
             .await
             .unwrap_or_else(KeyState::from)
     }

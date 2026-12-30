@@ -7,6 +7,8 @@ on:
       - .github/workflows/phone-host.yml
       - apps/desktop/ext/pdf-text/**
       - apps/desktop/ext/phone-host/**
+      - apps/desktop/phone/**
+      - apps/desktop/scripts/stage-*.mjs
       - services/chat/fixtures/sealed.json
   push:
     branches: [feat/chat-phone]
@@ -79,7 +81,7 @@ jobs:
           key: &android-key phone-host-android-${{ github.sha }}
           restore-keys: phone-host-android-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24 }
+        with: { node-version: 24, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with: { version: v0.10.0, components: android }
       - name: Android SDK and Rust target
@@ -88,12 +90,18 @@ jobs:
           rustup target add x86_64-linux-android
       - name: Build the mock service
         run: cargo build --locked --example mock-service --features mock-service
-      - name: Package the probe app
+      - name: Package both apps
         run: |
           cp channel.ts files.ts probe/
           rm -f ~/.android/debug.keystore
           nsh package probe --target android --abi x86_64 --out "$RUNNER_TEMP/apk"
           cp "$(find "$RUNNER_TEMP/apk" -name '*.apk')" "$RUNNER_TEMP/probe.apk"
+          cd ../..
+          npm ci --ignore-scripts
+          node scripts/stage-phone.mjs
+          nsh package .nsh/chat-pilot --target android --abi x86_64 --out "$RUNNER_TEMP/chat"
+          cp "$(find "$RUNNER_TEMP/chat" -name '*.apk')" "$RUNNER_TEMP/chat.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/chat.apk" | grep -E "^package|uses-permission"
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/probe.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
       # Before the emulator, so that a failing test does not lose a long build.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -109,7 +117,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           working-directory: apps/desktop/ext/phone-host
-          script: node probe/drive.mjs "$RUNNER_TEMP/probe.apk" target/debug/examples/mock-service
+          script: |
+            node probe/drive.mjs android "$RUNNER_TEMP/probe.apk" target/debug/examples/mock-service
+            node ../../phone/drive.mjs android "$RUNNER_TEMP/chat.apk" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: android-pictures, path: "${{ runner.temp }}/shots", if-no-files-found: ignore }
 
   # What real phones run. The emulator above has the machine's own processor type.
   android-arm64:

@@ -233,7 +233,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       const changed = [...news];
       news = new Set();
-      return Promise.all(changed.map(async (chat) => ({ chat, head: await headOf(chat) })));
+      const heads = await Promise.all(changed.map(async (chat) => {
+        const head = await headOf(chat);
+        // One just made gets its first record in a moment.
+        return head || !await keptChat(chat) ? [{ chat, head }] : [];
+      }));
+      return heads.flat();
     },
     async records(chat, known = () => 0) {
       await syncIfPossible(chat);

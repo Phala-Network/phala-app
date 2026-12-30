@@ -136,7 +136,7 @@ export function createChatEngine(options: EngineOptions) {
     change(id, (conversation) => changeReply(conversation, replyId, update));
 
   const records = createRecords({
-    storage, account: options.account, find, update: change, onStored: options.onStored,
+    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state.selectedId,
     onUnsaved: (unsaved) => {
       if (Boolean(state.history.unsaved) !== unsaved) publish({ ...state, history: { ...state.history, unsaved: unsaved || undefined } });
     },
@@ -181,7 +181,7 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
   const take = async (changes: readonly HeadChange[]) => {
-    const { added, projects, gone, settings } = await records.take(changes, () => state.selectedId);
+    const { added, projects, gone, settings } = await records.take(changes);
     const isListed = ({ id }: { id: string }) => Boolean(find(id));
     const goneHere = state.conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
     if (goneHere.length) drop(goneHere);

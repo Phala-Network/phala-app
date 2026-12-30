@@ -15,6 +15,8 @@ export interface RecordsOptions {
   /** Takes over what another tab or device wrote. */
   update: (id: string, change: (conversation: Conversation) => Conversation) => void;
   onUnsaved: (unsaved: boolean) => void;
+  /** The chat on the screen. */
+  shown: () => string;
   /** Called once a message of the user is stored. */
   onStored?: (messageId: string) => void;
 }
@@ -38,7 +40,7 @@ const isCompaction = (message: Message): message is AssistantMessage => message.
 const inOrder = <T extends Message>(messages: readonly T[]) => [...messages].sort((a, b) => a.createdAt - b.createdAt);
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : []);
 
-export function createRecords({ storage, account, find, update, onUnsaved, onStored }: RecordsOptions) {
+export function createRecords({ storage, account, find, update, onUnsaved, onStored, shown }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const storedMessages = new Map<string, Message>();
@@ -140,6 +142,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     return JSON.stringify(head) === JSON.stringify(base) ? undefined : head;
   };
 
+  /** What another device stored about a chat. Whoever reads a version here goes on with it, whatever the other one shows. */
+  const adopt = (current: Conversation, head: Head): Conversation => {
+    const next = { ...current, ...headOf(head) };
+    return current.id === shown() ? activePath(current).reduce(choose, next) : next;
+  };
+
   /** Messages first, so a chat in the list always has them. */
   const writeChat = async (id: string) => {
     const conversation = find(id);
@@ -150,7 +158,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     if (!head) return;
     const stored = await put(id, id, head, encode, (theirs, ours) => mergeHead(base, theirs, ours));
     heads.set(id, stored);
-    if (stored !== head) update(id, (current) => ({ ...current, ...headOf(mergeHead(head, stored, headOf(current))) }));
+    if (stored !== head) update(id, (current) => adopt(current, mergeHead(head, stored, headOf(current))));
   };
 
   /** Only what changed counts: another device may have changed the rest. */
@@ -209,7 +217,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const projectOf = (id: string, { kind: _, ...project }: StoredProject): Project => ({ id, ...project });
 
   /** Adds the messages that another device wrote to a chat whose messages are here. */
-  const takeMessages = async (id: string, shown: boolean) => {
+  const takeMessages = async (id: string) => {
     const conversation = find(id);
     if (!conversation || conversation.body) return;
     const all = [...conversation.messages, ...conversation.compactions ?? []];
@@ -219,7 +227,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     const newer = (await storage.records(id, revisionOf)).filter((record) => record.id !== id && record.revision > revisionOf(record.id)
       && !writing.has(record.id) && (isMessage(record) || roleOf(record) === "compaction"));
     if (!newer.length) return;
-    if (!shown && !writing.size && !changed(conversation).length) {
+    if (id !== shown() && !writing.size && !changed(conversation).length) {
       // Read when it is opened.
       return update(id, (current) => ({ ...current, messages: [], compactions: undefined, body: "absent" }));
     }
@@ -237,8 +245,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   return {
-    /** Takes over what changed at the service, in the chats that are here too. `shown` is the chat whose messages are on the screen. */
-    take: (changes: readonly HeadChange[], shown: () => string) => inTurn(async (): Promise<News> => {
+    /** Takes over what changed at the service, in the chats that are here too. */
+    take: (changes: readonly HeadChange[]) => inTurn(async (): Promise<News> => {
       const news: News = { added: [], projects: [], gone: [] };
       for (const { chat, head } of changes) {
         if (!head) {
@@ -266,12 +274,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!base) news.added.push(listed(head, stored));
           else {
             const { binnedUntil, deleteAt } = head;
-            update(chat, (current) => {
-              const next = { ...current, ...(isNew && headOf(mergeHead(base, stored, headOf(current)))), binnedUntil, deleteAt };
-              // Whoever reads a version goes on with it, whatever another device shows.
-              return shown() === chat ? activePath(current).reduce(choose, next) : next;
-            });
-            await takeMessages(chat, shown() === chat);
+            update(chat, (current) => ({ ...(isNew ? adopt(current, mergeHead(base, stored, headOf(current))) : current), binnedUntil, deleteAt }));
+            await takeMessages(chat);
           }
         } catch {
           // What this version cannot read stays as it is here.

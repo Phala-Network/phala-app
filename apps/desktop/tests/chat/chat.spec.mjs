@@ -26,6 +26,10 @@ async function signIn(page, user, provider = "RedPill") {
   await page.getByRole("button", { name: "Agree" }).click();
 }
 
+/** Where passkeys do not work, the code is the only way. */
+const withCode = (page) => page.getByRole("button", { name: /^(Use a recovery code instead|Create recovery code)$/ });
+const recoveryCode = (page) => page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
+
 /** Playwright's WebKit has no passkeys, so there the app must not offer one. */
 async function declinePasskey(page) {
   if (page.context().browser().browserType().name() !== "webkit") return page.getByRole("button", { name: "Not now" }).click();
@@ -33,11 +37,22 @@ async function declinePasskey(page) {
   await expect(page.getByRole("button", { name: "Not now" })).toHaveCount(0);
 }
 
+/** Only Chromium has a passkey device for tests. */
+async function addPasskeyDevice(page) {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send("WebAuthn.enable");
+  await devtools.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true,
+    isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+  return devtools;
+}
+
 /** Makes the user's first chats, and returns the recovery code. */
 async function setUp(page, user, provider) {
   await signIn(page, user, provider);
-  await page.getByRole("button", { name: "Use a recovery code instead" }).click();
-  const code = await page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
+  await withCode(page).click();
+  const code = await recoveryCode(page);
   await page.getByRole("button", { name: "I have saved it" }).click();
   await declinePasskey(page);
   await expect(encrypted(page)).toBeVisible();
@@ -189,7 +204,7 @@ test("without the code there are only new chats, and the old ones stay", async (
   await other.getByRole("button", { name: "Unlock" }).click();
   await expect(other.getByText("This code opens none of your chats. Check it and try again.")).toBeVisible();
   await other.getByRole("button", { name: "I cannot open these chats" }).click();
-  await other.getByRole("button", { name: "Use a recovery code instead" }).click();
+  await withCode(other).click();
   await other.getByRole("button", { name: "I have saved it" }).click();
   await declinePasskey(other);
   await expect(encrypted(other)).toBeVisible();
@@ -199,15 +214,64 @@ test("without the code there are only new chats, and the old ones stay", async (
   await expect(page.getByText("You said: The old chat")).toBeVisible();
 });
 
+test("chats start with a passkey alone, and the code saved afterwards opens them too", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  await addPasskeyDevice(page);
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+  await page.getByRole("button", { name: "Show recovery code" }).click();
+  const code = await recoveryCode(page);
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await send(page, "No code first");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText("You said: No code first")).toBeVisible();
+});
+
+test("a project's file reaches the model, and is there again after a reload", async ({ page }) => {
+  await setUp(page, newUser());
+  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Shed");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add files" }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
+  await expect(page.getByText("notes.txt")).toBeVisible();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("navigation").getByText("Shed")).toBeVisible();
+  await send(page, "First");
+  await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
+  await send(page, "Second");
+  await expect(page.getByText("You said: Second I know the word lantern")).toBeVisible();
+});
+
+test("a message deleted on one device is gone on the other at once", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  await send(page, "Better forgotten");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
+  await page.getByRole("button", { name: "More actions" }).first().click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await page.getByRole("button", { name: "Delete only this message" }).click();
+  await expect(other.getByText("Message deleted")).toBeVisible();
+  await expect(other.getByLabel("You: Better forgotten")).toHaveCount(0);
+});
+
 test("a passkey opens the chats on a device without the key", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
   const user = newUser();
-  const devtools = await page.context().newCDPSession(page);
-  await devtools.send("WebAuthn.enable");
-  await devtools.send("WebAuthn.addVirtualAuthenticator", { options: {
-    protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true,
-    isUserVerified: true, automaticPresenceSimulation: true,
-  } });
+  const devtools = await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Use a recovery code instead" }).click();
   await page.getByRole("button", { name: "I have saved it" }).click();

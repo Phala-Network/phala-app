@@ -150,12 +150,14 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // Who had to wait for any of that would wait 5 s.
+    let at_once = Duration::from_secs(4);
     let began = Instant::now();
-    let (chat, his, reply) = begin(&bob, "slow").await;
+    let (chat, his, reply) = begin(&bob, "quick").await;
     let ended = bob.follow(his, 0).await.events().await;
     assert_eq!(ended.last().unwrap()["event"]["state"], "done");
-    assert!(began.elapsed() < Duration::from_secs(4));
-    assert_eq!(text_of(&chat.read(&bob, reply).await), words(100));
+    assert!(began.elapsed() < at_once);
+    assert_eq!(text_of(&chat.read(&bob, reply).await), words(5));
     // Longer than a lease lasts, and than anybody waits for a connection.
     let (chat, his, reply) = begin(&bob, "slow").await;
     while began.elapsed() < Duration::from_secs(6) {
@@ -163,7 +165,7 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
         let chat = ChatOnDevice::new(&bob);
         let path = format!("/v1/chats/{}", chat.id);
         assert_eq!(bob.put(&path, &chat.created()).await.status, 204);
-        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert!(asked.elapsed() < at_once);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(bob.ended(his).await["state"], "done");

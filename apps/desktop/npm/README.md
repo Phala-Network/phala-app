@@ -175,4 +175,4 @@ It uses the semver CLI at the same pinned version as
 the desktop release tooling's dependency to compare the wrapper with `beta`.
 
 The other release channels are listed in the
-[release contract](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/cli-distribution.md#release-contract).
+[release contract](../docs/cli-distribution.md#release-contract).

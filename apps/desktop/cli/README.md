@@ -2,9 +2,9 @@
 
 This crate builds the `pap` CLI of Private AI Proxy: every command-line
 surface, the ACI relying-party verifier, the local verifying proxy, and the
-`private-ai-proxy-service` entry point. [The CLI reference](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/cli.md)
+`private-ai-proxy-service` entry point. [The CLI reference](../docs/cli.md)
 documents the commands, flags and exit codes, and
-[the architecture](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/client-architecture.md) places this crate among the
+[the architecture](../docs/client-architecture.md) places this crate among the
 others.
 
 ```bash

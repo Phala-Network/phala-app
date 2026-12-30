@@ -4,7 +4,7 @@ Tests a Linux x64 desktop package against the live RedPill service
 with every supported coding agent: Claude Code, Codex, DeepSeek Harness,
 OpenCode, Pi, Oh My Pi, OpenClaw and Hermes. `Desktop live E2E` (`.github/workflows/desktop-e2e.yml`)
 runs it nightly and before tagging any beta or stable release
-([Live end-to-end test](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/distribution.md#live-end-to-end-test)).
+([Live end-to-end test](../docs/distribution.md#live-end-to-end-test)).
 
 `run.sh` verifies the package against the release's `SHA256SUMS` and starts a
 fresh `ubuntu:24.04` container. There it installs the package, Node.js and
@@ -181,7 +181,7 @@ the live key.
 The **Release gate** job runs on `main` for a full live run without a tag.
 It requires all same-run package builds, both live agent jobs, the Linux
 systemd rows, macOS DMG, Windows NSIS and the Windows script rows to pass.
-[Pre-tag runbook](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/distribution.md#pre-tag-live-e2e-gate)
+[Pre-tag runbook](../docs/distribution.md#pre-tag-live-e2e-gate)
 
 Published-stable jobs appear as `published stable <version> channel check`
 and report the health of the published channels independently of the gate.

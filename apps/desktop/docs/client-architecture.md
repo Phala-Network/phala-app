@@ -294,8 +294,29 @@ on an unattended machine needs no unlocked OS keychain.
 The app is shown as Phala, with the tagline Private AI. Installers and
 packages still identify the installation as Private AI Proxy (see "Branding" in
 the [README](../README.md#branding)).
-The application identifier is `org.dstack.private-ai-proxy`; storage and
-credential services use the new identity. The local client key is `sk-pap-`
+The system knows the app as `com.phala.app`. Through 0.17.0 it was
+`org.dstack.private-ai-proxy`, which still names the data directories, the login
+service (`org.dstack.private-ai-proxy.backend`), the Windows pipe and
+`/usr/lib/org.dstack.private-ai-proxy`. Links open the app with either
+identifier as their scheme. The Mac App Store build keeps the previous bundle
+identifier (`src-tauri/tauri.appstore.conf.json`), because an App Store app
+cannot change it.
+
+What the change means for an existing installation:
+
+- **macOS** treats it as a new app: it asks about notifications again, and Open
+  at Login is off. The app asks once whether to turn that on. An app installed
+  from the disk image stands beside `Private AI Proxy.app`, and the two cannot
+  share the background service. The new app offers to quit the previous one and
+  move it to the Trash, only if it has the previous identifier and a Developer
+  ID signature of the same team. Nothing is removed without that answer.
+- **Windows** keeps one Installed apps entry and the Open at Login entry, which
+  use the install name. A taskbar pin made before the change may need to be
+  pinned again.
+- **Linux** installs a second, hidden desktop entry under the previous name, so
+  that pinned launchers and default link handlers still work.
+
+The local client key is `sk-pap-`
 followed by 64 lowercase hexadecimal characters; it authenticates local
 inference, not backend administration. Old beta configuration is not migrated.
 

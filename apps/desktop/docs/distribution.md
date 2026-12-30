@@ -683,6 +683,11 @@ open the app where the updater put it, so an app updated from 0.17.0 becomes
 `Phala.app` with the update after that. Keep `darwin-aarch64` for as long as
 0.17.0 can update.
 
+`desktop-macos-upgrade.yml` checks this path: it builds 0.17.0 and the current
+version with a key made for the run, and updates one to the other from a local
+feed. The Linux and Windows package jobs upgrade the published release instead
+(`scripts/check-installed-linux.sh`, `scripts/check-upgrade-windows.ps1`).
+
 ### Legacy feed
 
 The legacy GitHub `desktop-updates-stable` release is an upload-only bridge

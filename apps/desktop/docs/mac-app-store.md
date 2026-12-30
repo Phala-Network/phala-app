@@ -69,7 +69,7 @@ Cleanup runs with `always()`, including failed preflight runs. Keep the ASC app 
 explicit App ID `org.dstack.private-ai-proxy`, team, agreements and applicable
 tax/banking details ready; the initial preflight checks credential format, while
 asc checks authentication and resolves exactly one app record by the bundle
-identifier in `src-tauri/tauri.conf.json` before validation and delivery.
+identifier in `src-tauri/tauri.appstore.conf.json` before validation and delivery.
 
 A release's committed version must be stable. CFBundleVersion is one to three
 period-separated integers of at most 18 characters, and for a Mac app it must

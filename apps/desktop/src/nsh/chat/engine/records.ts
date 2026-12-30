@@ -1,6 +1,7 @@
 // Saves chats as records: only what changed, in order, and never over what
 // another tab or device wrote meanwhile.
-import { type ChatRecord, type ChatStorage, RevisionConflict } from "./storage";
+import { dateFits, deleteDate } from "./auto-delete";
+import { type ChatRecord, type ChatStorage, type DeleteDate, RevisionConflict } from "./storage";
 import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, mergeHead, mergeMessage } from "./stored";
 import { shellOf, withFollowing } from "./tree";
 import { ChatError, type ChatSettings, type Conversation, type Message, type TurnStore } from "./types";
@@ -36,6 +37,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     storedMessages.set(message.id, message);
     if (first && message.role === "user") onStored?.(message.id);
   };
+  let settings: ChatSettings = { instructions: "" };
   const known = ({ chat, id, revision }: ChatRecord) => revisions.set(place(chat, id), revision);
 
   // One write after another, so an older state never lands on a newer one.
@@ -43,6 +45,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const unsaved = new Set<string>();
   const enqueue = (id: string, task: () => Promise<void>) => {
     writes = writes.then(task).then(() => unsaved.delete(id), () => unsaved.add(id)).then(() => onUnsaved(unsaved.size > 0));
+  };
+
+  /** Runs after the writes before it. Who asked learns how it went. */
+  const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = writes.then(task);
+    writes = result.then(() => {}, () => {});
+    return result;
   };
 
   /** Another device put the chat into the bin. What was not saved is, once it is restored. */
@@ -128,6 +137,28 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     if (stored !== head) update(id, (current) => ({ ...current, ...headOf(mergeHead(head, stored, headOf(current))) }));
   };
 
+  /** Only what changed counts: another device may have changed the rest. */
+  const putSettings = async (change: Partial<ChatSettings>) => {
+    settings = await put(account, account, { ...settings, ...change }, encode, (theirs) => ({ ...theirs, ...change }));
+  };
+
+  /** By what is stored now: another device may have written in a chat. */
+  const setDates = async (days: number | undefined, now: number) => {
+    const dates = (await storage.heads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
+      if (chat === account) return [];
+      let updatedAt: number;
+      try {
+        ({ updatedAt } = decode<Head>(data));
+      } catch {
+        // Nobody knows how old it is.
+        return !days && deleteAt ? [{ chat, deleteAt: null }] : [];
+      }
+      return dateFits({ updatedAt, deleteAt }, days, now) ? [] : [{ chat, deleteAt: deleteDate({ updatedAt }, days, now) }];
+    });
+    if (!dates.length) return;
+    for (const { chat, deleteAt } of await storage.setDeleteDates(dates)) update(chat, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
+  };
+
   /** A message as it is stored, with its images. */
   const open = async (record: ChatRecord): Promise<Message> => {
     const message = decodeMessage(record.data);
@@ -149,7 +180,6 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     async load() {
       const conversations: Conversation[] = [];
       const unfinished: string[] = [];
-      let settings: ChatSettings | undefined;
       let unreadable = 0;
       for (const record of await storage.heads()) {
         try {
@@ -160,7 +190,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           }
           const head = decode<Head>(record.data);
           heads.set(record.chat, head);
-          conversations.push({ id: record.chat, ...headOf(head), binnedUntil: record.binnedUntil, messages: [], body: "absent" });
+          conversations.push({ id: record.chat, ...headOf(head), binnedUntil: record.binnedUntil, deleteAt: record.deleteAt, messages: [], body: "absent" });
           if (head.unfinished) unfinished.push(record.chat);
         } catch {
           if (!record.binnedUntil) unreadable += 1;
@@ -185,7 +215,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
      * Starts the run of a reply, which stores the chat's unsaved records in the
      * same step. `send` tells whether it did. What it did not store is saved on its own.
      */
-    start<T extends { created: boolean }>(id: string, replyId: string, send: (store: TurnStore) => Promise<T>): Promise<T> {
+    start<T extends { created: boolean }>(id: string, replyId: string, send: (store: Omit<TurnStore, "deleteAt">) => Promise<T>): Promise<T> {
       const started = writes.then(async () => {
         const conversation = find(id);
         const reply = conversation?.messages.find((message) => message.id === replyId);
@@ -218,54 +248,60 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       enqueue(id, () => writeChat(id).catch((error) => noteBinned(id, error)));
     },
 
-    saveSettings: (settings: ChatSettings) =>
-      enqueue(account, async () => void await put(account, account, settings, encode, (theirs, ours) => ({ ...theirs, ...ours }))),
+    saveSettings: (change: Partial<ChatSettings>) => enqueue(account, () => putSettings(change)),
+
+    /** Gives every chat its date first, then stores the setting. */
+    autoDelete: (days: number | undefined, now: number) => inTurn(async () => {
+      await setDates(days, now);
+      await putSettings({ autoDeleteDays: days });
+    }),
+
+    /** Gives every chat the date that the setting asks for. */
+    renewDates: (days: number | undefined, now: number) => inTurn(() => setDates(days, now)),
 
     /**
      * Deletes a message for good, with all that follow it if asked, wherever they
      * are stored. Tells which those are, and whether any other message is stored.
      */
-    erase: (chat: string, messageId: string, following: boolean) => new Promise<{ ids: string[]; others: boolean }>((resolve, reject) => {
-      writes = writes.then(async () => {
-        for (let tries = 1; ; tries++) {
-          // As it is stored now: another device may have written, and it has everything that must go.
-          const stored = (await storage.records(chat)).filter(({ id }) => id !== chat).map((record) => ({ record, message: decodeMessage(record.data) }));
-          const messages = stored.filter(({ record }) => isMessage(record)).map(({ message }) => message);
-          const erased = following ? withFollowing(messages, messageId) : messages.filter(({ id }) => id === messageId);
-          const ids = new Set(erased.map(({ id }) => id));
-          const revisionOf = new Map(stored.map(({ record }) => [record.id, record.revision]));
-          // Another version of a message has the same images.
-          const used = new Set(messages.filter(({ id }) => !ids.has(id)).flatMap(imagesOf));
-          const shells = erased.filter((message) => !message.erased).map((message): ChatRecord =>
-            ({ chat, id: message.id, revision: revisionOf.get(message.id)! + 1, data: encodeMessage(shellOf(message)) }));
-          const covered = (from: Message) => {
-            const seen = new Set<string>();
-            for (let at = from.parentId; at && !seen.has(at); at = messages.find(({ id }) => id === at)?.parentId ?? null) {
-              if (ids.has(at)) return true;
-              seen.add(at);
-            }
-            return false;
-          };
-          const removed = erased.flatMap(imagesOf).filter((id) => !used.has(id));
-          try {
-            if (shells.length) {
-              await storage.erase(chat, {
-                messages: shells, images: removed,
-                compactions: stored.filter(({ record, message }) => !isMessage(record) && covered(message)).map(({ record }) => record.id),
-              });
-            }
-          } catch (error) {
-            const changed = error instanceof RevisionConflict || (error instanceof ChatError && error.kind === "conflict");
-            if (!changed || tries === ERASE_TRIES) throw error;
-            continue;
+    erase: (chat: string, messageId: string, following: boolean) => inTurn(async () => {
+      for (let tries = 1; ; tries++) {
+        // As it is stored now: another device may have written, and it has everything that must go.
+        const stored = (await storage.records(chat)).filter(({ id }) => id !== chat).map((record) => ({ record, message: decodeMessage(record.data) }));
+        const messages = stored.filter(({ record }) => isMessage(record)).map(({ message }) => message);
+        const erased = following ? withFollowing(messages, messageId) : messages.filter(({ id }) => id === messageId);
+        const ids = new Set(erased.map(({ id }) => id));
+        const revisionOf = new Map(stored.map(({ record }) => [record.id, record.revision]));
+        // Another version of a message has the same images.
+        const used = new Set(messages.filter(({ id }) => !ids.has(id)).flatMap(imagesOf));
+        const shells = erased.filter((message) => !message.erased).map((message): ChatRecord =>
+          ({ chat, id: message.id, revision: revisionOf.get(message.id)! + 1, data: encodeMessage(shellOf(message)) }));
+        const covered = (from: Message) => {
+          const seen = new Set<string>();
+          for (let at = from.parentId; at && !seen.has(at); at = messages.find(({ id }) => id === at)?.parentId ?? null) {
+            if (ids.has(at)) return true;
+            seen.add(at);
           }
-          shells.forEach(known);
-          // An unsaved version of the message may still need them.
-          for (const id of removed) images.delete(id);
-          for (const message of erased) storedMessages.set(message.id, shellOf(message));
-          return resolve({ ids: [...ids], others: messages.some((message) => !message.erased && !ids.has(message.id)) });
+          return false;
+        };
+        const removed = erased.flatMap(imagesOf).filter((id) => !used.has(id));
+        try {
+          if (shells.length) {
+            await storage.erase(chat, {
+              messages: shells, images: removed,
+              compactions: stored.filter(({ record, message }) => !isMessage(record) && covered(message)).map(({ record }) => record.id),
+            });
+          }
+        } catch (error) {
+          const changed = error instanceof RevisionConflict || (error instanceof ChatError && error.kind === "conflict");
+          if (!changed || tries === ERASE_TRIES) throw error;
+          continue;
         }
-      }).catch(reject);
+        shells.forEach(known);
+        // An unsaved version of the message may still need them.
+        for (const id of removed) images.delete(id);
+        for (const message of erased) storedMessages.set(message.id, shellOf(message));
+        return { ids: [...ids], others: messages.some((message) => !message.erased && !ids.has(message.id)) };
+      }
     }),
 
     /** The chat is back in the list when this fails. */

@@ -124,13 +124,14 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = now();
       if (store) {
-        const { chat, records, reply: { id, parentId, createdAt, baseRevision } } = store;
+        const { chat, records, deleteAt, reply: { id, parentId, createdAt, baseRevision } } = store;
         const base = await chats.record(chat, id);
         if ((base?.revision ?? 0) !== baseRevision) throw new ChatError("conflict", "This chat was changed in another tab.");
         for (const item of records) await write(item);
         const reply: AssistantMessage = base ? decode(base.data)
           : { role: "assistant", id, parentId, createdAt, model: turn.model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at: startedAt, state: "open" } };
         await write({ chat, id, revision: baseRevision + 1, data: encode(beginRun(reply, { id: turn.id, startedAt })) });
+        await chats.setDeleteDates([{ chat, deleteAt }]);
       }
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, startedAt)));
       return { startedAt, created: true };

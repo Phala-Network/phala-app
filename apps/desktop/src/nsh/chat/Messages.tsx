@@ -58,11 +58,9 @@ async function copy(id: string, item: ClipboardItem) {
   setTimeout(() => { if (copied() === id) copied.set(""); }, 1600);
 }
 
-/** Apps that take formatting get it, others the text without its Markdown marks. */
-export function copyReply(message: AssistantMessage) {
-  const document = TextView.parse(textOf(message));
-  return copy(message.id, { text: TextView.plainText(document), html: toHtml(document) });
-}
+/** Apps that take formatting get it, others the Markdown. */
+export const copyReply = (message: AssistantMessage) =>
+  copy(message.id, { text: textOf(message), html: toHtml(TextView.parse(textOf(message))) });
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
@@ -81,9 +79,8 @@ function More(props: { message: Message; actions: MessageActions }) {
   const sections = (): ActionSection[] => {
     const { message, actions: { branch, remove } } = props;
     return [
-      ...(message.role === "assistant" && textOf(message) ? [{ actions: [
-        { label: t("message.copyMarkdown"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copy(message.id, { text: textOf(message) }) },
-        ...(branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) }] : []),
+      ...(message.role === "assistant" && textOf(message) && branch ? [{ actions: [
+        { label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) },
       ] }] : []),
       { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => remove(message) }] },
     ];

@@ -3,6 +3,7 @@ import { cleanup, effect, keymap, platform, signal, Text, untracked, View } from
 import type { MenuItem } from "nsh/desktop";
 import { Sheet } from "../ui";
 import { t, type TextKey } from "./i18n";
+import { enterSends } from "./preferences";
 
 export interface Commands {
   search: () => void;
@@ -57,9 +58,10 @@ export function bindShortcuts(commands: Commands, active: () => boolean) {
 /** Whether there is a keyboard to use them with. */
 export const hasKeyboard = () => platform.desktop;
 
+/** For who has Enter add a line. */
+export const SEND_KEYS = "mod+enter";
+
 const ROWS: readonly { keys: string; text: TextKey }[] = [
-  { keys: "enter", text: "keys.send" },
-  { keys: "shift+enter", text: "keys.newLine" },
   { keys: "escape", text: "keys.stop" },
   { keys: KEYS.focusMessage, text: "keys.focus" },
   { keys: KEYS.copyReply, text: "keys.copyReply" },
@@ -72,7 +74,11 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
 ];
 
 export function ShortcutsSheet(props: { settings: boolean; onClose: () => void }) {
-  const rows = () => ROWS.filter(({ keys }) => props.settings || keys !== KEYS.settings);
+  const rows = () => [
+    { keys: enterSends() ? "enter" : SEND_KEYS, text: "keys.send" as const },
+    { keys: enterSends() ? "shift+enter" : "enter", text: "keys.newLine" as const },
+    ...ROWS.filter(({ keys }) => props.settings || keys !== KEYS.settings),
+  ];
   return (
     <Sheet open title={t("keys.title")} onClose={props.onClose}>
       <View class="overflow-hidden rounded-(--radius-group) border border-border">

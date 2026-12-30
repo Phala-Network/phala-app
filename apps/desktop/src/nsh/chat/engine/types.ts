@@ -234,6 +234,8 @@ export interface Conversation {
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
   binnedUntil?: number;
+  /** The service deletes the chat for good at this time, as the user's setting asks. */
+  deleteAt?: number;
   /** A reply ended here while another conversation was open. */
   unread?: boolean;
   createdAt: number;
@@ -250,6 +252,8 @@ export interface Conversation {
 export interface ChatSettings {
   /** What the user wants every reply to know or follow. */
   instructions: string;
+  /** Delete a chat for good this many days after its last message. Never when absent. */
+  autoDeleteDays?: number;
 }
 
 export interface ChatState {
@@ -281,6 +285,8 @@ export interface TurnStore {
   };
   /** The user's message and the chat's summary, as far as they are not stored yet. */
   records: readonly ChatRecord[];
+  /** When the service deletes the chat by itself; `null` for never. */
+  deleteAt: number | null;
 }
 
 /** One question to a model. The service answers it in a run of its own. */

@@ -14,6 +14,14 @@ export interface ChatRecord {
 export interface ChatHead extends ChatRecord {
   /** The chat is in the bin, and deleted for good at this time. */
   binnedUntil?: number;
+  /** The chat is deleted for good at this time, in the bin or not. */
+  deleteAt?: number;
+}
+
+export interface DeleteDate {
+  chat: string;
+  /** `null` for never. */
+  deleteAt: number | null;
 }
 
 export interface Erased {
@@ -67,6 +75,12 @@ export interface ChatStorage {
   bin(chat: string): Promise<number>;
   /** Takes a chat out of the bin. One that is gone is `notFound`. */
   restore(chat: string): Promise<void>;
+  /**
+   * Sets when chats are deleted for good by themselves, for any number of them, and
+   * returns the dates that hold now: one less than a day ahead is moved to that. A
+   * chat that is gone is missing. The later call wins.
+   */
+  setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
   /** Deletes a chat with all its records and images, for good. */
   remove(chat: string): Promise<void>;
 }
@@ -82,12 +96,17 @@ export interface KeyValues {
 /** How long the bin keeps a chat. The service decides it. */
 export const BIN = 30 * 24 * 60 * 60 * 1000;
 
+/** The least time before a chat is deleted by itself. The service decides it. */
+const LEAST = 24 * 60 * 60 * 1000;
+
 /** Keeps the data as it is given: for memory, tests and sample chats only. */
 export function plainStorage(values: KeyValues, prefix = "", now = Date.now): ChatStorage {
   const place = (chat: string, id: string) => `${prefix}${chat}/${id}`;
   const image = (chat: string, id: string) => place(chat, `image/${id}`);
   const bin = (chat: string) => place(chat, "bin/until");
-  const binnedUntil = async (chat: string) => Number(await values.getItem(bin(chat))) || undefined;
+  const deletion = (chat: string) => place(chat, "delete/at");
+  const timeAt = async (key: string) => Number(await values.getItem(key)) || undefined;
+  const binnedUntil = (chat: string) => timeAt(bin(chat));
   const existing = async (chat: string) => {
     if (await values.getItem(place(chat, chat)) === null) throw new ChatError("notFound", "The chat was deleted.");
   };
@@ -115,8 +134,8 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
   return {
     async heads() {
       const heads = await Promise.all((await readAll((await list()).filter(([chat, id]) => chat === id)))
-        .map(async (head) => ({ ...head, binnedUntil: await binnedUntil(head.chat) })));
-      const over = heads.filter((head) => head.binnedUntil && head.binnedUntil <= now());
+        .map(async (head) => ({ ...head, binnedUntil: await binnedUntil(head.chat), deleteAt: await timeAt(deletion(head.chat)) })));
+      const over = heads.filter((head) => Math.min(head.binnedUntil ?? Infinity, head.deleteAt ?? Infinity) <= now());
       for (const { chat } of over) await remove(chat);
       return heads.filter((head) => !over.includes(head));
     },
@@ -160,6 +179,16 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     async restore(chat) {
       await existing(chat);
       await values.removeItem(bin(chat));
+    },
+    async setDeleteDates(dates) {
+      const set: DeleteDate[] = [];
+      for (const { chat, deleteAt } of dates) {
+        if (await values.getItem(place(chat, chat)) === null) continue;
+        const at = deleteAt && Math.max(deleteAt, now() + LEAST);
+        await (at ? values.setItem(deletion(chat), String(at)) : values.removeItem(deletion(chat)));
+        set.push({ chat, deleteAt: at });
+      }
+      return set;
     },
     remove,
   };

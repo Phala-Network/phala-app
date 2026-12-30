@@ -52,6 +52,7 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
     }),
     bin: storage.bin,
     restore: storage.restore,
+    setDeleteDates: storage.setDeleteDates,
     remove: storage.remove,
   };
 

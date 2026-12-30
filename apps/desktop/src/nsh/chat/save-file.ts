@@ -2,7 +2,7 @@ import { platform } from "nsh";
 
 export type SaveFile = (name: string, content: string) => void | Promise<void>;
 
-const TYPES: Record<string, string> = { json: "application/json", md: "text/markdown", csv: "text/csv" };
+const TYPES: Record<string, string> = { json: "application/json", md: "text/markdown", csv: "text/csv", txt: "text/plain" };
 
 /** A download in a browser. NSH has no way to hand a file to the user on a phone yet. */
 export const downloadFile: SaveFile | undefined = platform.os !== "web" ? undefined : (name, content) => {

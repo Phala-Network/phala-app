@@ -64,7 +64,7 @@ export type VaultState =
     vaults: readonly ChatSet[];
     /** Somebody had asked to delete these chats, and opening them stopped that. */
     deletionStopped?: boolean;
-    /** The key is at hand, so a passkey can be added without the code. */
+    /** Passkeys work here, none opened these chats, and the key is at hand: one can be added without the code. */
     canAddPasskey: boolean;
   };
 
@@ -102,7 +102,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
   let vaults: readonly Vault[] = [];
   /** A key made here, until its code is saved. */
   let making: { id: string; code: string; raw: Bytes } | undefined;
-  /** The open key, only until the passkey is added or the page goes. */
+  /** The open key, only while a passkey is offered. */
   let atHand: Bytes | undefined;
 
   const show = (next: VaultState) => { if (!closed) state.set(next); };
@@ -120,9 +120,9 @@ export function createVaultStore({ account, name, address, platform, device, pas
       session: { vault: key.vault, storage, transport: serviceTransport({ service, inVault: inside, chats: storage, platform }) },
     });
   };
-  const unlocked = async (key: AccountKey, raw: Bytes) => {
+  const unlocked = async (key: AccountKey, raw: Bytes, byPasskey = false) => {
     await device.writeKey(account, key, raw);
-    atHand = raw;
+    atHand = !byPasskey && await passkeys?.usable() ? raw : undefined;
     open(key);
   };
   const forget = async (key: AccountKey) => {
@@ -178,10 +178,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
     making = { id: crypto.randomUUID(), code: newRecoveryCode(), raw: newAccountKey() };
     show({ state: "saveCode", code: making.code });
   };
-  const tryUnlock = async (opener: (vault: Vault) => Promise<Bytes | undefined>, none: VaultTrouble) => {
+  const tryUnlock = async (opener: (vault: Vault) => Promise<Bytes | undefined>, none: VaultTrouble, byPasskey = false) => {
     const found = await unlock(service, vaults, opener);
     if (!found) return none;
-    await unlocked(found.key, found.raw);
+    await unlocked(found.key, found.raw, byPasskey);
   };
 
   return {
@@ -229,7 +229,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
       } catch {
         return "passkeyRefused";
       }
-      return tryUnlock(opener, "noPasskey");
+      return tryUnlock(opener, "noPasskey", true);
     }),
     /** Needs `canAddPasskey`. */
     addPasskey: () => act(async () => {

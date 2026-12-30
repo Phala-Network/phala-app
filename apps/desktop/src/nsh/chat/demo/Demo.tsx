@@ -1,5 +1,5 @@
 // Chat with a made-up account and sample replies, for previews without the service.
-import { effect, signal, Storage, Text, View } from "nsh";
+import { signal, Storage, Text, View } from "nsh";
 import { Icon, icons, Menu, MenuItem, MenuSeparator, MenuText, toneColor } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { type Account, type AccountStore, createAccountStore } from "../account-store";
@@ -8,14 +8,12 @@ import { ChatPage } from "../ChatPage";
 import { t } from "../i18n";
 import type { AppearanceSetting } from "../SettingsSheet";
 import { type ChatHost, createChatStore } from "../store";
+import { lastSelected, rememberSelected } from "../tab";
 import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
 import { samples, suggestions } from "./samples";
 
 const MODEL = "chat.model";
-/** The chat this tab shows, for a reload. A new tab has none and opens a new chat. */
-const SELECTED = "chat.selected";
-const tab = typeof sessionStorage === "undefined" ? undefined : sessionStorage;
 
 const STATES: readonly DemoState[] = [
   "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "nearlyFull", "tooLong",
@@ -70,18 +68,13 @@ function Chat(props: {
       models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
     }),
     storage,
-    selected: tab?.getItem(SELECTED) ?? undefined,
+    selected: lastSelected(),
     model: props.model,
     onModelChange: props.onModel,
     online: () => props.state !== "offline",
     host: props.host,
   });
-  effect(() => {
-    const { id, temporary, messages: { length } } = store.selected();
-    if (store.history().state !== "ready") return;
-    if (length && !temporary) tab?.setItem(SELECTED, id);
-    else tab?.removeItem(SELECTED);
-  });
+  rememberSelected(store);
   const restart = async () => {
     store.removeAll();
     await store.engine.saved();

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Runs the web app in a browser against the real chat service, all in containers
+# that share one private network: Postgres, `chat-stand-in` and the browser.
+#
+#   apps/desktop/tests/chat/run.sh [part of a test's name]
+#
+# CHAT_IMAGE needs nsh, git, npm and Playwright with its browsers. The Rust build
+# and downloads stay in the volumes chat-cargo, chat-git and CHAT_TARGET.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/../../../.." && pwd)
+image=${CHAT_IMAGE:?a container image with nsh and Playwright}
+target=${CHAT_TARGET:-chat-target}
+name=chat-run-$$
+web=http://localhost:8123
+work=apps/desktop/.nsh/run
+mounts=(-v "$repo:$repo" -w "$repo")
+
+cleanup() { docker rm -f "$name-db" "$name-service" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+mkdir -p "$repo/$work"
+rm -f "$repo/$work"/*.json
+
+docker run -d --name "$name-db" -e POSTGRES_PASSWORD=test postgres:18 >/dev/null
+rust=(--init --cpus 4 "${mounts[@]}" -v chat-cargo:/usr/local/cargo/registry -v chat-git:/usr/local/cargo/git -v "$target:/target"
+  -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS=4 -e CARGO_TARGET_DIR=/target/stand)
+docker run --rm "${rust[@]}" rust:1.98.1 cargo build --quiet --locked --manifest-path apps/desktop/tests/chat/Cargo.toml
+until docker exec "$name-db" pg_isready -q -h 127.0.0.1; do sleep 0.3; done
+docker run -d --name "$name-service" --network "container:$name-db" "${rust[@]}" -e DATABASE_URL=postgres://postgres:test@127.0.0.1/postgres \
+  rust:1.98.1 /target/stand/debug/chat-stand-in "$work/settings.json" "$web" >/dev/null
+until docker logs "$name-service" 2>/dev/null | grep -q ready; do
+  docker inspect -f '{{.State.Running}}' "$name-service" | grep -q true || { docker logs "$name-service"; exit 1; }
+  sleep 0.3
+done
+
+docker run --rm --init --cpus 4 --user "$(id -u):$(id -g)" -e HOME=/tmp "${mounts[@]}" --network "container:$name-db" --entrypoint bash "$image" -ec "
+  cd apps/desktop
+  node -e '
+    const { service, hardware } = JSON.parse(require(\"fs\").readFileSync(\".nsh/run/settings.json\", \"utf8\"));
+    require(\"fs\").writeFileSync(\".nsh/run/service.json\", JSON.stringify(service));
+    require(\"fs\").writeFileSync(\".nsh/run/hardware.json\", JSON.stringify(hardware));'
+  node chat-web/build.mjs --test-root .nsh/run/hardware.json
+  node scripts/stage-chat.mjs --service .nsh/run/service.json
+  (cd .nsh/chat && nsh check . && nsh package . --target web --out ../run/web)
+  npx playwright test --config tests/chat/playwright.config.mjs ${1:+--grep \"$1\"}
+" || { status=$?; docker logs "$name-service" 2>&1 | tail -20; exit "$status"; }

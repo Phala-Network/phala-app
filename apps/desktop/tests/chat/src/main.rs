@@ -1,0 +1,99 @@
+//! The chat service as it is, two instances of it, between stand-ins that sign
+//! what the real ones would. Writes the settings of a client for it to the file
+//! given, and serves until it is stopped.
+//!
+//! `DATABASE_URL=postgres://… chat-stand-in <settings.json> <web origin>`
+
+mod gateway;
+mod guest;
+mod sign_in;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use chat_service::{
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+};
+use serde_json::json;
+use sqlx::PgPool;
+use test_hardware::{Machine, Vendor};
+use tokio::net::{TcpListener, UnixListener};
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .init();
+    let mut arguments = std::env::args().skip(1);
+    let (Some(settings), Some(web)) = (arguments.next(), arguments.next()) else {
+        panic!("usage: chat-stand-in <settings.json> <web origin>");
+    };
+    let pool = PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+        .await
+        .unwrap();
+
+    let vendor = Vendor::new();
+    let pccs = vendor
+        .serve(TcpListener::bind("127.0.0.1:0").await.unwrap())
+        .await
+        .unwrap();
+    let (gateway, gateway_release) = gateway::serve(&vendor).await;
+    let issuers = sign_in::serve().await;
+
+    let machine = Machine::running(&vendor, "chat");
+    let service_release = machine.measurements(None);
+    let socket = std::env::temp_dir().join(format!("guest-{}.sock", std::process::id()));
+    guest::serve(machine, UnixListener::bind(&socket).unwrap());
+
+    let listeners = [
+        TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        TcpListener::bind("127.0.0.1:0").await.unwrap(),
+    ];
+    let instances: Vec<_> = listeners
+        .iter()
+        .map(|listener| format!("http://{}", listener.local_addr().unwrap()))
+        .collect();
+    let issuer = |kind, identity: &str| IssuerConfig {
+        kind,
+        identity: format!("http://{issuers}{identity}").parse().unwrap(),
+        gateway: format!("https://{gateway}/v1").parse().unwrap(),
+    };
+    for (listener, instance) in listeners.into_iter().zip(&instances) {
+        let config = Config {
+            instance: instance.clone(),
+            instances: instances.clone(),
+            guest: socket.to_str().unwrap().into(),
+            source: SourceProvenance {
+                repo_url: Some("https://example.com/chat".into()),
+                repo_commit: Some("00".into()),
+                ..SourceProvenance::default()
+            },
+            releases: vec![GatewayRelease::parse(gateway_release.to_string().as_bytes()).unwrap()],
+            // Only the service's own check of the gateway. The client checks all.
+            quotes: QuoteCheck::Unsigned,
+            issuers: vec![
+                issuer(IssuerKind::Redpill, "/redpill/account"),
+                issuer(IssuerKind::Phala, "/phala/self"),
+            ],
+            origins: vec![web.parse().unwrap()],
+            timing: Timing::default(),
+        };
+        let router = chat_service::start(config, pool.clone()).await.unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+    }
+
+    let at = |path: &str| format!("http://{issuers}{path}");
+    let written = json!({
+        "service": {
+            "address": instances[0],
+            "releases": { "service": [service_release], "gateway": [gateway_release] },
+            "signIn": {
+                "phala": { "client": "test", "scope": "chat", "authorize": at("/phala/authorize"), "token": at("/phala/token"), "account": at("/phala/self") },
+                "redpill": { "client": "test", "scope": "chat", "authorize": at("/redpill/authorize"), "token": at("/redpill/token"), "account": at("/redpill/account"), "key": at("/redpill/key") },
+            },
+        },
+        "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },
+    });
+    std::fs::write(settings, written.to_string()).unwrap();
+    println!("ready");
+    tokio::signal::ctrl_c().await.unwrap();
+}

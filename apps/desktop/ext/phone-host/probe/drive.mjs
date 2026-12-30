@@ -155,7 +155,18 @@ try {
     assert.deepEqual(phone.logged(/private (words|计划)/), []);
   });
 
-  const wrappedKeys = platform === "android" ? await damaged() : undefined;
+  if (platform === "android") {
+    const wrappedKeys = await damaged();
+    await test("wrapped keys that came without their Keystore key are not replaced", async () => {
+      phone.uninstall();
+      phone.install(app);
+      // Before the first start, in which the app would make a Keystore key.
+      const prefs = path.dirname(wrappedKeys);
+      phone.shell(`mkdir -m 771 ${prefs} && cat /data/local/tmp/kept.xml > ${wrappedKeys} && chown -R $(stat -c %u:%g ${path.dirname(prefs)}) ${prefs} && restorecon -R ${prefs}`);
+      launch();
+      assert.equal((await step("saved")).state, "storeUnavailable");
+    });
+  }
 
   await test("a reinstalled app starts without keys and sign-in", async () => {
     phone.uninstall();
@@ -166,13 +177,6 @@ try {
     assert.equal((await step("signIn")).ok, true);
   });
 
-  if (wrappedKeys) {
-    await test("wrapped keys that came without their Keystore key are not replaced", async () => {
-      phone.shell(`cat /data/local/tmp/kept.xml > ${wrappedKeys}`);
-      launch();
-      assert.equal((await step("saved")).state, "storeUnavailable");
-    });
-  }
   console.log("\nall passed");
 } catch (error) {
   console.log(phone.crash());

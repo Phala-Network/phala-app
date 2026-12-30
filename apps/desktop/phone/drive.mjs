@@ -269,8 +269,13 @@ await test("landscape", async () => {
   await see("Message");
   await shot("landscape");
   await press("Message");
-  await until(() => phone.keyboardTop(), "no keyboard");
-  await shot("landscape-keyboard");
+  const top = await until(() => phone.keyboardTop(), "no keyboard");
+  for (const draft of ["empty", "filled"]) {
+    if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
+    const send = await see("Send");
+    await shot(`landscape-keyboard-${draft}`);
+    assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
+  }
 });
 phone.landscape(false);
 

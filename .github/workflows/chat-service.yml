@@ -4,12 +4,16 @@ on:
   pull_request:
     paths:
       - '.github/workflows/chat-service.yml'
+      - 'apps/desktop/Cargo.toml'
+      - 'apps/desktop/aci-client/**'
       - 'services/chat/**'
   push:
     branches:
       - main
     paths:
       - '.github/workflows/chat-service.yml'
+      - 'apps/desktop/Cargo.toml'
+      - 'apps/desktop/aci-client/**'
       - 'services/chat/**'
 
 permissions:

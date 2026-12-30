@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use aci_client::aci::verifier::GatewayRelease;
 use moka::future::Cache;
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
@@ -11,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Gateway, read};
+use crate::link::{Link, QuoteCheck};
 
 const CACHE_TIME: Duration = Duration::from_secs(300);
 const ANSWER_LIMIT: usize = 64 * 1024;
@@ -35,11 +37,9 @@ pub struct IssuerConfig {
     pub kind: IssuerKind,
     /// Where the issuer says who a credential belongs to.
     pub identity: Url,
-    /// The API root of the gateway that takes this issuer's credentials.
+    /// The API root of the gateway that takes this issuer's credentials, over
+    /// `https`.
     pub gateway: Url,
-    /// Phala's sign-in clients whose keys are accepted. RedPill's endpoint
-    /// answers for keys from a sign-in only.
-    pub clients: Vec<String>,
 }
 
 pub struct Issuer {
@@ -51,7 +51,7 @@ pub struct Issuer {
 
 #[derive(Deserialize)]
 struct RedpillAccount {
-    user_id: String,
+    user_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -62,20 +62,28 @@ struct PhalaSelf {
 
 #[derive(Deserialize)]
 struct PhalaUser {
-    id: String,
+    /// The other names an answer holds can change or pass to somebody else.
+    id: Option<String>,
 }
 
 impl Issuer {
-    pub fn new(config: IssuerConfig, http: reqwest::Client) -> Self {
-        Self {
-            gateway: Gateway::new(http.clone(), config.gateway.clone()),
+    /// None if the gateway's address cannot be checked.
+    pub fn new(
+        config: IssuerConfig,
+        http: reqwest::Client,
+        releases: &[GatewayRelease],
+        quotes: QuoteCheck,
+    ) -> Option<Self> {
+        let link = Link::new(config.gateway.clone(), releases, quotes)?;
+        Some(Self {
+            gateway: Gateway::new(link),
             config,
             http,
             subjects: Cache::builder()
                 .time_to_live(CACHE_TIME)
                 .max_capacity(CACHE_SIZE)
                 .build(),
-        }
+        })
     }
 
     pub fn name(&self) -> &'static str {
@@ -118,19 +126,18 @@ impl Issuer {
             IssuerKind::Phala => {
                 let answer: PhalaSelf =
                     serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
-                // A key made by hand can be shared, so it names nobody.
-                let signed_in = answer
-                    .client_id
-                    .is_some_and(|client| self.config.clients.contains(&client));
-                if !signed_in {
+                // A key made by hand may be shared, and would open its maker's
+                // chats. This guards against mistakes only: a client names itself.
+                if answer.client_id.is_none() {
                     return Err(ErrorKind::Forbidden);
                 }
                 answer.user.id
             }
         };
-        if subject.is_empty() {
-            return Err(ErrorKind::Service);
-        }
+        let Some(subject) = subject.filter(|subject| !subject.is_empty()) else {
+            tracing::error!(issuer = self.name(), "an answer without a stable user id");
+            return Err(ErrorKind::Forbidden);
+        };
         Ok(subject.into())
     }
 }

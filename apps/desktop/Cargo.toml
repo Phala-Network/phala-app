@@ -1,10 +1,14 @@
 [workspace]
 members = [
+    "aci-client",
     "agent-bridge",
+    "chat-channel",
+    "chat-records",
     "cli",
     "core",
     "runtime",
     "src-tauri",
+    "test-hardware",
 ]
 resolver = "2"
 

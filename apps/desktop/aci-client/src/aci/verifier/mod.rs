@@ -4,6 +4,7 @@ mod appraisal;
 mod dstack;
 mod policy;
 mod quote;
+mod release;
 
 pub use aci_verify::report::{
     validate_aci_report_binding, AciReportValidationError, ReportBinding, ValidatedAciReport,
@@ -13,9 +14,10 @@ pub use appraisal::{
     CustodyEvidence, FailureCause, Outcome, QuoteSource,
 };
 pub use dstack::{dstack_rtmr3_event, verify_dstack_event_log, DstackEventLog, VerifiedEventLog};
-pub(crate) use policy::parse_app_id_subject;
+pub use policy::parse_app_id_subject;
 pub use policy::{CustodyPolicy, CustodyPolicyError};
 pub use quote::{QuoteStepError, DEFAULT_PCCS_URL};
+pub use release::{GatewayRelease, GatewayReleaseError};
 
 fn dcap_report_data(report: &dcap_qvl::quote::Report) -> &[u8; 64] {
     match report {

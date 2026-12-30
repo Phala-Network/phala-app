@@ -27,6 +27,7 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::access::{AccessSecret, Owner};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
@@ -34,18 +35,23 @@ use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::runs::{self, ChatKeyIn, Started, end_event};
 use crate::store::{
-    self, ACCOUNT_LIMIT, BLOB_LIMIT, ChangesFilter, KeyWrap, RECORD_LIMIT, RunState, Writer,
+    self, ACCOUNT_LIMIT, Account, BLOB_LIMIT, ChangesFilter, KeyWrap, RECORD_LIMIT, RunState,
+    Writer,
 };
 use crate::{App, now_ms};
 
 /// The largest request: a run with images.
 pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
+/// Everything but a run and a blob.
+const SMALL_REQUEST_LIMIT: usize = 4 * 1024 * 1024;
 const WAIT_LIMIT: u64 = 50;
 
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/v1/session", get(session))
         .route("/v1/account", delete(delete_account))
+        .route("/v1/account/fresh", post(start_fresh))
+        .route("/v1/account/restore", post(restore_account))
         .route("/v1/models", get(models))
         .route("/v1/keys", get(keys))
         .route("/v1/keys/{version}", put(set_key))
@@ -58,14 +64,23 @@ pub fn router(app: App) -> Router {
         .route("/v1/chats/{chat}/records/{record}", put(write_record))
         .route(
             "/v1/chats/{chat}/blobs/{blob}",
-            put(write_blob).get(read_blob).delete(delete_blob),
+            put(write_blob)
+                .layer(DefaultBodyLimit::max(BLOB_LIMIT + OVERHEAD))
+                .get(read_blob)
+                .delete(delete_blob),
         )
         .route("/v1/runs", get(active_runs))
-        .route("/v1/runs/{run}", put(start_run).get(run))
+        .route(
+            "/v1/runs/{run}",
+            put(start_run)
+                .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
+                .get(run),
+        )
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
+        .route("/v1/gateway-reports/{digest}", get(gateway_report))
         .fallback(async || Error::from(ErrorKind::NotFound))
-        .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
+        .layer(DefaultBodyLimit::max(SMALL_REQUEST_LIMIT))
         .layer(middleware::from_fn(log))
         .with_state(app)
 }
@@ -122,10 +137,8 @@ impl Caller {
             .filter(|credential| !credential.is_empty())
     }
 
-    async fn account(&self, app: &App) -> Result<Uuid> {
-        store::find_account(&app.pool, self.issuer.name(), &self.subject)
-            .await
-            .map(|account| account.id)
+    async fn accounts(&self, app: &App) -> Result<Vec<Account>> {
+        store::accounts(&app.pool, self.issuer.name(), &self.subject).await
     }
 }
 
@@ -147,19 +160,64 @@ impl FromRequestParts<App> for Caller {
     }
 }
 
-/// A caller whose account exists. `GET /v1/session` makes it.
+/// A caller who has unlocked one of their accounts, perhaps a replaced one: the
+/// access secret says which.
+struct Holder {
+    caller: Caller,
+    account: Account,
+    owner: Owner,
+}
+
+impl FromRequestParts<App> for Holder {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        let caller = Caller::from_request_parts(parts, app).await?;
+        let accounts = caller.accounts(app).await?;
+        if accounts.is_empty() {
+            return Err(ErrorKind::NotFound.into());
+        }
+        let secret = AccessSecret::from_headers(&parts.headers).ok_or(ErrorKind::Locked)?;
+        let opened = accounts.into_iter().find(|account| {
+            let verifier = account.access_verifier.as_deref();
+            verifier.is_some_and(|verifier| secret.opens(verifier))
+        });
+        let account = opened.ok_or(ErrorKind::Locked)?;
+        let owner = Owner::new(caller.issuer.name(), caller.subject.clone(), &secret);
+        Ok(Self {
+            caller,
+            account,
+            owner,
+        })
+    }
+}
+
+/// A caller who has unlocked the current account. What a sign-in key alone may
+/// do takes a `Caller` instead.
 struct Member {
     caller: Caller,
     account: Uuid,
+    owner: Owner,
 }
 
 impl FromRequestParts<App> for Member {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let caller = Caller::from_request_parts(parts, app).await?;
-        let account = caller.account(app).await?;
-        Ok(Self { caller, account })
+        let Holder {
+            caller,
+            account,
+            owner,
+        } = Holder::from_request_parts(parts, app).await?;
+        if account.kept_until.is_some() {
+            return Err(ErrorKind::Replaced.into());
+        }
+        let account = account.id;
+        Ok(Self {
+            caller,
+            account,
+            owner,
+        })
     }
 }
 
@@ -242,8 +300,18 @@ fn check_wrap(wrap: &KeyWrap) -> Result<()> {
 }
 
 async fn session(State(app): State<App>, caller: Caller) -> Result<Response> {
-    let account = store::open_account(&app.pool, caller.issuer.name(), &caller.subject).await?;
-    let mut body = json!(account);
+    store::open_account(&app.pool, caller.issuer.name(), &caller.subject).await?;
+    session_of(&app, &caller).await
+}
+
+async fn session_of(app: &App, caller: &Caller) -> Result<Response> {
+    let mut accounts = caller.accounts(app).await?;
+    let replaced = accounts.split_off(accounts.len().min(1));
+    let account = accounts
+        .pop()
+        .filter(|account| account.kept_until.is_none());
+    let mut body = json!(account.ok_or(ErrorKind::NotFound)?);
+    body["replaced"] = json!(replaced);
     body["issuer"] = caller.issuer.name().into();
     body["limits"] = json!({
         "account_bytes": ACCOUNT_LIMIT,
@@ -254,10 +322,25 @@ async fn session(State(app): State<App>, caller: Caller) -> Result<Response> {
     Ok(Json(body).into_response())
 }
 
-async fn delete_account(State(app): State<App>, member: Member) -> Result<StatusCode> {
-    store::delete_account(&app.pool, member.account).await?;
-    runs::drop_deleted(&app, &app.registry.held_by(member.account)).await?;
+async fn delete_account(State(app): State<App>, holder: Holder) -> Result<StatusCode> {
+    let account = holder.account.id;
+    store::delete_account(&app.pool, account).await?;
+    runs::drop_deleted(&app, &app.registry.held_by(account)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_fresh(State(app): State<App>, caller: Caller) -> Result<Response> {
+    store::start_fresh(&app.pool, caller.issuer.name(), &caller.subject).await?;
+    session_of(&app, &caller).await
+}
+
+async fn restore_account(State(app): State<App>, holder: Holder) -> Result<Response> {
+    let Holder {
+        caller, account, ..
+    } = holder;
+    let issuer = caller.issuer.name();
+    store::restore_account(&app.pool, issuer, &caller.subject, account.id).await?;
+    session_of(&app, &caller).await
 }
 
 async fn models(caller: Caller) -> Result<Response> {
@@ -265,13 +348,35 @@ async fn models(caller: Caller) -> Result<Response> {
     Ok(([(header::CONTENT_TYPE, "application/json")], models).into_response())
 }
 
-async fn keys(State(app): State<App>, member: Member) -> Result<Response> {
-    let (version, wraps) = store::keys(&app.pool, member.account).await?;
+async fn gateway_report(member: Member, Params(digest): Params<String>) -> Result<Response> {
+    let report = member.caller.issuer.gateway.report(&digest);
+    Ok(Json(report.ok_or(ErrorKind::NotFound)?).into_response())
+}
+
+#[derive(Deserialize)]
+struct KeysQuery {
+    account: Option<Uuid>,
+}
+
+/// To unlock, so before there is an access secret.
+async fn keys(
+    State(app): State<App>,
+    caller: Caller,
+    Asked(query): Asked<KeysQuery>,
+) -> Result<Response> {
+    let account = caller.accounts(&app).await?.into_iter().find(|account| {
+        let current = account.kept_until.is_none();
+        query.account.map_or(current, |asked| account.id == asked)
+    });
+    let account = account.ok_or(ErrorKind::NotFound)?.id;
+    let (version, wraps) = store::keys(&app.pool, account).await?;
     Ok(Json(json!({ "version": version, "wraps": wraps })).into_response())
 }
 
 #[derive(Deserialize)]
 struct SetKey {
+    #[serde(with = "hex::serde")]
+    access_verifier: [u8; 32],
     wraps: Vec<KeyWrap>,
     chat_keys: HashMap<Uuid, WrappedKey>,
 }
@@ -282,15 +387,28 @@ struct WrappedKey(#[serde(deserialize_with = "wrapped_key")] Vec<u8>);
 
 async fn set_key(
     State(app): State<App>,
-    member: Member,
+    caller: Caller,
     Params(version): Params<i32>,
+    headers: HeaderMap,
     Body(body): Body<SetKey>,
 ) -> Result<StatusCode> {
     let chat_keys = body.chat_keys.into_iter();
     let chat_keys = chat_keys.map(|(chat, key)| (chat, key.0)).collect();
     body.wraps.iter().try_for_each(check_wrap)?;
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
-    writer.set_key(version, &body.wraps, &chat_keys).await?;
+    let secret = AccessSecret::from_headers(&headers);
+    let current = caller.accounts(&app).await?.into_iter().next();
+    let current = current.filter(|account| account.kept_until.is_none());
+    let account = current.ok_or(ErrorKind::NotFound)?.id;
+    let mut writer = Writer::begin(&app.pool, account).await?;
+    writer
+        .set_key(
+            version,
+            secret.as_ref(),
+            body.access_verifier,
+            &body.wraps,
+            &chat_keys,
+        )
+        .await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -472,8 +590,15 @@ async fn start_run(
     Params(id): Params<Uuid>,
     Content(body): Content,
 ) -> Result<Response> {
-    let Member { caller, account } = member;
-    let started = runs::start(app, caller.issuer, caller.credential, account, id, body).await?;
+    let Member {
+        caller,
+        account,
+        owner,
+    } = member;
+    let Caller {
+        issuer, credential, ..
+    } = caller;
+    let started = runs::start(app, issuer, credential, owner, account, id, body).await?;
     Ok(match started {
         Started::Now(run) => (StatusCode::CREATED, Json(run)).into_response(),
         Started::Before(run) => Json(run).into_response(),
@@ -492,7 +617,7 @@ async fn cancel_run(
     member: Member,
     Params(id): Params<Uuid>,
 ) -> Result<Response> {
-    Ok(Json(runs::cancel(&app, member.account, id).await?).into_response())
+    Ok(Json(runs::cancel(&app, &member.owner, member.account, id).await?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -512,7 +637,7 @@ async fn follow_run(
     if app.registry.get(key).is_some() {
         runs::drop_deleted(&app, &[key]).await?;
     }
-    if let Some(active) = app.registry.get(key) {
+    if let Some(active) = app.registry.get_as(&member.owner, key)? {
         let follower = app.registry.follow(&active)?;
         return Ok(Sse::new(events(active, follower, query.after))
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
@@ -556,6 +681,10 @@ fn events(
         let mut cursor = after;
         let opening = log.borrow_and_update().open(after);
         for event in opening {
+            // The reader may have been slow, and the chat deleted since.
+            if log.borrow().gone() {
+                break;
+            }
             cursor = event.cursor;
             yield sse_event(&event);
         }
@@ -587,4 +716,78 @@ fn sse_event(event: &RunEvent) -> Result<sse::Event, Infallible> {
     Ok(sse::Event::default()
         .id(event.cursor.to_string())
         .data(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Timing;
+    use crate::reply::{Event, ReplyLog};
+    use crate::store::NewRun;
+    use http_body_util::BodyExt;
+    use sqlx::PgPool;
+
+    #[sqlx::test]
+    async fn a_slow_follower_reads_nothing_of_a_chat_deleted_meanwhile(pool: PgPool) {
+        let app = App::idle(pool.clone(), Timing::default());
+        let account = store::open_account(&pool, "redpill", "alice").await;
+        let account = account.unwrap().id;
+        let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
+        sqlx::query("update accounts set key_version = 1, access_verifier = '\\x00'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut writer = Writer::begin(&pool, account).await.unwrap();
+        writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        let run = NewRun {
+            id,
+            reply: Some((chat, Uuid::now_v7())),
+            instance: "here",
+            state: RunState::Done,
+            lease_seconds: 0.0,
+        };
+        writer.insert_run(run).await.unwrap();
+        writer.commit().await.unwrap();
+
+        let mut log = ReplyLog::new(id, 0, "model".into(), None);
+        for event in [
+            Event::Text {
+                text: "PLANTED".into(),
+            },
+            Event::Title {
+                title: "PLANTED".into(),
+            },
+            end_event(EndState::Done, None),
+        ] {
+            log.push(1, event);
+        }
+        let active = Arc::new(ActiveRun::new(
+            Owner::alice(),
+            log,
+            app.registry.room(1).unwrap(),
+        ));
+        app.registry.insert((account, id), active.clone());
+        let follower = app.registry.follow(&active).unwrap();
+        let mut body = Sse::new(events(active.clone(), follower, 0))
+            .into_response()
+            .into_body();
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert!(first.starts_with(b"id: 1"));
+
+        // The registry lets go of the finished run while the follower is slow.
+        app.registry.finish((account, id), &active);
+        drop(active);
+        app.registry.release((account, id));
+        let mut writer = Writer::begin(&pool, account).await.unwrap();
+        writer.delete_chat(chat).await.unwrap();
+        writer.commit().await.unwrap();
+        let held = app.registry.held_by(account);
+        runs::drop_deleted(&app, &held).await.unwrap();
+
+        let rest = body.collect().await.unwrap().to_bytes();
+        let rest = String::from_utf8(rest.to_vec()).unwrap();
+        assert!(!rest.contains("PLANTED"), "{rest}");
+        assert!(rest.contains(r#""state":"stopped""#), "{rest}");
+        assert!(app.registry.held().is_empty());
+    }
 }

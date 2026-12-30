@@ -25,7 +25,8 @@ There is one user-facing executable, whose commands and aliases are in
 [CLI](cli.md), and one relying-party verifier. Managed mode adds lifecycle
 events for process integration and post-delivery receipt auditing.
 The Phala package owns the user-facing CLI, its managed service binary,
-and its relying-party ACI modules under `apps/desktop/cli/aci`; shared protocol
+and its relying-party ACI modules in the `aci-client` crate
+(`apps/desktop/aci-client`), which the chat service uses too; shared protocol
 encoding lives in `aci-protocol` and shared policy-neutral verification
 mechanisms in `aci-verify`, both used from
 [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at a pinned commit. The CLI always includes its managed

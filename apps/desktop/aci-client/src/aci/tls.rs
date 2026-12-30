@@ -21,6 +21,20 @@ pub fn observing_spki_client(
     connect_timeout_seconds: u64,
     read_timeout_seconds: u64,
 ) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(connect_timeout_seconds))
+        .read_timeout(Duration::from_secs(read_timeout_seconds))
+        .redirect(reqwest::redirect::Policy::none())
+        .use_preconfigured_tls(observing_spki_tls(observations)?)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// The TLS side of [`observing_spki_client`], for a client with settings of
+/// its own.
+pub fn observing_spki_tls(
+    observations: Arc<SpkiObservations>,
+) -> Result<rustls::ClientConfig, String> {
     let provider = crypto_provider()?;
     let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
         webpki_root_store(),
@@ -28,7 +42,7 @@ pub fn observing_spki_client(
     )
     .build()
     .map_err(|e| format!("failed to build TLS verifier: {e}"))?;
-    let tls = rustls::ClientConfig::builder_with_provider(provider)
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("failed to configure TLS versions: {e}"))?
         .dangerous()
@@ -36,14 +50,7 @@ pub fn observing_spki_client(
             inner,
             observations,
         }))
-        .with_no_client_auth();
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(connect_timeout_seconds))
-        .read_timeout(Duration::from_secs(read_timeout_seconds))
-        .redirect(reqwest::redirect::Policy::none())
-        .use_preconfigured_tls(tls)
-        .build()
-        .map_err(|e| e.to_string())
+        .with_no_client_auth())
 }
 
 /// Client for public HTTPS services, such as the DCAP collateral services: it
@@ -68,7 +75,7 @@ pub fn webpki_client(
         .map_err(|e| format!("failed to build HTTP client: {}", error_chain_message(&e)))
 }
 
-pub(crate) fn crypto_provider() -> Result<Arc<rustls::crypto::CryptoProvider>, String> {
+pub fn crypto_provider() -> Result<Arc<rustls::crypto::CryptoProvider>, String> {
     crate::install_crypto_provider();
     rustls::crypto::CryptoProvider::get_default()
         .cloned()
@@ -79,6 +86,27 @@ fn webpki_root_store() -> Arc<rustls::RootCertStore> {
     Arc::new(rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     })
+}
+
+/// The URL's host in the form the TLS verifier keys pins and observations
+/// by (a rustls `ServerName`): a lowercase DNS name, or an IP address without
+/// the brackets an IPv6 literal carries in a URL.
+pub fn host_of(url: &str) -> Result<String, String> {
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(
+            "base URL must not contain credentials; use an API key input instead".to_string(),
+        );
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("base URL must not contain a query or fragment".to_string());
+    }
+    match parsed.host() {
+        Some(url::Host::Domain(domain)) => Ok(domain.to_ascii_lowercase()),
+        Some(url::Host::Ipv4(ip)) => Ok(ip.to_string()),
+        Some(url::Host::Ipv6(ip)) => Ok(ip.to_string()),
+        None => Err("URL has no host".to_string()),
+    }
 }
 
 /// Per-hostname record of observed leaf SPKIs and registered pins, shared
@@ -257,7 +285,7 @@ impl ServerCertVerifier for ObservingSpkiVerifier {
     }
 }
 
-pub(crate) fn leaf_spki_sha256_hex(end_entity: &CertificateDer<'_>) -> Result<String, RustlsError> {
+pub fn leaf_spki_sha256_hex(end_entity: &CertificateDer<'_>) -> Result<String, RustlsError> {
     let (_, cert) = parse_x509_certificate(end_entity.as_ref())
         .map_err(|_| RustlsError::InvalidCertificate(CertificateError::BadEncoding))?;
     Ok(hex::encode(Sha256::digest(cert.public_key().raw)))
@@ -306,7 +334,7 @@ mod tests {
         ] {
             let server_name = ServerName::try_from(name).unwrap();
             assert_eq!(
-                crate::client::host_of(url).unwrap(),
+                host_of(url).unwrap(),
                 server_name_string(&server_name),
                 "{url}"
             );

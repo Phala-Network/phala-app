@@ -34,9 +34,10 @@ defaults:
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app
   SHOTS: ${{ github.workspace }}/shots
-  # These builds are only tested: without the optimization of the whole program they take a fraction of the time.
+  # These builds are only tested: with little optimization they take a fraction of the time.
   CARGO_PROFILE_RUNNER_LTO: "off"
   CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RUNNER_OPT_LEVEL: 1
 
 jobs:
   simulator:

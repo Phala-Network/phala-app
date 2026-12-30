@@ -66,7 +66,7 @@ export function wrapperManifest(version) {
     license: "Apache-2.0",
     repository: {
       type: "git",
-      url: "git+https://github.com/Dstack-TEE/private-ai-gateway.git",
+      url: "git+https://github.com/Phala-Network/phala-app.git",
       directory: "apps/desktop/npm/private-ai-proxy",
     },
     homepage: "https://github.com/Dstack-TEE/private-ai-gateway#readme",
@@ -90,7 +90,7 @@ export function platformManifest({ platform, arch, version }) {
     license: "Apache-2.0",
     repository: {
       type: "git",
-      url: "git+https://github.com/Dstack-TEE/private-ai-gateway.git",
+      url: "git+https://github.com/Phala-Network/phala-app.git",
     },
     homepage: "https://github.com/Dstack-TEE/private-ai-gateway#readme",
     os: [npmPlatforms[platform]],

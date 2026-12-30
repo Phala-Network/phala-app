@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           mkdir release-downloads
           gh release download "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
+            --repo "$(cat apps/desktop/packaging/release-repository.txt)" \
             --dir release-downloads \
             --pattern SHA256SUMS \
             --pattern "private-ai-proxy-cli-${VERSION}-*.tar.gz" \
@@ -174,7 +174,6 @@ jobs:
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: npm
     permissions:
       contents: read
       id-token: write
@@ -198,8 +197,7 @@ jobs:
       # Like @openai/codex (.github/workflows/rust-release.yml), each platform
       # version of the one package gets its own dist-tag, `<os>-<cpu>` or
       # `beta-<os>-<cpu>`, so `latest` and `beta` only ever name the wrapper.
-      # Every tarball updates the same packument, so publish serially. Trusted
-      # publishing generates provenance without `--provenance`.
+      # Every tarball updates the same packument, so publish serially.
       - name: Publish platform versions
         env:
           DIST_TAG: ${{ needs.package.outputs.dist_tag }}

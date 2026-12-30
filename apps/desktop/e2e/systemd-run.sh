@@ -168,7 +168,7 @@ run_systemd_case() {
 
 env -u PAP_E2E_API_KEY node "$e2e_dir/resolve-versions.mjs" >"$work/versions.env"
 mkdir "$work/pkg"
-repo="${GH_REPO:-Dstack-TEE/private-ai-gateway}"
+repo="${GH_REPO:-$(cat "$e2e_dir/../packaging/release-repository.txt")}"
 if [[ -n "$packages_dir" ]]; then
   cp -a "$packages_dir/." "$work/pkg/"
   if [[ -f "$work/pkg/SHA256SUMS" ]]; then
@@ -178,7 +178,8 @@ if [[ -n "$packages_dir" ]]; then
     exit 1
   fi
 elif [[ -n "$run_id" ]]; then
-  run_json="$(gh run view "$run_id" --repo "$repo" --json status,conclusion,headSha,workflowName,jobs)"
+  source_repo="${GITHUB_REPOSITORY:-Phala-Network/phala-app}"
+  run_json="$(gh run view "$run_id" --repo "$source_repo" --json status,conclusion,headSha,workflowName,jobs)"
   [[ "$(jq -r .status <<<"$run_json")" == completed ]] || {
     echo "Workflow run $run_id is not completed" >&2
     exit 1
@@ -196,18 +197,18 @@ elif [[ -n "$run_id" ]]; then
   fi
   head_sha="$(jq -r .headSha <<<"$run_json")"
   echo "Testing package workflow run $run_id at $head_sha"
-  artifact_json="$(gh api "repos/$repo/actions/runs/$run_id/artifacts?per_page=100")"
+  artifact_json="$(gh api "repos/$source_repo/actions/runs/$run_id/artifacts?per_page=100")"
   artifact_id="$(jq -r '.artifacts[] | select(.name == "desktop-package-linux-x64") | .id' <<<"$artifact_json" | head -n 1)"
   artifact_digest="$(jq -r '.artifacts[] | select(.name == "desktop-package-linux-x64") | .digest' <<<"$artifact_json" | head -n 1)"
   [[ -n "$artifact_id" && "$artifact_id" != null ]] || { echo "Linux package artifact is missing from run $run_id" >&2; exit 1; }
   if [[ -n "$artifact_digest" && "$artifact_digest" != null ]]; then
-    gh api "repos/$repo/actions/artifacts/$artifact_id/zip" >"$work/package-artifact.zip"
+    gh api "repos/$source_repo/actions/artifacts/$artifact_id/zip" >"$work/package-artifact.zip"
     expected_digest="${artifact_digest#sha256:}"
     actual_digest="$(sha256sum "$work/package-artifact.zip" | awk '{print $1}')"
     [[ "$actual_digest" == "$expected_digest" ]] || { echo "Artifact digest mismatch" >&2; exit 1; }
     unzip -q "$work/package-artifact.zip" -d "$work/pkg"
   else
-    gh run download "$run_id" --repo "$repo" --name desktop-package-linux-x64 --dir "$work/pkg"
+    gh run download "$run_id" --repo "$source_repo" --name desktop-package-linux-x64 --dir "$work/pkg"
   fi
   if [[ -f "$work/pkg/SHA256SUMS" ]]; then
     (cd "$work/pkg" && sha256sum --strict --check SHA256SUMS)

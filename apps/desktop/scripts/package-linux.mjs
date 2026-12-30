@@ -193,7 +193,7 @@ async function releaseSigning() {
     PAP_LINUX_SIGNING_FINGERPRINT: fingerprint,
   } = process.env;
   if (!keyFile || !(await stat(keyFile).catch(() => undefined))?.isFile() || !/^[0-9A-F]{40}$/.test(fingerprint ?? "")) {
-    throw new Error("Missing prepared Linux release signing key. Set LINUX_SIGNING_KEY in desktop-release.");
+    throw new Error("Missing prepared Linux release signing key. Set the LINUX_SIGNING_KEY repository secret.");
   }
   if (!keyring || !publicKey || !(await stat(keyring).catch(() => undefined))?.isFile()
     || !(await stat(publicKey).catch(() => undefined))?.isFile()) {

@@ -24,9 +24,9 @@ concurrency:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    environment: desktop-release
     defaults:
       run:
         working-directory: apps/desktop
@@ -51,7 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: node scripts/package-repos.mjs "$RUNNER_TEMP/pap-repos" "$GITHUB_REPOSITORY" "$(cat packaging/linux-repository-url.txt)" "$RELEASE_TAG"
+        run: node scripts/package-repos.mjs "$RUNNER_TEMP/pap-repos" "$(cat packaging/release-repository.txt)" "$(cat packaging/linux-repository-url.txt)" "$RELEASE_TAG"
       - name: Publish repositories
         env:
           PKG_REPO_R2_ENDPOINT: ${{ vars.PKG_REPO_R2_ENDPOINT }}

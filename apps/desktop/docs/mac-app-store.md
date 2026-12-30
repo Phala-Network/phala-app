@@ -52,7 +52,7 @@ The `Desktop Mac App Store` worker pins the GitHub-hosted **xcode-27** image
 `aarch64-apple-darwin`. It does not use `macos-latest`; record the actual
 Xcode version in the build log.
 
-Configure the protected `mac-app-store` environment using the step-scoped
+Configure the repository's secrets and variables using the step-scoped
 `Validate App Store signing settings` and `Validate App Store Connect upload
 settings` mappings in the [workflow](../../../.github/workflows/desktop-mac-app-store.yml).
 Those mappings are the required-setting contract: application and installer
@@ -75,7 +75,7 @@ A release's committed version must be stable. CFBundleVersion is one to three
 period-separated integers of at most 18 characters, and for a Mac app it must
 increase with every upload, across versions
 ([TN2420](https://developer.apple.com/library/archive/technotes/tn2420/_index.html)).
-Releases number it `100 + <Desktop release run number>` (see
+Releases number it `200 + <Desktop release run number>` (see
 [Release orchestration](distribution.md#release-orchestration)).
 `Desktop release` runs only for `desktop-v*` tags and only stable tags upload.
 [TestFlight candidates](#testflight-candidate) use a dotted suffix between
@@ -126,8 +126,7 @@ A manual run (`gh workflow run desktop-mac-app-store.yml --ref main`) also
 takes the release path up to that validation: build, smoke test,
 signing and `altool --validate-app`, plus the asc checksum, authentication and
 read-only app lookup checks, but no upload. Run it before promoting a
-stable version, and after changing the packaging. The `mac-app-store`
-environment admits only `main` and `desktop-v*` tags. App Store versions are
+stable version, and after changing the packaging. App Store versions are
 `x.y.z`, so the run packages its ref as the stable version it leads to
 (`0.2.0-beta.10` as `0.2.0`). Its build number, `99999.<run number>`, is above
 every release build number, in case App Store Connect validation compares it
@@ -289,20 +288,14 @@ For a manual dispatch, set `whats_new` to override the file. Use literal `\n`,
 ` • `, or actual newlines between changes. Keep the text non-empty and at most
 4000 characters.
 
-Enable automatic submission in this order.
+Stable release tags submit automatically. GitHub Free has no tag rulesets or
+deployment rules for a private repository, so anyone with write access can
+push a `desktop-v*` tag and start a run with review credentials; limit write
+access to release maintainers. The workflow still checks that the stable tag is
+on `main`.
 
-1. Create an active GitHub tag ruleset for `refs/tags/desktop-v*` that
-   restricts creation, updates, and deletion to the release-please GitHub App
-   and repository administrators. GitHub runs a tag's workflow from the
-   tagged commit, so the ruleset protects who can trigger a run with review
-   credentials. The workflow still checks that the stable tag is on `main`.
-2. Add a `desktop-v*` tag deployment policy to `app-store-review` alongside
-   the existing `main` branch policy.
-3. Remove the required reviewer from `app-store-review` so stable releases
-   can submit automatically.
-
-The environment scopes the separate App Store Connect App Manager key as
-`ASC_REVIEW_KEY_ID`, `ASC_REVIEW_ISSUER_ID`, and `ASC_REVIEW_PRIVATE_KEY`.
+The separate App Store Connect App Manager key is stored as the repository
+secrets `ASC_REVIEW_KEY_ID`, `ASC_REVIEW_ISSUER_ID`, and `ASC_REVIEW_PRIVATE_KEY`.
 The upload workflow uses its own Developer key.
 Keep the workflow summary and ASC review status with the release audit.
 

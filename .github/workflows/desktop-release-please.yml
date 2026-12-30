@@ -22,9 +22,9 @@ concurrency:
 
 jobs:
   release-please:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: desktop-release
     steps:
       - name: Require the release GitHub App
         env:
@@ -32,7 +32,7 @@ jobs:
           PRIVATE_KEY: ${{ secrets.DESKTOP_RELEASE_APP_PRIVATE_KEY }}
         run: |
           if [[ -z "$CLIENT_ID" || -z "$PRIVATE_KEY" ]]; then
-            echo "::error::Set the DESKTOP_RELEASE_APP_CLIENT_ID variable and the DESKTOP_RELEASE_APP_PRIVATE_KEY secret in the desktop-release environment (apps/desktop/docs/distribution.md#release-github-app)"
+            echo "::error::Set the DESKTOP_RELEASE_APP_CLIENT_ID variable and the DESKTOP_RELEASE_APP_PRIVATE_KEY secret in this repository (apps/desktop/docs/distribution.md#release-github-app)"
             exit 1
           fi
       # Events created with GITHUB_TOKEN start no workflows. A GitHub App token

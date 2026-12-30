@@ -12,6 +12,9 @@ on:
         default: r2
         type: string
     secrets:
+      DESKTOP_RELEASE_APP_PRIVATE_KEY:
+        description: Required for the legacy bridge
+        required: false
       PKG_REPO_R2_ACCESS_KEY_ID:
         required: true
       PKG_REPO_R2_SECRET_ACCESS_KEY:
@@ -32,7 +35,7 @@ on:
           - bridge
 
 permissions:
-  contents: write
+  contents: read
 
 # Stable and beta publishes share the beta feed. Serialize their reads and
 # writes, and queue pending releases so each gets a turn.
@@ -43,10 +46,9 @@ concurrency:
 jobs:
   publish:
     name: ${{ inputs.mode == 'bridge' && 'Legacy GitHub feed bridge' || 'Publish R2 update feed' }}
-    environment: desktop-release
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')
     runs-on: ubuntu-24.04
     env:
-      GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,12 +57,28 @@ jobs:
       - uses: ./.github/actions/desktop-node
         with:
           ignore-scripts: true
+      - name: Resolve the public release repository
+        id: public
+        run: |
+          repository="$(cat apps/desktop/packaging/release-repository.txt)"
+          echo "GH_REPO=$repository" >> "$GITHUB_ENV"
+          printf 'owner=%s\nname=%s\n' "${repository%/*}" "${repository#*/}" >> "$GITHUB_OUTPUT"
+      # Only the bridge writes to that repository.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        if: inputs.mode == 'bridge'
+        with:
+          client-id: ${{ vars.DESKTOP_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DESKTOP_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ steps.public.outputs.owner }}
+          repositories: ${{ steps.public.outputs.name }}
+          permission-contents: write
       # The R2 mode is authoritative. The bridge is invoked separately by the
       # release workflow, after this job succeeds.
       - name: Validate and publish the selected feed
         timeout-minutes: 10
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           PKG_REPO_R2_ENDPOINT: ${{ vars.PKG_REPO_R2_ENDPOINT }}
           PKG_REPO_R2_BUCKET: ${{ vars.PKG_REPO_R2_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.PKG_REPO_R2_ACCESS_KEY_ID }}

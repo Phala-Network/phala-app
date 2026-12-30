@@ -16,7 +16,7 @@ const live = env.PAP_E2E_LIVE === "true";
 const apiKey = env.PAP_E2E_API_KEY;
 delete env.PAP_E2E_API_KEY;
 assert.equal(env.GITHUB_ACTIONS, "true", "Native install E2E requires a disposable GitHub Actions runner");
-assert.ok(!live || apiKey, "The desktop-e2e environment did not supply PAP_E2E_API_KEY");
+assert.ok(!live || apiKey, "Live runs need PAP_E2E_API_KEY");
 
 const windows = process.platform === "win32";
 const osName = windows ? "windows" : "macos";

@@ -20,7 +20,7 @@ on:
         type: boolean
         required: true
     secrets:
-      # The caller must pass the name for the job to receive its environment secret.
+      # The caller must pass the name for the job to receive the secret.
       PAP_E2E_API_KEY:
         required: true
 
@@ -31,7 +31,6 @@ jobs:
   install:
     name: Install, restart, upgrade where supported and uninstall
     runs-on: ${{ inputs.runner }}
-    environment: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && inputs.live && 'desktop-e2e' || 'desktop-build' }}
     timeout-minutes: 35
     env:
       PAP_E2E_PLATFORM: ${{ inputs.platform }}
@@ -60,9 +59,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           source ./upgrade-release.sh
+          GH_REPO="$(cat ../packaging/release-repository.txt)"
           suffix=dmg
           checksum=(shasum -a 256)
           if [[ "$PAP_E2E_INSTALL_METHOD" == nsis ]]; then
@@ -76,10 +75,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           REQUESTED_FROM_TAG: ${{ inputs.from_tag }}
         run: |
           source ./upgrade-release.sh
+          GH_REPO="$(cat ../packaging/release-repository.txt)"
           prefix=private-ai-proxy
           suffix=exe
           if [[ "$PAP_E2E_INSTALL_METHOD" == script ]]; then

@@ -20,7 +20,6 @@ concurrency:
 jobs:
   submit:
     runs-on: ubuntu-24.04
-    environment: desktop-release
     timeout-minutes: 15
     steps:
       - name: Check WinGet credential

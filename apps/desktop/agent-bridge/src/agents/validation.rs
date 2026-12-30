@@ -295,7 +295,7 @@ impl Projector {
                         directory.parent().and_then(Path::parent).ok_or(AgentError::InvalidState)?.to_path_buf()
                     } else { directory.to_path_buf() };
                 // Hermes falls back to the root auth store for named profiles.
-                let name = doc.get_str(&provider("name")).unwrap_or_else(|| PRODUCT_NAME.to_string());
+                let name = doc.get_str(&provider("name")).unwrap_or_else(|| INSTALL_NAME.to_string());
                 for path in [directory.join("auth.json"), root.join("auth.json")] {
                     let auth = read_auth_document(&path)?;
                     if let Some(pool) = auth.get("credential_pool") {

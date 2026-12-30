@@ -1101,7 +1101,7 @@ mod typescript {
             "ServiceProvider",
             ServiceProvider::DEFAULT,
         ));
-        output.push_str(&constant("BYLINE", "string", crate::brand::BYLINE));
+        output.push_str(&constant("TAGLINE", "string", crate::brand::TAGLINE));
         // Before the window has read the state it shows the backend starting,
         // so nothing offers an action the real state may not have.
         let loading = AppState {

@@ -101,7 +101,7 @@ pub(super) fn fields(inputs: &Inputs<'_>) -> Result<Vec<Field>, AgentError> {
         reasoning_efforts,
     );
     let provider = json!({
-        "displayName": PRODUCT_NAME,
+        "displayName": INSTALL_NAME,
         "api": "openai-completions",
         "baseURL": api_url(inputs.endpoint).map_err(|_| AgentError::InvalidState)?,
         "apiKeyEnv": TOKEN_REF,

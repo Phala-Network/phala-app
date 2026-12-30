@@ -10,7 +10,7 @@ import { ask } from "./confirm";
 import { agentsView, setConnection } from "./pages/agents";
 import { checkForUpdates, checks, ready, restartable, restartToUpdate, updates } from "./settings/update-state";
 
-const PRODUCT = "Private AI Proxy";
+const PRODUCT = "Phala";
 
 function trayIcon(protectedNow: boolean) {
   if (platform.os === "linux") return protectedNow ? protectedLinuxIcon : idleLinuxIcon;

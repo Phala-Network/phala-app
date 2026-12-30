@@ -54,7 +54,7 @@ use sha2::{Digest, Sha256};
 
 use desktop_core::{
     agents::{Agent, AgentPreview, AgentRepairAction, AgentStatus, ConfigChange, ConnectOptions},
-    brand::{APP_IDENTIFIER, PRODUCT_NAME},
+    brand::{APP_IDENTIFIER, INSTALL_NAME},
     lock,
     paths::{app_data_dir, env_path, home_dir, HOME_OVERRIDE_ENV},
     private_fs::{self, write_atomic},
@@ -526,7 +526,7 @@ impl Projector {
         {
             return Ok(());
         }
-        doc.set_str(name, PRODUCT_NAME)
+        doc.set_str(name, INSTALL_NAME)
             .map_err(|_| "Cannot repair the Codex provider name".to_string())?;
         let repaired = doc
             .render()

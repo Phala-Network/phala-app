@@ -61,7 +61,7 @@ pub(super) fn fields(agent: Agent, inputs: &Inputs<'_>) -> Result<Vec<Field>, Ag
                 absent(&provider(&["env_key"])),
                 absent(&provider(&["experimental_bearer_token"])),
                 absent(&provider(&["requires_openai_auth"])),
-                set(&provider(&["name"]), PRODUCT_NAME),
+                set(&provider(&["name"]), INSTALL_NAME),
                 set(&provider(&["base_url"]), api.as_str()),
                 set(&provider(&["wire_api"]), "responses"),
                 set(
@@ -194,7 +194,7 @@ pub(super) fn fields(agent: Agent, inputs: &Inputs<'_>) -> Result<Vec<Field>, Ag
                     serde_json::Value::Object(models),
                     catalog.models.len(),
                 ),
-                set(&["providers", provider, "name"], PRODUCT_NAME),
+                set(&["providers", provider, "name"], INSTALL_NAME),
                 set(&["providers", provider, "api"], api.as_str()),
                 set(&["providers", provider, "transport"], "chat_completions"),
                 boolean(&["providers", provider, "discover_models"], true),

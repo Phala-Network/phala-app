@@ -1,5 +1,5 @@
 import { announce, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
 import { notify } from "../ui/Notifications";
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
@@ -241,8 +241,12 @@ function Welcome(props: { store: ChatStore; suggestions: readonly string[]; samp
         <If when={!temporary() && props.suggestions.length}>
           <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">
             <Each of={props.suggestions}>
-              {(suggestion) => <Button label={suggestion()} disabled={!props.store.ready()}
-                onPress={() => props.store.engine.send({ text: suggestion() }, props.store.model())} />}
+              {(suggestion) => (
+                <PressTarget disabled={!props.store.ready()} onPress={() => props.store.engine.send({ text: suggestion() }, props.store.model())}
+                  class="min-h-(--height-button) pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-2xl border border-border bg-card px-3 py-1.5 shadow-xs hover:bg-accent disabled:opacity-50">
+                  <Text class="text-sm font-medium text-foreground">{suggestion()}</Text>
+                </PressTarget>
+              )}
             </Each>
           </View>
         </If>

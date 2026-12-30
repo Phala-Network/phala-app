@@ -56,12 +56,13 @@ function android(app) {
       shell("input keyevent KEYCODE_ENTER");
     },
     async refuse() {
-      // The first may close only the keyboard.
+      const asking = focus();
+      // The first may close only the keyboard. Whatever comes after this screen stays.
       await until(async () => {
-        if (focus().includes(app)) return true;
         shell("input keyevent KEYCODE_BACK");
         await sleep(1000);
-      }, () => `the lock's screen stays: ${focus()}`);
+        return focus() !== asking;
+      }, "the lock's screen stays");
     },
     /** Shows the notifications that came. */
     notifications: () => shell("cmd statusbar expand-notifications"),
@@ -199,7 +200,8 @@ function ios(app) {
     },
     /** The banner shows by itself. */
     notifications() {},
-    addPhoto: (file) => simctl("addmedia", udid, file),
+    /** The first use of the simulator's photo library can hang. */
+    addPhoto: (file) => until(() => { try { simctl("addmedia", udid, file); return true; } catch { return false; } }, "no photo library", 300),
     photo: /^(Photo|Screenshot),/,
     allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */

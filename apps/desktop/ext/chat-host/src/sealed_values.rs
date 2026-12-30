@@ -36,7 +36,7 @@ const HEADER: usize = MAGIC.len() + 1;
 const NONCE: usize = 24;
 const EXTENSION: &str = "chat";
 /// The service name of every key in the credential store, beside the account it belongs to.
-pub const KEY_SERVICE: &str = "org.dstack.private-ai-proxy.chat";
+pub const KEY_SERVICE: &str = "com.phala.app.chat";
 
 /// What a file holds.
 #[derive(Serialize, Deserialize)]

@@ -45,7 +45,6 @@ async function test(name, work) {
 }
 
 await phone.prepare();
-phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
 const files = mkdtempSync(path.join(tmpdir(), "phone-"));
 copyFileSync(path.resolve(import.meta.dirname, "../ext/pdf-reader/tests/files/chrome-zh.pdf"), path.join(files, "report.pdf"));
 mkdirSync(path.join(files, "word"));
@@ -136,6 +135,7 @@ await test("the sheets for protection and settings", async () => {
 });
 
 await test("a picture is attached from the phone's own picker", async () => {
+  await phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
   await press("Add");
   await press("Add images");
   await see(phone.photo);
@@ -145,6 +145,19 @@ await test("a picture is attached from the phone's own picker", async () => {
   await see(/^Remove /);
   await shot("picture-attached");
 });
+
+if (platform === "ios") {
+  await test("a reply is read aloud until it is stopped", async () => {
+    await toList();
+    await press(CHAT);
+    await press("Read aloud");
+    await see("Stop reading");
+    await sleep(3000);
+    await shot("reading-aloud");
+    await press("Stop reading");
+    await see("Read aloud");
+  });
+}
 
 await test("a photo from the camera goes into the message", async () => {
   await press("Add");

@@ -119,6 +119,22 @@ await test("a chat opens from the list, and is exported through the share sheet"
   await until(() => phone.exports().length === 0, "the export is left");
 });
 
+await test("what a reply made opens over the chat", async () => {
+  await toList();
+  await press("Tip calculator");
+  for (const name of ["A stamp", "Diagram"]) {
+    await press(`Open ${name}`);
+    await see("Source");
+    await sleep(3000);
+    assert.equal(find(/^This (cannot be shown|device cannot show)/), undefined);
+    await shot(`preview-${name.split(" ").at(-1).toLowerCase()}`);
+    await press("Source");
+    await shot(`source-${name.split(" ").at(-1).toLowerCase()}`);
+    phone.back();
+    await until(() => !find("Source"), "the preview stays open");
+  }
+});
+
 await test("the sheets for protection and settings", async () => {
   await press("See how your chat is protected");
   await shot("protection");

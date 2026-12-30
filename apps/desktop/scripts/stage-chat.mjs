@@ -7,18 +7,21 @@
 // with what chat-web/build.mjs made. `instances` in the settings, such as ["*.example.com"],
 // names the hosts of the service's instances besides `address`: the page reaches no others.
 // It also writes `_headers`, what the web server must send with the build, in the format
-// that Netlify and Cloudflare Pages read from the served folder.
+// that Cloudflare Pages reads from the served folder: `! Name` takes back what a rule above set.
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+/** The frames for what a model wrote. Each has a policy of its own, in the file. */
+const FRAMES = ["frame", "run"].map((name) => `src/nsh/chat/preview/${name}.html`);
+
 /** NSH's strict policy (website/docs/web.md there) for a page that reaches these hosts, is in nobody's frame and uses the microphone. */
-function headers(hosts, list) {
+function headers(hosts, list, frames) {
   const reached = hosts.flatMap(({ host, schemes }) => schemes.map((scheme) => `${scheme}://${host}:*`));
   const policy = [
     "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'", "img-src 'self' blob: data:", `connect-src 'self' ${reached.join(" ")}`,
-    // Firefox saves a file through a frame.
-    "frame-src blob:", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+    // Firefox saves a file through a frame, and `FRAMES` are files of the app.
+    "frame-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
   ];
   const features = ["camera", "display-capture", "geolocation", "midi", "payment", "serial", "usb"].map((name) => `${name}=()`);
   const rules = {
@@ -28,10 +31,16 @@ function headers(hosts, list) {
     },
     // They name the files of the newest version.
     "/": { "Cache-Control": "no-cache" }, "/index.html": { "Cache-Control": "no-cache" }, "/manifest.webmanifest": { "Cache-Control": "no-cache" },
+    // In place of the page's. Even opened alone they have no origin, and in Chromium no connection of any kind.
+    ...Object.fromEntries(frames.map(({ place, policy }) => [place, {
+      "! Content-Security-Policy": "", "! Permissions-Policy": "",
+      "Content-Security-Policy": `${policy}; sandbox allow-scripts; frame-ancestors 'self'`,
+      "Permissions-Policy": [...features, "microphone=()"].join(", "), "Connection-Allowlist": "();webrtc=block", "X-DNS-Prefetch-Control": "off",
+    }])),
     // An old one would hide that a release was withdrawn.
     ...(list && { [`${new URL(list).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } }),
   };
-  return Object.entries(rules).map(([place, lines]) => `${place}\n${Object.entries(lines).map(([name, value]) => `  ${name}: ${value}\n`).join("")}`).join("\n");
+  return Object.entries(rules).map(([place, lines]) => `${place}\n${Object.entries(lines).map(([name, value]) => value ? `  ${name}: ${value}\n` : `  ${name}\n`).join("")}`).join("\n");
 }
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -40,7 +49,7 @@ const { values: { service } } = parseArgs({ options: { service: { type: "string"
 await rm(app, { recursive: true, force: true });
 await mkdir(app, { recursive: true });
 const PDFJS = "node_modules/pdfjs-dist";
-for (const source of ["src/nsh", "src/shared", "node_modules/@lobehub/icons-static-svg"]) {
+for (const source of ["src/nsh", "src/shared", "node_modules/@lobehub/icons-static-svg", "node_modules/@mermaid-js/tiny"]) {
   await cp(path.join(root, source), path.join(app, source), {
     recursive: true, filter: (file) => ![".nsh", "tsconfig.json"].includes(path.basename(file)),
   });
@@ -80,7 +89,10 @@ if (service) {
     ],
   };
   await writeFile(manifest, JSON.stringify(declared));
-  await writeFile(path.join(app, "_headers"), headers(declared.capabilities.network.http, releases.url));
+  await writeFile(path.join(app, "_headers"), headers(declared.capabilities.network.http, releases.url, await Promise.all(FRAMES.map(async (file) => ({
+    // A build adds a hash to the name.
+    place: `/assets/${file.replace(/html$/, "*")}`, policy: /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(await readFile(path.join(root, file), "utf8"))[1],
+  })))));
   // Its tests use the demo's samples.
   await rm(path.join(chat, "demo"), { recursive: true });
   for (const file of await readdir(chat, { recursive: true })) if (/\.test\.tsx?$/.test(file)) await rm(path.join(chat, file));

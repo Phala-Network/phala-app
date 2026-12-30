@@ -14,6 +14,8 @@ import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
 import { asDocument, type Found } from "./find";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
+import type { PreviewItem } from "./preview/find";
+import { PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { WebSearch } from "./WebSearch";
@@ -35,6 +37,8 @@ export interface MessageActions {
   /** What was kept for later chats of the message with this id. */
   remembered: (id: string) => readonly string[];
   openMemory: () => void;
+  /** Opens something the reply made beside the chat. */
+  preview: (item: PreviewItem) => void;
   openBilling: () => void;
   signIn: () => void;
 }
@@ -231,6 +235,7 @@ export function Reply(props: {
       <Each of={parts().map((_, index) => index)}>
         {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
       </Each>
+      <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping()}><Note text={t("message.stopping")} /></If>

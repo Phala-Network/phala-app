@@ -13,6 +13,7 @@ on:
       - 'apps/desktop/src/nsh/chat/**'
       - 'apps/desktop/src/nsh/ui/**'
       - 'apps/desktop/tests/chat/**'
+      - 'apps/desktop/tests/preview/**'
       - 'services/chat/**'
   push:
     branches:
@@ -28,6 +29,7 @@ on:
       - 'apps/desktop/src/nsh/chat/**'
       - 'apps/desktop/src/nsh/ui/**'
       - 'apps/desktop/tests/chat/**'
+      - 'apps/desktop/tests/preview/**'
       - 'services/chat/**'
 
 permissions:
@@ -88,6 +90,8 @@ jobs:
           COPY . /opt/nsh
           ENV PATH=/opt/nsh/bin:$PATH
           END
+      - name: Try to get out of a preview
+        run: CHAT_IMAGE=chat-tests apps/desktop/tests/preview/run.sh
       - run: CHAT_IMAGE=chat-tests apps/desktop/tests/chat/run.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

@@ -9,6 +9,10 @@ const KNOWN = [
   ["scrollable-region-focusable", /role="listbox"/],
   // `Radio` says that it is selected as well as checked.
   ["aria-allowed-attr", /role="radio"/],
+  // `WebView` names the element around its frame, not the frame.
+  ["frame-title", /^<iframe class="nsh-fill"/],
+  // A wide block of code is no Tab stop. Browsers make it one themselves, except Safari.
+  ["scrollable-region-focusable", /^<div class="nsh-v nsh-scroll nsh-ox"/],
 ];
 
 const route = async (page) => {
@@ -26,6 +30,8 @@ test.beforeEach(({ page }) => route(page));
 async function open(page) {
   await page.goto("https://chat.test/");
   await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
+  // The chats come from the storage a moment later.
+  await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
 }
 
 async function expectAccessible(page, screen) {
@@ -65,6 +71,44 @@ for (const colorScheme of ["light", "dark"]) {
       await expectAccessible(page, String(button));
       await page.keyboard.press("Escape");
     }
+  });
+}
+
+for (const [width, height, place, prefix] of [[1280, 800, "region", "Preview of "], [360, 760, "dialog", ""]]) {
+  test(`what a reply made opens with its source and versions, at a width of ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    if (width < 768) await page.getByRole("button", { name: "Chats", exact: true }).click();
+    await page.getByRole("button", { name: "Tip calculator", exact: true }).click();
+    await page.getByRole("button", { name: "Open A stamp" }).press("Enter");
+    const drawing = page.getByRole(place, { name: `${prefix}A stamp` });
+    await expect(drawing.frameLocator("iframe").getByRole("img", { name: "A stamp" })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(drawing).toBeHidden();
+
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, -5000);
+    await expect(page.getByText("Make a small web page that works out a tip")).toBeInViewport();
+    // The list uses its elements again, so their order is not that of the messages.
+    const cards = page.getByRole("button", { name: "Open Tip calculator" });
+    const tops = await cards.evaluateAll((all) => all.map((card) => card.getBoundingClientRect().top));
+    await cards.nth(tops.indexOf(Math.min(...tops))).click();
+    const preview = page.getByRole(place, { name: `${prefix}Tip calculator` });
+    const shown = preview.frameLocator("iframe").frameLocator("iframe");
+    await expect(shown.getByLabel("Bill")).toBeVisible();
+    await expect(shown.getByLabel("People")).toHaveCount(0);
+    // Its script would have put an amount here. Without the headers of the web server nothing offers to run it.
+    await expect(shown.locator("output")).toHaveText("–");
+    await expect(preview.getByText("They stay off here")).toBeVisible();
+    await expect(preview.getByRole("button", { name: "Run scripts" })).toHaveCount(0);
+    await expectAccessible(page, "a preview");
+    await preview.getByRole("button", { name: "Later version" }).click();
+    await expect(shown.getByLabel("People")).toBeVisible();
+    await preview.getByRole("radio", { name: "Source" }).click();
+    await expect(preview.getByText("<!doctype html>").first()).toBeVisible();
+    await expectAccessible(page, "its source");
+    await preview.getByRole("button", { name: /^Close/ }).click();
+    await expect(preview).toBeHidden();
   });
 }
 

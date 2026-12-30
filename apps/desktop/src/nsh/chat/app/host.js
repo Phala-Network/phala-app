@@ -14,6 +14,7 @@ export const createHost = (player) => {
       if (name === "page.open" && typeof value === "string" && /^https?:/i.test(value)) return void setTimeout(() => window.open(value, "_blank", "noopener"));
       // Takes a sign-in's code out of the address and the history.
       if (name === "page.dropQuery") return history.replaceState(null, "", location.pathname);
+      if (name === "preview.canRun" && typeof value === "string") return canRun(value);
       if (name === "microphone.start") return microphone.start();
       if (name === "microphone.stop") return microphone.stop();
       if (name === "microphone.cancel") return microphone.cancel();
@@ -24,6 +25,19 @@ export const createHost = (player) => {
     },
   };
 };
+
+/**
+ * Whether a model's page may run in the frame at this address without a way out. Of the
+ * browsers only Chromium has the header for it, from version 152; the others ignore it.
+ * And only on a computer does it run such a frame apart from this page, which a page that
+ * never rests would stop otherwise.
+ */
+async function canRun(address) {
+  const { brands = [], mobile = true } = navigator.userAgentData ?? {};
+  if (mobile || !brands.some(({ brand, version }) => brand === "Chromium" && Number(version) >= 152)) return false;
+  const { ok, headers } = await fetch(address, { method: "HEAD", cache: "no-store" });
+  return ok && headers.get("connection-allowlist") === "();webrtc=block";
+}
 
 /** Records in memory, one recording at a time. Its errors are the app's `MicrophoneTrouble`. */
 function createMicrophone(player) {

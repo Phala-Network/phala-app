@@ -2,7 +2,7 @@
 //! path, credential and body are inside (`spec/ohttp-e2ee.md` of the gateway).
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use aci_ohttp::{
     CHUNKED_REQUEST, CHUNKED_RESPONSE, KEYS, OHTTP_GATEWAY_PATH, OHTTP_REQUEST_HEADER_LEN,
@@ -29,7 +29,7 @@ use crate::allowances::{Budget, Room};
 use crate::error::{Error, ErrorKind};
 use crate::proof::Proof;
 use crate::routes::REQUEST_LIMIT;
-use crate::{App, routes};
+use crate::{App, now, routes};
 
 /// Adds the chunks' framing, the encapsulated key and the inner header section.
 const SEALED_LIMIT: usize = REQUEST_LIMIT + REQUEST_LIMIT / 16 + 64 * 1024;
@@ -239,10 +239,7 @@ impl Outside {
         let Some((request, date)) = request else {
             return Error::from(ErrorKind::InvalidRequest).into_response();
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = now();
         let Some(date) = date.filter(|date| date.abs_diff(now) <= DATE_WINDOW) else {
             let mut refusal = problem("date", "date not accepted");
             let date = httpdate::fmt_http_date(SystemTime::now());

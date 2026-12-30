@@ -34,14 +34,15 @@ use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::end_event;
+use crate::link::ProvenReport;
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::request::ChatKeyIn;
 use crate::runs::{self, Started};
 use crate::search::PROVIDER;
 use crate::store::{
-    self, BLOB_LIMIT, ChangesFilter, DeleteDate, Erasure, KeyWrap, NewVault, RECORD_LIMIT, Vault,
-    Writer,
+    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewVault,
+    RECORD_LIMIT, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::{App, now_ms};
@@ -138,7 +139,7 @@ fn method_name(method: &Method) -> &'static str {
 
 /// The credential of a request and who it belongs to.
 struct SignIn {
-    issuer: Arc<Issuer>,
+    issuer: &'static str,
     subject: Arc<str>,
     credential: Zeroizing<String>,
 }
@@ -153,12 +154,12 @@ impl SignIn {
         };
         Ok(Self {
             subject: issuer.subject(credential).await?,
-            issuer: issuer.clone(),
+            issuer: issuer.name(),
             credential: Zeroizing::new(credential.to_owned()),
         })
     }
 
-    fn issuer<'a>(app: &'a App, headers: &HeaderMap) -> Option<&'a Arc<Issuer>> {
+    fn issuer<'a>(app: &'a App, headers: &HeaderMap) -> Option<&'a Issuer> {
         let name = headers.get("x-issuer")?.to_str().ok()?;
         app.issuers.iter().find(|issuer| issuer.name() == name)
     }
@@ -175,7 +176,7 @@ impl SignIn {
         let verifier = secret.map(AccessSecret::verifier);
         let allowance = app
             .allowances
-            .of(self.issuer.name(), self.subject.clone(), verifier);
+            .of(self.issuer, self.subject.clone(), verifier);
         if let Some(asker) = parts.extensions.get::<Asker>() {
             asker.is(&allowance);
         }
@@ -223,7 +224,7 @@ impl FromRequestParts<App> for Member {
         // counts for itself.
         let allowance = sign_in.allowance(parts, app, Some(&secret));
         let turn = Some(allowance.turn().await?);
-        let (issuer, subject) = (sign_in.issuer.name(), &sign_in.subject);
+        let (issuer, subject) = (sign_in.issuer, &sign_in.subject);
         let requests = &app.database.requests;
         let vault = store::unlock(requests, issuer, subject, &secret).await?;
         store::note_use(requests, &vault).await?;
@@ -328,16 +329,13 @@ async fn vaults(
     State(app): State<App>,
     caller: Caller,
     Asked(query): Asked<VaultsQuery>,
-) -> Result<Response> {
-    let issuer = caller.sign_in.issuer.name();
-    let (vaults, more) = store::vaults(
-        &app.database.requests,
-        issuer,
-        &caller.sign_in.subject,
-        query.after,
-    )
-    .await?;
-    Ok(Json(json!({ "vaults": vaults, "more": more })).into_response())
+) -> Result<Json<Value>> {
+    let SignIn {
+        issuer, subject, ..
+    } = &caller.sign_in;
+    let requests = &app.database.requests;
+    let (vaults, more) = store::vaults(requests, issuer, subject, query.after).await?;
+    Ok(Json(json!({ "vaults": vaults, "more": more })))
 }
 
 #[derive(Deserialize)]
@@ -362,13 +360,10 @@ async fn create_vault(
         wraps: &body.wraps,
         seen: &body.seen,
     };
-    store::create_vault(
-        &app.database.requests,
-        caller.sign_in.issuer.name(),
-        &caller.sign_in.subject,
-        new,
-    )
-    .await?;
+    let SignIn {
+        issuer, subject, ..
+    } = &caller.sign_in;
+    store::create_vault(&app.database.requests, issuer, subject, new).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -376,14 +371,15 @@ async fn ask_deletion(
     State(app): State<App>,
     caller: Caller,
     Params(id): Params<Uuid>,
-) -> Result<Response> {
-    let issuer = caller.sign_in.issuer.name();
-    let day =
-        store::ask_deletion(&app.database.requests, issuer, &caller.sign_in.subject, id).await?;
-    Ok(Json(json!({ "deletes_on": day })).into_response())
+) -> Result<Json<Value>> {
+    let SignIn {
+        issuer, subject, ..
+    } = &caller.sign_in;
+    let day = store::ask_deletion(&app.database.requests, issuer, subject, id).await?;
+    Ok(Json(json!({ "deletes_on": day })))
 }
 
-async fn vault(member: Member) -> Response {
+async fn vault(member: Member) -> Json<Value> {
     let mut body = json!(member.vault);
     body["limits"] = json!({
         "vault_bytes": member.vault.limit_bytes,
@@ -391,28 +387,28 @@ async fn vault(member: Member) -> Response {
         "blob_bytes": BLOB_LIMIT,
         "request_bytes": REQUEST_LIMIT,
     });
-    Json(body).into_response()
+    Json(body)
 }
 
 async fn delete_vault(State(app): State<App>, member: Member) -> Result<StatusCode> {
-    let requests = &app.database.requests;
-    store::delete_vault(requests, member.vault.id, false).await?;
-    runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
-    store::remove_deleted(requests, member.vault.id).await?;
+    store::delete_vault(&app.database.requests, member.vault.id, false).await?;
+    clear_deleted(&app, member.vault.id).await
+}
+
+/// Removes what was deleted in a vault, from this instance's memory and from the
+/// database. The other instances were told when it was deleted.
+async fn clear_deleted(app: &App, vault: Uuid) -> Result<StatusCode> {
+    runs::drop_deleted(app, &app.registry.held_by(vault)).await?;
+    store::remove_deleted(&app.database.requests, vault).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn models(caller: Caller) -> Result<Json<Value>> {
-    let models = caller
-        .sign_in
-        .issuer
-        .gateway
-        .models(&caller.sign_in.credential)
-        .await?;
+async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
+    let models = app.gateway.models(&caller.sign_in.credential).await?;
     Ok(Json(json!({ "object": "list", "data": models })))
 }
 
-async fn features(State(app): State<App>, _member: Member) -> Response {
+async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({});
     if let Some(search) = &app.search {
         features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
@@ -424,7 +420,7 @@ async fn features(State(app): State<App>, _member: Member) -> Response {
             "maxSeconds": RECORDING_SECONDS,
         });
     }
-    Json(features).into_response()
+    Json(features)
 }
 
 #[derive(Deserialize)]
@@ -450,17 +446,18 @@ async fn transcribe(
         query.language.as_deref(),
         recording,
     )?;
-    let SignIn {
-        issuer, credential, ..
-    } = &member.sign_in;
-    Ok(Json(
-        transcription::transcribe(&issuer.gateway, credential, form).await?,
-    ))
+    let credential = &member.sign_in.credential;
+    let transcript = transcription::transcribe(&app.gateway, credential, form).await?;
+    Ok(Json(transcript))
 }
 
-async fn gateway_report(member: Member, Params(digest): Params<String>) -> Result<Response> {
-    let report = member.sign_in.issuer.gateway.report(&digest);
-    Ok(Json(report.ok_or(ErrorKind::NotFound)?).into_response())
+async fn gateway_report(
+    State(app): State<App>,
+    _member: Member,
+    Params(digest): Params<String>,
+) -> Result<Json<ProvenReport>> {
+    let report = app.gateway.report(&digest);
+    Ok(Json(report.ok_or(ErrorKind::NotFound)?))
 }
 
 #[derive(Deserialize)]
@@ -552,7 +549,7 @@ async fn changes(
     State(app): State<App>,
     mut member: Member,
     Asked(query): Asked<ChangesQuery>,
-) -> Result<Response> {
+) -> Result<Json<Changes>> {
     let filter = ChangesFilter {
         chat: query.chat,
         summaries: query.summaries,
@@ -572,7 +569,7 @@ async fn changes(
         .await?;
         let none = found.chats.is_empty() && found.records.is_empty();
         if !none || tokio::time::Instant::now() >= until {
-            return Ok(Json(found).into_response());
+            return Ok(Json(found));
         }
         drop(found);
         member.turn = None;
@@ -614,32 +611,29 @@ async fn delete_chat(
     let mut writer = Writer::begin(requests, member.vault.id).await?;
     writer.delete_chat(chat).await?;
     writer.commit().await?;
-    // The other instances are told by the commit.
-    runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
-    store::remove_deleted(requests, member.vault.id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    clear_deleted(&app, member.vault.id).await
 }
 
 async fn bin_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Response> {
+) -> Result<Json<Chat>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     let chat = writer.bin_chat(chat).await?;
     writer.commit().await?;
-    Ok(Json(chat).into_response())
+    Ok(Json(chat))
 }
 
 async fn restore_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Response> {
+) -> Result<Json<Chat>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     let chat = writer.restore_chat(chat).await?;
     writer.commit().await?;
-    Ok(Json(chat).into_response())
+    Ok(Json(chat))
 }
 
 #[derive(Deserialize)]
@@ -652,14 +646,14 @@ async fn set_delete_dates(
     State(app): State<App>,
     member: Member,
     Body(body): Body<DeleteDates>,
-) -> Result<Response> {
+) -> Result<Json<Value>> {
     if body.chats.len() > DELETE_DATES {
         return Err(ErrorKind::TooLarge.into());
     }
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     let chats = writer.set_delete_dates(&body.chats).await?;
     writer.commit().await?;
-    Ok(Json(json!({ "chats": chats })).into_response())
+    Ok(Json(json!({ "chats": chats })))
 }
 
 async fn erase(
@@ -681,10 +675,7 @@ async fn erase(
     let mut writer = Writer::begin(requests, member.vault.id).await?;
     writer.erase(chat, &erasure).await?;
     writer.commit().await?;
-    // The other instances are told by the commit.
-    runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
-    store::remove_deleted(requests, member.vault.id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    clear_deleted(&app, member.vault.id).await
 }
 
 #[derive(Deserialize)]
@@ -747,9 +738,9 @@ async fn delete_blob(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn active_runs(State(app): State<App>, member: Member) -> Result<Response> {
+async fn active_runs(State(app): State<App>, member: Member) -> Result<Json<Value>> {
     let runs = store::active_runs(&app.database.requests, member.vault.id).await?;
-    Ok(Json(json!({ "runs": runs })).into_response())
+    Ok(Json(json!({ "runs": runs })))
 }
 
 async fn start_run(
@@ -766,30 +757,32 @@ async fn start_run(
         vault,
         ..
     } = member;
-    let SignIn {
-        issuer, credential, ..
-    } = sign_in;
     let key = (vault.id, id);
-    let started = runs::start(app, issuer, credential, allowance, owner, key, body).await?;
+    let started = runs::start(app, sign_in.credential, allowance, owner, key, body).await?;
     Ok(match started {
         Started::Now(run) => (StatusCode::CREATED, Json(run)).into_response(),
         Started::Before(run) => Json(run).into_response(),
     })
 }
 
-async fn run(State(app): State<App>, member: Member, Params(id): Params<Uuid>) -> Result<Response> {
+async fn run(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+) -> Result<Json<Run>> {
     let run = store::find_run(&app.database.requests, member.vault.id, id)
         .await?
         .ok_or(ErrorKind::NotFound)?;
-    Ok(Json(run).into_response())
+    Ok(Json(run))
 }
 
 async fn cancel_run(
     State(app): State<App>,
     member: Member,
     Params(id): Params<Uuid>,
-) -> Result<Response> {
-    Ok(Json(runs::cancel(&app, &member.owner, member.vault.id, id).await?).into_response())
+) -> Result<Json<Run>> {
+    let run = runs::cancel(&app, &member.owner, member.vault.id, id).await?;
+    Ok(Json(run))
 }
 
 #[derive(Deserialize)]

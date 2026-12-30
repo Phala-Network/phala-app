@@ -37,7 +37,7 @@ After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is 
 
 ### Limits
 
-Everything a request can take, and what stops it. Tests without a file are in `tests/service.rs`, the others in the named file of `src`.
+Everything a request can take, and what stops it. Tests without a file are in `tests/service`, the others in the named file of `src`.
 
 *Vault* means all requests that show the same access secret, by its hash, on one instance. A wrong secret counts for itself. Requests that show none are one group for each person, `(issuer, user id)`. So whoever stole a sign-in key uses up nothing of its owner's, not even with a vault of their own. Web searches are the exception: the operator pays for them, so they count for the person. *Instance* is one process.
 
@@ -69,12 +69,12 @@ Four rules stand behind the table:
 | Wait for a vault that is being changed | 5 s, without a connection to the database | Vault | `service` | The same |
 | Time for another lock, for a transaction | 5 s, 30 s | Transaction | `service` | `store.rs`: `requests_are_hurried_and_upkeep_is_not` |
 | Content removed at a time after a deletion | 1000 rows or 16 MiB, then a pause | Vault | Goes on until all is gone | `store/vaults.rs`: `a_large_deletion_leaves_the_vault_usable_and_may_break_off` |
-| What one erasure names, how many dates one request sets | 1000 messages, 1000 compactions, 10,000 blobs; 1000 dates | Request | `tooLarge` | For dates, `deletion.rs`: `a_chat_has_a_date_at_least_a_day_ahead` |
+| What one erasure names, how many dates one request sets | 1000 messages, 1000 compactions, 10,000 blobs; 1000 dates | Request | `tooLarge` | For dates, `a_chat_has_a_date_at_least_a_day_ahead` |
 | **Runs** | 4 | Vault | `busy` | `a_vault_has_so_many_runs` |
 | Runs in a chat | 1 of each kind | Chat | `busy` | `only_the_service_writes_a_reply_in_progress` |
 | Starts, and stops of unknown runs | 20 a minute, on all instances | Vault | `rateLimit` | `a_vault_has_so_many_runs` |
-| **Web searches** | 50 a day in UTC, a measured setting, on all instances | Person | The model answers without | `service/search.rs`: `a_search_that_is_not_made_ends_no_run` |
-| | 3, each with 10 s, 256 KiB and 5 pages of 3000 characters; 2 MiB of the run's memory | Run | The same | `service/search.rs`: `a_model_searches_three_times_and_answers`; none for the time |
+| **Web searches** | 50 a day in UTC, a measured setting, on all instances | Person | The model answers without | `a_search_that_is_not_made_ends_no_run` |
+| | 3, each with 10 s, 256 KiB and 5 pages of 3000 characters; 2 MiB of the run's memory | Run | The same | `a_model_searches_three_times_and_answers`; none for the time |
 | Recordings at the model | They are requests at work, so 3, each for 2 min and with its memory still counted as a request's | Vault | `rateLimit`, `timeout` | None for the time |
 | Time of a run | 30 min | Run | Ends as failed, `timeout` | None |
 | Memory of runs and followers | 512 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `registry.rs`: `one_vault_cannot_fill_the_instance`, `allowances.rs`: `whoever_holds_most_is_refused_first` |
@@ -285,7 +285,7 @@ Needed from outside:
 
 ### What we may say
 
-Public text may use a sentence only when its row says "enforced" and the release that enforces it runs in production. Tests are in `tests/service.rs` unless named otherwise.
+Public text may use a sentence only when its row says "enforced" and the release that enforces it runs in production. Tests are in `tests/service`, or in `src`.
 
 | Claim | What enforces it | Test that proves it | State |
 | --- | --- | --- | --- |

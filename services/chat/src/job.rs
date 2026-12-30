@@ -13,7 +13,6 @@ use zeroize::Zeroizing;
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
-use crate::issuer::Issuer;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
 use crate::search::{self, Page, SEARCHES, Wish};
@@ -40,7 +39,6 @@ pub struct ReplyStore {
 /// Everything a run needs besides its log.
 pub struct Job {
     pub app: App,
-    pub issuer: Arc<Issuer>,
     pub credential: Zeroizing<String>,
     pub vault: Uuid,
     pub id: Uuid,
@@ -210,8 +208,8 @@ impl Job {
         held: usize,
     ) -> Result<(Exchange, Option<Wish>), Outcome> {
         let active = self.active.clone();
-        let issuer = self.issuer.clone();
-        let request = issuer.gateway.reply(&self.credential, &self.model, body);
+        let app = self.app.clone();
+        let request = app.gateway.reply(&self.credential, &self.model, body);
         let mut reply = tokio::select! {
             biased;
             () = active.stop.cancelled() => return Err(Outcome::Stopped),
@@ -353,7 +351,7 @@ impl Job {
     }
 
     async fn add_receipt(&self, exchange: &Exchange) {
-        let gateway = &self.issuer.gateway;
+        let gateway = &self.app.gateway;
         if let Some(receipt) = gateway.receipt(&self.credential, exchange).await {
             self.push(Event::Receipt { receipt });
         }
@@ -363,7 +361,7 @@ impl Job {
     async fn finish(&mut self, exchange: &Exchange, deadline: Instant) {
         // A crash from here on loses no text.
         let _ = self.save().await;
-        let gateway = &self.issuer.gateway;
+        let gateway = &self.app.gateway;
         let title = async {
             let Some(prompt) = &self.title_prompt else {
                 return;

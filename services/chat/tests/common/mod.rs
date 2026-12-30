@@ -26,8 +26,8 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig,
-    SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
+    Timing,
 };
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
@@ -514,7 +514,6 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             .parse()
             .unwrap()
     };
-    let gateway = format!("https://{}/v1", upstream.gateway);
     let release = |key| GatewayRelease::parse(&measurements(key)).unwrap();
     Config {
         instance: format!("http://{address}"),
@@ -527,17 +526,10 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
         },
         releases: ReleaseSource::Fixed((0..2).map(release).collect()),
         quotes: QuoteCheck::Unsigned,
+        gateway: format!("https://{}/v1", upstream.gateway).parse().unwrap(),
         issuers: vec![
-            IssuerConfig {
-                kind: IssuerKind::Redpill,
-                identity: url("/api/oauth/account"),
-                gateway: gateway.parse().unwrap(),
-            },
-            IssuerConfig {
-                kind: IssuerKind::Phala,
-                identity: url("/private_ai/self"),
-                gateway: gateway.parse().unwrap(),
-            },
+            (IssuerKind::Redpill, url("/api/oauth/account")),
+            (IssuerKind::Phala, url("/private_ai/self")),
         ],
         transcription_model: Some("speech".into()),
         search: Some(SearchConfig {
@@ -855,6 +847,16 @@ impl Device {
 
     pub async fn put(&self, path: &str, body: &Value) -> Answer {
         self.send("PUT", path, body.to_string().as_bytes()).await
+    }
+
+    /// Starts a run, or asks for one that was started.
+    pub async fn put_run(&self, run: Uuid, start: &Value) -> Answer {
+        self.put(&format!("/v1/runs/{run}"), start).await
+    }
+
+    pub async fn cancel(&self, run: Uuid) -> Answer {
+        let path = format!("/v1/runs/{run}/cancel");
+        self.send("POST", &path, b"").await
     }
 
     /// Makes its vault, whose wraps only need the right form here.

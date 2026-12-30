@@ -21,7 +21,7 @@ use tokio::time::{Instant, timeout};
 
 use crate::error::ErrorKind;
 use crate::gateway::{client_builder, read};
-use crate::now_ms;
+use crate::now;
 use crate::releases::Releases;
 
 /// How long one report is relied on, and one refusal.
@@ -426,9 +426,4 @@ impl Link {
             }
         }
     }
-}
-
-/// In Unix seconds.
-fn now() -> u64 {
-    now_ms().unsigned_abs() / 1000
 }

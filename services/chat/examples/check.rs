@@ -215,7 +215,7 @@ async fn reply(url: &str, credential: &str) -> Result<(), Failure> {
     device.try_vault().await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run(&model, "Say hello.");
-    let started = device.put(&format!("/v1/runs/{run}"), &start).await;
+    let started = device.put_run(run, &start).await;
     expect("a run starts, and the client leaves", started.status == 201);
     let mut state = Value::Null;
     for _ in 0..60 {

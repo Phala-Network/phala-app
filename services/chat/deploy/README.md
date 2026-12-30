@@ -9,7 +9,7 @@ For a throwaway machine that is deleted afterwards. No production secret, no rea
      --output type=docker,dest=chat-service.tar -t phala-chat-service:test .
    ```
 
-2. In `test-compose.yaml`, replace `INSTANCE` (twice, with the machine's public host for port 8080) and `COMMIT`. If the host is known only after the machine exists, update its compose once. The settings must be in the compose itself, so that they are measured.
+2. In `test-compose.yaml`, replace `INSTANCE` (twice, with the machine's public host for port 8080), `COMMIT`, and `GATEWAY_RELEASE` with the `measurements.json` of the release that the gateway runs. If the host is known only after the machine exists, update its compose once. The settings must be in the compose itself, so that they are measured.
 3. Create the machine with TDX, 2 CPUs, 8 GB of memory, dstack OS 0.6.7 or later, `secure_time` on and that compose, plus whatever gives you a shell. Open port 8080; if the machine limits ports with a `port_policy`, keep 8090 in it, which the platform's command line needs. The chat service does not start at boot, because its image is not there yet; the database does.
 4. Load the image and start the service on the machine:
 

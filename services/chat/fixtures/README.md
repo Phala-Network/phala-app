@@ -7,5 +7,6 @@ Samples of the contract in [openapi.yaml](../openapi.yaml). The service and ever
 | `runs.json` | Runs: the `base` record a run continues, all its `events`, what a `follow` after a cursor receives, and the final `record` | Each `follow`, applied to a reply at that cursor, gives the parts and status of `record` | The events give the same `follow` answers and `record` |
 | `records.json` | One content of each `StoredRecord` kind, with a part no version knows | It reads each one, and writes it back without losing anything | |
 | `sealed.json` | A key, and a sealed record and blob with their associated data | It opens and refuses them as the service does | It opens the record, and only at its place |
+| `access.json` | An account key, and the access secret and its verifier for one account and key version | It derives the same secret and verifier | The secret opens its verifier, and no other |
 
 `sealed.json` was made with libsodium. Its key and fixed nonce are for tests only.

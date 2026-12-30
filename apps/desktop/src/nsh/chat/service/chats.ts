@@ -1,0 +1,298 @@
+// The chats of one vault. The service holds them, and this device keeps a copy
+// of the same ciphertext to read without a connection.
+import { type ChatRecord, type ChatStorage, type KeyValues, RevisionConflict } from "../engine/storage";
+import type { TurnStore } from "../engine/types";
+import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
+import type { RecordCipher } from "./channel";
+import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
+import { refusedWith, type VaultService } from "./service";
+
+interface WrappedKey {
+  wrapped_key: string;
+  key_version: number;
+}
+
+interface WireChat extends Partial<WrappedKey> {
+  id: string;
+  deleted: boolean;
+  binned_until?: string;
+}
+
+interface WireRecord {
+  id: string;
+  chat_id: string;
+  revision?: number;
+  ciphertext?: string;
+  deleted?: true;
+}
+
+interface Changes {
+  cursor: number;
+  more: boolean;
+  chats: WireChat[];
+  records: WireRecord[];
+}
+
+/** What `RunStart.store` holds of a turn. */
+export interface SealedTurn {
+  chat_id: string;
+  chat_key: string;
+  new_chat?: WrappedKey;
+  reply: { record_id: string; parent_id: string; created_at: number; base_revision: number; append: boolean };
+  records: { id: string; revision: number; ciphertext: string }[];
+}
+
+export interface VaultChats extends ChatStorage {
+  /** What the service needs to store a turn's reply and records with its start. */
+  sealTurn(store: TurnStore, append: boolean): Promise<SealedTurn>;
+  /** The service stored them. */
+  keepTurn(turn: SealedTurn): Promise<void>;
+}
+
+export function vaultChats({ service, key: account, cipher, copy }: {
+  service: VaultService;
+  key: AccountKey;
+  cipher: RecordCipher;
+  /** Empty for a vault this device has not used before. It needs no encryption of its own. */
+  copy: KeyValues;
+}): VaultChats {
+  const { vault } = account;
+  const { send, ask } = service;
+
+  // --- The copy ---
+  const cursorAt = (chat = "") => `cursor/${chat}`;
+  const chatAt = (chat: string) => `chat/${chat}`;
+  const recordAt = (chat: string, id = "") => `record/${chat}/${id}`;
+  const blobAt = (chat: string, id = "") => `blob/${chat}/${id}`;
+  const starting = async (...prefixes: string[]) => (await copy.keys()).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
+  const forget = async (chat: string) => {
+    keys.delete(chat);
+    for (const key of [cursorAt(chat), chatAt(chat), ...await starting(recordAt(chat), blobAt(chat))]) await copy.removeItem(key);
+  };
+  const keepChat = ({ wrapped_key, key_version, binned_until, id }: Omit<WireChat, "deleted">) =>
+    copy.setItem(chatAt(id), JSON.stringify({ wrapped_key, key_version, binned_until }));
+  const keptChat = async (chat: string): Promise<Omit<WireChat, "id" | "deleted"> | undefined> => {
+    const kept = await copy.getItem(chatAt(chat));
+    return kept === null ? undefined : JSON.parse(kept);
+  };
+  const kept = async (chat: string, id: string) => {
+    const value = await copy.getItem(recordAt(chat, id));
+    if (value === null) return undefined;
+    const space = value.indexOf(" ");
+    return { revision: Number(value.slice(0, space)), ciphertext: value.slice(space + 1) };
+  };
+  /** A page of changes may be older than what this device wrote meanwhile. */
+  const keep = async (chat: string, { id, revision, ciphertext }: { id: string; revision: number; ciphertext: string }) => {
+    if (((await kept(chat, id))?.revision ?? 0) < revision) await copy.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
+  };
+
+  /** Brings the copy up to date: one chat, or what the list shows of all of them. */
+  const pull = async (chat?: string) => {
+    let after = Number(await copy.getItem(cursorAt(chat)));
+    for (;;) {
+      let page: Changes;
+      try {
+        page = await ask<Changes>({ method: "GET", path: `/v1/changes?after=${after}&${chat ? `chat=${chat}` : "summaries=true"}` });
+      } catch (error) {
+        if (!after || !refusedWith(error, "resync")) throw error;
+        // What was deleted meanwhile is not told any more.
+        keys.clear();
+        for (const key of await copy.keys()) await copy.removeItem(key);
+        after = 0;
+        continue;
+      }
+      for (const changed of page.chats) await (changed.deleted ? forget(changed.id) : keepChat(changed));
+      for (const { id, chat_id, revision, ciphertext, deleted } of page.records) {
+        if (deleted) await copy.removeItem(recordAt(chat_id, id));
+        else await keep(chat_id, { id, revision: revision!, ciphertext: ciphertext! });
+      }
+      after = page.cursor;
+      await copy.setItem(cursorAt(chat), String(after));
+      if (!page.more) return;
+    }
+  };
+  /** One after another, as each writes the copy. */
+  let pulls = Promise.resolve();
+  const sync = (chat?: string) => {
+    const pulled = pulls.then(() => pull(chat));
+    pulls = pulled.catch(() => {});
+    return pulled;
+  };
+  /** The copy will do when the service cannot be asked. */
+  const syncIfPossible = async (chat?: string) => {
+    try {
+      await sync(chat);
+    } catch (error) {
+      if (refusedWith(error, "locked") || await copy.getItem(cursorAt(chat)) === null) throw error;
+    }
+  };
+
+  // --- Keys ---
+  const keys = new Map<string, Promise<Bytes>>();
+  /** Keys of chats that the service does not know yet, or did not confirm. */
+  const made = new Map<string, WrappedKey>();
+  const knownKey = async (chat: string): Promise<Bytes | undefined> => {
+    let key = keys.get(chat);
+    if (!key) {
+      const wrapped = (await keptChat(chat))?.wrapped_key ?? made.get(chat)?.wrapped_key;
+      if (!wrapped) return undefined;
+      keys.set(chat, (key = unwrapChatKey(account, chat, wrapped)));
+    }
+    return key;
+  };
+  const makeKey = async (chat: string): Promise<Bytes> => {
+    const raw = randomBytes(32);
+    made.set(chat, { wrapped_key: await wrapChatKey(account, chat, raw), key_version: account.version });
+    keys.set(chat, Promise.resolve(raw));
+    return raw;
+  };
+  /** The chat's key, with the chat made at the service if there is none. */
+  const keyFor = async (chat: string): Promise<Bytes> => {
+    const key = await knownKey(chat) ?? await makeKey(chat);
+    const fresh = made.get(chat);
+    if (!fresh) return key;
+    try {
+      await send({ method: "PUT", path: `/v1/chats/${chat}`, body: fresh });
+      await keepChat({ id: chat, ...fresh });
+      made.delete(chat);
+      return key;
+    } catch (error) {
+      if (!refusedWith(error, "conflict")) throw error;
+      // Another device made it first, as both may for the settings.
+      made.delete(chat);
+      keys.delete(chat);
+      await sync(chat);
+      const theirs = await knownKey(chat);
+      if (!theirs) throw error;
+      return theirs;
+    }
+  };
+
+  // --- Records ---
+  const place = (chat: string, record: string, revision: number) => ({ vault, chat, record, revision });
+  const open = async (chat: string, id: string, { revision, ciphertext }: { revision: number; ciphertext: string }): Promise<ChatRecord> => {
+    const key = await knownKey(chat);
+    if (!key) throw new Error("The chat has no key.");
+    return { chat, id, revision, data: fromUtf8(await cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext))) };
+  };
+  const seal = async (key: Bytes, { chat, id, revision, data }: ChatRecord) =>
+    ({ revision, ciphertext: toBase64(await cipher.sealRecord(key, place(chat, id, revision), utf8(data))) });
+  /** Throws `RevisionConflict` for a refusal that says what is stored. */
+  const refused = async (chat: string, error: unknown): Promise<never> => {
+    const current: WireRecord | undefined = refusedWith(error, "conflict") ? error.answer.current : undefined;
+    if (!current?.ciphertext) throw error;
+    const stored = { id: current.id, revision: current.revision!, ciphertext: current.ciphertext };
+    await keep(chat, stored);
+    throw new RevisionConflict(await open(chat, stored.id, stored));
+  };
+
+  return {
+    async heads() {
+      await syncIfPossible();
+      const chats = (await starting(chatAt(""))).map((key) => key.slice(chatAt("").length));
+      const heads = await Promise.all(chats.map(async (chat) => {
+        const record = await kept(chat, chat);
+        if (!record) return [];
+        const until = (await keptChat(chat))?.binned_until;
+        // One that does not open is counted as unreadable by whoever reads its data.
+        const head = await open(chat, chat, record).catch((): ChatRecord => ({ chat, id: chat, revision: record.revision, data: "" }));
+        return [{ ...head, binnedUntil: until ? Date.parse(until) : undefined }];
+      }));
+      return heads.flat();
+    },
+    async records(chat) {
+      await syncIfPossible(chat);
+      const prefix = recordAt(chat);
+      return Promise.all((await starting(prefix)).map(async (key) => {
+        const id = key.slice(prefix.length);
+        return open(chat, id, (await kept(chat, id))!);
+      }));
+    },
+    async record(chat, id) {
+      await sync(chat);
+      const record = await kept(chat, id);
+      return record && open(chat, id, record);
+    },
+    async write(record) {
+      const { chat, id } = record;
+      const sealed = await seal(await keyFor(chat), record);
+      try {
+        await send({ method: "PUT", path: `/v1/chats/${chat}/records/${id}`, body: sealed });
+      } catch (error) {
+        return refused(chat, error);
+      }
+      await keep(chat, { id, ...sealed });
+    },
+    async readBlob(chat, id) {
+      const key = await knownKey(chat);
+      if (!key) return undefined;
+      const here = await copy.getItem(blobAt(chat, id));
+      let sealed: Bytes;
+      if (here !== null) sealed = fromBase64(here);
+      else {
+        try {
+          sealed = await readAll((await send({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}` })).body);
+        } catch (error) {
+          if (refusedWith(error, "notFound")) return undefined;
+          throw error;
+        }
+        await copy.setItem(blobAt(chat, id), toBase64(sealed));
+      }
+      return fromUtf8(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
+    },
+    async writeBlob(chat, id, data) {
+      const sealed = await cipher.sealBlob(await keyFor(chat), { vault, chat, blob: id }, utf8(data));
+      try {
+        await send({ method: "PUT", path: `/v1/chats/${chat}/blobs/${id}`, body: sealed });
+      } catch (error) {
+        // An earlier try arrived. Its nonce was another one, so this copy is not what is stored.
+        if (refusedWith(error, "conflict")) return;
+        throw error;
+      }
+      await copy.setItem(blobAt(chat, id), toBase64(sealed));
+    },
+    async erase(chat, { messages, images, compactions }) {
+      const key = await keyFor(chat);
+      const shells = await Promise.all(messages.map(async (message) => ({ id: message.id, ...await seal(key, message) })));
+      try {
+        await send({
+          method: "POST", path: `/v1/chats/${chat}/erase`,
+          body: { read_to: Number(await copy.getItem(cursorAt(chat))), messages: shells, blobs: images, compactions },
+        });
+      } catch (error) {
+        return refused(chat, error);
+      }
+      for (const shell of shells) await keep(chat, shell);
+      for (const id of images) await copy.removeItem(blobAt(chat, id));
+      for (const id of compactions) await copy.removeItem(recordAt(chat, id));
+    },
+    async bin(chat) {
+      const binned = await ask<WireChat>({ method: "PUT", path: `/v1/chats/${chat}/bin` });
+      await keepChat(binned);
+      return Date.parse(binned.binned_until!);
+    },
+    async restore(chat) {
+      await keepChat(await ask<WireChat>({ method: "DELETE", path: `/v1/chats/${chat}/bin` }));
+    },
+    async remove(chat) {
+      await send({ method: "DELETE", path: `/v1/chats/${chat}` });
+      await forget(chat);
+    },
+
+    async sealTurn({ chat, reply, records }, append) {
+      const key = await knownKey(chat) ?? await makeKey(chat);
+      return {
+        chat_id: chat, chat_key: toBase64(key), new_chat: made.get(chat),
+        reply: { record_id: reply.id, parent_id: reply.parentId, created_at: reply.createdAt, base_revision: reply.baseRevision, append },
+        records: await Promise.all(records.map(async (record) => ({ id: record.id, ...await seal(key, record) }))),
+      };
+    },
+    async keepTurn({ chat_id: chat, new_chat, records }) {
+      if (new_chat) {
+        await keepChat({ id: chat, ...new_chat });
+        made.delete(chat);
+      }
+      for (const record of records) await keep(chat, record);
+    },
+  };
+}

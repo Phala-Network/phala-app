@@ -2,18 +2,21 @@
 //! instances of the service, and a client that seals every request.
 #![allow(dead_code, reason = "each user needs a part of it")]
 
+pub mod machine;
+
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode, header},
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -22,15 +25,22 @@ use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
 };
-use chat_service::{Config, IssuerConfig, IssuerKind, Timing};
+use chat_service::{
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+};
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
+use hkdf::Hkdf;
+use rcgen::PublicKeyData;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::{TlsAcceptor, rustls::ServerConfig, server::TlsStream};
 use uuid::Uuid;
+
+use machine::Machine;
 
 // --- The gateway and the issuers ---
 
@@ -40,12 +50,86 @@ pub struct Calls {
     pub replies: Vec<Value>,
     /// Streams whose reader went away before their end.
     pub abandoned: usize,
+    /// Requests to the gateway other than for its report.
+    pub heard: usize,
     receipts: HashMap<String, Value>,
+}
+
+/// What the gateway shows for itself.
+pub struct Shown {
+    pub machine: Machine,
+    /// Which of the keys it uses, and which its reports name.
+    pub key: usize,
+    pub names: usize,
+    pub not_after: u64,
+    /// Answers with this nonce, whatever is asked.
+    pub nonce: Option<String>,
+}
+
+impl Shown {
+    pub fn new(machine: Machine) -> Self {
+        Self {
+            machine,
+            key: 0,
+            names: 0,
+            not_after: u64::MAX >> 11,
+            nonce: None,
+        }
+    }
+
+    fn report(&self, nonce: &str) -> Value {
+        let nonce = self.nonce.as_deref().unwrap_or(nonce);
+        self.machine
+            .report(nonce, &KEYS[self.names].1, self.not_after)
+    }
+}
+
+/// TLS keys. The last one is in no accepted release.
+static KEYS: LazyLock<[(TlsAcceptor, String); 3]> = LazyLock::new(|| [(); 3].map(|()| tls_key()));
+
+/// A TLS key, and the hash of its public half.
+fn tls_key() -> (TlsAcceptor, String) {
+    let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let hash = Sha256::digest(made.signing_key.subject_public_key_info());
+    let key = made.signing_key.serialize_der().try_into().unwrap();
+    let provider = aci_client::aci::tls::crypto_provider().unwrap();
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    (Arc::new(config).into(), hex::encode(hash))
+}
+
+/// The gateway's port: TLS with the key it has at the time.
+struct Port(TcpListener, Arc<Mutex<Shown>>);
+
+impl axum::serve::Listener for Port {
+    type Io = TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let (stream, address) = self.0.accept().await.unwrap();
+            let tls = KEYS[self.1.lock().unwrap().key].0.clone();
+            if let Ok(stream) = tls.accept(stream).await {
+                return (stream, address);
+            }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
 }
 
 #[derive(Clone)]
 pub struct Upstream {
+    /// The issuers.
     pub address: SocketAddr,
+    pub gateway: SocketAddr,
+    pub shown: Arc<Mutex<Shown>>,
     pub calls: Arc<Mutex<Calls>>,
 }
 
@@ -54,24 +138,50 @@ pub struct Upstream {
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text) and `poor` (no credit).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuers = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream = Upstream {
-        address: listener.local_addr().unwrap(),
+        address: issuers.local_addr().unwrap(),
+        gateway: gateway.local_addr().unwrap(),
+        shown: Arc::new(Mutex::new(Shown::new(Machine::running("gateway")))),
         calls: Arc::default(),
     };
-    let app = Router::new()
+    let router = Router::new()
+        .route("/api/oauth/account", get(redpill_account))
+        .route("/private_ai/self", get(phala_self));
+    tokio::spawn(async move { axum::serve(issuers, router).await });
+    let router = Router::new()
+        .route("/v1/chat/completions", post(completions))
+        .route("/v1/aci/receipts/{id}", get(receipt))
         .route(
             "/v1/models",
             get(async || Json(json!({ "data": [{ "id": "quick" }] }))),
         )
-        .route("/v1/chat/completions", post(completions))
-        .route("/v1/aci/receipts/{id}", get(receipt))
-        .route("/api/oauth/account", get(redpill_account))
-        .route("/private_ai/self", get(phala_self))
+        .layer(middleware::from_fn_with_state(upstream.clone(), hear))
+        .route("/v1/aci/attestation", get(attestation))
         .layer(axum::extract::DefaultBodyLimit::disable())
         .with_state(upstream.clone());
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let port = Port(gateway, upstream.shown.clone());
+    tokio::spawn(async move { axum::serve(port, router).await });
     upstream
+}
+
+/// Counts, and closes the connection after the answer.
+async fn hear(State(upstream): State<Upstream>, request: Request, next: Next) -> Response {
+    upstream.calls.lock().unwrap().heard += 1;
+    let mut response = next.run(request).await;
+    let close = HeaderValue::from_static("close");
+    response.headers_mut().insert(header::CONNECTION, close);
+    response
+}
+
+async fn attestation(
+    State(upstream): State<Upstream>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Json<Value> {
+    assert!(!headers.contains_key(header::AUTHORIZATION));
+    Json(upstream.shown.lock().unwrap().report(&query["nonce"]))
 }
 
 fn user(headers: &HeaderMap) -> Option<String> {
@@ -88,7 +198,12 @@ async fn redpill_account(headers: HeaderMap) -> Response {
 
 async fn phala_self(headers: HeaderMap) -> Response {
     match user(&headers) {
-        Some(user) if user == "manual" => Json(json!({ "user": { "id": user } })).into_response(),
+        Some(user) if user == "manual" => {
+            Json(json!({ "user": { "id": user }, "client_id": null })).into_response()
+        }
+        Some(user) if user == "nameless" => {
+            Json(json!({ "user": { "username": user }, "client_id": "chat" })).into_response()
+        }
         Some(user) => Json(json!({ "user": { "id": user }, "client_id": "chat" })).into_response(),
         None => StatusCode::UNAUTHORIZED.into_response(),
     }
@@ -165,7 +280,9 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
             yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
         }
         hash.update("data: [DONE]\n\n");
+        let keyset = upstream.shown.lock().unwrap().report(&"00".repeat(32))["workload_keyset_digest"].clone();
         upstream.calls.lock().unwrap().receipts.insert(receipt_id.clone(), json!({
+            "workload_keyset_digest": keyset,
             "receipt_id": receipt_id,
             "event_log": [
                 { "type": "request.received", "body_hash": format!("sha256:{}", hex::encode(Sha256::digest(&body))) },
@@ -204,33 +321,49 @@ pub async fn serve(
     timing: Timing,
 ) -> SocketAddr {
     let address = listener.local_addr().unwrap();
+    let router = chat_service::start(config(address, upstream, timing), pool).await;
+    let router = router.unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    address
+}
+
+pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Config {
     let url = |path: &str| {
         format!("http://{}{path}", upstream.address)
             .parse()
             .unwrap()
     };
-    let config = Config {
+    let gateway = format!("https://{}/v1", upstream.gateway);
+    let release = |key: &(TlsAcceptor, String)| {
+        let measured = Machine::running("gateway").measurements(&key.1);
+        GatewayRelease::parse(measured.to_string().as_bytes()).unwrap()
+    };
+    Config {
         instance: format!("http://{address}"),
+        instances: vec![format!("http://{address}")],
+        guest: Machine::running("chat").guest(),
+        source: SourceProvenance {
+            repo_url: Some("https://example.com/chat".into()),
+            repo_commit: Some("00".into()),
+            ..SourceProvenance::default()
+        },
+        releases: KEYS[..2].iter().map(release).collect(),
+        quotes: QuoteCheck::Unsigned,
         issuers: vec![
             IssuerConfig {
                 kind: IssuerKind::Redpill,
                 identity: url("/api/oauth/account"),
-                gateway: url("/v1"),
-                clients: Vec::new(),
+                gateway: gateway.parse().unwrap(),
             },
             IssuerConfig {
                 kind: IssuerKind::Phala,
                 identity: url("/private_ai/self"),
-                gateway: url("/v1"),
-                clients: vec!["chat".into()],
+                gateway: gateway.parse().unwrap(),
             },
         ],
         origins: Vec::new(),
         timing,
-    };
-    let router = chat_service::start(config, pool).await.unwrap();
-    tokio::spawn(async move { axum::serve(listener, router).await });
-    address
+    }
 }
 
 /// An instance with threads and database connections of its own. Dropping it
@@ -282,11 +415,15 @@ impl Drop for Instance {
 #[derive(Clone)]
 pub struct Device {
     http: reqwest::Client,
-    pub instance: SocketAddr,
+    /// The address of the instance it talks to.
+    pub instance: String,
     config: Vec<u8>,
     issuer: &'static str,
     credential: String,
-    pub account: Uuid,
+    pub vault: Uuid,
+    /// The account key, on a device that is unlocked, and its version.
+    key: Option<[u8; 32]>,
+    version: i32,
 }
 
 type Plain = Pin<Box<dyn AsyncRead + Send>>;
@@ -354,35 +491,68 @@ async fn varint(body: &mut Plain) -> io::Result<u64> {
 }
 
 impl Device {
-    /// Signs in at an instance.
-    pub async fn new(instance: SocketAddr, issuer: &'static str, credential: &str) -> Self {
+    /// Signs in at an instance. Its vault is the user's first, or one to be made.
+    pub async fn new(instance: impl ToString, issuer: &'static str, credential: &str) -> Self {
         let mut device = Self::stranger(instance, issuer, credential).await;
-        let session = device.get("/v1/session").await;
-        assert_eq!(session.status, 200);
-        let session = session.json().await;
-        device.account = session["account_id"].as_str().unwrap().parse().unwrap();
+        let vaults = device.vaults().await;
+        device.vault = match vaults.first() {
+            Some(vault) => vault["id"].as_str().unwrap().parse().unwrap(),
+            None => Uuid::new_v4(),
+        };
         device
     }
 
     /// Has the instance's key, and has asked for nothing yet.
-    pub async fn stranger(instance: SocketAddr, issuer: &'static str, credential: &str) -> Self {
+    pub async fn stranger(instance: impl ToString, issuer: &'static str, credential: &str) -> Self {
+        let mut instance = instance.to_string();
+        if !instance.contains("://") {
+            instance.insert_str(0, "http://");
+        }
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
-        let keys = http.get(gateway_url(instance)).send().await.unwrap();
+        let keys = http.get(gateway_url(&instance)).send().await.unwrap();
         Self {
             config: keys.bytes().await.unwrap()[2..].to_vec(),
             http,
             instance,
             issuer,
             credential: credential.into(),
-            account: Uuid::nil(),
+            vault: Uuid::nil(),
+            key: Some(Sha256::digest(credential).into()),
+            version: 1,
         }
     }
 
     /// The same device, talking to another instance.
-    pub async fn at(&self, instance: SocketAddr) -> Self {
+    pub async fn at(&self, instance: impl ToString) -> Self {
         let mut other = Self::stranger(instance, self.issuer, &self.credential).await;
-        other.account = self.account;
+        other.vault = self.vault;
+        other.key = self.key;
+        other.version = self.version;
         other
+    }
+
+    /// Seals to another key than the instance has now.
+    pub fn with_config(&self, config: Vec<u8>) -> Self {
+        let mut other = self.clone();
+        other.config = config;
+        other
+    }
+
+    /// The same user's device with another account key, or locked.
+    pub fn with_key(&self, key: Option<[u8; 32]>, version: i32) -> Self {
+        let mut other = self.clone();
+        (other.key, other.version) = (key, version);
+        other
+    }
+
+    /// Shows that this device holds the account key.
+    pub fn access_secret(&self) -> Option<[u8; 32]> {
+        let mut secret = [0; 32];
+        let info = format!("phala-chat access v1|{}|{}", self.vault, self.version);
+        Hkdf::<Sha256>::new(None, &self.key?)
+            .expand(info.as_bytes(), &mut secret)
+            .unwrap();
+        Some(secret)
     }
 
     /// Seals a request. The second part opens the answer.
@@ -396,7 +566,7 @@ impl Device {
         let mut message = bhttp::Message::request(
             method.into(),
             b"https".to_vec(),
-            self.instance.to_string().into_bytes(),
+            self.instance.split_once("://").unwrap().1.into(),
             path.into(),
         );
         let authorization = format!("Bearer {}", self.credential);
@@ -406,6 +576,9 @@ impl Device {
             ("date", &httpdate::fmt_http_date(date)),
         ] {
             message.put_header(name, value);
+        }
+        if let Some(secret) = self.access_secret() {
+            message.put_header("x-access-secret", BASE64.encode(secret));
         }
         message.write_content(body);
         let mut plain = Vec::new();
@@ -426,7 +599,7 @@ impl Device {
     /// Sends sealed bytes as they are.
     pub async fn post(&self, sealed: Vec<u8>) -> reqwest::Response {
         self.http
-            .post(gateway_url(self.instance))
+            .post(gateway_url(&self.instance))
             .header("content-type", "message/ohttp-chunked-req")
             .body(sealed)
             .send()
@@ -473,13 +646,57 @@ impl Device {
         self.send("PUT", path, body.to_string().as_bytes()).await
     }
 
-    /// Sets a first account key, whose wraps only need the right form here.
-    pub async fn set_first_key(&self) {
-        let wrap = wrap("recovery", b"removal");
-        let set = self
-            .put("/v1/keys/1", &json!({ "wraps": [wrap], "chat_keys": {} }))
-            .await;
-        assert_eq!(set.status, 204);
+    /// Makes its vault, whose wraps only need the right form here.
+    pub async fn make_vault(&self) {
+        assert_eq!(self.try_vault().await.status, 204);
+    }
+
+    pub async fn try_vault(&self) -> Answer {
+        let seen: Vec<_> = self.vaults().await;
+        let seen: Vec<_> = seen.iter().map(|vault| &vault["id"]).collect();
+        self.put(
+            &format!("/v1/vaults/{}", self.vault),
+            &self.new_vault(&json!(seen)),
+        )
+        .await
+    }
+
+    pub fn new_vault(&self, seen: &Value) -> Value {
+        json!({
+            "access_verifier": self.access_verifier(),
+            "wraps": [wrap("recovery", b"removal")],
+            "seen": seen,
+        })
+    }
+
+    /// The same user's device with a vault and an account key of its own.
+    pub fn with_other_vault(&self, key: [u8; 32]) -> Self {
+        let mut other = self.with_key(Some(key), 1);
+        other.vault = Uuid::new_v4();
+        other
+    }
+
+    /// What a sign-in key alone shows, page by page.
+    pub async fn vaults(&self) -> Vec<Value> {
+        let mut vaults = Vec::new();
+        let mut path = "/v1/vaults".to_owned();
+        loop {
+            let page = self.get(&path).await;
+            assert_eq!(page.status, 200);
+            let mut page = page.json().await;
+            vaults.append(page["vaults"].as_array_mut().unwrap());
+            if page["more"] == false {
+                return vaults;
+            }
+            path = format!(
+                "/v1/vaults?after={}",
+                vaults.last().unwrap()["id"].as_str().unwrap()
+            );
+        }
+    }
+
+    pub fn access_verifier(&self) -> String {
+        hex::encode(Sha256::digest(self.access_secret().unwrap()))
     }
 
     pub async fn follow(&self, run: Uuid, after: u64) -> Answer {
@@ -535,8 +752,8 @@ impl futures_util::io::AsyncWrite for Written {
     }
 }
 
-fn gateway_url(instance: SocketAddr) -> String {
-    format!("http://{instance}/.well-known/ohttp-gateway")
+fn gateway_url(instance: &str) -> String {
+    format!("{instance}/.well-known/ohttp-gateway")
 }
 
 pub fn wrap(kind: &str, secret: &[u8]) -> Value {
@@ -551,7 +768,7 @@ pub fn wrap(kind: &str, secret: &[u8]) -> Value {
 /// A chat as a device knows it. Seals records on its own, not with the service's code.
 #[derive(Clone)]
 pub struct ChatOnDevice {
-    pub account: Uuid,
+    pub vault: Uuid,
     pub id: Uuid,
     pub key: [u8; 32],
 }
@@ -561,7 +778,7 @@ impl ChatOnDevice {
         let mut key = [0; 32];
         getrandom::fill(&mut key).unwrap();
         Self {
-            account: device.account,
+            vault: device.vault,
             id: Uuid::now_v7(),
             key,
         }
@@ -574,7 +791,7 @@ impl ChatOnDevice {
     fn place(&self, record: Uuid, revision: i64) -> String {
         format!(
             r#"{{"account":"{}","chat":"{}","record":"{record}","revision":{revision},"v":1}}"#,
-            self.account, self.id
+            self.vault, self.id
         )
     }
 

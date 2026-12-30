@@ -1,7 +1,10 @@
 // Replays the samples the service is tested with: services/chat/fixtures.
 import { expect, test } from "nsh/test";
+import access from "../../../../../../services/chat/fixtures/access.json" with { type: "json" };
 import records from "../../../../../../services/chat/fixtures/records.json" with { type: "json" };
 import runs from "../../../../../../services/chat/fixtures/runs.json" with { type: "json" };
+import { fromBase64 } from "../service/bytes";
+import { accessSecret, holdKey } from "../service/keys";
 import { createChatEngine } from "./engine";
 import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
@@ -85,4 +88,9 @@ test("contract: records are read, and written back without losing what this vers
     expect(decode((await storage.record(chat, record))!.data)).toEqual({ ...content.value, later: { kept: true }, ...changed[name] });
   }
   engine.dispose();
+});
+
+test("contract: the access secret is the one the service expects", async () => {
+  const key = await holdKey(fromBase64(access.account_key), { vault: access.account, version: access.key_version });
+  expect(await accessSecret(key)).toEqual({ secret: access.access_secret, verifier: access.access_verifier });
 });

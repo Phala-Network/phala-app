@@ -1,0 +1,76 @@
+// A user's vaults at the service. SPEC.md §2 "Vaults" has the rules a client keeps.
+import type { Bytes } from "./bytes";
+import { type AccountKey, accessSecret, holdKey, type KeyWrap } from "./keys";
+import { refusedWith, type Service } from "./service";
+
+export interface Vault {
+  id: string;
+  /** Days, such as `2026-12-30`, in UTC. */
+  createdOn: string;
+  usedOn: string;
+  /** Somebody asked to delete it without its key. Using it cancels that. */
+  deletesOn?: string;
+  keyVersion: number;
+  wraps: readonly KeyWrap[];
+}
+
+interface Page {
+  more: boolean;
+  vaults: { id: string; created_on: string; used_on: string; deletes_on?: string; key_version: number; wraps: KeyWrap[] }[];
+}
+
+export async function listVaults(service: Service): Promise<Vault[]> {
+  const vaults: Vault[] = [];
+  for (let query = ""; ;) {
+    const page = await service.ask<Page>({ method: "GET", path: `/v1/vaults${query}` });
+    vaults.push(...page.vaults.map((vault): Vault => ({
+      id: vault.id, createdOn: vault.created_on, usedOn: vault.used_on, deletesOn: vault.deletes_on, keyVersion: vault.key_version, wraps: vault.wraps,
+    })));
+    if (!page.more || !page.vaults.length) return vaults;
+    query = `?after=${vaults.at(-1)!.id}`;
+  }
+}
+
+/** A key that this device made itself, never one that came from the service. */
+export async function makeVault(service: Service, id: string, raw: Bytes, wraps: readonly KeyWrap[], seen: readonly Vault[]): Promise<AccountKey> {
+  const key = await holdKey(raw, { vault: id, version: 1 });
+  const { verifier } = await accessSecret(key);
+  await service.send({ method: "PUT", path: `/v1/vaults/${id}`, body: { access_verifier: verifier, wraps, seen: seen.map((vault) => vault.id) } });
+  return key;
+}
+
+/** The service answered for another vault than the key's. */
+export class Tampered extends Error {}
+
+/** Whether the service knows this key as the vault's. Only then is it the user's own. */
+export async function accepts(service: Service, key: AccountKey): Promise<boolean> {
+  try {
+    const { id } = await service.ask<{ id: string }>({ method: "GET", path: "/v1/vault", secret: (await accessSecret(key)).secret });
+    if (id !== key.vault) throw new Tampered("The service answered for another vault.");
+    return true;
+  } catch (error) {
+    if (refusedWith(error, "locked")) return false;
+    throw error;
+  }
+}
+
+/** The first vault that `open` gets a key out of and the service then accepts. */
+export async function unlock(service: Service, vaults: readonly Vault[], open: (vault: Vault) => Promise<Bytes | undefined>): Promise<{ key: AccountKey; raw: Bytes } | undefined> {
+  for (const vault of vaults) {
+    const raw = await open(vault);
+    if (!raw) continue;
+    const key = await holdKey(raw, { vault: vault.id, version: vault.keyVersion });
+    if (await accepts(service, key)) return { key, raw };
+  }
+  return undefined;
+}
+
+export const askDeletion = async (service: Service, vault: string): Promise<string> =>
+  (await service.ask<{ deletes_on: string }>({ method: "POST", path: `/v1/vaults/${vault}/deletion` })).deletes_on;
+
+/** At once, and for good. */
+export const deleteVault = async (service: Service, key: AccountKey) =>
+  void await service.send({ method: "DELETE", path: "/v1/vault", secret: (await accessSecret(key)).secret });
+
+export const addWrap = async (service: Service, key: AccountKey, wrap: KeyWrap) =>
+  void await service.send({ method: "PUT", path: `/v1/keys/${key.version}/wraps/${wrap.id}`, secret: (await accessSecret(key)).secret, body: wrap });

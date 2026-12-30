@@ -4,13 +4,21 @@
 mod common;
 
 use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use aci_client::aci::types::AttestationReport;
+use aci_client::aci::verifier::{
+    AppraisalInputs, ChannelEvidence, CheckId, CustodyEvidence, QuoteSource, appraise_report,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use common::*;
+use chat_service::{GatewayRelease, QuoteCheck, StartError};
+use common::{machine::Machine, *};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, postgres::PgListener};
+use tokio::net::TcpListener;
 use uuid::Uuid;
 
 /// One instance and a signed-in device with a key.
@@ -18,7 +26,7 @@ async fn setup(pool: &PgPool) -> (Upstream, Instance, Device) {
     let upstream = upstream().await;
     let home = Instance::start(&upstream, pool).await;
     let device = Device::new(home.address, "redpill", "sk-alice").await;
-    device.set_first_key().await;
+    device.make_vault().await;
     (upstream, home, device)
 }
 
@@ -51,7 +59,7 @@ async fn the_client_leaves_and_the_reply_is_there_on_return(pool: PgPool) {
         events.event().await.unwrap();
         // The page is closed here, in the middle of the reply.
     }
-    let phone = device.at(device.instance).await;
+    let phone = device.at(&device.instance).await;
     let active = phone.get("/v1/runs").await.json().await;
     assert_eq!(active["runs"][0]["id"], run.to_string());
 
@@ -125,10 +133,7 @@ async fn another_instance_names_the_one_that_holds_a_run(pool: PgPool) {
         assert_eq!(answer.status, 421);
         let refusal = answer.json().await;
         assert_eq!(refusal["error"]["kind"], "wrongInstance");
-        assert_eq!(
-            refusal["run"]["instance"],
-            format!("http://{}", holder.instance)
-        );
+        assert_eq!(refusal["run"]["instance"], holder.instance);
     }
     let end = other.ended(run).await;
     assert_eq!(end["state"], "done");
@@ -458,7 +463,7 @@ async fn two_devices_converge(pool: PgPool) {
     assert_eq!(after["chats"][0]["deleted"], true);
     assert!(after["chats"][0].get("wrapped_key").is_none());
     let left: i64 = sqlx::query_scalar(
-        "select (select count(*) from records) + (select count(*) from blobs) + (select sum(stored_bytes)::bigint from accounts)
+        "select (select count(*) from records) + (select count(*) from blobs) + (select sum(stored_bytes)::bigint from vaults)
            - (select sum(octet_length(wrapped)) from key_wraps)",
     )
     .fetch_one(&pool)
@@ -477,6 +482,8 @@ async fn deleting_a_chat_stops_its_run_on_another_instance(pool: PgPool) {
     let chat = ChatOnDevice::new(&device);
     let (run, _, start) = chat.first_run("endless", "Hello");
     device.put(&format!("/v1/runs/{run}"), &start).await;
+    // The model is being called.
+    device.follow(run, 0).await.event().await.unwrap();
     let deleted = other
         .send("DELETE", &format!("/v1/chats/{}", chat.id), b"")
         .await;
@@ -521,11 +528,25 @@ async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn deleting_a_vault_tells_every_instance(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let mut listener = PgListener::connect_with(&pool).await.unwrap();
+    listener.listen("chat_vault_changed").await.unwrap();
+    let deleted = device.send("DELETE", "/v1/vault", b"").await;
+    assert_eq!(deleted.status, 204);
+    let told = tokio::time::timeout(Duration::from_secs(5), listener.recv()).await;
+    let told = told.expect("the instances are told").unwrap();
+    assert_eq!(told.payload(), device.vault.to_string());
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("endless", "Hello");
     device.put(&format!("/v1/runs/{run}"), &start).await;
+    // The model is being called.
+    device.follow(run, 0).await.event().await.unwrap();
     // As after a pause of the whole machine. A device may write from now on.
     let revision: i64 = sqlx::query_scalar(
         "with expired as (update runs set lease_until = now() - interval '1 second')
@@ -556,6 +577,44 @@ async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
     let end = device.follow(run, 0).await.events().await.pop().unwrap();
     assert_eq!(end["event"]["state"], "interrupted");
     assert_eq!(chat.read(&device, reply).await["mine"], true);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_that_waits_longer_than_a_lease_still_holds_one(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    let mut busy = pool.begin().await.unwrap();
+    sqlx::query("select from vaults for update")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let path = format!("/v1/runs/{run}");
+    let release = async {
+        tokio::time::sleep(quick_timing().lease + Duration::from_millis(500)).await;
+        busy.commit().await.unwrap();
+    };
+    let (started, ()) = tokio::join!(device.put(&path, &start), release);
+    assert_eq!(started.status, 201);
+    assert_eq!(device.ended(run).await["state"], "done");
+    assert_eq!(replies(&upstream), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_that_lost_its_lease_calls_no_model(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    // As if the instance had paused between the commit and the call.
+    for statement in [
+        "create function pause() returns trigger language plpgsql as
+         $$ begin new.lease_until := clock_timestamp() - interval '1 second'; return new; end $$",
+        "create trigger pause before insert on runs for each row execute function pause()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    assert_eq!(device.ended(run).await["state"], "interrupted");
+    device.follow(run, 0).await.events().await;
+    assert_eq!(replies(&upstream), 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -597,6 +656,14 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
         "parts": [part],
     });
     assert_eq!(start_run(&temporary).await, (413, json!("tooLarge")));
+    let named = json!({ "model": "m".repeat(257), "messages": temporary["messages"] });
+    assert_eq!(start_run(&named).await, (400, json!("invalidRequest")));
+    // Only runs and blobs may be large.
+    let large = vec![b' '; 5 * 1024 * 1024];
+    let record = format!("/v1/chats/{}/records/{}", Uuid::now_v7(), Uuid::now_v7());
+    assert_eq!(device.send("PUT", &record, &large).await.status, 413);
+    let run = format!("/v1/runs/{}", Uuid::now_v7());
+    assert_eq!(device.send("PUT", &run, &large).await.status, 400);
     // A wrapped key of any size.
     let chat = ChatOnDevice::new(&device);
     let (_, _, mut start) = chat.first_run("quick", "Hello");
@@ -604,21 +671,21 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
     assert_eq!(start_run(&start).await, (400, json!("invalidRequest")));
     // No model is called for a reply that could not be stored.
     let (_, _, start) = chat.first_run("quick", "Hello");
-    sqlx::query("update accounts set stored_bytes = 2147483648 - 1000000")
+    sqlx::query("update vaults set stored_bytes = 2147483648 - 1000000")
         .execute(&pool)
         .await
         .unwrap();
     assert_eq!(start_run(&start).await, (413, json!("storageFull")));
     assert_eq!(replies(&upstream), 0);
-    sqlx::query("update accounts set stored_bytes = 0")
+    sqlx::query("update vaults set stored_bytes = 0")
         .execute(&pool)
         .await
         .unwrap();
 
     // Keys count as stored, and are taken off again.
     let stored_bytes = async || {
-        let session = device.get("/v1/session").await.json().await;
-        session["stored_bytes"].as_i64().unwrap()
+        let vault = device.get("/v1/vault").await.json().await;
+        vault["stored_bytes"].as_i64().unwrap()
     };
     let other = format!("/v1/chats/{}", Uuid::now_v7());
     device.put(&other, &chat.created()).await;
@@ -686,13 +753,17 @@ async fn keys_rotate_as_a_whole(pool: PgPool) {
         .put(&format!("/v1/chats/{}", chat.id), &chat.created())
         .await;
     let recovery = wrap("recovery", b"secret");
-    let keys = |chat_keys: Value| json!({ "wraps": [recovery], "chat_keys": chat_keys });
+    let next = device.with_key(Some([7; 32]), 2);
+    let verifier = next.access_verifier();
+    let keys = |chat_keys: Value| json!({ "access_verifier": verifier, "wraps": [recovery], "chat_keys": chat_keys });
     let rewrapped = BASE64.encode([2; 60]);
     // A chat that is left out would be lost.
     assert_eq!(device.put("/v1/keys/2", &keys(json!({}))).await.status, 409);
     let complete = keys(json!({ chat.id.to_string(): rewrapped }));
     assert_eq!(device.put("/v1/keys/2", &complete).await.status, 204);
-    assert_eq!(device.put("/v1/keys/2", &complete).await.status, 409);
+    // From here on only the new key opens the vault.
+    assert_eq!(device.get("/v1/changes").await.status, 403);
+    let device = next;
     let changes = device.changes("").await;
     assert_eq!(changes["chats"][0]["wrapped_key"], rewrapped);
     assert_eq!(changes["chats"][0]["key_version"], 2);
@@ -714,14 +785,11 @@ async fn keys_rotate_as_a_whole(pool: PgPool) {
         .send("DELETE", &path, remove(b"secret").as_bytes())
         .await;
     assert_eq!(removed.status, 204);
-    assert_eq!(
-        device.get("/v1/keys").await.json().await["wraps"],
-        json!([next])
-    );
+    assert_eq!(device.vaults().await[0]["wraps"], json!([next]));
 }
 
 #[sqlx::test(migrations = false)]
-async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
+async fn vaults_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     let (upstream, _home, alice) = setup(&pool).await;
     let chat = ChatOnDevice::new(&alice);
     let (run, _, start) = chat.first_run("quick", "Hello");
@@ -729,40 +797,644 @@ async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     alice.ended(run).await;
     // Another user, and the same user id at the other issuer.
     for (issuer, credential) in [("redpill", "sk-bob"), ("phala", "sk-alice")] {
-        let other = Device::new(alice.instance, issuer, credential).await;
-        assert_ne!(other.account, alice.account);
+        let other = Device::new(&alice.instance, issuer, credential).await;
+        assert_ne!(other.vault, alice.vault);
+        other.make_vault().await;
         assert_eq!(other.changes("").await["records"], json!([]));
         assert_eq!(other.get(&format!("/v1/runs/{run}")).await.status, 404);
     }
     for (issuer, credential, status) in [
         ("phala", "sk-manual", 403),
+        ("phala", "sk-nameless", 403),
         ("redpill", "wrong", 401),
         ("elsewhere", "sk-alice", 401),
     ] {
-        let stranger = Device::stranger(alice.instance, issuer, credential).await;
+        let stranger = Device::stranger(&alice.instance, issuer, credential).await;
         assert_eq!(
-            stranger.get("/v1/session").await.status,
+            stranger.get("/v1/vaults").await.status,
             status,
             "{credential}"
         );
     }
-    assert_eq!(alice.send("DELETE", "/v1/account", b"").await.status, 204);
-    assert_eq!(alice.get("/v1/changes").await.status, 404);
+    assert_eq!(alice.send("DELETE", "/v1/vault", b"").await.status, 204);
+    assert_eq!(alice.get("/v1/changes").await.status, 403);
+    assert!(alice.vaults().await.is_empty());
     assert_eq!(replies(&upstream), 1);
+}
+
+/// Whoever has a sign-in key, and nothing else of its user.
+fn thief_of(device: &Device) -> Device {
+    device.with_key(None, 1)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("endless", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let mut follower = device.follow(run, 0).await;
+    follower.event().await.unwrap();
+    let mut temporary = start.clone();
+    temporary.as_object_mut().unwrap().remove("store");
+    let other_run = Uuid::now_v7();
+    let path = format!("/v1/runs/{other_run}");
+    assert_eq!(device.put(&path, &temporary).await.status, 201);
+
+    let new = Uuid::now_v7();
+    let id = chat.id;
+    let wrap = &device.vaults().await[0]["wraps"][0];
+    let wrap = wrap["id"].as_str().unwrap().to_owned();
+    let none = Value::Null;
+    let rotation = device.with_key(Some([8; 32]), 2);
+    let rotation = json!({
+        "access_verifier": rotation.access_verifier(),
+        "wraps": rotation.new_vault(&none)["wraps"],
+        "chat_keys": { id.to_string(): BASE64.encode([2; 60]) },
+    });
+    let record = json!({ "revision": 2, "ciphertext": "AAAA" });
+    let removal = json!({ "removal_secret": BASE64.encode(b"removal") });
+    let refused = [
+        ("GET", "/v1/vault".to_owned(), &none),
+        ("DELETE", "/v1/vault".into(), &none),
+        ("PUT", "/v1/keys/2".into(), &rotation),
+        ("PUT", format!("/v1/keys/1/wraps/{new}"), &none),
+        ("DELETE", format!("/v1/keys/1/wraps/{wrap}"), &removal),
+        ("GET", "/v1/changes".into(), &none),
+        ("PUT", format!("/v1/chats/{new}"), &none),
+        ("DELETE", format!("/v1/chats/{id}"), &none),
+        ("PUT", format!("/v1/chats/{id}/records/{reply}"), &record),
+        ("PUT", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("GET", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("DELETE", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("GET", "/v1/runs".into(), &none),
+        ("PUT", format!("/v1/runs/{new}"), &temporary),
+        ("GET", format!("/v1/runs/{run}"), &none),
+        ("GET", format!("/v1/runs/{run}/events"), &none),
+        ("GET", format!("/v1/runs/{other_run}/events"), &none),
+        ("POST", format!("/v1/runs/{run}/cancel"), &none),
+        ("GET", "/v1/gateway-reports/sha256:00".into(), &none),
+    ];
+    let stored = async || -> Vec<String> {
+        let rows = "select t::text from vaults t union all select t::text from key_wraps t
+             union all select t::text from chats t union all select t::text from runs t order by 1";
+        sqlx::query_scalar(rows).fetch_all(&pool).await.unwrap()
+    };
+    // Leases and saved replies go on changing; what is there does not.
+    let before = stored().await.len();
+    let wrong = device.with_key(Some([9; 32]), 1);
+    for thief in [thief_of(&device), wrong.clone()] {
+        for (method, path, body) in &refused {
+            let body = body.to_string();
+            let answer = thief.send(method, path, body.as_bytes()).await;
+            assert_eq!(answer.status, 403, "{method} {path}");
+            let answer = answer.json().await;
+            assert_eq!(answer["error"]["kind"], "locked", "{method} {path}");
+            assert_eq!(answer.as_object().unwrap().len(), 1);
+        }
+        // What is left: the models, and the list of vaults.
+        for path in ["/v1/vaults", "/v1/models"] {
+            assert_eq!(thief.get(path).await.status, 200, "{path}");
+        }
+        // An existing vault is not made anew.
+        let vault = format!("/v1/vaults/{}", device.vault);
+        let own = wrong.new_vault(&json!([device.vault]));
+        assert_eq!(thief.put(&vault, &own).await.status, 409);
+    }
+    // Every operation is in one of the lists (one is there twice), or it asks for a deletion, which
+    // has a test of its own.
+    let api = include_str!("../openapi.yaml");
+    let sealed = api.matches("tags: [sealed]").count();
+    assert_eq!(sealed, refused.len() - 1 + 3 + 1);
+    assert_eq!(stored().await.len(), before);
+    assert!(follower.event().await.is_some());
+    assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);
+    assert_eq!(device.get("/v1/changes").await.status, 200);
+}
+
+#[sqlx::test(migrations = false)]
+async fn of_two_first_vaults_one_wins_and_the_other_device_learns_it(pool: PgPool) {
+    let upstream = upstream().await;
+    let home = Instance::start(&upstream, &pool).await;
+    let laptop = Device::new(home.address, "redpill", "sk-alice").await;
+    let phone = laptop.with_other_vault([5; 32]);
+    let none = json!([]);
+    let make = async |device: &Device| {
+        let path = format!("/v1/vaults/{}", device.vault);
+        device.put(&path, &device.new_vault(&none)).await
+    };
+    let (a, b) = tokio::join!(make(&laptop), make(&phone));
+    let (won, lost, refusal) = match (a.status, b.status) {
+        (204, 409) => (laptop, phone, b),
+        (409, 204) => (phone, laptop, a),
+        statuses => panic!("{statuses:?}"),
+    };
+    assert_eq!(refusal.json().await["error"]["kind"], "conflict");
+    // Again, as when the answer was lost.
+    assert_eq!(make(&won).await.status, 204);
+    assert_eq!(won.vaults().await.len(), 1);
+    assert_eq!(won.get("/v1/changes").await.status, 200);
+    assert_eq!(lost.get("/v1/changes").await.status, 403);
+}
+
+#[sqlx::test(migrations = false)]
+async fn vaults_leave_each_other_alone(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&owner);
+    let (run, reply, start) = chat.first_run("quick", "Hello");
+    owner.put(&format!("/v1/runs/{run}"), &start).await;
+    owner.ended(run).await;
+    let fill = async |device: &Device, bytes: i64| {
+        sqlx::query("update vaults set stored_bytes = $2 where id = $1")
+            .bind(device.vault)
+            .bind(bytes)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let limit = async |device: &Device| {
+        let vault = device.get("/v1/vault").await.json().await;
+        assert_eq!(vault["id"], device.vault.to_string());
+        vault["limits"]["vault_bytes"].as_i64().unwrap()
+    };
+    let writes = async |device: &Device| {
+        let chat = ChatOnDevice::new(device);
+        device
+            .put(&format!("/v1/chats/{}", chat.id), &chat.created())
+            .await
+            .status
+    };
+    let day_passes = async || {
+        let earlier = "update people set vaults_made = array(select at - interval '23 hours' from unnest(vaults_made) at)";
+        sqlx::query(earlier).execute(&pool).await.unwrap();
+    };
+    let full = limit(&owner).await;
+    fill(&owner, full).await;
+
+    // Somebody with a stolen sign-in key makes vaults, and fills them.
+    let thief = |number: u8| owner.with_other_vault([number; 32]);
+    let mut stolen = Vec::new();
+    for number in 1..=2 {
+        let vault = thief(number);
+        vault.make_vault().await;
+        assert_eq!(limit(&vault).await, full);
+        // A full vault takes nothing from another.
+        assert_eq!(writes(&vault).await, 204);
+        fill(&vault, full).await;
+        stolen.push(vault);
+    }
+    // Deleting one gives back no try.
+    assert_eq!(stolen[1].send("DELETE", "/v1/vault", b"").await.status, 204);
+    let refused = thief(3).try_vault().await;
+    assert_eq!(refused.status, 429);
+    assert_eq!(refused.json().await["error"]["kind"], "rateLimit");
+    fill(&owner, 0).await;
+    assert_eq!(limit(&owner).await, full);
+    assert_eq!(writes(&owner).await, 204);
+    assert_eq!(chat.read(&owner, reply).await["status"], "done");
+
+    // Later ones get less, and never what others have. Every day one can be made.
+    day_passes().await;
+    for number in 3..=5 {
+        thief(number).make_vault().await;
+    }
+    day_passes().await;
+    let new = owner.with_other_vault([9; 32]);
+    new.make_vault().await;
+    assert_eq!(limit(&new).await, full / 32);
+    assert_eq!(writes(&new).await, 204);
+    assert_eq!(limit(&owner).await, full);
+    let made = owner.vaults().await;
+    assert_eq!(made.len(), 6);
+    assert_eq!(made[0]["id"], owner.vault.to_string());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_vault_is_deleted_without_its_key_only_if_nobody_uses_it(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let thief = thief_of(&owner);
+    let path = format!("/v1/vaults/{}/deletion", owner.vault);
+    let ask = async || {
+        let asked = thief.send("POST", &path, b"").await;
+        assert_eq!(asked.status, 200);
+        asked.json().await["deletes_on"].clone()
+    };
+    let day = ask().await;
+    let earlier =
+        "update vaults set deletion_asked_on = deletion_asked_on - 9, used_on = used_on - 9";
+    sqlx::query(earlier).execute(&pool).await.unwrap();
+    let sooner = ask().await;
+    assert!(sooner.as_str() < day.as_str(), "{sooner} {day}");
+    // To look at the vaults is no use of one.
+    let listed = owner.vaults().await.remove(0);
+    assert_eq!(listed["deletes_on"], sooner);
+    assert!(listed["used_on"].as_str() < listed["created_on"].as_str());
+    // To show its secret is.
+    assert_eq!(owner.get("/v1/vault").await.status, 200);
+    let listed = owner.vaults().await.remove(0);
+    assert_eq!(listed.get("deletes_on"), None);
+    assert_eq!(listed["used_on"], listed["created_on"]);
+    // Nobody asks it for another user's vault.
+    let bob = Device::new(&owner.instance, "redpill", "sk-bob").await;
+    assert_eq!(bob.send("POST", &path, b"").await.status, 404);
+}
+
+/// Whoever can sign in can copy a wrap of the owner's into a vault of their own,
+/// and the owner's passkey opens it. The vault is not opened by that.
+#[sqlx::test(migrations = false)]
+async fn a_copied_wrap_or_row_leads_the_owner_nowhere(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let wraps = owner.vaults().await[0]["wraps"].clone();
+    let decoy = owner.with_other_vault([9; 32]);
+    let mut copied = decoy.new_vault(&json!([owner.vault]));
+    copied["wraps"] = wraps.clone();
+    let path = format!("/v1/vaults/{}", decoy.vault);
+    assert_eq!(decoy.put(&path, &copied).await.status, 204);
+    assert_eq!(owner.vaults().await[1]["wraps"], wraps);
+    // The key from the wrap makes another secret for another vault.
+    let mut deceived = owner.clone();
+    deceived.vault = decoy.vault;
+    assert_eq!(deceived.get("/v1/vault").await.status, 403);
+
+    // Whoever controls the database lets the owner's secret lead to their vault.
+    let swap = "update vaults set
+       subject = case when id = $1 then 'nobody' else subject end,
+       access_verifier = decode($2, 'hex')";
+    sqlx::query(swap)
+        .bind(owner.vault)
+        .bind(owner.access_verifier())
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The client sees that it is not the one it asked for.
+    let vault = owner.get("/v1/vault").await.json().await;
+    assert_eq!(vault["id"], decoy.vault.to_string());
+    // Even if it does not look, no chat goes there: what it sealed is for its own
+    // vault, and the service opens it for this one.
+    let chat = ChatOnDevice::new(&owner);
+    let (run, _, start) = chat.first_run("quick", "Hello");
+    let refused = owner.put(&format!("/v1/runs/{run}"), &start).await;
+    assert_eq!(refused.status, 400);
+    assert_eq!(decoy.get("/v1/changes").await.status, 403);
+}
+
+/// The database may refuse access and never grant it: whoever can write to it
+/// makes Alice's vault theirs, and reads and stops nothing that is in memory.
+#[sqlx::test(migrations = false)]
+async fn who_controls_the_database_reads_no_run_in_memory(pool: PgPool) {
+    let (upstream, _home, alice) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&alice);
+    let (done, reply, start) = chat.first_run("quick", "Hello");
+    assert_eq!(
+        alice.put(&format!("/v1/runs/{done}"), &start).await.status,
+        201
+    );
+    alice.ended(done).await;
+    let current = chat.stored(&alice, reply).await;
+    let (stored, _, start) = ChatOnDevice::new(&alice).first_run("endless", "Hello");
+    let mut temporary = start.clone();
+    temporary.as_object_mut().unwrap().remove("store");
+    let temporary_run = Uuid::now_v7();
+    for (run, start) in [(stored, start), (temporary_run, temporary)] {
+        let started = alice.put(&format!("/v1/runs/{run}"), &start).await;
+        assert_eq!(started.status, 201);
+    }
+    let runs = [done, stored, temporary_run];
+    let give = async |subject: &str, verifier: &str| {
+        let rewrite =
+            "update vaults set subject = $2, access_verifier = decode($3, 'hex') where id = $1";
+        sqlx::query(rewrite)
+            .bind(alice.vault)
+            .bind(subject)
+            .bind(verifier)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let own = alice.access_verifier();
+    let shown = async |device: &Device| {
+        for run in runs {
+            let answer = device.follow(run, 0).await;
+            assert_eq!(answer.status, 404);
+            assert_eq!(answer.json().await["error"]["kind"], "notFound");
+            let path = format!("/v1/runs/{run}/cancel");
+            assert_eq!(device.send("POST", &path, b"").await.status, 404);
+        }
+    };
+
+    // Somebody else's sign-in, with a key of their own.
+    give("mallory", &own).await;
+    let mallory = Device::new(&alice.instance, "redpill", "sk-mallory").await;
+    assert_eq!(mallory.vault, alice.vault);
+    // Even with Alice's account key: the sign-in is not hers.
+    let informed = mallory.with_key(Some(Sha256::digest("sk-alice").into()), 1);
+    assert_eq!(informed.access_verifier(), own);
+    shown(&informed).await;
+    let mallory = mallory.with_key(Some([9; 32]), 1);
+    give("mallory", &mallory.access_verifier()).await;
+    assert_eq!(mallory.get("/v1/changes").await.status, 200);
+    shown(&mallory).await;
+    // Continuing Alice's reply needs her chat key.
+    let continues = |chat: &ChatOnDevice| {
+        let (run, _, mut start) = chat.first_run("quick", "Hello");
+        let store = start["store"].as_object_mut().unwrap();
+        store.remove("new_chat");
+        store.insert("records".into(), json!([]));
+        store["reply"]["record_id"] = reply.to_string().into();
+        store["reply"]["append"] = true.into();
+        store["reply"]["base_revision"] = current["revision"].clone();
+        (format!("/v1/runs/{run}"), start)
+    };
+    let mut forged = ChatOnDevice::new(&mallory);
+    forged.id = chat.id;
+    let (path, start) = continues(&forged);
+    assert_eq!(mallory.put(&path, &start).await.status, 400);
+
+    // Alice's own sign-in key, stolen, with another account key.
+    let thief = alice.with_key(Some([9; 32]), 1);
+    give("alice", &thief.access_verifier()).await;
+    assert_eq!(thief.get("/v1/changes").await.status, 200);
+    shown(&thief).await;
+
+    // Her runs went on, and are hers.
+    assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);
+    give("alice", &own).await;
+    for run in runs {
+        let first = alice.follow(run, 0).await.event().await.unwrap();
+        assert_ne!(first["event"]["type"], "end");
+    }
+    let (path, start) = continues(&chat);
+    assert_eq!(alice.put(&path, &start).await.status, 201);
+}
+
+/// Starts an instance in this test's own runtime.
+async fn serve_here(upstream: &Upstream, pool: &PgPool) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    serve(listener, upstream, pool.clone(), quick_timing()).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_instance_proves_the_key_it_opens_requests_with(pool: PgPool) {
+    let upstream = upstream().await;
+    let address = serve_here(&upstream, &pool).await;
+    let http = reqwest::Client::new();
+    let ask = async |nonce: &str| {
+        let url = format!("http://{address}/v1/aci/attestation?nonce={nonce}");
+        http.get(url).send().await.unwrap()
+    };
+    let nonce = "ab".repeat(32);
+    let report: AttestationReport = ask(&nonce).await.json().await.unwrap();
+    let check = async |nonce: &str, program: &str| {
+        let accepted = [hex::encode(Sha256::digest(program))];
+        let appraisal = appraise_report(AppraisalInputs {
+            report: &report,
+            nonce: Some(nonce),
+            now_secs: SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs(),
+            expiry_waived: false,
+            quote: QuoteSource::Offline { reason: "test" },
+            accepted_composes: &accepted,
+            accepted_releases: None,
+            custody: CustodyEvidence::NotConfigured { reason: "test" },
+            channel: ChannelEvidence::Unobservable { reason: "test" },
+            explain: false,
+        });
+        let appraisal = appraisal.await.unwrap();
+        let passed = |id| appraisal.results.iter().any(|r| r.id == id && r.passed());
+        let all = [CheckId::Binding, CheckId::Expiry, CheckId::Provenance];
+        (all.map(passed), appraisal.identity)
+    };
+    let (passed, identity) = check(&nonce, "chat").await;
+    assert_eq!(passed, [true; 3]);
+    let proven = &identity.unwrap().keyset.e2ee_public_keys;
+    let keys = http.get(format!("http://{address}/.well-known/ohttp-gateway"));
+    let keys = keys.send().await.unwrap().bytes().await.unwrap();
+    assert_eq!(proven.len(), 1);
+    assert_eq!(proven[0].public_key_hex, hex::encode(&keys[2..]));
+    // Neither another question nor another program.
+    assert!(!check(&"cd".repeat(32), "chat").await.0[0]);
+    assert!(!check(&nonce, "other").await.0[2]);
+    assert_eq!(ask("short").await.status(), 400);
+    let instances = http.get(format!("http://{address}/v1/instances"));
+    let instances: Value = instances.send().await.unwrap().json().await.unwrap();
+    assert_eq!(instances["instances"][0]["accepting"], true);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_machine_that_cannot_prove_itself_serves_nobody(pool: PgPool) {
+    let upstream = upstream().await;
+    let mut config = config(upstream.address, &upstream, quick_timing());
+    config.guest = "/nowhere.sock".into();
+    let refused = chat_service::start(config, pool).await;
+    assert!(matches!(refused, Err(StartError::Guest(_))));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_gateway_that_no_release_lists_is_not_used(pool: PgPool) {
+    let upstream = upstream().await;
+    let mut config = config(upstream.address, &upstream, quick_timing());
+    let mut elsewhere = Machine::running("gateway").measurements(&"ab".repeat(32));
+    elsewhere["tls"] = json!({ "gateway.example.com": "ab".repeat(32) });
+    let elsewhere = GatewayRelease::parse(elsewhere.to_string().as_bytes()).unwrap();
+    config.releases = vec![elsewhere];
+    let refused = chat_service::start(config, pool).await;
+    assert!(matches!(refused, Err(StartError::Gateway)));
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_program_runs_from_its_settings(pool: PgPool) {
+    let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = port.local_addr().unwrap();
+    drop(port);
+    let settings = |guest: &str| {
+        json!({
+            "listen": address,
+            "instance": format!("http://{address}"),
+            "instances": [format!("http://{address}")],
+            "guest": guest,
+            "source": { "repo_url": "https://example.com/chat", "repo_commit": "00" },
+            "issuers": [{
+                "kind": "redpill",
+                "identity": "https://127.0.0.1:1/account",
+                "gateway": "https://127.0.0.1:1/v1",
+            }],
+            "origins": ["https://chat.example.com"],
+            "releases": [Machine::running("gateway").measurements(&"ab".repeat(32))],
+            "test_machine": true,
+        })
+    };
+    let database: String = sqlx::query_scalar("select current_database()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    url.set_path(&database);
+    let file = std::env::temp_dir().join(format!("{}.json", Uuid::new_v4()));
+    let start = |settings: Value| {
+        std::fs::write(&file, settings.to_string()).unwrap();
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_phala-chat-service"))
+            .arg(&file)
+            .env_clear()
+            .env("DATABASE_URL", url.as_str())
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    };
+    let mut unknown = settings("/nowhere.sock");
+    unknown["unknown"] = true.into();
+    for wrong in [settings("/nowhere.sock"), unknown] {
+        let ended = start(wrong).wait_with_output().await.unwrap();
+        assert_eq!(ended.status.code(), Some(1));
+        assert!(!ended.stderr.is_empty());
+    }
+    // Only a test machine may use a database that does not prove itself.
+    let mut real = settings(&Machine::running("chat").guest());
+    real["test_machine"] = false.into();
+    let ended = tokio::time::timeout(Duration::from_secs(10), start(real).wait_with_output());
+    let ended = ended.await.expect("it stops").unwrap();
+    assert_eq!(ended.status.code(), Some(1));
+    let said = String::from_utf8(ended.stderr).unwrap();
+    assert!(said.contains("the database could not be reached"), "{said}");
+    let _running = start(settings(&Machine::running("chat").guest()));
+    let report = format!(
+        "http://{address}/v1/aci/attestation?nonce={}",
+        "ab".repeat(32)
+    );
+    let mut status = None;
+    for _ in 0..100 {
+        if let Ok(answer) = reqwest::get(&report).await {
+            status = Some(answer.status());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(status, Some(reqwest::StatusCode::OK));
+    std::fs::remove_file(&file).unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
+    let logged = logged();
+    let upstream = upstream().await;
+    let good = || Shown::new(Machine::running("gateway"));
+    let cases = [
+        ("another program", Shown::new(Machine::running("other"))),
+        (
+            "a TLS key of no release",
+            Shown {
+                key: 2,
+                names: 2,
+                ..good()
+            },
+        ),
+        ("somebody else with its report", Shown { key: 2, ..good() }),
+        (
+            "an old report",
+            Shown {
+                nonce: Some("ab".repeat(32)),
+                ..good()
+            },
+        ),
+        (
+            "an expired one",
+            Shown {
+                not_after: 1,
+                ..good()
+            },
+        ),
+        (
+            "another OS",
+            Shown::new(Machine::running("gateway").with_other_boot()),
+        ),
+        (
+            "an edited log",
+            Shown::new(Machine::running("gateway").with_edited_log()),
+        ),
+    ];
+    for (case, shown) in cases {
+        *upstream.shown.lock().unwrap() = shown;
+        let instance = Instance::start(&upstream, &pool).await;
+        let device = Device::new(instance.address, "redpill", "sk-alice").await;
+        // The cases share a vault, which only the first one makes.
+        device.try_vault().await;
+        let models = device.get("/v1/models").await;
+        assert_eq!(models.status, 502, "{case}");
+        assert_eq!(models.json().await["error"]["kind"], "verification");
+        let start =
+            json!({ "model": "quick", "messages": [{ "role": "user", "content": "Hello" }] });
+        let run = Uuid::now_v7();
+        device.put(&format!("/v1/runs/{run}"), &start).await;
+        let ended = device.ended(run).await;
+        assert_eq!(ended["error"], "verification", "{case}");
+        assert_eq!(upstream.calls.lock().unwrap().heard, 0, "{case}");
+    }
+    // The old report is refused for its nonce, and not only for what follows.
+    let logs = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("Binding: "));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_quote_that_no_hardware_signed_is_refused(pool: PgPool) {
+    let upstream = upstream().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut config = config(address, &upstream, quick_timing());
+    config.quotes = QuoteCheck::Vendor;
+    let router = chat_service::start(config, pool).await.unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let device = Device::new(address, "redpill", "sk-alice").await;
+    let models = device.get("/v1/models").await;
+    assert_eq!(models.json().await["error"]["kind"], "verification");
+    assert_eq!(upstream.calls.lock().unwrap().heard, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_gateway_with_a_new_key_proves_itself_again(pool: PgPool) {
+    let upstream = upstream().await;
+    let address = serve_here(&upstream, &pool).await;
+    let device = Device::new(address, "redpill", "sk-alice").await;
+    assert_eq!(device.get("/v1/models").await.status, 200);
+    *upstream.shown.lock().unwrap() = Shown {
+        key: 1,
+        names: 1,
+        ..Shown::new(Machine::running("gateway"))
+    };
+    assert_eq!(device.get("/v1/models").await.status, 200);
+    // Somebody in between has another key, and can only pass its reports on.
+    upstream.shown.lock().unwrap().key = 2;
+    assert_eq!(device.get("/v1/models").await.status, 502);
+    assert_eq!(upstream.calls.lock().unwrap().heard, 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_report_behind_a_receipt_can_be_read(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let events = device.follow(run, 0).await.events().await;
+    let receipt = events.iter().find(|e| e["event"]["type"] == "receipt");
+    let digest = receipt.unwrap()["event"]["receipt"]["workload_keyset_digest"].clone();
+    let path = format!("/v1/gateway-reports/{}", digest.as_str().unwrap());
+    let kept = device.get(&path).await.json().await;
+    assert_eq!(kept["report"]["workload_keyset_digest"], digest);
+    assert_eq!(kept["nonce"].as_str().unwrap().len(), 64);
+    let unknown = device.get("/v1/gateway-reports/sha256:00").await;
+    assert_eq!(unknown.status, 404);
 }
 
 #[sqlx::test(migrations = false)]
 async fn a_sealed_request_is_served_once_and_nothing_is_served_unsealed(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let now = SystemTime::now();
-    let (sealed, request) = device.seal("GET", "/v1/session", b"", now).await;
+    let (sealed, request) = device.seal("GET", "/v1/vaults", b"", now).await;
     let first = Device::open(device.post(sealed.clone()).await, &request).await;
     assert_eq!(first.status, 200);
     let again = Device::open(device.post(sealed.clone()).await, &request).await;
     assert_eq!(again.status, 409);
 
     let old = now - Duration::from_secs(400);
-    let (late, request) = device.seal("GET", "/v1/session", b"", old).await;
+    let (late, request) = device.seal("GET", "/v1/vaults", b"", old).await;
     assert_eq!(
         Device::open(device.post(late).await, &request).await.status,
         400
@@ -777,7 +1449,7 @@ async fn a_sealed_request_is_served_once_and_nothing_is_served_unsealed(pool: Pg
 
     let plain = reqwest::Client::builder().no_proxy().build().unwrap();
     let unsealed = plain
-        .get(format!("http://{}/v1/session", device.instance))
+        .get(format!("{}/v1/vaults", device.instance))
         .bearer_auth("sk-alice")
         .header("x-issuer", "redpill");
     assert_eq!(unsealed.send().await.unwrap().status(), 404);
@@ -817,8 +1489,8 @@ fn logged() -> Lines {
 async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
     let logged = logged();
     let (_, _home, device) = setup(&pool).await;
-    let device = Device::new(device.instance, "redpill", "sk-planted-credential").await;
-    device.set_first_key().await;
+    let device = Device::new(&device.instance, "redpill", "sk-planted-credential").await;
+    device.make_vault().await;
     let chat = ChatOnDevice::new(&device);
     let (run, _, start) = chat.first_run("quick", "a planted question");
     device.put(&format!("/v1/runs/{run}"), &start).await;
@@ -843,7 +1515,7 @@ async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
     assert!(!refused.json().await.to_string().contains("planted"));
 
     let mut stored = String::new();
-    for table in ["accounts", "key_wraps", "chats", "records", "blobs", "runs"] {
+    for table in ["vaults", "key_wraps", "chats", "records", "blobs", "runs"] {
         let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "select t::text from {table} t"
         )))
@@ -861,6 +1533,7 @@ async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
         b"word1 word2",
         b"sk-planted-credential",
         &chat.key,
+        &device.access_secret().unwrap(),
     ];
     for secret in secrets {
         for form in [

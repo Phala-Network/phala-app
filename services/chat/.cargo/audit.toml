@@ -1,0 +1,7 @@
+[advisories]
+ignore = [
+    # dcap-qvl still depends on chrono in its latest release. This advisory
+    # reports maintenance status.
+    # https://github.com/Phala-Network/dcap-qvl/pull/267
+    "RUSTSEC-2026-0543",
+]

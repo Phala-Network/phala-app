@@ -18,6 +18,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum ErrorKind {
     Unauthorized,
     Forbidden,
+    Locked,
     NotFound,
     InvalidRequest,
     Conflict,
@@ -40,11 +41,12 @@ impl ErrorKind {
         match self {
             Self::Unauthorized => "Sign in again.",
             Self::Forbidden => "This is not allowed.",
+            Self::Locked => "Unlock your chats first.",
             Self::NotFound => "This does not exist.",
             Self::InvalidRequest => "The request is not valid.",
             Self::Conflict => "Something newer is stored.",
             Self::TooLarge => "This is too large.",
-            Self::StorageFull => "The account's storage is full.",
+            Self::StorageFull => "The vault's storage is full.",
             Self::Quota => "The credit is used up.",
             Self::RateLimit => "Too many requests.",
             Self::Busy => "Another reply is still being written.",
@@ -61,7 +63,7 @@ impl ErrorKind {
     fn status(self) -> StatusCode {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::Locked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::InvalidRequest | Self::ContextTooLong | Self::ModelUnavailable => {
                 StatusCode::BAD_REQUEST

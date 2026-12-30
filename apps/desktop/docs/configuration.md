@@ -329,10 +329,9 @@ helper's DACL may grant modification rights only to those principals.
   one key per line, Codex's `config.toml` has Windows (CRLF) line endings
   rewritten as LF, and an OpenCode object-form `model` written on one line is
   restored across several lines.
-- Clients do not check whether the gateway runs a production or development dstack
-  OS image. A development image permits operator access to the gateway. Users who
-  need assurance about the OS image should verify the quote, event log, and VM
-  configuration with an independent dstack verifier.
+- The app does not check which dstack OS image the gateway runs. A development
+  image permits operator access to the gateway. The CLI checks it against
+  published measurements with `--accept-measurements` ([CLI](cli.md)).
 - **Verification failures fail closed.** When verification fails or is
   blocked, connected agents stay pointed at the Local API, which refuses
   their requests until protection is verified again; they never fall back to

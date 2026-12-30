@@ -4,7 +4,7 @@ use std::ffi::OsString;
 
 use clap::{Args, Subcommand};
 
-use crate::aci::verifier::{CustodyPolicy, CustodyPolicyError};
+use crate::aci::verifier::{CustodyPolicy, CustodyPolicyError, GatewayRelease};
 use crate::checks::{RequiredClaim, VerifierPolicy};
 
 #[derive(Debug, Subcommand)]
@@ -66,6 +66,15 @@ pub struct PolicyArgs {
     )]
     pub accepted_composes: Vec<String>,
     #[arg(
+        long = "accept-measurements",
+        value_parser = gateway_release,
+        value_name = "FILE",
+        help = "measurements.json of a gateway release to accept; repeatable. The compose \
+                hash, KMS, OS image, boot registers, VM shape and TLS keys must all match one of \
+                them"
+    )]
+    pub accepted_releases: Vec<GatewayRelease>,
+    #[arg(
         long = "accept-subject",
         requires = "accepted_dstack_kms_root_public_keys",
         value_parser = app_id_subject,
@@ -116,6 +125,8 @@ impl PolicyArgs {
             })?;
         Ok(VerifierPolicy {
             accepted_composes: self.accepted_composes.clone(),
+            accepted_releases: (!self.accepted_releases.is_empty())
+                .then(|| self.accepted_releases.clone()),
             custody,
         })
     }
@@ -418,6 +429,11 @@ fn client_host(value: &str) -> Result<String, String> {
             "client host must be a hostname without a port, path, scheme, or userinfo".to_string(),
         ),
     }
+}
+
+fn gateway_release(path: &str) -> Result<GatewayRelease, String> {
+    let measurements = std::fs::read(path).map_err(|error| error.to_string())?;
+    GatewayRelease::parse(&measurements).map_err(|error| error.to_string())
 }
 
 fn app_id_subject(value: &str) -> Result<String, String> {

@@ -2,7 +2,6 @@
 //! primitives, the ACI commands, and the verifying proxy that both the
 //! standalone `serve` command and the managed backend run.
 
-pub mod aci;
 pub mod args;
 pub mod audit;
 mod capture;
@@ -17,6 +16,8 @@ pub mod sessions;
 mod spec_fixtures;
 mod transcript;
 pub mod verify;
+
+pub use aci_client::{aci, install_crypto_provider};
 
 use std::io::{self, Write};
 
@@ -81,11 +82,6 @@ pub(crate) fn print_json(value: &serde_json::Value) -> Result<(), String> {
         serde_json::to_string_pretty(value).map_err(|e| format!("failed to serialize: {e}"))?;
     write_stdout(format!("{text}\n").as_bytes())?;
     Ok(())
-}
-
-/// Select the provider used by the CLI and its verifier dependencies.
-pub fn install_crypto_provider() {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
-use reqwest::{Client, Response, StatusCode, Url};
+use reqwest::{Client, ClientBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -16,6 +16,7 @@ use sse_stream::{Sse, SseByteStream};
 use zeroize::Zeroizing;
 
 use crate::error::ErrorKind;
+use crate::link::{Link, ProvenReport};
 
 /// Silence after which a reply counts as lost. Reasoning models think long.
 const SILENCE: Duration = Duration::from_secs(300);
@@ -31,7 +32,8 @@ const FRAME_LIMIT: usize = 1024 * 1024;
 
 type Result<T> = std::result::Result<T, ErrorKind>;
 
-pub fn http_client() -> reqwest::Result<Client> {
+/// The settings of every client of the service.
+pub fn client_builder() -> ClientBuilder {
     Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -39,7 +41,6 @@ pub fn http_client() -> reqwest::Result<Client> {
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(SILENCE)
-        .build()
 }
 
 /// Reads a whole body, unless it is longer than this.
@@ -85,8 +86,7 @@ impl FrameLimit {
 }
 
 pub struct Gateway {
-    http: Client,
-    root: Url,
+    link: Link,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -129,28 +129,23 @@ pub struct Exchange {
 }
 
 impl Gateway {
-    pub fn new(http: Client, root: Url) -> Self {
-        Self { http, root }
+    pub fn new(link: Link) -> Self {
+        Self { link }
     }
 
-    fn url(&self, path: &[&str]) -> Url {
-        let mut url = self.root.clone();
-        if let Ok(mut segments) = url.path_segments_mut() {
-            segments.pop_if_empty().extend(path);
-        }
-        url
+    /// The report that attests the keyset of this digest.
+    pub fn report(&self, digest: &str) -> Option<ProvenReport> {
+        self.link.report(digest)
     }
 
     /// The gateway's model list, unchanged.
     pub async fn models(&self, credential: &str) -> Result<Bytes> {
-        let response = self
-            .http
-            .get(self.url(&["models"]))
-            .bearer_auth(credential)
-            .timeout(Duration::from_secs(30))
-            .send()
-            .await
-            .map_err(|_| ErrorKind::Service)?;
+        let request = |http: &Client, url| {
+            http.get(url)
+                .bearer_auth(credential)
+                .timeout(Duration::from_secs(30))
+        };
+        let response = self.link.send(&["models"], request).await?;
         read(accepted(response).await?, MODELS_LIMIT).await
     }
 
@@ -217,36 +212,39 @@ impl Gateway {
     }
 
     async fn post(&self, credential: &str, body: Zeroizing<Vec<u8>>) -> Result<Response> {
-        let response = self
-            .http
-            .post(self.url(&["chat", "completions"]))
-            .bearer_auth(credential)
-            .header("content-type", "application/json")
-            .body(Bytes::from_owner(body))
-            .send()
-            .await
-            .map_err(|_| ErrorKind::Service)?;
-        accepted(response).await
+        let body = Bytes::from_owner(body);
+        let request = |http: &Client, url| {
+            http.post(url)
+                .bearer_auth(credential)
+                .header("content-type", "application/json")
+                .body(body.clone())
+        };
+        let path = ["chat", "completions"];
+        accepted(self.link.send(&path, request).await?).await
     }
 
     /// The signed receipt of a complete reply, if it is about these very bytes.
     pub async fn receipt(&self, credential: &str, exchange: &Exchange) -> Option<Value> {
-        let url = self.url(&["aci", "receipts", exchange.receipt_id.as_deref()?]);
-        for attempt in 0..RECEIPT_TRIES {
-            tokio::time::sleep(Duration::from_millis(200) * attempt).await;
-            let response = self
-                .http
-                .get(url.clone())
+        let path = ["aci", "receipts", exchange.receipt_id.as_deref()?];
+        let request = |http: &Client, url| {
+            http.get(url)
                 .bearer_auth(credential)
                 .timeout(Duration::from_secs(10))
-                .send()
-                .await;
-            if let Ok(response) = response
+        };
+        for attempt in 0..RECEIPT_TRIES {
+            tokio::time::sleep(Duration::from_millis(200) * attempt).await;
+            if let Ok(response) = self.link.send(&path, request).await
                 && response.status() == StatusCode::OK
                 && let Ok(receipt) = read(response, RECEIPT_LIMIT).await
-                && let Ok(receipt) = serde_json::from_slice(&receipt)
+                && let Ok(receipt) = serde_json::from_slice::<Value>(&receipt)
             {
-                return matches(&receipt, exchange).then_some(receipt);
+                if !matches(&receipt, exchange) {
+                    return None;
+                }
+                if let Some(keyset) = receipt["workload_keyset_digest"].as_str() {
+                    self.link.learn(keyset).await;
+                }
+                return Some(receipt);
             }
         }
         None

@@ -59,7 +59,7 @@ configs:
           }
         ],
         "origins": [],
-        "releases": [
+        "gateway_releases": {"named": [
           {
             "schema": "gateway-measurements/v2",
             "release": "gateway-stable-2026-12-24",
@@ -128,5 +128,5 @@ configs:
               "rapid.inference.phala.com": "3e3883356c571e9083ddcdc46754cba98a64cc733ed0c18defd0a6c5ec43e95c"
             }
           }
-        ]
+        ]}
       }

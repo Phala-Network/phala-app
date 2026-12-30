@@ -608,7 +608,7 @@ async fn follow_run(
         .await?
         .ok_or(ErrorKind::NotFound)?;
     let state = match run.state {
-        RunState::Running if run.instance == app.config.instance => {
+        RunState::Running if run.instance == app.instance => {
             // Claimed a moment ago, and not in the registry yet.
             return Err(Error::from(ErrorKind::Service).retry_after(1));
         }

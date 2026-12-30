@@ -2,5 +2,6 @@
 
 pub use aci_protocol::{digest, identity, receipt, types};
 pub mod keys;
+pub mod release_list;
 pub mod tls;
 pub mod verifier;

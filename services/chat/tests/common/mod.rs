@@ -26,7 +26,8 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
+    Timing,
 };
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
@@ -86,6 +87,12 @@ impl Shown {
 
 /// TLS keys. The last one is in no accepted release.
 static KEYS: LazyLock<[(TlsAcceptor, String); 3]> = LazyLock::new(|| [(); 3].map(|()| tls_key()));
+
+/// The `measurements.json` of the gateway's release with this one of its keys.
+pub fn measurements(key: usize) -> Vec<u8> {
+    let measured = Machine::running("gateway").measurements(&KEYS[key].1);
+    measured.to_string().into()
+}
 
 /// A TLS key, and the hash of its public half.
 fn tls_key() -> (TlsAcceptor, String) {
@@ -314,15 +321,9 @@ pub fn quick_timing() -> Timing {
 }
 
 /// Starts an instance on this listener and returns its address.
-pub async fn serve(
-    listener: TcpListener,
-    upstream: &Upstream,
-    pool: PgPool,
-    timing: Timing,
-) -> SocketAddr {
+pub async fn serve(listener: TcpListener, config: Config, pool: PgPool) -> SocketAddr {
     let address = listener.local_addr().unwrap();
-    let router = chat_service::start(config(address, upstream, timing), pool).await;
-    let router = router.unwrap();
+    let router = chat_service::start(config, pool).await.unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
     address
 }
@@ -334,10 +335,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             .unwrap()
     };
     let gateway = format!("https://{}/v1", upstream.gateway);
-    let release = |key: &(TlsAcceptor, String)| {
-        let measured = Machine::running("gateway").measurements(&key.1);
-        GatewayRelease::parse(measured.to_string().as_bytes()).unwrap()
-    };
+    let release = |key| GatewayRelease::parse(&measurements(key)).unwrap();
     Config {
         instance: format!("http://{address}"),
         instances: vec![format!("http://{address}")],
@@ -347,7 +345,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             repo_commit: Some("00".into()),
             ..SourceProvenance::default()
         },
-        releases: KEYS[..2].iter().map(release).collect(),
+        releases: ReleaseSource::Fixed((0..2).map(release).collect()),
         quotes: QuoteCheck::Unsigned,
         issuers: vec![
             IssuerConfig {
@@ -375,6 +373,14 @@ pub struct Instance {
 
 impl Instance {
     pub async fn start(upstream: &Upstream, pool: &PgPool) -> Self {
+        Self::start_with(upstream, pool, |_| {}).await
+    }
+
+    pub async fn start_with(
+        upstream: &Upstream,
+        pool: &PgPool,
+        change: impl FnOnce(&mut Config) + Send + 'static,
+    ) -> Self {
         let options = (*pool.connect_options()).clone();
         let upstream = upstream.clone();
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -390,7 +396,10 @@ impl Instance {
                     .await
                     .unwrap();
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                serve(listener, &upstream, pool, quick_timing()).await
+                let address = listener.local_addr().unwrap();
+                let mut config = config(address, &upstream, quick_timing());
+                change(&mut config);
+                serve(listener, config, pool).await
             })
             .await
             .unwrap();

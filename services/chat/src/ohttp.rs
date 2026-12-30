@@ -43,6 +43,9 @@ const COPIES: usize = 2;
 /// How many seconds a sealed request's `Date` may be off.
 const DATE_WINDOW: u64 = 300;
 
+/// Asks whoever carries a message to pass each chunk on at once.
+const INCREMENTAL: HeaderName = HeaderName::from_static("incremental");
+
 struct Outside {
     key: OhttpGatewayKey,
     replays: Mutex<OhttpReplayRecord>,
@@ -77,7 +80,7 @@ pub fn router(
             CorsLayer::new()
                 .allow_origin(origins)
                 .allow_methods([Method::GET, Method::POST])
-                .allow_headers([header::CONTENT_TYPE])
+                .allow_headers([header::CONTENT_TYPE, INCREMENTAL])
                 .max_age(Duration::from_secs(24 * 60 * 60)),
         )
 }
@@ -156,8 +159,8 @@ async fn sealed_request(
     (
         [
             (header::CONTENT_TYPE, CHUNKED_RESPONSE),
-            // Both ask proxies to pass each chunk on at once.
-            (HeaderName::from_static("incremental"), "?1"),
+            (INCREMENTAL, "?1"),
+            // The same, for nginx.
             (HeaderName::from_static("x-accel-buffering"), "no"),
         ],
         Body::from_stream(sealed_chunks(sealer, response)),

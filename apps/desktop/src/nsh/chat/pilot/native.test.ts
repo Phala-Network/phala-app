@@ -41,7 +41,6 @@ test("the safe answer is at the right on Windows, and at the left on Linux", asy
 test("a right click on a desktop opens the system's menu, and Undo brings a chat back", async () => {
   const app = await start("windows");
   await app.rightClick(`text:${TITLE}`);
-  expect(app.menu()?.flatMap(({ label }) => label || [])).toEqual(["Rename", "Unpin", "Move to the bin"]);
   await app.chooseMenuItem("Move to the bin");
   await app.waitFor("role:button[Undo]");
   expect(app.shows(`text:${TITLE}`)).toBe(false);

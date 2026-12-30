@@ -2,6 +2,8 @@
 // Settings and the sidebar. Exported from `lucide-react` (`renderToStaticMarkup`)
 // and tinted by `Icon`, so their stroke color does not matter. License: `./icons/LICENSE`.
 import arrowDown from "./icons/arrow-down.svg";
+import archive from "./icons/archive.svg";
+import archiveRestore from "./icons/archive-restore.svg";
 import arrowUp from "./icons/arrow-up.svg";
 import audioLines from "./icons/audio-lines.svg";
 import ban from "./icons/ban.svg";
@@ -71,6 +73,8 @@ import x from "./icons/x.svg";
 
 export const icons = {
   arrowDown,
+  archive,
+  archiveRestore,
   arrowUp,
   audioLines,
   ban,

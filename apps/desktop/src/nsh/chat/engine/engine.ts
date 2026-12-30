@@ -499,7 +499,7 @@ export function createChatEngine(options: EngineOptions) {
       role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
       run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
     };
-    change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now() }));
+    change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
     if (again) wishes.set(reply.id, again);
     run(id, reply, { again });
   };
@@ -583,6 +583,15 @@ export function createChatEngine(options: EngineOptions) {
 
     pin(id: string, pinned: boolean) {
       change(id, (conversation) => ({ ...conversation, pinned: pinned || undefined }));
+      save(id);
+    },
+
+    /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
+    archive(id: string, archived: boolean) {
+      const conversation = find(id);
+      if (!conversation || conversation.temporary || Boolean(conversation.archived) === archived) return;
+      change(id, (current) => ({ ...current, archived: archived || undefined, pinned: archived ? undefined : current.pinned }));
+      if (archived && id === state.selectedId) leave();
       save(id);
     },
 

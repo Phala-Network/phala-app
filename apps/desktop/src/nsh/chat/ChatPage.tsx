@@ -240,7 +240,7 @@ export function ChatPage(props: {
         )}
       </If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
-      <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} onClose={() => savingCode.set(false)} />}</If>
+      <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onSignOut={signOut} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>

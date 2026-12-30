@@ -24,7 +24,7 @@ export async function startWithService({ address, releases }: { address: string;
     return {
       address, platform, device: nativeVaultDevice(values, host),
       accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
-      host: { askWindow, saveFile, readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech) },
+      host: { askWindow, saveFile, copySecret: (text) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, view: (props) => (

@@ -19,6 +19,8 @@ import { notify } from "../ui/Notifications";
 export interface ChatHost {
   /** Saves a file where the user chooses. */
   saveFile?: SaveFile;
+  /** Copies what no clipboard history may keep. Without it the text is copied as any other. */
+  copySecret?: (text: string) => Promise<void>;
   readPdf?: ReadPdf;
   /** Without it there is no camera to use. An error with the code `EACCES` says that the user does not allow it. */
   takePhoto?: TakePhoto;
@@ -216,6 +218,7 @@ export function createChatStore(options: ChatStoreOptions) {
       });
       options.onModelChange?.(id);
     },
+    copySecret: options.host?.copySecret,
     readPdf: options.host?.readPdf,
     takePhoto: options.host?.takePhoto,
     /** The import under way: it goes on when its sheet is closed. */

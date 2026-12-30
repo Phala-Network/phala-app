@@ -5,7 +5,8 @@ import type { AccountStore } from "./account-store";
 import { t } from "./i18n";
 import { askSignOut } from "./sign-out";
 import { StartPage } from "./StartPage";
-import { downloadFile, type SaveFile } from "./save-file";
+import { downloadFile } from "./save-file";
+import type { ChatHost } from "./store";
 import { CodeBox } from "./RecoveryCode";
 import type { VaultState, VaultStore } from "./vault-store";
 import { VaultError } from "./VaultError";
@@ -14,7 +15,7 @@ import { ChatSets, lastDay, madeOn } from "./VaultSettings";
 type Shown<State extends VaultState["state"]> = Extract<VaultState, { state: State }>;
 
 /** For every state of the store, until the chats are open and no passkey is offered any more. */
-export function VaultPage(props: { vault: VaultStore; accounts: AccountStore; saveFile?: SaveFile; corner?: JSX.Element }) {
+export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; accounts: AccountStore; corner?: JSX.Element }) {
   const { vault } = props;
   const is = <State extends VaultState["state"]>(name: State) => {
     const state = vault.state();
@@ -47,7 +48,7 @@ export function VaultPage(props: { vault: VaultStore; accounts: AccountStore; sa
           <VaultError vault={vault} />
         </Step>
       </If>
-      <If when={is("saveCode")}>{(state) => <SaveCode vault={vault} code={state().code} saveFile={props.saveFile ?? downloadFile} />}</If>
+      <If when={is("saveCode")}>{(state) => <SaveCode vault={vault} code={state().code} saveFile={props.saveFile ?? downloadFile} copySecret={props.copySecret} />}</If>
       <If when={is("locked")}>{(state) => <Locked vault={vault} state={state()} />}</If>
       <If when={is("open")}>
         <Step icon={icons.lockOpen} title={t("vault.passkey")} text={t("vault.passkeyText")}>
@@ -92,11 +93,11 @@ function Create(props: { vault: VaultStore; withCode: () => void }) {
   );
 }
 
-function SaveCode(props: { vault: VaultStore; code: string; saveFile?: SaveFile }) {
+function SaveCode(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; code: string }) {
   const { vault } = props;
   return (
     <Step icon={icons.lock} title={t("vault.code")} text={t("vault.codeText")}>
-      <CodeBox code={props.code} saveFile={props.saveFile} />
+      <CodeBox code={props.code} saveFile={props.saveFile} copySecret={props.copySecret} />
       <Button wide size="md" variant="primary" label={t("vault.codeSaved")} loading={vault.busy()} onPress={() => void vault.codeSaved()} />
       <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={vault.back} />
       <VaultError vault={vault} />

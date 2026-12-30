@@ -80,13 +80,15 @@ async function saved() {
   };
 }
 
-/** Covers the app switcher, then asks twice who holds the phone. */
+/** Covers the app switcher, which the driver opens, then asks twice who holds the phone. */
 async function lock() {
   const before = await PhoneLock.available();
   report("setUp", { before });
   while (!await PhoneLock.available()) await new Promise((resolve) => setTimeout(resolve, 200));
   await PhoneLock.cover(true);
   report("covered");
+  await new Promise((resolve) => setTimeout(resolve, 15_000));
+  report("unlocking");
   const passed = await PhoneLock.unlock("Unlock the probe");
   report("again", { passed });
   const refused = await PhoneLock.unlock("Unlock the probe");

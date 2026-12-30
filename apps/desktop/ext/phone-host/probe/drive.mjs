@@ -109,13 +109,16 @@ try {
     await step("setUp");
     phone.setUpLock();
     await step("covered");
-    await sleep(3000);
-    phone.screenshot(path.join(shots, "probe-1-unlock.png"));
+    // The switcher draws the app in front as it is, so another has to be there.
+    phone.background();
+    await sleep(2000);
     phone.appSwitcher();
     await sleep(2000);
-    phone.screenshot(path.join(shots, "probe-2-app-switcher.png"));
+    phone.screenshot(path.join(shots, "probe-1-app-switcher.png"));
     phone.launch();
-    await sleep(2000);
+    await step("unlocking");
+    await sleep(3000);
+    phone.screenshot(path.join(shots, "probe-2-unlock.png"));
     await phone.authenticate();
     assert.equal((await step("again")).passed, true);
     await sleep(3000);

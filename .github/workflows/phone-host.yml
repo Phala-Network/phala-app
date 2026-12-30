@@ -100,8 +100,8 @@ jobs:
         run: |
           npm ci --ignore-scripts
           node scripts/stage-phone.mjs
-          nsh check .nsh/chat-pilot
-          echo "APP=$PWD/.nsh/chat-pilot" >> "$GITHUB_ENV"
+          nsh check .nsh/chat
+          echo "APP=$PWD/.nsh/chat" >> "$GITHUB_ENV"
       - name: Package
         run: |
           rm -f ~/.android/debug.keystore

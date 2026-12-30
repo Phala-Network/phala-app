@@ -14,7 +14,8 @@ const phone = device(platform, "test");
 
 let picture = 0;
 async function shot(name) {
-  await sleep(700);
+  // A change of the system's appearance takes this long to show.
+  await sleep(2000);
   phone.screenshot(path.join(shots, `${String(++picture).padStart(2, "0")}-${name}.png`));
 }
 const { find, see, press, hold } = phone;
@@ -211,8 +212,9 @@ await test("landscape", async () => {
 phone.landscape(false);
 
 await test("signs out, and in again", async () => {
-  await press("Demo");
-  await press("Signed out");
+  await toList();
+  await press(/^Account: /);
+  await press("Sign out");
   await see("Sign in to chat");
   await shot("sign-in");
   await press("Continue with Phala");

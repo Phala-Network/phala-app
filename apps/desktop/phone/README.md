@@ -5,8 +5,8 @@ phone adds (`../ext/phone-host`). It has no proxy, and asks for no permission
 the proxy would need.
 
 ```sh
-node scripts/stage-phone.mjs   # from apps/desktop: puts the app in .nsh/chat-pilot
-nsh package .nsh/chat-pilot --target ios-simulator
+node scripts/stage-phone.mjs   # from apps/desktop: puts the app in .nsh/chat
+nsh package .nsh/chat --target ios-simulator
 ```
 
 The app's id is `com.phala.app`, here in `nsh.json` only. The staged test build
@@ -42,8 +42,9 @@ It takes these records at Apple. None was made for this app yet:
 
 And on `chat.phala.com`, which need no account at Apple or Google:
 
-- `/.well-known/apple-app-site-association` names `<team>.com.phala.app` and the
-  Mac app's `<team>.org.dstack.private-ai-proxy` under `webcredentials`. Both
-  apps carry the entitlement `webcredentials:chat.phala.com`.
+- `/.well-known/apple-app-site-association` names `<team>.com.phala.app`, the
+  one id of the iPhone and Mac apps, under `webcredentials`. For Mac versions
+  from before the change it also names `<team>.org.dstack.private-ai-proxy`.
+  The apps carry the entitlement `webcredentials:chat.phala.com`.
 - `/.well-known/assetlinks.json` names `com.phala.app` with the SHA-256 of the
   certificate that signs the Android app.

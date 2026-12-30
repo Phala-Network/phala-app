@@ -135,7 +135,7 @@ await test("the sheets for protection and settings", async () => {
 });
 
 await test("a picture is attached from the phone's own picker", async () => {
-  await press("Attach");
+  await press("Add");
   await press("Add images");
   await see(phone.photo);
   await shot("photo-picker");
@@ -146,7 +146,7 @@ await test("a picture is attached from the phone's own picker", async () => {
 });
 
 await test("a photo from the camera goes into the message", async () => {
-  await press("Attach");
+  await press("Add");
   // A simulator has no camera, so the app does not offer one.
   if (platform === "ios") return assert.equal(find("Take a photo"), undefined);
   await press("Take a photo");
@@ -172,7 +172,7 @@ await test("dictation asks for the microphone, and its text goes into the messag
 
 for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\d+ B$/]]) {
   await test(`${name} is attached with its text`, async () => {
-    await press("Attach");
+    await press("Add");
     await press("Add files");
     await sleep(2000);
     await shot(`file-picker-${path.parse(name).name}`);
@@ -208,7 +208,7 @@ if (platform === "android") {
       phone.addFile(path.join(files, `note-${note}.txt`));
     }
     phone.kill();
-    await phone.shareFiles("note-1.txt", "Phala Test");
+    await phone.shareFiles("note-8.txt", "Phala Test");
     await see("A message takes up to 8 attachments.", 60);
     await until(() => phone.nodes().filter(({ label }) => label.startsWith("Remove ")).length > 1, "no attachments");
     await shot("shared-files");
@@ -246,7 +246,7 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await see("Custom instructions");
   await phone.scroll();
   await shot("settings-lock");
-  await press("App lock");
+  await press("Off");
   await press("After 1 min away");
   await sleep(3000);
   await phone.authenticate();

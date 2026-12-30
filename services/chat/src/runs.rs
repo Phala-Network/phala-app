@@ -19,7 +19,7 @@ use crate::people::Person;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{Prepared, StoreIn, prepare, reserve_base};
-use crate::store::{self, NewRun, Run, RunState, Writer};
+use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
 use crate::{App, now_ms};
 
 const STARTS_PER_MINUTE: i64 = 20;
@@ -65,6 +65,7 @@ pub async fn start(
         body.zeroize();
     }
     let Prepared {
+        kind,
         model,
         request,
         title_prompt,
@@ -81,7 +82,7 @@ pub async fn start(
         .map(|store| (store.chat_id, store.reply.record_id));
     check_starts(&mut writer).await?;
     if let Some((chat, _)) = target
-        && writer.is_busy(chat).await?
+        && writer.is_busy(chat, kind).await?
     {
         return Err(ErrorKind::Busy.into());
     }
@@ -91,21 +92,23 @@ pub async fn start(
     if let Some(input) = input {
         writer.reserve_reply()?;
         let head = ReplyHead {
+            kind,
             record_id: input.reply.record_id,
             parent_id: input.reply.parent_id,
             created_at: input.reply.created_at,
         };
-        let (reply_store, base) = store_input(&mut writer, vault, input).await?;
+        let (reply_store, base) = store_input(&mut writer, vault, kind, input).await?;
         store = Some((reply_store, head));
         continued = base;
     }
     let run = writer
         .insert_run(NewRun {
             id,
+            kind,
             reply: target,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Running,
-            lease_seconds: app.config.timing.lease.as_secs_f64(),
+            lease_seconds: app.timing.lease.as_secs_f64(),
         })
         .await?;
     let mut log = ReplyLog::new(
@@ -151,8 +154,8 @@ pub async fn start(
     Ok(Started::Now(run))
 }
 
-/// Forgets those of these runs whose chat or vault was deleted. They stop, and
-/// whoever follows them is told that they are over.
+/// Forgets those of these runs whose text, chat or vault was deleted. They stop,
+/// and whoever follows them is told that they are over.
 pub async fn drop_deleted(app: &App, held: &[RunKey]) -> Result<()> {
     if held.is_empty() {
         return Ok(());
@@ -189,8 +192,9 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
     let run = writer
         .insert_run(NewRun {
             id,
+            kind: RunKind::Reply,
             reply: None,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Stopped,
             lease_seconds: 0.0,
         })
@@ -201,7 +205,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
 
 /// Why a running run cannot be followed or stopped here.
 pub fn not_here(app: &App, run: Run) -> Error {
-    if run.instance == app.config.instance {
+    if run.instance == app.instance {
         // Claimed a moment ago, and not in the registry yet.
         Error::from(ErrorKind::Service).retry_after(1)
     } else {
@@ -215,7 +219,7 @@ pub async fn keep_leases(app: &App) -> Result<()> {
     // First, because nothing may keep it waiting.
     let unfinished = app.registry.unfinished();
     if !unfinished.is_empty() {
-        let (leases, lease) = (&app.database.leases, app.config.timing.lease);
+        let (leases, lease) = (&app.database.leases, app.timing.lease);
         let lost = store::renew_leases(leases, &unfinished, lease.as_secs_f64()).await?;
         for run in lost.into_iter().filter_map(|key| app.registry.get(key)) {
             run.stop.cancel();
@@ -250,6 +254,7 @@ async fn check_starts(writer: &mut Writer) -> Result<()> {
 async fn store_input(
     writer: &mut Writer,
     vault: Uuid,
+    kind: RunKind,
     input: StoreIn,
 ) -> Result<(ReplyStore, Option<Zeroizing<Vec<u8>>>)> {
     let invalid = || Error::from(ErrorKind::InvalidRequest);
@@ -264,7 +269,17 @@ async fn store_input(
             .create_chat(chat, &new.wrapped_key, new.key_version)
             .await?;
     }
-    writer.require_chat(chat).await?;
+    writer.require_open(chat).await?;
+    if let (RunKind::Compaction, Some(read_to)) = (kind, input.read_to) {
+        writer.require_unerased(chat, read_to).await?;
+    }
+    if let Some(delete_at) = input.delete_at {
+        let date = DeleteDate {
+            id: chat,
+            delete_at,
+        };
+        writer.set_delete_dates(&[date]).await?;
+    }
     for record in &input.records {
         if record.id == input.reply.record_id {
             return Err(invalid());
@@ -280,18 +295,20 @@ async fn store_input(
             .await?;
     }
     let current = writer.record(chat, input.reply.record_id).await?;
-    let revision = current.as_ref().map_or(0, |record| record.revision);
-    if revision != input.reply.base_revision {
+    let revision = input.reply.base_revision;
+    let (next, cost) = store::after(&current);
+    if next != Some(revision + 1) {
         return Err(store::conflict(current));
     }
-    let base = match &current {
-        Some(record) if input.reply.append => Some(
-            key.open(
-                RecordPlace::new(vault, chat, record.id, revision),
-                &record.ciphertext,
-            )
-            .map_err(|_| invalid())?,
-        ),
+    // A summary is no reply, and is never written anew.
+    if current.as_ref().is_some_and(|record| record.compaction) {
+        return Err(invalid());
+    }
+    let base = match current.and_then(|record| record.ciphertext) {
+        Some(ciphertext) if input.reply.append => {
+            let place = RecordPlace::new(vault, chat, input.reply.record_id, revision);
+            Some(key.open(place, &ciphertext).map_err(|_| invalid())?)
+        }
         None if input.reply.append => return Err(invalid()),
         _ => None,
     };
@@ -299,8 +316,9 @@ async fn store_input(
         key,
         chat,
         record: input.reply.record_id,
+        kind,
         revision,
-        cost: current.map_or(0, |record| store::cost(record.ciphertext.len())),
+        cost,
     };
     Ok((store, base))
 }

@@ -39,7 +39,8 @@ use crate::reply::{EndState, RunEvent, Step};
 use crate::request::ChatKeyIn;
 use crate::runs::{self, Started};
 use crate::store::{
-    self, BLOB_LIMIT, ChangesFilter, KeyWrap, NewVault, RECORD_LIMIT, Vault, Writer,
+    self, BLOB_LIMIT, ChangesFilter, DeleteDate, Erasure, KeyWrap, NewVault, RECORD_LIMIT, Vault,
+    Writer,
 };
 use crate::{App, now_ms};
 
@@ -48,6 +49,11 @@ pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
 /// Everything but a run and a blob.
 const SMALL_REQUEST_LIMIT: usize = 4 * 1024 * 1024;
 const WAIT_LIMIT: u64 = 50;
+/// What one request may set or erase.
+const DELETE_DATES: usize = 1000;
+const ERASED_MESSAGES: usize = 1000;
+const ERASED_COMPACTIONS: usize = 1000;
+const ERASED_BLOBS: usize = 10_000;
 
 pub fn router(app: App) -> Router {
     Router::new()
@@ -63,6 +69,9 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/changes", get(changes))
         .route("/v1/chats/{chat}", put(create_chat).delete(delete_chat))
+        .route("/v1/chats/delete-at", post(set_delete_dates))
+        .route("/v1/chats/{chat}/bin", put(bin_chat).delete(restore_chat))
+        .route("/v1/chats/{chat}/erase", post(erase))
         .route("/v1/chats/{chat}/records/{record}", put(write_record))
         .route(
             "/v1/chats/{chat}/blobs/{blob}",
@@ -539,6 +548,70 @@ async fn delete_chat(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn bin_chat(
+    State(app): State<App>,
+    member: Member,
+    Params(chat): Params<Uuid>,
+) -> Result<Response> {
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let chat = writer.bin_chat(chat).await?;
+    writer.commit().await?;
+    Ok(Json(chat).into_response())
+}
+
+async fn restore_chat(
+    State(app): State<App>,
+    member: Member,
+    Params(chat): Params<Uuid>,
+) -> Result<Response> {
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let chat = writer.restore_chat(chat).await?;
+    writer.commit().await?;
+    Ok(Json(chat).into_response())
+}
+
+#[derive(Deserialize)]
+struct DeleteDates {
+    chats: Vec<DeleteDate>,
+}
+
+async fn set_delete_dates(
+    State(app): State<App>,
+    member: Member,
+    Body(body): Body<DeleteDates>,
+) -> Result<Response> {
+    if body.chats.len() > DELETE_DATES {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let chats = writer.set_delete_dates(&body.chats).await?;
+    writer.commit().await?;
+    Ok(Json(json!({ "chats": chats })).into_response())
+}
+
+async fn erase(
+    State(app): State<App>,
+    member: Member,
+    Params(chat): Params<Uuid>,
+    Body(erasure): Body<Erasure>,
+) -> Result<StatusCode> {
+    if erasure.messages.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    if erasure.messages.len() > ERASED_MESSAGES
+        || erasure.compactions.len() > ERASED_COMPACTIONS
+        || erasure.blobs.len() > ERASED_BLOBS
+    {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    writer.erase(chat, &erasure).await?;
+    writer.commit().await?;
+    // The other instances are told by the commit.
+    runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 struct RecordWrite {
     revision: i64,
@@ -733,7 +806,7 @@ mod tests {
     use super::*;
     use crate::Timing;
     use crate::reply::{Event, ReplyLog};
-    use crate::store::{NewRun, RunState};
+    use crate::store::{NewRun, RunKind, RunState};
     use http_body_util::BodyExt;
     use sqlx::PgPool;
 
@@ -746,6 +819,7 @@ mod tests {
         writer.create_chat(chat, b"wrapped", 1).await.unwrap();
         let run = NewRun {
             id,
+            kind: RunKind::Reply,
             reply: Some((chat, Uuid::now_v7())),
             instance: "here",
             state: RunState::Done,

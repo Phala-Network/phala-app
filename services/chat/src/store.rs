@@ -5,6 +5,7 @@
 //! after another, on every instance, and are seen in the order of their numbers.
 
 mod chats;
+mod deletion;
 mod runs;
 mod vaults;
 
@@ -15,6 +16,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 pub use chats::*;
+pub use deletion::*;
 pub use runs::*;
 pub use vaults::*;
 
@@ -80,7 +82,9 @@ pub fn cost(bytes: usize) -> i64 {
 pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_runs(pool).await?;
     purge_vaults(pool).await?;
-    purge_chats(pool).await
+    purge_chats(pool).await?;
+    // Last, because it may take long.
+    delete_due(pool).await
 }
 
 /// A transaction that holds the vault's lock.

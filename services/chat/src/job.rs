@@ -15,7 +15,7 @@ use crate::gateway::Exchange;
 use crate::issuer::Issuer;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, ReplyError};
-use crate::store::{self, RunState, Writer};
+use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
 use crate::{App, now_ms};
 
@@ -27,6 +27,7 @@ pub struct ReplyStore {
     pub key: ChatKey,
     pub chat: Uuid,
     pub record: Uuid,
+    pub kind: RunKind,
     /// The last revision written, and what it counts.
     pub revision: i64,
     pub cost: i64,
@@ -73,7 +74,7 @@ pub async fn supervise(
     app.registry.finish(key, &active);
     drop(active);
     // Whoever comes back soon can still read it.
-    sleep(app.config.timing.log_kept).await;
+    sleep(app.timing.log_kept).await;
     app.registry.release(key);
 }
 
@@ -90,7 +91,12 @@ impl ReplyStore {
         let place = RecordPlace::new(vault, self.chat, self.record, self.revision + 1);
         let sealed = self.key.seal(place, content);
         writer
-            .write_reply(self.chat, self.record, self.revision, &sealed, self.cost)
+            .write_reply(
+                (self.chat, self.record, self.kind),
+                self.revision,
+                &sealed,
+                self.cost,
+            )
             .await?;
         self.revision += 1;
         self.cost = store::cost(sealed.len());
@@ -110,7 +116,7 @@ enum Outcome {
 impl Job {
     /// `held` is what the run holds once its request is sent.
     pub async fn run(mut self, held: usize) {
-        let deadline = Instant::now() + self.app.config.timing.run_limit;
+        let deadline = Instant::now() + self.app.timing.run_limit;
         let outcome = self.generate(deadline, held).await;
         let (state, error) = match outcome {
             Outcome::Done(exchange) => {
@@ -140,7 +146,7 @@ impl Job {
 
     /// Whether the run is still this instance's. Asked before every model call.
     async fn renew_lease(&self) -> Result<bool> {
-        let (key, lease) = ((self.vault, self.id), self.app.config.timing.lease);
+        let (key, lease) = ((self.vault, self.id), self.app.timing.lease);
         let leases = &self.app.database.leases;
         let lost = store::renew_leases(leases, &[key], lease.as_secs_f64()).await?;
         Ok(lost.is_empty())
@@ -168,7 +174,7 @@ impl Job {
         };
         // The request is sent and gone.
         active.shrink(held);
-        let every = self.app.config.timing.save_every;
+        let every = self.app.timing.save_every;
         let mut save = interval_at(Instant::now() + every, every);
         save.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut saved = 0;
@@ -395,6 +401,7 @@ mod tests {
         let mut writer = Writer::begin(&pool, key.0).await.unwrap();
         let run = NewRun {
             id: key.1,
+            kind: RunKind::Reply,
             reply: None,
             instance: "here",
             state: RunState::Running,

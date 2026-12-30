@@ -20,10 +20,15 @@
           {
             "type": "file",
             "id": "01941a00-0000-7000-8000-000000000008",
-            "name": "notes.txt",
-            "mediaType": "text/plain",
-            "size": 5,
-            "text": "notes"
+            "name": "report.pdf",
+            "mediaType": "application/pdf",
+            "size": 48213,
+            "text": "The first pages",
+            "extent": {
+              "unit": "page",
+              "read": 176,
+              "of": 202
+            }
           },
           {
             "type": "location",
@@ -87,6 +92,49 @@
     }
   },
   {
+    "name": "compaction of the messages up to the reply",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-00000000000a",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "compaction",
+        "id": "01941a00-0000-7000-8000-00000000000a",
+        "parentId": "01941a00-0000-7000-8000-000000000004",
+        "createdAt": 1767100002000,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "text",
+            "text": "The user said hello, and was greeted back."
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-00000000000b",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 40,
+              "outputTokens": 11
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-00000000000b",
+          "cursor": 4,
+          "at": 1767100003000,
+          "state": "over"
+        }
+      }
+    }
+  },
+  {
     "name": "chat summary",
     "chat": "01941a00-0000-7000-8000-000000000002",
     "record": "01941a00-0000-7000-8000-000000000002",
@@ -112,6 +160,21 @@
       "version": 1,
       "value": {
         "instructions": "Answer briefly."
+      }
+    }
+  },
+  {
+    "name": "message that was deleted",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-00000000000c",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "user",
+        "id": "01941a00-0000-7000-8000-00000000000c",
+        "parentId": null,
+        "createdAt": 1767099999000,
+        "erased": true
       }
     }
   }

@@ -11,15 +11,15 @@ use zeroize::Zeroize;
 
 use crate::error::ErrorKind;
 use crate::gateway::Usage;
-use crate::store::RECORD_CONTENT_LIMIT;
+use crate::store::{RECORD_CONTENT_LIMIT, RunKind};
 
 const RECORD_VERSION: u64 = 1;
 /// What a run may add to a reply, counted as it is stored: escaped JSON.
 const TEXT_LIMIT: usize = 512 * 1024;
 /// Less room than this is not worth a model call.
 const LEAST_ROOM: usize = 64 * 1024;
-/// Kept free in the record for the receipt, the title and how the run ended.
-const END_ROOM: usize = 128 * 1024;
+/// Kept free in the record for the last receipts, the title and how the run ended.
+const END_ROOM: usize = 160 * 1024;
 /// More than any part's members besides its text.
 const PART_COST: usize = 64;
 /// A member of a map, with its hash and its place in the index. Maps are lists
@@ -54,17 +54,59 @@ impl From<ErrorKind> for ReplyError {
     }
 }
 
+/// What a search found.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Found {
+    Sources(Vec<Source>),
+    Error(SearchError),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Source {
+    pub n: usize,
+    pub url: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchError {
+    /// The person's searches of today are used up.
+    Limit,
+    /// Nothing was left of the query.
+    Empty,
+    /// No usable answer from the provider.
+    Unreachable,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Snapshot {
         parts: Vec<Value>,
+        responses: Vec<Value>,
     },
     Text {
         text: String,
     },
     Reasoning {
         text: String,
+    },
+    /// The model asked for this search, and its call is over.
+    Search {
+        query: String,
+        #[serde(skip_serializing_if = "is_false")]
+        shortened: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// The search is over, and the next call begins.
+    Sources {
+        #[serde(flatten)]
+        found: Found,
     },
     Finish {
         truncated: bool,
@@ -99,6 +141,7 @@ pub struct RunEvent {
 /// The reply record a run writes into.
 #[derive(Debug)]
 pub struct ReplyHead {
+    pub kind: RunKind,
     pub record_id: Uuid,
     pub parent_id: Uuid,
     pub created_at: i64,
@@ -133,17 +176,18 @@ pub struct ReplyLog {
     /// The stored value this run builds on: what it does not know stays in it.
     value: Map<String, Value>,
     earlier_responses: Vec<Value>,
+    /// This run's calls of the model. The last one is under way, or was the last.
+    responses: Vec<Value>,
     parts: Vec<Value>,
     events: VecDeque<RunEvent>,
     /// How many events came before those in `events`.
     forgotten: usize,
-    /// The cursor of the last text or reasoning.
+    /// The cursor of the last event that changed a part.
     written: usize,
-    /// How many more bytes of JSON the text may take.
+    /// How many more bytes of JSON the record may take.
     room: usize,
-    /// About what `value`, the earlier responses and the parts hold in memory.
+    /// About what `value`, all responses and the parts hold in memory.
     weight: usize,
-    usage: Option<Usage>,
     gone: bool,
 }
 
@@ -151,7 +195,10 @@ impl ReplyLog {
     pub fn new(run: Uuid, started_at: i64, model: String, head: Option<&ReplyHead>) -> Self {
         let value = match head {
             Some(head) => match json!({
-                "role": "assistant",
+                "role": match head.kind {
+                    RunKind::Reply => "assistant",
+                    RunKind::Compaction => "compaction",
+                },
                 "id": head.record_id,
                 "parentId": head.parent_id,
                 "createdAt": head.created_at,
@@ -161,21 +208,43 @@ impl ReplyLog {
             },
             None => Map::new(),
         };
-        Self {
+        let mut log = Self {
             run,
             started_at,
             model,
             weight: weigh_members(&value),
             value,
             earlier_responses: Vec::new(),
+            responses: Vec::new(),
             parts: Vec::new(),
             events: VecDeque::new(),
             forgotten: 0,
             written: 0,
             room: TEXT_LIMIT,
-            usage: None,
             gone: false,
+        };
+        log.begin_call();
+        log
+    }
+
+    fn begin_call(&mut self) {
+        let response = json!({ "runId": self.run, "model": self.model });
+        self.weight += weigh(&response);
+        self.responses.push(response);
+    }
+
+    /// Adds to the call that is under way.
+    fn set_response(&mut self, member: &str, value: Value) {
+        self.take_room(&value);
+        if let Some(Value::Object(response)) = self.responses.last_mut() {
+            self.weight += ENTRY + member.len() + weigh(&value);
+            response.insert(member.into(), value);
         }
+    }
+
+    fn take_room(&mut self, value: &Value) {
+        let cost = value.to_string().len() + PART_COST;
+        self.room = self.room.saturating_sub(cost);
     }
 
     /// Goes on with the reply in this stored record.
@@ -195,8 +264,10 @@ impl ReplyLog {
                 *into = items;
             }
         }
-        self.weight =
-            weigh_all(&self.parts) + weigh_all(&self.earlier_responses) + weigh_members(&value);
+        self.weight = weigh_all(&self.parts)
+            + weigh_all(&self.earlier_responses)
+            + weigh_all(&self.responses)
+            + weigh_members(&value);
         self.value = value;
         Ok(())
     }
@@ -251,6 +322,27 @@ impl ReplyLog {
                 self.append("reasoning", text, Some(at - previous));
                 true
             }
+            Event::Search {
+                query, shortened, ..
+            } => {
+                let mut part = json!({ "type": "search", "query": query });
+                if *shortened {
+                    part["shortened"] = true.into();
+                }
+                self.take_room(&part);
+                self.weight += weigh(&part);
+                self.parts.push(part);
+                true
+            }
+            Event::Sources { found } => {
+                self.complete_search(found);
+                self.begin_call();
+                true
+            }
+            Event::Receipt { receipt } => {
+                self.set_response("receipt", receipt.clone());
+                false
+            }
             _ => false,
         };
         let cursor = self.cursor() + 1;
@@ -290,12 +382,26 @@ impl ReplyLog {
         self.parts.push(part);
     }
 
+    fn complete_search(&mut self, found: &Found) {
+        let Value::Object(found) = json!(found) else {
+            unreachable!("a variant with a value is an object");
+        };
+        for (member, value) in found {
+            self.take_room(&value);
+            if let Some(Value::Object(part)) = self.parts.last_mut() {
+                self.weight += ENTRY + member.len() + weigh(&value);
+                part.insert(member, value);
+            }
+        }
+    }
+
+    /// What the call under way has used so far.
     pub fn set_usage(&mut self, usage: Usage) {
-        self.usage = Some(usage);
+        self.set_response("usage", json!(usage));
     }
 
     pub fn usage(&self) -> Option<Usage> {
-        self.usage
+        serde_json::from_value(self.responses.last()?.get("usage")?.clone()).ok()
     }
 
     /// About how much memory the log holds.
@@ -310,8 +416,10 @@ impl ReplyLog {
                         Event::Receipt { receipt } => weigh(receipt),
                         Event::Title { title } => title.len(),
                         Event::Finish { reason, .. } => reason.as_ref().map_or(0, String::len),
-                        Event::Snapshot { parts } => weigh_all(parts),
-                        Event::End { .. } => 0,
+                        Event::Search { query, .. } => query.len(),
+                        Event::Sources { found } => weigh(&json!(found)),
+                        // Never kept.
+                        Event::Snapshot { .. } | Event::End { .. } => 0,
                     }
             })
             .sum();
@@ -342,8 +450,10 @@ impl ReplyLog {
     pub fn wipe(&mut self) {
         self.gone = true;
         for part in &mut self.parts {
-            if let Some(Value::String(text)) = part.get_mut("text") {
-                text.zeroize();
+            for member in ["text", "query"] {
+                if let Some(Value::String(text)) = part.get_mut(member) {
+                    text.zeroize();
+                }
             }
         }
         for event in &mut self.events {
@@ -352,6 +462,7 @@ impl ReplyLog {
         self.parts = Vec::new();
         self.events = VecDeque::new();
         self.earlier_responses = Vec::new();
+        self.responses = Vec::new();
         self.value = Map::new();
         self.weight = 0;
     }
@@ -373,6 +484,7 @@ impl ReplyLog {
                     .map_or(self.started_at, |event| event.at),
                 event: Event::Snapshot {
                     parts: self.parts.clone(),
+                    responses: self.responses.clone(),
                 },
             });
             from = self.written;
@@ -415,10 +527,6 @@ impl ReplyLog {
         for outdated in ["truncated", "finishReason", "error", "verification"] {
             value.remove(outdated);
         }
-        let mut response = json!({ "runId": self.run, "model": self.model });
-        if let Some(usage) = self.usage {
-            response["usage"] = json!(usage);
-        }
         let mut finished = false;
         for event in &self.events {
             match &event.event {
@@ -431,15 +539,13 @@ impl ReplyLog {
                         value.insert("finishReason".into(), reason.as_str().into());
                     }
                 }
-                Event::Receipt { receipt } => response["receipt"] = receipt.clone(),
                 Event::Title { title } => {
                     value.insert("title".into(), title.as_str().into());
                 }
                 _ => {}
             }
         }
-        let mut responses = self.earlier_responses.clone();
-        responses.push(response);
+        let responses = [&self.earlier_responses[..], &self.responses].concat();
         let status = match end {
             _ if finished => "done",
             None => "streaming",
@@ -468,6 +574,10 @@ impl ReplyLog {
     }
 }
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 /// The text is wiped with the log. Copies made to send or store it are not.
 impl Drop for ReplyLog {
     fn drop(&mut self) {
@@ -476,7 +586,9 @@ impl Drop for ReplyLog {
 }
 
 fn wipe_event(event: &mut Event) {
-    if let Event::Text { text } | Event::Reasoning { text } = event {
+    if let Event::Text { text } | Event::Reasoning { text } | Event::Search { query: text, .. } =
+        event
+    {
         text.zeroize();
     }
 }
@@ -523,7 +635,29 @@ mod tests {
     /// Reads an event of the fixtures; the service itself never needs to.
     fn event(value: &Value) -> Event {
         let text = |name: &str| value[name].as_str().unwrap().to_owned();
+        let usage = |value: &Value| serde_json::from_value(value["usage"].clone()).ok();
         match value["type"].as_str().unwrap() {
+            "search" => Event::Search {
+                query: text("query"),
+                shortened: value["shortened"] == true,
+                usage: usage(value),
+            },
+            "sources" => Event::Sources {
+                found: match value["sources"].as_array() {
+                    Some(sources) => Found::Sources(
+                        sources
+                            .iter()
+                            .map(|source| Source {
+                                n: source["n"].as_u64().unwrap() as usize,
+                                url: source["url"].as_str().unwrap().into(),
+                                title: source["title"].as_str().unwrap().into(),
+                                published: source["published"].as_str().map(str::to_owned),
+                            })
+                            .collect(),
+                    ),
+                    None => Found::Error(SearchError::Unreachable),
+                },
+            },
             "text" => Event::Text { text: text("text") },
             "reasoning" => Event::Reasoning { text: text("text") },
             "finish" => Event::Finish {
@@ -547,12 +681,7 @@ mod tests {
                     .as_str()
                     .map(|kind| ErrorKind::from_name(kind.into()).into()),
                 revision: value["revision"].as_i64(),
-                usage: value["usage"]["inputTokens"]
-                    .as_u64()
-                    .map(|input_tokens| Usage {
-                        input_tokens,
-                        output_tokens: value["usage"]["outputTokens"].as_u64().unwrap(),
-                    }),
+                usage: usage(value),
             },
             other => panic!("unknown event {other}"),
         }
@@ -566,6 +695,7 @@ mod tests {
             let id = |value: &Value| value.as_str().unwrap().parse().unwrap();
             let expected = &run["record"]["value"];
             let head = ReplyHead {
+                kind: RunKind::Reply,
                 record_id: id(&expected["id"]),
                 parent_id: id(&expected["parentId"]),
                 created_at: expected["createdAt"].as_i64().unwrap(),
@@ -580,15 +710,18 @@ mod tests {
                 log.continue_record(run["base"].to_string().as_bytes())
                     .unwrap();
             }
-            if let Some(input_tokens) = run["usage"]["inputTokens"].as_u64() {
-                log.set_usage(Usage {
-                    input_tokens,
-                    output_tokens: run["usage"]["outputTokens"].as_u64().unwrap(),
-                });
-            }
             for item in run["events"].as_array().unwrap() {
                 let at = item["at"].as_i64().unwrap();
                 let event = event(&item["event"]);
+                if let Event::Search {
+                    usage: Some(usage), ..
+                }
+                | Event::End {
+                    usage: Some(usage), ..
+                } = &event
+                {
+                    log.set_usage(*usage);
+                }
                 if let Event::End { state, error, .. } = &event {
                     let record: Value =
                         serde_json::from_slice(&log.final_record(at, *state, error.as_ref()))
@@ -650,7 +783,7 @@ mod tests {
             reason,
         };
         let title = |title| Event::Title { title };
-        assert_eq!(weight(1000, vec![]), weight(0, vec![]) + 1000);
+        assert_eq!(weight(1000, vec![]), weight(0, vec![]) + 2000);
         assert_eq!(
             weight(0, vec![finish(Some(long())), title(long())]),
             weight(0, vec![finish(None), title(String::new())]) + 2000

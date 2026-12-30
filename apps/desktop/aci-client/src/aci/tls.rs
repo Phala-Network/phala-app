@@ -21,6 +21,20 @@ pub fn observing_spki_client(
     connect_timeout_seconds: u64,
     read_timeout_seconds: u64,
 ) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(connect_timeout_seconds))
+        .read_timeout(Duration::from_secs(read_timeout_seconds))
+        .redirect(reqwest::redirect::Policy::none())
+        .use_preconfigured_tls(observing_spki_tls(observations)?)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// The TLS side of [`observing_spki_client`], for a client with settings of
+/// its own.
+pub fn observing_spki_tls(
+    observations: Arc<SpkiObservations>,
+) -> Result<rustls::ClientConfig, String> {
     let provider = crypto_provider()?;
     let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
         webpki_root_store(),
@@ -28,7 +42,7 @@ pub fn observing_spki_client(
     )
     .build()
     .map_err(|e| format!("failed to build TLS verifier: {e}"))?;
-    let tls = rustls::ClientConfig::builder_with_provider(provider)
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("failed to configure TLS versions: {e}"))?
         .dangerous()
@@ -36,14 +50,7 @@ pub fn observing_spki_client(
             inner,
             observations,
         }))
-        .with_no_client_auth();
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(connect_timeout_seconds))
-        .read_timeout(Duration::from_secs(read_timeout_seconds))
-        .redirect(reqwest::redirect::Policy::none())
-        .use_preconfigured_tls(tls)
-        .build()
-        .map_err(|e| e.to_string())
+        .with_no_client_auth())
 }
 
 /// Client for public HTTPS services, such as the DCAP collateral services: it

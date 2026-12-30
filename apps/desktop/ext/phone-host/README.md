@@ -1,0 +1,35 @@
+# Phone host
+
+What Phala Chat needs of iPhone and Android beyond its shared UI, as one Native
+Shell module (`import { … } from "phone-host"`). It has no proxy code.
+
+| Part | Does | Built on |
+| --- | --- | --- |
+| `secrets.rs` | Keeps keys and the sign-in in the iOS Keychain or wrapped by the Android Keystore | `keyring-core` and its native stores, as the desktop app |
+| `channel.rs` | Seals each request to a verified service and opens the answer as it streams | `ohttp`, `bhttp`; behaves as private-ai-gateway's TypeScript client |
+| `attest.rs` | The seam for the shared attestation verifier | — |
+| `records.rs` | Seals records and images as `services/chat/openapi.yaml` says | `chacha20poly1305` |
+| `channel.ts` | Gives the channel the shape the shared UI expects (`SealedChannel`) | — |
+
+Rules:
+
+- A key is made only when the phone says that there is none. A locked, lost or
+  damaged key is reported and never replaced or deleted.
+- TypeScript sees the state of the key and opened answers, never a key or the
+  sign-in token.
+- Nothing private is sent before the service is verified. Without a verifier,
+  every service is refused. The shared verifier is not linked yet.
+- A request that may have run is not sent again. A lost answer is `incomplete`,
+  and the UI follows the run from where it was.
+
+The `mock-service` feature adds a stand-in service with test hardware. It must
+never be in an app for users.
+
+```sh
+cargo test --features mock-service
+cargo run --example mock-service --features mock-service -- 127.0.0.1:8790
+```
+
+`probe/` is a small app that uses the module on a phone; `probe/drive.mjs`
+starts, kills, damages and reinstalls it on an emulator, in the *Phone host*
+workflow.

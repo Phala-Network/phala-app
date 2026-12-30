@@ -33,10 +33,11 @@ const LABEL: Record<ButtonVariant, string> = {
 
 const ICON_COLOR = { primary: "primary-foreground", danger: "destructive", outline: "foreground", link: "success", ghost: "foreground" } as const;
 
+// A finger needs about 44 points, a pointer much less.
 const SIZE: Record<ButtonSize, string> = {
-  xs: "h-6 gap-1 px-2.5",
-  sm: "h-(--height-button) gap-1 px-3",
-  md: "h-9 gap-1.5 px-3",
+  xs: "h-6 gap-1 px-2.5 pointer-coarse:h-9",
+  sm: "h-(--height-button) gap-1 px-3 pointer-coarse:h-11",
+  md: "h-9 gap-1.5 px-3 pointer-coarse:h-11",
 };
 
 /**
@@ -82,7 +83,7 @@ export function Button(props: {
   );
 }
 
-const ICON_BUTTON_SIZE = { default: "size-9", sm: "size-8", xs: "size-6" } as const;
+const ICON_BUTTON_SIZE = { default: "size-9 pointer-coarse:size-11", sm: "size-8 pointer-coarse:size-11", xs: "size-6 pointer-coarse:size-9" } as const;
 
 /** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip. */
 export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {

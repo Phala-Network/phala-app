@@ -159,7 +159,7 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 flex-row items-center gap-1 self-start rounded-full">
+        class="min-h-8 pointer-coarse:min-h-11 flex-row items-center gap-1 self-start rounded-full">
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>

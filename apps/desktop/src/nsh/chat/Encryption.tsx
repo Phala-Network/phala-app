@@ -53,7 +53,7 @@ export function EncryptionLock(props: {
       <PressTarget
         accessibilityLabel={`${state().label}. About this ${props.scope}'s encryption`}
         onPress={() => open.set(true)}
-        class="min-h-8 shrink-0 flex-row items-center gap-1.5 rounded-full px-2 hover:bg-muted active:bg-muted"
+        class="min-h-8 pointer-coarse:min-h-11 shrink-0 flex-row items-center gap-1.5 rounded-full px-2 hover:bg-muted active:bg-muted"
       >
         <Icon source={state().icon} size={14} color={toneColor(state().tone)} />
         <If when={!props.compact || props.verification.state !== "verified"}>

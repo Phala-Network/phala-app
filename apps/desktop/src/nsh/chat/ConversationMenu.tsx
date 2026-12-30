@@ -17,7 +17,7 @@ export function ConversationMenu(props: {
   return (
     <Menu align="end" trigger={
       <View role="button" focusable accessibilityLabel={`Options for ${props.conversation.title}`}
-        class={`size-8 shrink-0 items-center justify-center rounded-full hover:bg-border focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-border ${props.class ?? ""}`}>
+        class={`size-8 pointer-coarse:size-11 shrink-0 items-center justify-center rounded-full hover:bg-border focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-border ${props.class ?? ""}`}>
         <Icon source={icons.ellipsis} />
       </View>
     }>

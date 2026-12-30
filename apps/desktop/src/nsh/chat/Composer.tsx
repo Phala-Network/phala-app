@@ -117,7 +117,7 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
             <Menu placement="top" trigger={
-              <View role="button" focusable accessibilityLabel="Attach" class="size-9 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+              <View role="button" focusable accessibilityLabel="Attach" class="size-9 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
                 <Icon source={icons.plus} />
               </View>
             }>

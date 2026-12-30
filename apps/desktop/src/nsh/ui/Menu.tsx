@@ -1,4 +1,4 @@
-import { Text, View, type JSX } from "nsh";
+import { safeAreaInsets, Text, View, type JSX } from "nsh";
 import { Menu as BaseMenu, MenuItem as BaseItem, MenuSeparator as BaseSeparator } from "nsh/base";
 import { toneColor } from "./Display";
 import { Icon } from "./Icon";
@@ -11,6 +11,7 @@ export function Menu(props: {
   align?: "start" | "end";
   children?: JSX.Element;
 }): JSX.Element {
+  const insets = safeAreaInsets();
   return (
     <BaseMenu
       trigger={props.trigger}
@@ -22,11 +23,13 @@ export function Menu(props: {
       backdropClass="bg-neutral-950/40"
     >
       {props.children}
+      {/* The sheet reaches the screen's edge; its last item stays above the home indicator. */}
+      <If when={insets().bottom}>{(height) => <View style={{ height: height() }} />}</If>
     </BaseMenu>
   );
 }
 
-const ITEM = "group min-h-9 flex-row items-center gap-2.5 rounded-xl px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10";
+const ITEM = "group min-h-9 pointer-coarse:min-h-11 flex-row items-center gap-2.5 rounded-xl px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10";
 
 /** `checked` makes it one choice of a group, with a check at its end. */
 export function MenuItem(props: {

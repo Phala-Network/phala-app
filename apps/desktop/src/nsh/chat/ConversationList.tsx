@@ -59,7 +59,7 @@ export function ConversationList(props: {
 function Entry(props: { label: string; icon: IconSource; hint?: string; onPress: () => void }) {
   return (
     <PressTarget accessibilityLabel={props.label} onPress={props.onPress}
-      class="h-(--height-nav) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted active:bg-muted">
+      class="h-(--height-nav) pointer-coarse:h-11 flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted active:bg-muted">
       <Icon source={props.icon} />
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.label}</Text>
       <If when={props.hint}><Text class="text-xs text-muted-foreground">{props.hint}</Text></If>
@@ -70,7 +70,7 @@ function Entry(props: { label: string; icon: IconSource; hint?: string; onPress:
 function Row(props: { store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onChosen?: () => void }) {
   const selected = () => props.store.selected().id === props.conversation.id;
   return (
-    <View class="group h-(--height-nav) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
+    <View class="group h-(--height-nav) pointer-coarse:h-11 flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
       <PressTarget accessibilityLabel={props.conversation.unread ? `${props.conversation.title}, new reply` : props.conversation.title} accessibilityState={{ selected: selected() }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
         class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">

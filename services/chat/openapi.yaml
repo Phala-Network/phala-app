@@ -825,13 +825,33 @@ components:
             output, with the 12 nonce bytes as salt, info
             `tinfoil-passkey-kit-removal-v1` and 32 bytes.
 
-            The format for `recovery` is not fixed yet.
+            For `recovery`, JSON with `version` 1, and `kekIvHex` and
+            `wrappedKeyHex` as above.
+
+            The recovery code is 16 random bytes. The user sees them in
+            Crockford's base 32: 26 characters, the last 2 bits zero, in groups
+            of 5, 5, 5, 5 and 6. The wrapping key is HKDF-SHA256 of the 16 bytes,
+            no salt, info `phala-chat recovery v1|{vault id}`, 32 bytes, so a
+            wrap copied into another vault does not open there.
+            `wrappedKeyHex` is the account key under it, as for `passkey`. The
+            removal secret is HKDF-SHA256 of the same 16 bytes, with the 12 nonce
+            bytes as salt, info `phala-chat recovery removal v1` and 32 bytes.
         removal_verifier: {type: string, description: SHA-256 of the secret that removes this wrap.}
+    WrappedKey:
+      type: string
+      contentEncoding: base64
+      description: |
+        The chat key under the account key, 61 bytes: the version (one byte, 1),
+        a 12-byte nonce, and the output of AES-256-GCM. The wrapping key is
+        HKDF-SHA256 of the account key, no salt, info
+        `phala-chat chat keys v1|{vault id}|{key_version}`, 32 bytes. The
+        associated data is the chat id in UTF-8. The service cannot check any of
+        it and stores what it gets.
     ChatKey:
       type: object
       required: [wrapped_key, key_version]
       properties:
-        wrapped_key: {$ref: "#/components/schemas/Bytes"}
+        wrapped_key: {$ref: "#/components/schemas/WrappedKey"}
         key_version: {type: integer, minimum: 1}
     Chat:
       type: object
@@ -840,7 +860,7 @@ components:
         id: {$ref: "#/components/schemas/Id"}
         seq: {type: integer}
         deleted: {type: boolean}
-        wrapped_key: {$ref: "#/components/schemas/Bytes"}
+        wrapped_key: {$ref: "#/components/schemas/WrappedKey"}
         key_version: {type: integer}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}

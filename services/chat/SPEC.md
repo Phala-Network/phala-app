@@ -36,7 +36,7 @@ Limits: 30 min per run, 1 active run of each kind per chat, 4 per vault, 20 star
 
 - Account key: 32 random bytes made on the device. *It never reaches the service.*
 - Access secret: HKDF-SHA256 of the account key, bound by its label to the vault and key version. Every request carries it, sealed; the service stores its SHA-256. It proves that a device holds the account key and reveals nothing of it. A sign-in key alone may only list models, list the vaults, make another one, and ask for a deletion that any use cancels.
-- Chat key: random per chat, wrapped by the account key (AES-256-GCM). Only this key travels, sealed. A run exposes one chat, not the vault.
+- Chat key: random per chat, wrapped with AES-256-GCM under a key derived from the account key (openapi.yaml, `WrappedKey`). Only this key travels, sealed. A run exposes one chat, not the vault.
 - Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, vault (`account`), chat, record and revision.
 
 The service holds chat key, credential and text in memory until the reply and receipt are saved, then zeroizes its buffers; library copies may linger. No swap or core dumps.

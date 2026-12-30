@@ -6,7 +6,7 @@ import { ChatError, type ChatTransport, type Conversation } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
 const transport: ChatTransport = {
-  verify: async () => {}, listModels: async () => [], check: async () => ({ state: "verified" }),
+  verify: async () => {}, listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
   start: () => Promise.reject(new ChatError("network", "None.")), follow: () => { throw new ChatError("network", "None."); }, cancel: async () => {},
 };
 const chat = (id: string): Conversation => ({

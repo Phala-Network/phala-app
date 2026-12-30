@@ -3,7 +3,8 @@ import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef,
 import { ActionMenu, Button, Icon, icons } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
-import { displayMath } from "./engine/markdown";
+import { citeSources, displayMath } from "./engine/markdown";
+import type { Source } from "./engine/types";
 import type { Found } from "./find";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
@@ -62,7 +63,7 @@ export function FoundText(props: TextViewProps & { found?: Found }) {
  * tell their host who reads the reply, and a prompt could smuggle text out in
  * the address. The address shows instead, and opens only when the user asks.
  */
-export function Markdown(props: { text: string; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile; found?: Found }): JSX.Element {
+export function Markdown(props: { text: string; /** What its `[n]` may mean. */ sources?: readonly Source[]; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile; found?: Found }): JSX.Element {
   return (
     <FoundText
       found={props.found}
@@ -71,7 +72,7 @@ export function Markdown(props: { text: string; streaming: boolean; /** Absent f
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       links="open"
-      markdown={displayMath(props.text)}
+      markdown={citeSources(displayMath(props.text), props.sources ?? [])}
       options={{ streaming: props.streaming }}
       streamingCaret={props.streaming ? <Caret /> : undefined}
       codeBlockActions={[{ id: "copy", label: t("message.copyCode") }]}

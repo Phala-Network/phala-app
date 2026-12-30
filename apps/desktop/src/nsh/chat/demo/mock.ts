@@ -20,11 +20,11 @@ const QWEN = "qwen/qwen4-35b-a3b";
 export const GONE = QWEN;
 
 export const MODELS: readonly ChatModel[] = [
-  { id: QWEN, contextLength: 262_144, maxOutput: 65_536, name: "Qwen4 35B A3B", description: "Fast answers for everyday questions, in many languages.", acceptsImages: true },
-  { id: KIMI, contextLength: 1_048_576, maxOutput: 1_048_576, name: "Kimi K3.1 Pro", description: "Long documents, writing and careful reasoning.", acceptsImages: true },
-  { id: GLM, contextLength: 202_752, maxOutput: 131_072, name: "GLM 5.3", description: "Code and multi-step problems.", acceptsImages: false },
-  { id: "deepseek/deepseek-v4", name: "DeepSeek V4", description: "Math and analysis with visible reasoning.", acceptsImages: false },
-  { id: "openai/gpt-oss-120b", name: "GPT OSS 120B", description: "General questions and structured output.", acceptsImages: false },
+  { id: QWEN, contextLength: 262_144, maxOutput: 65_536, name: "Qwen4 35B A3B", description: "Fast answers for everyday questions, in many languages.", acceptsImages: true, takesTools: true },
+  { id: KIMI, contextLength: 1_048_576, maxOutput: 1_048_576, name: "Kimi K3.1 Pro", description: "Long documents, writing and careful reasoning.", acceptsImages: true, takesTools: true },
+  { id: GLM, contextLength: 202_752, maxOutput: 131_072, name: "GLM 5.3", description: "Code and multi-step problems.", acceptsImages: false, takesTools: true },
+  { id: "deepseek/deepseek-v4", name: "DeepSeek V4", description: "Math and analysis with visible reasoning.", acceptsImages: false, takesTools: true },
+  { id: "openai/gpt-oss-120b", name: "GPT OSS 120B", description: "General questions and structured output.", acceptsImages: false, takesTools: false },
 ];
 
 /** A made-up person at a reserved domain. Any sign-in succeeds after a moment. */

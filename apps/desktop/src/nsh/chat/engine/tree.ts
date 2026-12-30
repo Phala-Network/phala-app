@@ -1,6 +1,6 @@
 // A conversation is a tree: editing a message or asking again adds a sibling,
 // and the page shows one path through it.
-import type { Attachment, Conversation, Message } from "./types";
+import type { Attachment, Conversation, Message, Source } from "./types";
 
 const key = (parentId: string | null) => parentId ?? "";
 
@@ -120,6 +120,13 @@ export function textOf(message: Pick<Message, "parts">): string {
   }
   return text;
 }
+
+/** What the searches of a reply found. */
+export const sourcesOf = (message: Message): Source[] => message.parts.flatMap((part) => part.type === "search" ? part.sources ?? [] : []);
+
+/** The text for reading elsewhere: with the sources that its `[n]` mean. */
+export const textWithSources = (message: Message): string =>
+  [textOf(message), sourcesOf(message).map(({ n, title, url }) => `- [${n}] ${title}: <${url}>`).join("\n")].filter(Boolean).join("\n\n");
 
 export function attachmentsOf(message: Message): Attachment[] {
   return message.parts.filter((part): part is Attachment => part.type === "image" || part.type === "file");

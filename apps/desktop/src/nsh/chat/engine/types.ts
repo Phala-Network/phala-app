@@ -14,6 +14,25 @@ export interface ReasoningPart {
   ms: number;
 }
 
+export interface Source {
+  /** Counts on through all searches of a reply. The text names a source as `[n]`. */
+  n: number;
+  url: string;
+  title: string;
+}
+
+/** A web search the model asked for. With neither `sources` nor `error` it is under way, or was when the run ended. */
+export interface SearchPart {
+  type: "search";
+  /** Exactly what left for the search provider. */
+  query: string;
+  /** Something was taken out of the query before it left. */
+  shortened?: boolean;
+  sources?: readonly Source[];
+  /** `limit`: no searches are left today. `empty`: nothing was left of the query. In both cases nothing left. */
+  error?: "limit" | "empty" | "unreachable";
+}
+
 export interface ImagePart {
   type: "image";
   id: string;
@@ -59,13 +78,15 @@ export type ToolPart = { type: "tool"; callId: string; name: string } & (
 );
 
 /** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */
-export type MessagePart = TextPart | ReasoningPart | ToolPart | Attachment;
+export type MessagePart = TextPart | ReasoningPart | SearchPart | ToolPart | Attachment;
 
 export interface ChatModel {
   id: string;
   name: string;
   description?: string;
   acceptsImages: boolean;
+  /** It can ask for tools, such as a web search. */
+  takesTools: boolean;
   /** Tokens that a chat and its reply may have together, when the catalog says so. */
   contextLength?: number;
   /** Tokens one reply may have, when the catalog says so. */
@@ -81,7 +102,7 @@ export interface Usage {
 /** The gateway's signed receipt, unchanged. */
 export type Receipt = Readonly<Record<string, unknown>>;
 
-/** What one run wrote into a reply. Without a receipt nothing is proven, as when the run was stopped. */
+/** One call of the model for a reply; a run with searches has several. Without a receipt nothing is proven, as when the run was stopped. */
 export interface ReplyResponse {
   runId: string;
   model: string;
@@ -212,7 +233,7 @@ export interface AssistantMessage extends MessageBase {
   error?: { kind: ChatErrorKind; message: string };
   /** The service's suggestion for the chat's title. */
   title?: string;
-  /** One for each run that wrote into this reply, oldest first. */
+  /** One for each call of the model for this reply, oldest first. */
   responses: readonly ReplyResponse[];
   /** What this device found when it checked the receipts of all of them. */
   verification?: Verification;
@@ -232,6 +253,8 @@ export interface Conversation {
   pinned?: boolean;
   /** Out of the list until something is sent in it. */
   archived?: boolean;
+  /** The user turned web search on for this chat. */
+  search?: boolean;
   /** Kept in memory only, and gone once the user leaves it. */
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
@@ -310,6 +333,8 @@ export interface Turn {
   resume?: boolean;
   /** The last message is a reply to write again: what should be different. */
   wish?: string;
+  /** The model may search the web. */
+  search?: boolean;
   /** Also give the conversation a short title. */
   title?: boolean;
   /** Absent for a temporary chat, of which the service stores nothing. */
@@ -318,9 +343,14 @@ export interface Turn {
 
 export type ReplyEvent =
   /** The whole reply so far. At most one comes, before every other event. */
-  | { type: "snapshot"; parts: readonly MessagePart[] }
+  /** `responses`: the calls of this run so far, whose receipts it also stands for. Needed only after a search. */
+  | { type: "snapshot"; parts: readonly MessagePart[]; responses?: readonly ReplyResponse[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
+  /** A query leaves for the search provider. */
+  | { type: "search"; query: string; shortened?: boolean }
+  /** That search is over. The model goes on with what it found. */
+  | { type: "sources"; sources?: readonly Source[]; error?: SearchPart["error"] }
   /** The model finished: no text follows, and a stop changes nothing any more. */
   | { type: "finish"; truncated: boolean; reason?: string }
   | { type: "receipt"; receipt: Receipt }
@@ -343,6 +373,26 @@ export interface RunEvent {
   event: ReplyEvent;
 }
 
+/** A recording as the device made it, by its media type. */
+export interface Recording {
+  type: string;
+  data: Uint8Array<ArrayBuffer>;
+}
+
+export interface Transcript {
+  /** Empty when nothing was said. */
+  text: string;
+  /** Without one nothing is proven. */
+  receipt?: Receipt;
+}
+
+/** What the service offers besides models. What is absent is not shown. */
+export interface Features {
+  /** `provider`: who gets the queries, by the name to show. */
+  search?: { provider: string; perDay: number };
+  transcription?: { model: string; maxBytes: number; maxSeconds: number };
+}
+
 /**
  * One end-to-end encrypted channel to the chat service. The service owns the
  * runs: closing a stream, a page or the app stops none of them, only `cancel`
@@ -363,6 +413,9 @@ export interface ChatTransport {
    */
   verify(signal: AbortSignal, report: (proof: ChannelProof) => void): Promise<void>;
   listModels(signal: AbortSignal): Promise<ChatModel[]>;
+  features(signal: AbortSignal): Promise<Features>;
+  /** Turns a recording into text in the verified hardware. The service keeps neither. */
+  transcribe(recording: Recording, signal: AbortSignal): Promise<Transcript>;
   /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
   start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
   /**

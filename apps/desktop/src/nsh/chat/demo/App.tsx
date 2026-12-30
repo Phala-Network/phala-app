@@ -2,7 +2,8 @@
 import { start } from "../app/start";
 import { openDevice } from "../device-web";
 import { readPdf } from "../documents/pdf-web";
+import { speech } from "../speech-web";
 import { ChatDemo, readChoices } from "./Demo";
 
 const { model } = await readChoices();
-await start((appearance) => <ChatDemo host={{ readPdf, openDevice }} model={model} appearance={appearance} />);
+await start((appearance) => <ChatDemo host={{ readPdf, openDevice, speech }} model={model} appearance={appearance} />);

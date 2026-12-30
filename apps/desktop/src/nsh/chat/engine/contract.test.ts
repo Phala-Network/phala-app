@@ -38,7 +38,7 @@ for (const run of runs) {
     await storage.write({ chat, id: record.id, revision: 1, data: encode(begun) });
     const { event: end } = events.at(-1)!;
     const transport: ChatTransport = {
-      verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], cancel: async () => {},
+      verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {},
       start: async () => { throw new Error("Nothing starts here."); },
       async *follow(_id, after) {
         await storage.write({ chat, id: record.id, revision: 2, data: JSON.stringify(run.record) });
@@ -70,7 +70,7 @@ test("contract: records are read, and written back without losing what this vers
   const [image] = records[0]!.content.value.parts!;
   await storage.writeBlob(records[0]!.chat, (image as { id: string }).id, "data:image/png;base64,AAAA");
   const transport: ChatTransport = {
-    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], cancel: async () => {}, start: async () => ({ startedAt: 0, created: true }),
+    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {}, start: async () => ({ startedAt: 0, created: true }),
     follow: async function* () {}, check: async () => ({ state: "verified" }),
   };
   const engine = createChatEngine({ transport, storage, account, device: memoryValues(), onChange: () => {} });

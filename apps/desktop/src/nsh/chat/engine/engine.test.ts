@@ -84,7 +84,7 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
   const known = (id: string) => runs.find(({ turn }) => turn.id === id);
   const transport: ChatTransport = {
     verify: async (_signal, report) => { await verify(); report(proof); },
-    listModels: async () => [],
+    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }),
     async start(turn) {
       const failure = failures.shift();
       if (failure && failure.kind !== "network") throw failure;
@@ -955,7 +955,7 @@ test("an event stream is read whatever its chunks and line ends", async () => {
 
 test("the catalog's text models are listed with their limits", () => {
   expect(chatModels({ data: [
-    { id: "a", name: "A", input_modalities: ["text", "image"], context_length: 100, max_output_length: 0 },
+    { id: "a", name: "A", input_modalities: ["text", "image"], context_length: 100, max_output_length: 0, supported_features: ["tools"] },
     { id: "b", supported_endpoints: ["/v1/embeddings"] },
-  ] })).toEqual([{ id: "a", name: "A", description: undefined, acceptsImages: true, contextLength: 100, maxOutput: undefined }]);
+  ] })).toEqual([{ id: "a", name: "A", description: undefined, acceptsImages: true, takesTools: true, contextLength: 100, maxOutput: undefined }]);
 });

@@ -72,6 +72,7 @@ function chatModel(value: unknown): ChatModel[] {
     name: typeof value.name === "string" ? value.name : value.id,
     description: typeof value.description === "string" ? value.description : undefined,
     acceptsImages: inputs.includes("image"),
+    takesTools: Array.isArray(value.supported_features) && value.supported_features.includes("tools"),
     contextLength: positive(value.context_length),
     maxOutput: positive(value.max_output_length),
   }];

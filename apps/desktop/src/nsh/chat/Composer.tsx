@@ -1,17 +1,20 @@
 import { announce, keyboardFrame, platform, Scroll, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
+import { DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
+import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
+import { turnSearchOn } from "./WebSearch";
 import type { ComposerDraft } from "./unsent";
 
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
@@ -137,6 +140,17 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     for (let number = 2; names.includes(name); number++) name = `${t("paste.name")} ${number}.txt`;
     return name;
   };
+  const dictate = () => void store.dictation.start((spoken, proven) => {
+    if (!spoken) return notify(t("dictation.empty"), "neutral");
+    // Chinese has no spaces between sentences.
+    const value = `${text()}${/[^\s\u3000-\u9fff\uff00-\uffef]$/.test(text()) ? " " : ""}${spoken}`;
+    setText(value);
+    announce(t("dictation.added"));
+    if (!proven) notify(t("dictation.unproven"), "neutral");
+    if (platform.desktop) requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
+  });
+  const canSearch = () => store.searches(store.model());
+  const searches = () => Boolean(store.selected().search) && canSearch();
   const reading = () => props.editing ? [] : store.unsent.draft().reading;
   /** A phone on its side with the keyboard up has room for the field alone. The rest is back when the keyboard goes. */
   const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
@@ -184,17 +198,28 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
         <Each of={wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
         </Each>
+        <If when={!store.dictation.state()} else={<DictationBar dictation={store.dictation} />}>
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
             <ActionMenu placement="top" label={t("composer.attach")} class="size-9 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
               sections={[{ actions: [
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
                 { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, pickFiles) },
-              ] }]}>
+              ] }, ...(store.features().search ? [{ actions: [
+                { label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe", disabled: !canSearch(), onSelect: () => searches() ? store.engine.setSearch(false) : void turnSearchOn(store) },
+              ] }] : [])]}>
               <Icon source={icons.plus} />
             </ActionMenu>
           </If>
+          <If when={searches() && !props.editing}>
+            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => store.engine.setSearch(false)}
+              class="h-9 min-w-9 pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-full bg-success/10 px-2.5 hover:bg-success/20">
+              <Icon source={icons.globe} color={toneColor("success")} />
+              <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
+            </PressTarget>
+          </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
+          <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>
           <If when={store.streaming() && !props.editing?.queued}>
             <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); }} />
           </If>
@@ -202,6 +227,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
           </If>
         </View>
+        </If>
       </View>
     </View>
   );

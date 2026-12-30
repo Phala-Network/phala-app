@@ -79,7 +79,7 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev rpm libarchive-tools
+          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev libasound2-dev rpm libarchive-tools
       # nfpm (GoReleaser's packager) builds every Linux package.
       - name: Install nfpm
         if: runner.os == 'Linux'
@@ -131,7 +131,7 @@ jobs:
           test="$(cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib --no-run --message-format=json | jq -r 'select(.executable) | .executable')"
           docker run --rm --volume "$test:/host-test:ro" \
             ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
-            bash -ec 'apt-get update -qq && apt-get install -y -qq --no-install-recommends dbus gnome-keyring >/dev/null
+            bash -ec 'apt-get update -qq && apt-get install -y -qq --no-install-recommends dbus gnome-keyring libasound2t64 >/dev/null
               dbus-run-session -- bash -ec "printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
                 /host-test --ignored --exact sealed_values::tests::the_system_credential_store_keeps_a_key" | tee /tmp/result
               grep -q "1 passed" /tmp/result'

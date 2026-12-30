@@ -90,9 +90,10 @@ export function Button(props: {
 const ICON_BUTTON_SIZE = { default: "size-9 pointer-coarse:size-(--touch)", sm: "size-8 pointer-coarse:size-(--touch)", xs: "size-6 pointer-coarse:size-9" } as const;
 
 /** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip. */
-export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
+export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; ref?: (node: ViewRef) => void; onPress: () => void }): JSX.Element {
   return (
     <BaseButton
+      ref={props.ref}
       accessibilityLabel={props.label}
       tooltip={props.label}
       disabled={props.disabled}

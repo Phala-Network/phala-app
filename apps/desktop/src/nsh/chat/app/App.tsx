@@ -6,6 +6,7 @@ import { readPdf } from "../documents/pdf-web";
 import { passkeysOf } from "../service/passkey";
 import { type Releases, webPlatform } from "../service/platform-web";
 import { type SignInConfig, webSignIn } from "../sign-in-web";
+import { speech } from "../speech-web";
 import { start } from "./start";
 
 export interface ServiceConfig {
@@ -18,7 +19,7 @@ export async function startWeb({ address, releases, signIn }: ServiceConfig) {
   const page = new URL(String(await host.call("page.address")));
   const accounts = webSignIn(signIn, page, openDevice("sign-in"));
   const setup = {
-    address, accounts, platform: webPlatform(releases, accounts.credential), device: vaultDevice, host: { readPdf, openDevice },
+    address, accounts, platform: webPlatform(releases, accounts.credential), device: vaultDevice, host: { readPdf, openDevice, speech },
     passkeys: passkeysOf(page.hostname),
   };
   await start((appearance) => <Chat setup={setup} appearance={appearance} />);

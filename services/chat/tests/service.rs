@@ -885,6 +885,7 @@ async fn a_machine_that_cannot_prove_itself_serves_nobody(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
+    let logged = logged();
     let upstream = upstream().await;
     let good = || Shown::new(Machine::running("gateway"));
     let cases = [
@@ -936,6 +937,9 @@ async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
         assert_eq!(ended["error"], "verification", "{case}");
         assert_eq!(upstream.calls.lock().unwrap().heard, 0, "{case}");
     }
+    // The old report is refused for its nonce, and not only for what follows.
+    let logs = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("Binding: "));
 }
 
 #[sqlx::test(migrations = false)]

@@ -1,4 +1,4 @@
-import { type ClipboardItem, computed, signal, Text, View } from "nsh";
+import { type ClipboardItem, computed, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -6,13 +6,14 @@ import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { citeSources } from "./engine/markdown";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
-import type { AssistantMessage, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
+import type { AssistantMessage, ChatModel, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
 import { asDocument, type Found } from "./find";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
+import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { WebSearch } from "./WebSearch";
 
@@ -42,8 +43,8 @@ export interface Version {
   count: number;
 }
 
-function Action(props: { label: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
-  return <IconButton ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
+function Action(props: { ref?: (button: ViewRef) => void; label: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
+  return <IconButton ref={props.ref} ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
 }
 
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
@@ -68,12 +69,19 @@ export const copyReply = (message: AssistantMessage) =>
   copy(message.id, { text: textWithSources(message), html: toHtml(TextView.parse(citeSources(textWithSources(message), sourcesOf(message)))) });
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
+  let earlier: ViewRef | undefined;
+  let later: ViewRef | undefined;
+  const go = (step: number) => {
+    props.actions.switchVersion(props.message, step);
+    // At the first and the last one the button just pressed is off, which would lose the focus.
+    requestAnimationFrame(() => (props.version.index === 1 || (step > 0 && props.version.index < props.version.count) ? later : earlier)?.focus());
+  };
   return (
     <If when={props.version.count > 1}>
       <View class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
-        <Action label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, -1)} />
+        <Action ref={(button) => { earlier = button; }} label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => go(-1)} />
         <Text class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.version.index}/${props.version.count}`}</Text>
-        <Action label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, 1)} />
+        <Action ref={(button) => { later = button; }} label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => go(1)} />
       </View>
     </If>
   );
@@ -146,6 +154,23 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   );
 }
 
+export type Unfolded = ReturnType<typeof createUnfolded>;
+
+/** Which thoughts and searches are shown whole, by message and place among its parts. List cells are reused, so it is kept outside of them. */
+export function createUnfolded() {
+  const keys = signal<Readonly<Record<string, boolean>>>({});
+  const key = (message: string, index: number) => `${message} ${index}`;
+  return {
+    has: (message: string, index = 0) => Boolean(keys()[key(message, index)]),
+    toggle: (message: string, index = 0) => keys.update((all) => ({ ...all, [key(message, index)]: !all[key(message, index)] })),
+  };
+}
+
+export const modelName = (models: readonly ChatModel[], id: string) => models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
+
+/** Whether its earlier messages are being summarised. */
+export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
+
 export function Reply(props: {
   message: AssistantMessage;
   version: Version;
@@ -161,19 +186,24 @@ export function Reply(props: {
   temporary: boolean;
   saveFile?: SaveFile;
   sample?: string;
-  /** Whether the reasoning or the search at this place among the parts is open. */
-  partOpen: (index: number) => boolean;
-  onTogglePart: (index: number) => void;
+  unfolded: Unfolded;
   folds?: CodeFolds;
   /** What was found in the part at this place. */
-  found: (index: number) => Found | undefined;
-  actions: MessageActions;
+  found?: (index: number) => Found | undefined;
+  aloud: ReadAloud;
+  /** Whether the user still has the reply with this id in front of them. Reading it ends with that. */
+  shown: (id: string) => boolean;
+  /** What can be done with it besides copying and hearing it. Absent beside the page. */
+  actions?: MessageActions;
+  /** In place of showing its proof here. */
+  onProof?: () => void;
 }) {
   const streaming = () => props.message.status === "streaming";
   const stopping = () => props.message.run.state === "cancelling";
   /** The model could not read it all. The question is sent again once there is room. */
   const waiting = () => props.last && props.makingRoom && props.message.error?.kind === "contextTooLong";
   const text = () => textOf(props.message);
+  const reading = () => props.aloud.isReading(props.message.id);
   const parts = () => props.message.parts;
   const sources = computed(() => sourcesOf(props.message));
   /** The model has yet to write its first words, or reads what a search found. */
@@ -191,13 +221,13 @@ export function Reply(props: {
   return (
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
-        <Text role="header" accessibilityLevel={3} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
+        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
         <If when={props.message.verification}>
-          {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
+          {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />}
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.partOpen(index())} onToggle={() => props.onTogglePart(index())} folds={props.folds} saveFile={props.saveFile} found={props.found(index())} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
       </Each>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -205,9 +235,9 @@ export function Reply(props: {
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
-          <If when={props.last && (text() || props.asked)}>
-            <Button size="xs" label={text() ? t("message.continue") : t("common.tryAgain")} disabled={props.actions.busy() || !props.actions.ready()}
-              onPress={() => (text() ? props.actions.resume : props.actions.retry)(props.message)} />
+          <If when={props.last && (text() || props.asked) ? props.actions : undefined}>
+            {(actions) => <Button size="xs" label={text() ? t("message.continue") : t("common.tryAgain")} disabled={actions().busy() || !actions().ready()}
+              onPress={() => (text() ? actions().resume : actions().retry)(props.message)} />}
           </If>
         </View>
       </If>
@@ -220,11 +250,13 @@ export function Reply(props: {
             <View class="pt-0.5"><Icon source={error().kind === "verification" ? icons.shieldX : icons.triangleAlert} color={toneColor("danger")} /></View>
             <View class="min-w-0 flex-1 gap-2">
               <Text class="text-sm leading-5 text-foreground">{errorText(error().kind)}</Text>
-              <If when={error().kind !== "verification"}>
-                <View class="flex-row gap-2">
-                  <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={props.actions.openBilling} /></If>
-                  <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} /></If>
-                </View>
+              <If when={error().kind === "verification" ? undefined : props.actions}>
+                {(actions) => (
+                  <View class="flex-row gap-2">
+                    <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={actions().openBilling} /></If>
+                    <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={actions().busy() || !actions().ready()} onPress={() => actions().retry(props.message)} /></If>
+                  </View>
+                )}
               </If>
             </View>
           </View>
@@ -232,15 +264,17 @@ export function Reply(props: {
       </If>
       <If when={!streaming()}>
         <View class="-ml-2 flex-row items-center">
-          <Versions message={props.message} version={props.version} actions={props.actions} />
+          <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
           <If when={text()}>
             <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
               onPress={() => void copyReply(props.message)} />
           </If>
-          <If when={!props.message.error && props.asked}>
-            <Again message={props.message} actions={props.actions} />
+          <If when={reading() || (text() && props.aloud.available(props.message))}>
+            <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+              onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
           </If>
-          <More message={props.message} actions={props.actions} />
+          <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
+          <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
         </View>
       </If>
     </View>

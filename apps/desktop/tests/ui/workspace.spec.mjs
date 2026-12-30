@@ -1292,3 +1292,15 @@ test("the Web UI shows an unambiguous IPv6 listener and confirms a network chang
   await expect(button("Done")).toBeVisible();
   expect(saved).toEqual([{ enabled: true, listenAddress: "2001:db8::2", allowNetworkAccess: true, port: 4182 }]);
 });
+
+test("a language picked in Settings shows at once and is kept", async ({ page }) => {
+  await serveApp(page);
+  await page.goto("https://pap.test/settings");
+  await page.getByRole("combobox", { name: "Language" }).click();
+  await page.getByRole("option", { name: "简体中文" }).click();
+  await expect(page).toHaveTitle("设置 · Phala");
+  await page.reload();
+  await page.getByRole("button", { name: "概览", exact: true }).click();
+  await expect(page.getByRole("region", { name: "保护状态" }).getByText("未受保护")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
+});

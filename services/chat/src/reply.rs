@@ -18,6 +18,9 @@ const RECORD_VERSION: u64 = 1;
 const TEXT_LIMIT: usize = 512 * 1024;
 /// Less room than this is not worth a model call.
 const LEAST_ROOM: usize = 64 * 1024;
+/// What a search needs before the next call can write: its query, its sources and
+/// the receipt of the call that asked for it.
+const SEARCH_ROOM: usize = 128 * 1024;
 /// Kept free in the record for the last receipts, the title and how the run ended.
 const END_ROOM: usize = 160 * 1024;
 /// More than any part's members besides its text.
@@ -288,6 +291,16 @@ impl ReplyLog {
             .ok_or(FullError)?;
         self.room = room.min(TEXT_LIMIT);
         Ok(content)
+    }
+
+    pub fn has_search_room(&self) -> bool {
+        self.room >= SEARCH_ROOM
+    }
+
+    /// How many sources the reply has so far. Their numbers count on.
+    pub fn sources(&self) -> usize {
+        let found = self.parts.iter().filter_map(|part| part.get("sources"));
+        found.filter_map(Value::as_array).map(Vec::len).sum()
     }
 
     /// The beginning of a text that has room, and whether that is all of it.

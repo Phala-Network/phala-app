@@ -1,9 +1,9 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
-import type { AccountBalance, AppState, ConfidentialProfile } from "../shared/contracts";
+import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
 import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
-import { maskClientKey } from "../shared/lib/format";
+import { formatCount, maskClientKey } from "../shared/lib/format";
 import { useCopy } from "./pages/use-copy";
 import { followBalance, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
@@ -12,19 +12,16 @@ import { LocalApiExamples } from "./pages/local-api-examples";
 import { ProtectionStatus, SessionTime } from "./pages/protection";
 import { formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { receiptSheet, UsageList } from "./pages/receipt";
+import { isKey, serviceText, t } from "./i18n";
 
 function activeProfile(current: AppState): ConfidentialProfile | undefined {
   return current.profiles.find((profile) => profile.id === current.activeProfileId);
 }
 
-const CHECK_SUBJECTS: Record<string, string> = {
-  "id-1": "Hardware attestation",
-  "id-2": "Session binding",
-  "id-3": "Service keys",
-  "id-4": "Service configuration",
-  "id-5": "Key custody",
-  "id-6": "Attested connection",
-};
+function checkSubject(check: VerificationCheck): string {
+  const key = `overview.check.${check.id}`;
+  return isKey(key) ? t(key) : serviceText(check.title);
+}
 
 // Reserve the space for a wrapping balance and media totals before they arrive.
 const SUMMARY_CARD = `${SURFACE} min-h-[200px]`;
@@ -41,8 +38,8 @@ export function Overview(): JSX.Element {
   const recent = () => sessionShown() ? state().activity.slice(0, 10) : [];
   const previewAgents = () => agentsView.agents().filter((agent) => agent.installed).slice(0, 3);
   const recentEmpty = () => backendDown()
-    ? "Requests appear here once the background service is running."
-    : state().protection.action.operation === "stop" || state().sessionActive ? "No requests in this session yet." : "Start protection to begin a new session.";
+    ? t("overview.waitService")
+    : state().protection.action.operation === "stop" || state().sessionActive ? t("overview.noRequests") : t("overview.startFirst");
   return (
     <View class="@container/overview gap-4">
       <View class="grid grid-cols-2 gap-4 @max-[600px]/overview:grid-cols-1">
@@ -52,25 +49,25 @@ export function Overview(): JSX.Element {
         </If>
         <View class={`@container/local ${SURFACE}`}>
           <CardHeader
-            title="Local API"
+            title={t("common.localApi")}
             adornment={
               <View class="min-w-24">
-                <StateLabel tone={available() ? "success" : "neutral"} text={available() ? "Available" : "Unavailable"} />
+                <StateLabel tone={available() ? "success" : "neutral"} text={available() ? t("overview.available") : t("common.unavailable")} />
               </View>
             }
-            action={<IconButton ghost size="sm" label="Local API settings" icon={icons.settings} onPress={() => setPanel("local-api")} />}
+            action={<IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} />}
           />
           <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
         </View>
         <View class={`@container/agents ${SURFACE}`}>
-          <CardHeader title="Agents" action={
-            <Button label="View all" accessibilityLabel="View all agents" variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} />
+          <CardHeader title={t("common.agents")} action={
+            <Button label={t("common.viewAll")} accessibilityLabel={t("overview.allAgents")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} />
           } />
           <View class="min-h-40 grow @max-[340px]/agents:min-h-52">
             <If when={agentsView.access() === "authorized"} else={<AccessNotice />}>
               <If when={previewAgents().length > 0} else={
                 <View class="grow justify-center">
-                  <Empty text={agentsView.problem() ? "Agent detection unavailable" : agentsView.detecting() ? "Detecting agents…" : "No agents detected"} />
+                  <Empty text={agentsView.problem() ? t("overview.agentsUnavailable") : agentsView.detecting() ? t("agents.detecting") : t("agents.none")} />
                 </View>
               }>
                 <Each of={previewAgents()} key={(agent) => agent.id}>
@@ -87,8 +84,8 @@ export function Overview(): JSX.Element {
         </View>
       </View>
       <View class={`@container/history ${SURFACE} gap-1.5`}>
-        <CardHeader title="Recent usage" action={
-          <Button label="View all" accessibilityLabel="View all usage" variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("usage")} />
+        <CardHeader title={t("overview.recent")} action={
+          <Button label={t("common.viewAll")} accessibilityLabel={t("overview.allUsage")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("usage")} />
         } />
         {/* Keep the card steady as records arrive. Compact rows need more lines. */}
         <Scroll class="h-[212px] @max-[720px]/history:h-[252px] @max-[480px]/history:h-[284px]" contentClass="grow">
@@ -132,32 +129,32 @@ function StatusCard(): JSX.Element {
   return (
     <View
       role="region"
-      accessibilityLabel="Protection status"
+      accessibilityLabel={t("overview.status")}
       class={SUMMARY_CARD}
     >
       <ProtectionStatus card />
       <If when={failedCheck()}>
         {(check) => (
           <View class="gap-0.5">
-            <Text class="text-xs font-medium text-foreground">{`Check did not pass: ${CHECK_SUBJECTS[check().id] ?? check().title}`}</Text>
+            <Text class="text-xs font-medium text-foreground">{t("overview.checkFailed", { check: checkSubject(check()) })}</Text>
             <Text class="select-text text-xs text-muted-foreground">{check().detail}</Text>
           </View>
         )}
       </If>
       <If when={warning()}>
-        <Text class="text-xs text-warning">{`Warning: ${warning() ?? ""}`}</Text>
+        <Text class="text-xs text-warning">{t("overview.warning", { text: warning() ?? "" })}</Text>
       </If>
       {/* The problem is the title; the cause and the way out follow it. */}
       <If when={backendDown() && state().error}>
         <If when={appUpdated()} else={
           <View class="gap-0.5">
-            <Text class="select-text text-xs text-muted-foreground">{`Details: ${state().error ?? ""}`}</Text>
-            <Muted text="Start the background service to continue. If it keeps stopping, export diagnostics from Settings and report the problem." />
+            <Text class="select-text text-xs text-muted-foreground">{t("overview.details", { text: serviceText(state().error ?? "") })}</Text>
+            <Muted text={t("overview.serviceStopped")} />
           </View>
         }>
           <View class="gap-0.5">
-            <Text class="text-xs font-medium text-foreground">The app was updated.</Text>
-            <Muted text="Restart the app to use the new version. The background service keeps running." />
+            <Text class="text-xs font-medium text-foreground">{t("overview.updated")}</Text>
+            <Muted text={t("overview.updatedText")} />
           </View>
         </If>
       </If>
@@ -169,15 +166,15 @@ function StatusCard(): JSX.Element {
                 <View class="shrink">
                   <Button
                     variant={profile() ? "outline" : "primary"}
-                    label={profile()?.name ?? "Add Profile…"}
-                    accessibilityLabel={profile() ? `Profiles: ${profile()?.name ?? ""}` : "Add Profile…"}
+                    label={profile()?.name ?? t("common.addProfile")}
+                    accessibilityLabel={profile() ? t("overview.profile", { profile: profile()?.name ?? "" }) : t("common.addProfile")}
                     mark={providerMark(profile()?.provider)}
                     icon={profile() ? undefined : icons.plus}
                     trailingIcon={profile() ? icons.chevronDown : undefined}
                     onPress={() => setPanel(profile() ? "profiles" : "profile-setup")}
                   />
                 </View>
-                <IconButton ghost size="sm" label="Privacy verification" icon={icons.info} onPress={() => setPanel("privacy")} />
+                <IconButton ghost size="sm" label={t("common.privacy")} icon={icons.info} onPress={() => setPanel("privacy")} />
               </View>
               <If when={balanceProfile()}>
                 {(shown) => <AccountBalanceValue profile={shown()} enabled={protectedNow()} />}
@@ -185,11 +182,11 @@ function StatusCard(): JSX.Element {
             </>
           }>
             <If when={protection().phase !== "starting"}>
-              <Button icon={icons.refreshCw} label={startingBackend() ? "Starting…" : "Start Background Service"} loading={startingBackend()} onPress={() => void startBackend()} />
+              <Button icon={icons.refreshCw} label={startingBackend() ? t("overview.starting") : t("overview.startService")} loading={startingBackend()} onPress={() => void startBackend()} />
             </If>
           </If>
         }>
-          <Button icon={icons.rotateCw} label="Restart App" onPress={relaunch} />
+          <Button icon={icons.rotateCw} label={t("overview.restartApp")} onPress={relaunch} />
         </If>
       </View>
     </View>
@@ -226,9 +223,9 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
     <If when={balance()}>
       {(value) => (
         <If when={value().subscriptionInactive || funding() === "subscription" || value().balanceUsd == null} else={
-          <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? `${formatMoney(Number(value().grantedUsd))} promo credits` : undefined}>
+          <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) }) : undefined}>
             <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
-              <Text class="text-sm text-muted-foreground">{`Balance ${formatMoney(Number(value().balanceUsd))}`}</Text>
+              <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
             }>
               <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => void openBilling(value())} />
             </If>
@@ -252,22 +249,22 @@ function LocalApiPanel(props: { token?: string; visible: boolean; onToggle: () =
   const { copy, isCopied } = useCopy();
   return (
     <View class="grow min-h-40 @max-[340px]/local:min-h-52">
-      <CopyRow title="Endpoint" value={state().proxyUrl} copied={isCopied(state().proxyUrl)} onCopy={(value) => void copy(value)} />
+      <CopyRow title={t("common.endpoint")} value={state().proxyUrl} copied={isCopied(state().proxyUrl)} onCopy={(value) => void copy(value)} />
       <Divider />
       <CopyRow
-        title="API token"
+        title={t("common.apiToken")}
         value={props.token}
         masked={!props.visible}
         copied={isCopied(props.token)}
         onCopy={(value) => void copy(value, true)}
       >
-        <IconButton ghost size="sm" label={props.visible ? "Hide Local API token" : "Show Local API token"} icon={props.visible ? icons.eyeOff : icons.eye} disabled={!props.token} onPress={props.onToggle} />
+        <IconButton ghost size="sm" label={props.visible ? t("overview.hideToken") : t("overview.showToken")} icon={props.visible ? icons.eyeOff : icons.eye} disabled={!props.token} onPress={props.onToggle} />
       </CopyRow>
       <Divider />
       <View class="min-h-12 flex-1">
-        <PressTarget class={`grow ${LOCAL_ROW}`} accessibilityLabel="Local API examples" onPress={props.onExamples}>
+        <PressTarget class={`grow ${LOCAL_ROW}`} accessibilityLabel={t("example.title")} onPress={props.onExamples}>
           <View class={LOCAL_FIELDS}>
-            <Text class={LOCAL_LABEL}>Examples</Text>
+            <Text class={LOCAL_LABEL}>{t("overview.examples")}</Text>
             <Text class="min-w-0 shrink text-sm text-foreground">JavaScript · Python · cURL</Text>
           </View>
           <View class="size-8 items-center justify-center"><Icon source={icons.chevronRight} size={16} muted /></View>
@@ -282,16 +279,16 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
   return (
     <View class="min-h-12 flex-1 justify-center" classList={{ "@max-[256px]/local:min-h-[88px]": props.masked !== undefined }}>
       <PressTarget
-        accessibilityLabel={props.value ? `Copy ${props.title}` : `${props.title} unavailable`}
+        accessibilityLabel={t(props.value ? "overview.copy" : "overview.unavailable", { name: props.title })}
         disabled={!props.value}
         onPress={() => { if (props.value) props.onCopy(props.value); }}
         class={`grow ${LOCAL_ROW}`}
       >
         <View class={LOCAL_FIELDS} classList={{ "pr-9": props.masked !== undefined }}>
           <If when={props.copied} else={<Text class={LOCAL_LABEL}>{props.title}</Text>}>
-            <Text role="status" class="w-20 text-sm text-success @max-[340px]/local:text-xs">Copied</Text>
+            <Text role="status" class="w-20 text-sm text-success @max-[340px]/local:text-xs">{t("common.copied")}</Text>
           </If>
-          <Text class={`min-w-0 shrink font-mono text-foreground ${props.masked === false ? "text-xs leading-[14px]" : "text-sm"}`}>{shown() ?? "Unavailable"}</Text>
+          <Text class={`min-w-0 shrink font-mono text-foreground ${props.masked === false ? "text-xs leading-[14px]" : "text-sm"}`}>{shown() ?? t("common.unavailable")}</Text>
         </View>
         <View class="size-8 items-center justify-center">
           <If when={props.value}>
@@ -312,21 +309,21 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
  * order, beside the status card's Add Profile… button.
  */
 function GettingStarted(): JSX.Element {
-  const steps = [
-    ["Add a profile", "Choose RedPill, Phala or a custom endpoint, then sign in or add an API key."],
-    ["Start protection", "The app verifies the provider's hardware and opens a protected session."],
-    ["Connect an agent", "Route your coding agents or tools through the Local API."],
+  const steps = () => [
+    [t("overview.step.profile"), t("overview.step.profileText")],
+    [t("overview.step.start"), t("overview.step.startText")],
+    [t("overview.step.connect"), t("overview.step.connectText")],
   ];
   return (
     <View class={`${SUMMARY_CARD} gap-2`}>
-      <CardHeader title="Get started" />
+      <CardHeader title={t("overview.getStarted")} />
       <View class="gap-2">
-        <Each of={steps} key="index">
+        <Each of={steps()} key="index">
           {(step, index) => (
             <View class="flex-row gap-1.5">
               <Text class="w-5 text-sm font-semibold text-muted-foreground">{`${index() + 1}.`}</Text>
               <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-                <Text class="font-medium text-foreground">{`${step()[0]}. `}</Text>
+                <Text class="font-medium text-foreground">{`${t("overview.step.title", { step: step()[0] })}${t("language.sentenceSpace")}`}</Text>
                 {step()[1]}
               </Text>
             </View>
@@ -345,20 +342,20 @@ function SessionSummary(props: { active: boolean }): JSX.Element {
       <View class="gap-3 @max-[340px]/session:flex-row @max-[340px]/session:items-center @max-[340px]/session:justify-between">
         <View class="min-h-8 shrink flex-row items-center gap-2">
           <View class="@max-[256px]/session:hidden"><Icon source={icons.chartNoAxesColumn} size={18} muted /></View>
-          <Text class="shrink text-base font-semibold text-foreground">Current session</Text>
+          <Text class="shrink text-base font-semibold text-foreground">{t("overview.session")}</Text>
         </View>
         <If when={state().protection.phase === "protected" ? state().protectedSince : undefined}>
           {(since) => <SessionTime since={since()} prominent />}
         </If>
       </View>
-      <View role="group" accessibilityLabel="Usage in this session" class="mt-auto gap-2">
+      <View role="group" accessibilityLabel={t("overview.sessionUsage")} class="mt-auto gap-2">
         <If when={media()}>{(text) => <Text class="text-xs text-muted-foreground">{text()}</Text>}</If>
         <View class="grid grid-cols-[1fr_1px_1fr_1px_1.65fr] gap-2 @max-[340px]/session:grid-cols-1 @max-[340px]/session:gap-1">
-          <SessionFigure label="Requests" value={props.active ? summary().requests.toLocaleString() : "—"} />
+          <SessionFigure label={t("common.requests")} value={props.active ? formatCount(summary().requests) : "—"} />
           <View class="w-px bg-border @max-[340px]/session:hidden" />
-          <SessionFigure label="Tokens" value={props.active ? formatTokens(summary().inputTokens + summary().outputTokens) : "—"} />
+          <SessionFigure label={t("common.tokens")} value={props.active ? formatTokens(summary().inputTokens + summary().outputTokens) : "—"} />
           <View class="w-px bg-border @max-[340px]/session:hidden" />
-          <SessionFigure label="Cost" value={props.active ? formatMoney(summary().costUsd) : "—"} />
+          <SessionFigure label={t("common.cost")} value={props.active ? formatMoney(summary().costUsd) : "—"} />
         </View>
       </View>
     </View>

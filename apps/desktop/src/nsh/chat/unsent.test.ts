@@ -176,3 +176,14 @@ test("after the key is gone, starting over keeps what was written meanwhile, and
   const [saved] = (await Promise.all((await values.keys()).map((key) => values.getItem(key)))).filter((value) => value?.includes("two"));
   expect([lasting(), startOver(), started, saved?.includes("three")]).toEqual([true, undefined, 1, true]);
 });
+
+test("a draft from before is not taken for something written now", async () => {
+  const closed = await device();
+  const before = await closed.start();
+  before.write("half a thought");
+  await before.flush();
+  const again = await (await device(closed)).start();
+  expect([again.draft().text, again.written()]).toEqual(["half a thought", false]);
+  again.write("half a thought more");
+  expect(again.written()).toBe(true);
+});

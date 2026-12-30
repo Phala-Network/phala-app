@@ -52,6 +52,11 @@ impl ActiveRun {
         }
     }
 
+    /// The issuer and the user id of who started it.
+    pub fn person(&self) -> (&'static str, &str) {
+        self.owner.person()
+    }
+
     /// Gives back what the run does not hold any more.
     pub fn shrink(&self, bytes: usize) {
         let mut room = self.room.lock().expect("the room lock is never poisoned");

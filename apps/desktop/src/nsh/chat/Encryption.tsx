@@ -39,10 +39,10 @@ export function ChannelLock(props: { store: ChatStore; sample?: string; /** Only
 }
 
 /** What is known about one reply. */
-export function ReplyLock(props: { message: AssistantMessage; verification: Verification; modelName: string; sample?: string; saveFile?: SaveFile }) {
+export function ReplyLock(props: { message: AssistantMessage; verification: Verification; modelName: string; sample?: string; saveFile?: SaveFile; /** In place of showing it here. */ onPress?: () => void }) {
   const open = signal(false);
   return <>
-    <Lock verification={props.verification} label={t("lock.aboutReply", { state: t(`lock.${props.verification.state}`) })} onPress={() => open.set(true)} />
+    <Lock verification={props.verification} label={t("lock.aboutReply", { state: t(`lock.${props.verification.state}`) })} onPress={() => { if (props.onPress) props.onPress(); else open.set(true); }} />
     <If when={open()}>
       <ReplyProofSheet message={props.message} verification={props.verification} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onClose={() => open.set(false)} />
     </If>

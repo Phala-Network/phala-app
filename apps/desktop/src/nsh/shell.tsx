@@ -4,10 +4,9 @@ import { Head } from "nsh/web";
 import { Application, currentWindow, titleBar, Window, type MenuItem } from "nsh/desktop";
 import lightIcon from "./assets/app-icon-light.png";
 import darkIcon from "./assets/app-icon-dark.png";
-import { addChat, api, backendConnected, backendUnavailable, startBackend, startingBackend, initialize, isWeb, navigate, notify, page, pages, report, retryConnection, signIn, state, status, titles, type Page } from "./session";
+import { addChat, api, backendConnected, backendUnavailable, startBackend, startingBackend, initialize, isWeb, navigate, notify, page, pages, report, retryConnection, signIn, state, status, titleOf, type Page } from "./session";
 import { Button, Card, Field, Icon, IconButton, icons, Muted, PressTarget } from "./ui";
 import { TAGLINE } from "../shared/contracts";
-import { errorMessage } from "../shared/lib/error-message";
 import { Choices } from "./ui/Choices";
 import { Notifications } from "./ui/Notifications";
 import { PageSheets } from "./ui/Sheet";
@@ -24,6 +23,7 @@ import { Usage, usageSelection, type UsageCache } from "./Usage";
 import { RestartButton } from "./settings/Updates";
 import { checkForUpdates, checks, startUpdates } from "./settings/update-state";
 import { createMenuNavigation, Settings, WorkspaceDialog } from "./Settings";
+import { errorText, serviceText, t } from "./i18n";
 
 const compact = () => windowSize().width <= 620;
 /** Chat has a list of its own beside it, so the navigation only shows icons. */
@@ -74,7 +74,7 @@ function Login() {
     try {
       await signIn(password());
     } catch (error) {
-      failure.set(errorMessage(error));
+      failure.set(errorText(error));
     } finally {
       password.set("");
       busy.set(false);
@@ -85,20 +85,20 @@ function Login() {
       <View class="w-full max-w-sm gap-5 rounded-(--radius-card) border border-border bg-card p-6 shadow-sm">
         <View class="gap-3">
           <Image src={appIcon()} class="size-10" />
-          <Text class="text-lg font-medium text-foreground">Sign in to Phala</Text>
-          <Muted text="Enter the web UI password." />
+          <Text class="text-lg font-medium text-foreground">{t("shell.signInTitle")}</Text>
+          <Muted text={t("shell.signInText")} />
         </View>
         <View class="gap-2">
-          <Field autoFocus disabled={busy()} label="Password" value={password()} onChange={password.set} onSubmit={submit} secret />
+          <Field autoFocus disabled={busy()} label={t("shell.password")} value={password()} onChange={password.set} onSubmit={submit} secret />
           <If when={failure()}>
             <View class="flex-row items-center gap-2">
               <Text role="alert" class="min-w-0 flex-1 text-sm text-destructive">{failure()}</Text>
-              <IconButton ghost size="sm" icon={icons.x} label="Dismiss" onPress={() => failure.set("")} />
+              <IconButton ghost size="sm" icon={icons.x} label={t("shell.dismiss")} onPress={() => failure.set("")} />
             </View>
           </If>
         </View>
-        <Button label={busy() ? "Signing in…" : "Sign In"} variant="primary" loading={busy()} onPress={submit} disabled={busy() || !password()} />
-        <Text class="text-sm text-muted-foreground">Find the password in the desktop app under Settings › Web UI, or run <Text class="font-mono text-xs">phala-ai web-ui password show</Text>.</Text>
+        <Button label={busy() ? t("shell.signingIn") : t("shell.signIn")} variant="primary" loading={busy()} onPress={submit} disabled={busy() || !password()} />
+        <Text class="text-sm text-muted-foreground">{t("shell.passwordHelp")} <Text class="font-mono text-xs">phala-ai web-ui password show</Text></Text>
       </View>
     </Scroll>
   );
@@ -114,11 +114,11 @@ function Navigation(props: { usageCache: UsageCache }) {
         <Brand />
       </View>
       <Each of={pages}>{(item) => (
-        <PressTarget onPress={() => selectTab(item())} selected={page() === item()} accessibilityLabel={titles[item()]}
+        <PressTarget onPress={() => selectTab(item())} selected={page() === item()} accessibilityLabel={titleOf(item())}
           class="h-(--height-nav) flex-row items-center gap-2.5 rounded-(--radius-nav) px-2.5 hover:bg-sidebar-accent"
           classList={{ "bg-sidebar-accent": page() === item(), "justify-center": iconsOnly() }}>
           <Icon source={navigationIcons[item()]} />
-          <If when={!iconsOnly()}><Text class="text-sm text-foreground" classList={{ "font-semibold": page() === item() }}>{titles[item()]}</Text></If>
+          <If when={!iconsOnly()}><Text class="text-sm text-foreground" classList={{ "font-semibold": page() === item() }}>{titleOf(item())}</Text></If>
         </PressTarget>
       )}</Each>
       <View class="mt-auto items-center pb-3">
@@ -133,9 +133,9 @@ function PageContent(props: { children: JSX.Element }) {
     <Scroll class="flex-1">
       <View class="gap-4 py-4" style={{ paddingLeft: pageInset(), paddingRight: pageInset() }}>
         <If when={page() !== "overview" && backendUnavailable()}>
-          <Card title="Background service unavailable">
-            <Muted text={state().error ?? "Reconnect to refresh the proxy status."} />
-            <Button label="Reconnect" loading={startingBackend()} onPress={() => void startBackend()} />
+          <Card title={t("shell.serviceDown")}>
+            <Muted text={serviceText(state().error ?? "") || t("shell.serviceDownText")} />
+            <Button label={t("shell.reconnect")} loading={startingBackend()} onPress={() => void startBackend()} />
           </Card>
         </If>
         {props.children}
@@ -168,7 +168,7 @@ function Workspace(props: { focus?: () => void; chat?: Chat }) {
   if (props.focus) DesktopMenus(props.focus, request, props.chat);
   return (
     <View class="flex-1 flex-row">
-      <Head title={`${titles[page()]} · Phala`} />
+      <Head title={`${titleOf(page())} · Phala`} />
       <Navigation usageCache={usageCache} />
       <If when={props.chat}>
         {(chat) => <View class="min-w-0 flex-1" style={{ display: page() === "chat" ? "flex" : "none" }}>{chat().view({ active: () => page() === "chat", show: () => { props.focus?.(); request("chat"); } })}</View>}
@@ -180,7 +180,7 @@ function Workspace(props: { focus?: () => void; chat?: Chat }) {
           paddingRight: Math.max(pageInset(), titleBar().right + 12),
         }}>
           <View class="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-            <Text role="header" class="text-xl font-semibold text-foreground">{titles[page()]}</Text>
+            <Text role="header" class="text-xl font-semibold text-foreground">{titleOf(page())}</Text>
             <If when={page() !== "overview"}><ProtectionStatus /></If>
           </View>
         </View>
@@ -223,9 +223,11 @@ function App(props: { chat?: Chat }) {
   };
   return (
     <View class="flex-1" classList={{ "bg-background": !windowMaterial() || status() !== "ready" }}>
+      {/* A screen reader takes its voice from the page's language. */}
+      <Head lang={t("language.tag")} />
       <If when={status() !== "ready" && !isWeb}><View desktop={{ windowDrag: true }} style={{ height: titleBar().height }} /></If>
       <If when={status() === "loading"}><View class="m-auto"><Brand /></View></If>
-      <If when={status() === "failed"}><View class="m-auto"><Button label="Try again" onPress={retry} /></View></If>
+      <If when={status() === "failed"}><View class="m-auto"><Button label={t("shell.tryAgain")} onPress={retry} /></View></If>
       <If when={status() === "signIn"}><Login /></If>
       <If when={status() === "ready"}><Workspace focus={focus} chat={props.chat} /></If>
       <Notifications noField={page() !== "chat"} />

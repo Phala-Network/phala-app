@@ -84,6 +84,7 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
+        codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
         table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
       }}
     />

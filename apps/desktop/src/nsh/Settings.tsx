@@ -12,13 +12,14 @@ import { WebUi, webUiSummary } from "./settings/WebUi";
 import { Privacy } from "./settings/Privacy";
 import { Permissions } from "./settings/Permissions";
 import { About, Advanced } from "./settings/Updates";
+import { t } from "./i18n";
 
 const SETTINGS_DIALOGS = [
-  { id: "profiles", title: "Profiles" },
-  { id: "local-api", title: "Local API settings" },
-  { id: "web-ui", title: "Web UI settings" },
-  { id: "notifications", title: "Notifications" },
-  { id: "privacy", title: "Privacy verification" },
+  { id: "profiles", title: "common.profiles" },
+  { id: "local-api", title: "settings.localApi" },
+  { id: "web-ui", title: "settings.webUi" },
+  { id: "notifications", title: "common.notifications" },
+  { id: "privacy", title: "common.privacy" },
 ] as const;
 
 function activeDialog() {
@@ -60,27 +61,27 @@ export function createMenuNavigation() {
 function profileSummary(): string {
   const current = state();
   const profile = activeProfile(current);
-  if (!profile) return "No provider configured";
-  const status = current.protection.phase === "protected" ? "Protected" : profileIsAvailable(profile, current) ? "Ready" : "Sign in or add an API key";
+  if (!profile) return t("settings.noProvider");
+  const status = current.protection.phase === "protected" ? t("settings.protected") : profileIsAvailable(profile, current) ? t("settings.ready") : t("settings.needsCredential");
   return `${profile.name} · ${serviceHost(profile.remoteUrl)} · ${status}`;
 }
 
 export function Settings(): JSX.Element {
   return <View>
-    <Notice text={state().configFiles.error && `Settings file not applied\n${state().configFiles.error}\nThe previous settings stay in effect until the file is fixed.`} />
-    <Notice tone="warning" text={state().configFiles.warnings.length ? `Check your settings\n${state().configFiles.warnings.join("\n")}` : undefined} />
+    <Notice text={state().configFiles.error && t("settings.fileError", { error: state().configFiles.error ?? "" })} />
+    <Notice tone="warning" text={state().configFiles.warnings.length ? t("settings.fileWarnings", { warnings: state().configFiles.warnings.join("\n") }) : undefined} />
 
     <General />
 
-    <SectionTitle title="Connections" />
+    <SectionTitle title={t("settings.connections")} />
     <List>
-      <Link title="Profiles" mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles")} />
-      <Link title="Local API" description="Listener and client access" onPress={() => setPanel("local-api")} />
+      <Link title={t("common.profiles")} mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles")} />
+      <Link title={t("common.localApi")} description={t("settings.localApiAbout")} onPress={() => setPanel("local-api")} />
       <If when={capabilities.webUi}>
-        <Link title="Web UI" description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui")} />
+        <Link title={t("common.webUi")} description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui")} />
       </If>
       <If when={isWeb}>
-        <Row title="This browser" description="Signing out ends this browser session. Sign in again with the web UI password."><Button label="Sign Out" onPress={signOut} /></Row>
+        <Row title={t("settings.browser")} description={t("settings.browserAbout")}><Button label={t("settings.signOut")} onPress={signOut} /></Row>
       </If>
     </List>
 
@@ -94,11 +95,11 @@ export function WorkspaceDialog(): JSX.Element {
   const close = () => setPanel("");
   return <If when={activeDialog()}>
     {(dialog) => <If when={dialog().id === "profiles"} else={
-      <SheetFrame open title={dialog().title} onClose={close}>
+      <SheetFrame open title={t(dialog().title)} onClose={close}>
         <If when={dialog().id === "local-api"}><LocalApi onClose={close} /></If>
         <If when={dialog().id === "web-ui"}><WebUi onClose={close} /></If>
         <If when={dialog().id === "notifications" || dialog().id === "privacy"}>
-          <SheetContent footer={<Button label="Done" onPress={close} />}>
+          <SheetContent footer={<Button label={t("common.done")} onPress={close} />}>
             <If when={dialog().id === "notifications"} else={<Privacy />}><Permissions /></If>
           </SheetContent>
         </If>

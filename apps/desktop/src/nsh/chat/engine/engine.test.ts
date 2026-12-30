@@ -479,7 +479,7 @@ test("only the service writes a reply while its run goes on, and the stored one 
   await settle();
   const [run] = requests;
   expect(run!.turn.store!.records.length).toBe(2);
-  expect((await service.chats.records(run!.turn.store!.chat)).length).toBe(3);
+  expect((await service.chats.records([run!.turn.store!.chat])).length).toBe(3);
   run!.push({ type: "text", text: "Half" });
   await settle();
   engine.pin(engine.state().selectedId, true);
@@ -541,7 +541,7 @@ test("a message stopped before the service took it is kept, and never sent", asy
   // The request was under way after all.
   expect(await sent!()).toMatchObject({ created: false });
   expect([last().status, last().run.state, service.requests.length]).toEqual(["stopped", "over", 0]);
-  expect((await service.chats.records(conversation().id)).length).toBe(3);
+  expect((await service.chats.records([conversation().id])).length).toBe(3);
 });
 
 test("a reply that went on on another device is followed, not overwritten", async () => {
@@ -850,8 +850,8 @@ test("a chat saved by a newer version is reported and left as it is", async () =
   expect([conversation().body, engine.send({ text: "x" }, "m")]).toEqual(["failed", false]);
   engine.rename("b", "Renamed");
   await engine.saved();
-  expect(await storage.records("a")).toEqual([newer]);
-  expect((await storage.records("b")).find(({ id }) => id === "b1")!.data).toBe(newer.data);
+  expect(await storage.records(["a"])).toEqual([newer]);
+  expect((await storage.records(["b"])).find(({ id }) => id === "b1")!.data).toBe(newer.data);
 });
 
 test("a chat that could not be saved stays marked until it is", async () => {
@@ -877,7 +877,7 @@ test("a chat that could not be saved stays marked until it is", async () => {
   refuse = "";
   engine.pin(failed, true);
   await engine.saved();
-  expect([engine.state().history.unsaved, (await memory.records(failed)).length]).toEqual([undefined, 3]);
+  expect([engine.state().history.unsaved, (await memory.records([failed])).length]).toEqual([undefined, 3]);
 });
 
 function chat(id: string, title: string, updatedAt: number, texts: string[] = [], extra: Partial<Conversation> = {}): Conversation {

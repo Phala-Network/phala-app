@@ -49,6 +49,7 @@ export interface UnsentOptions {
 
 export function createUnsent({ engine, state, open, storage, device, loaded, signal: lifetime }: UnsentOptions) {
   const drafts = signal<ByPlace<ComposerDraft>>({});
+  let written = false;
   const queues = signal<ByPlace<readonly Queued[]>>({});
   /** Sent, and not known to be stored in the chat, by the place they were written in. */
   let sending: ByPlace<readonly Sending[]> = {};
@@ -181,7 +182,12 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       for (const key of new Set([...Object.keys(drafts()), ...Object.keys(queues()), ...Object.keys(sending)])) keep(key);
     },
     draft: () => drafts()[place()] ?? NO_DRAFT,
-    writeDraft: (update: (draft: ComposerDraft) => ComposerDraft) => changeDraft(place(), update),
+    writeDraft(update: (draft: ComposerDraft) => ComposerDraft) {
+      written = true;
+      changeDraft(place(), update);
+    },
+    /** Whether something was written since the app opened. */
+    written: () => written,
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */
     writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft) {
       const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));
@@ -197,14 +203,12 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       keep(from);
       return true;
     }),
-    /** Sends the first message of a new chat. The draft for a new chat stays. */
-    sendFirst(chat: string, text: string, model: string) {
+    /** Sends a message to a chat that is not open. The draft for a new chat stays, and gets the text back if it is lost. */
+    sendTo(chat: string, text: string, model: string) {
       const sent = send(NEW, chat, { text, attachments: [] }, model);
       if (sent) keep(NEW);
       return sent;
     },
-    /** Adds to the draft for a new chat. */
-    addToNew: (text: string) => changeDraft(NEW, (draft) => ({ ...draft, text: [draft.text, text].filter(Boolean).join("\n\n") })),
     noteStored: (messageId: string) => changeSending(({ id }) => id === messageId),
     forget,
     forgetAll() {

@@ -22,6 +22,8 @@ interface WireChat extends Partial<WrappedKey> {
 /** How many seconds a request waits for a change, at most. */
 const WAIT = 50;
 
+/** In place of a chat's id, all chats with all their records. */
+const ALL = "*";
 /** How many dates the service takes at once. */
 const DATES = 1000;
 
@@ -101,13 +103,18 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (((await kept(chat, id))?.revision ?? 0) < revision) await copy.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
   };
 
+  /** How far the copy has the changes of a chat: read for it alone, or with those of all. */
+  const cursors = async (chat?: string) =>
+    (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => copy.getItem(key)))).filter((cursor) => cursor !== null).map(Number);
+  const readTo = async (chat?: string) => Math.max(0, ...await cursors(chat));
+
   /** Chats whose heads changed in the copy, until `changes` tells of them. */
   let news = new Set<string>();
-  const changesAfter = (cursor: number, chat?: string) => `/v1/changes?after=${cursor}&${chat ? `chat=${chat}` : "summaries=true"}`;
+  const changesAfter = (cursor: number, chat?: string) => `/v1/changes?after=${cursor}&${chat === ALL ? "" : chat ? `chat=${chat}` : "summaries=true"}`;
 
-  /** Brings the copy up to date: one chat, or what the list shows of all of them. */
+  /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. */
   const pull = async (chat?: string) => {
-    let after = Number(await copy.getItem(cursorAt(chat)));
+    let after = await readTo(chat);
     for (;;) {
       let page: Changes;
       try {
@@ -144,7 +151,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     try {
       await sync(chat);
     } catch (error) {
-      if (refusedWith(error, "locked") || await copy.getItem(cursorAt(chat)) === null) throw error;
+      if (refusedWith(error, "locked") || !(await cursors(chat)).length) throw error;
     }
   };
 
@@ -225,7 +232,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     async changes() {
       if (!news.size) {
         // The answer only says that there is something. Other requests may have brought newer data meanwhile.
-        const after = Number(await copy.getItem(cursorAt()));
+        const after = await readTo();
         await send({ method: "GET", path: `${changesAfter(after)}&wait=${WAIT}` }).catch((error) => {
           if (!refusedWith(error, "resync")) throw error;
         });
@@ -240,17 +247,19 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }));
       return heads.flat();
     },
-    async records(chat, known = () => 0) {
-      await syncIfPossible(chat);
-      const prefix = recordAt(chat);
-      const records = await Promise.all((await starting(prefix)).map(async (key) => {
-        const id = key.slice(prefix.length);
+    async records(chats, known = () => 0) {
+      // Not with a request for each.
+      await syncIfPossible(chats.length === 1 ? chats[0] : ALL);
+      const wanted = new Set(chats);
+      const records = await Promise.all((await starting("record/")).map(async (key) => {
+        const [, chat, id] = key.split("/") as [string, string, string];
+        if (!wanted.has(chat)) return [];
         const record = await kept(chat, id);
         return record && record.revision > known(id) ? [await open(chat, id, record)] : [];
       }));
       return records.flat();
     },
-    readTo: async (chat) => Number(await copy.getItem(cursorAt(chat))),
+    readTo,
     async record(chat, id) {
       await sync(chat);
       const record = await kept(chat, id);

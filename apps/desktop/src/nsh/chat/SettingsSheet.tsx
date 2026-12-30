@@ -4,10 +4,12 @@ import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } fr
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
-import { ASK_KEYS, askOffer } from "./AskWindow";
+import { AskSetting } from "./AskSetting";
+import { askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
-import { language, LANGUAGES, t } from "./i18n";
-import { askAnywhere, enterKey, lockAfter, textSize } from "./preferences";
+import { language, languageOptions } from "../language";
+import { t } from "./i18n";
+import { enterKey, lockAfter, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { SettingRow } from "./SettingRow";
@@ -41,8 +43,6 @@ export function SettingsSheet(props: {
   onMemory: () => void;
   onArchive: () => void;
   onBin: () => void;
-  /** The app has other pages, which these settings do not reach. */
-  chatOnly?: boolean;
   onClose: () => void;
 }) {
   const { store } = props;
@@ -88,13 +88,13 @@ export function SettingsSheet(props: {
             <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
           </SettingRow>
           <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
-            <Button label={t("common.open")} accessibilityLabel={t("memory.list")} onPress={props.onMemory} />
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} onPress={props.onMemory} />
           </SettingRow>
         </Section>
         <Section title={t("settings.general")}>
-          <SettingRow title={t("settings.language")} description={props.chatOnly ? t("settings.languageChat") : undefined}>
+          <SettingRow title={t("settings.language")}>
             <View class="max-w-48 items-end">
-              <Select compact label={t("settings.language")} value={language.value()} options={LANGUAGES.map((known) => ({ value: known.value, label: "name" in known ? known.name : t("settings.system") }))} onChange={language.set} />
+              <Select compact label={t("settings.language")} value={language.value()} options={languageOptions(t("settings.system"))} onChange={language.set} />
             </View>
           </SettingRow>
           <SettingRow title={t("settings.textSize")}>
@@ -106,11 +106,7 @@ export function SettingsSheet(props: {
                 options={[{ value: "send", label: t("settings.enter.send") }, { value: "newline", label: t("settings.enter.newline") }]} />
             </SettingRow>
           </If>
-          <If when={askOffer()}>
-            <SettingRow title={t("ask.setting")} description={t(askOffer() === "refused" ? "ask.refused" : "ask.about", { keys: keymap.label(ASK_KEYS) })}>
-              <Switch label={t("ask.setting")} checked={askAnywhere.value() === "on"} onToggle={(on) => askAnywhere.set(on ? "on" : "off")} />
-            </SettingRow>
-          </If>
+          <If when={askOffer()}><AskSetting /></If>
           <If when={noticePermission()}>
             {(permission) => (
               <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>
@@ -153,7 +149,7 @@ export function SettingsSheet(props: {
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
           <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
-            <Button label={t("common.open")} accessibilityLabel={t("archive.title")} disabled={!store.archived().length} onPress={props.onArchive} />
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} onPress={props.onArchive} />
           </SettingRow>
           <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
             <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />

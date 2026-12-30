@@ -74,7 +74,7 @@ test("deleting all that follows, and what the versions of a message share", asyn
   expect([Boolean(await storage.readBlob("chat", "picture")), now().title.includes("Question")]).toEqual([false, false]);
   await engine.erase("a1", false);
   await engine.saved();
-  expect([now(), await storage.records("chat")]).toEqual([undefined, []]);
+  expect([now(), await storage.records(["chat"])]).toEqual([undefined, []]);
 });
 
 test("a message that another device added meanwhile goes too, and one that cannot be deleted stays", async () => {

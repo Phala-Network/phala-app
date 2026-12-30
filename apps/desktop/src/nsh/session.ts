@@ -1,12 +1,13 @@
 import { UrlScheme, batch, computed, platform, setColorScheme, signal } from "nsh";
 import { LOADING_STATE, type Appearance, type AppState, type DesktopApi, type DistributionCapabilities, type NavigationTarget } from "../shared/contracts";
 import type { WebSession } from "../shared/backends/create-api";
-import { errorMessage, SessionEndedError } from "../shared/lib/error-message";
+import { SessionEndedError } from "../shared/lib/error-message";
 import { newerState, readState } from "../shared/lib/app-state";
 import { returnPath } from "../shared/lib/return-path";
 import { unavailableState } from "../shared/lib/protection";
 import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
+import { errorText, serviceText, t } from "./i18n";
 
 export { notify };
 export const isWeb = platform.os === "web";
@@ -34,7 +35,7 @@ export const state = () => appState();
 export const backendConnected = computed(() => state().backendConnected !== false);
 export const backendUnavailable = () => !backendConnected() && state().protection.phase !== "starting";
 export const status = () => connectionStatus();
-export const titles: Record<Page, string> = { chat: "Chat", overview: "Overview", agents: "Agents", usage: "Usage", models: "Models", settings: "Settings" };
+export const titleOf = (page: Page) => t(`page.${page}`);
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;
@@ -43,7 +44,7 @@ let generation = 0;
 let removeListeners: (() => void)[] = [];
 
 export function report(error: unknown) {
-  if (!(error instanceof SessionEndedError)) notify(errorMessage(error), "danger");
+  if (!(error instanceof SessionEndedError)) notify(errorText(error), "danger");
 }
 
 export function webAddress() {
@@ -105,7 +106,7 @@ function receive(next: AppState) {
 export async function applyState(request: Promise<AppState>) {
   const started = generation;
   const next = await readState(state, request);
-  if (started !== generation) throw new SessionEndedError("Your session ended. Sign in again.");
+  if (started !== generation) throw new SessionEndedError(t("session.ended"));
   receive(next);
   return state();
 }
@@ -152,7 +153,7 @@ export async function resetSettings(onSettled: () => void) {
   resetting.set(true);
   try {
     await applyState(api.resetSettings());
-    if (started === generation) notify("Settings reset");
+    if (started === generation) notify(t("session.reset"));
   } catch (error) {
     if (started !== generation) return;
     // Login registration can fail after the service has reset its settings.
@@ -275,7 +276,7 @@ export function initialize() {
     end = session?.onEnded((message) => {
       connectionStatus.set("signIn");
       disconnect();
-      notify(message, "neutral");
+      notify(serviceText(message), "neutral");
     });
     await connect();
   }

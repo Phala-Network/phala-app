@@ -75,6 +75,7 @@ import type from "./icons/type.svg";
 import upload from "./icons/upload.svg";
 import users from "./icons/users.svg";
 import wifiOff from "./icons/wifi-off.svg";
+import volume from "./icons/volume-2.svg";
 import x from "./icons/x.svg";
 
 export const icons = {
@@ -152,6 +153,7 @@ export const icons = {
   upload,
   users,
   wifiOff,
+  volume,
   x,
 };
 

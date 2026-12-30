@@ -11,25 +11,27 @@ interface Extra {
   onMove?: (conversation: Conversation) => void;
   /** Starts choosing several chats, where there is a list. */
   onSelect?: () => void;
+  /** Called before the chat leaves its place in the list. */
+  onLeave?: () => void;
 }
 
 /** What can be done with one chat. */
-export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, { onFind, onMove, onSelect }: Extra = {}): readonly ActionSection[] {
+export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, { onFind, onMove, onSelect, onLeave }: Extra = {}): readonly ActionSection[] {
   const pinned = Boolean(conversation.pinned);
   const archived = Boolean(conversation.archived);
   return [
     { actions: [
       ...(onFind ? [{ label: t("find.title"), icon: icons.search, symbol: "magnifyingglass", onSelect: onFind }] : []),
       { label: t("common.rename"), icon: icons.pencil, symbol: "pencil", onSelect: () => onRename(conversation) },
-      ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => store.engine.pin(conversation.id, !pinned) }]),
+      ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => { onLeave?.(); store.engine.pin(conversation.id, !pinned); } }]),
       ...(onMove && store.projects().length ? [{ label: t("project.move"), icon: icons.folder, symbol: "folder", onSelect: () => onMove(conversation) }] : []),
       ...(onFind && store.saveFile ? [{ label: t("common.export"), icon: icons.download, symbol: "square.and.arrow.up", onSelect: () => void exportConversation(store, conversation) }] : []),
       ...(onSelect ? [{ label: t("select.start"), icon: icons.listChecks, symbol: "checklist", onSelect }] : []),
     ] },
     { actions: [
       archived ? { label: t("archive.back"), icon: icons.archiveRestore, symbol: "tray.and.arrow.up", onSelect: () => store.engine.archive(conversation.id, false) }
-        : { label: t("archive.move"), icon: icons.archive, symbol: "archivebox", onSelect: () => archiveConversations(store, [conversation]) },
-      { label: t("bin.move"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => binConversations(store, [conversation]) },
+        : { label: t("archive.move"), icon: icons.archive, symbol: "archivebox", onSelect: () => { onLeave?.(); archiveConversations(store, [conversation]); } },
+      { label: t("bin.move"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => { onLeave?.(); binConversations(store, [conversation]); } },
     ] },
   ];
 }

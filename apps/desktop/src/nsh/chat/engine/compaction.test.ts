@@ -105,7 +105,7 @@ test("a summary goes with any message it holds, and into a chat made from this o
   await engine.saved();
   const copy = engine.state().conversations.find(({ title }) => title === "Copy")!;
   expect(textOf(compactionBelow(copy, activePath(copy)[3]!.id)!)).toBe("Written 1");
-  expect((await storage.records(copy.id)).filter(({ data }) => data.includes('"role":"compaction"')).length).toBe(1);
+  expect((await storage.records([copy.id])).filter(({ data }) => data.includes('"role":"compaction"')).length).toBe(1);
   engine.select("chat");
   await engine.erase("q1", false);
   expect(compactionBelow(now(), "a2")).toBe(undefined);

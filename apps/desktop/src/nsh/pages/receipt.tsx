@@ -6,24 +6,26 @@ import { agentName, currency, formatAudioDuration, formatDay, formatMoney, forma
 import { AgentMark, Detail, Icon, IconButton, icons, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
 import { dayKey } from "./usage-data";
 import { displayName } from "./models";
+import { formatCount } from "../../shared/lib/format";
 import { useCopy } from "./use-copy";
+import { t } from "../i18n";
 
 function usageRows(activity: RequestActivity) {
   const showTokens = !hasMediaUsage(activity) || Boolean(usageTokens(activity));
-  const missing = !activity.leftDevice || activity.path === "/v1/messages/count_tokens" ? "Not applicable" : "Unavailable";
+  const missing = !activity.leftDevice || activity.path === "/v1/messages/count_tokens" ? t("receipt.notApplicable") : t("common.unavailable");
   const { imageCount, audioSeconds, speechCharacters, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd } = activity;
   const rows: [string, string][] = [];
-  if (imageCount !== undefined) rows.push(["Images", imageCount.toLocaleString()]);
-  if (audioSeconds !== undefined) rows.push(["Audio", formatAudioDuration(audioSeconds)]);
-  if (speechCharacters !== undefined) rows.push(["Characters", speechCharacters.toLocaleString()]);
+  if (imageCount !== undefined) rows.push([t("receipt.images"), formatCount(imageCount)]);
+  if (audioSeconds !== undefined) rows.push([t("receipt.audio"), formatAudioDuration(audioSeconds)]);
+  if (speechCharacters !== undefined) rows.push([t("receipt.characters"), formatCount(speechCharacters)]);
   // A media request's zero token counts are left out, as on the RedPill web.
   if (showTokens) {
-    rows.push(["Input tokens", inputTokens?.toLocaleString() ?? missing]);
-    rows.push(["Output tokens", outputTokens?.toLocaleString() ?? missing]);
+    rows.push([t("receipt.inputTokens"), inputTokens === undefined ? missing : formatCount(inputTokens)]);
+    rows.push([t("receipt.outputTokens"), outputTokens === undefined ? missing : formatCount(outputTokens)]);
   }
-  if (cacheReadTokens !== undefined) rows.push(["Cache read", cacheReadTokens.toLocaleString()]);
-  if (cacheWriteTokens !== undefined) rows.push(["Cache write", cacheWriteTokens.toLocaleString()]);
-  if (costUsd !== undefined) rows.push(["Cost", currency(costUsd)]);
+  if (cacheReadTokens !== undefined) rows.push([t("receipt.cacheRead"), formatCount(cacheReadTokens)]);
+  if (cacheWriteTokens !== undefined) rows.push([t("receipt.cacheWrite"), formatCount(cacheWriteTokens)]);
+  if (costUsd !== undefined) rows.push([t("common.cost"), currency(costUsd)]);
   return rows;
 }
 
@@ -46,11 +48,11 @@ export function UsageList(props: { items: RequestActivity[]; onOpen: (activity: 
             <If when={startsDay(index(), item().at)} else={<View class="mx-2 h-px bg-border/50" />}>
               <View class={`${COLUMNS} rounded-lg bg-muted/60 py-2 @max-[720px]/records:flex`} classList={{ "mt-3": index() > 0 }}>
                 <Text class="text-xs font-semibold text-foreground">{formatDay(item().at * 1_000)}</Text>
-                <Text class={HEADING}>Agent</Text>
-                <Text class={HEADING}>Model</Text>
-                <Text class={HEADING}>Status</Text>
-                <Text class={`${HEADING} text-right`}>Usage</Text>
-                <Text class={`${HEADING} text-right`}>Cost</Text>
+                <Text class={HEADING}>{t("common.agent")}</Text>
+                <Text class={HEADING}>{t("common.model")}</Text>
+                <Text class={HEADING}>{t("common.status")}</Text>
+                <Text class={`${HEADING} text-right`}>{t("common.usage")}</Text>
+                <Text class={`${HEADING} text-right`}>{t("common.cost")}</Text>
               </View>
             </If>
             <UsageRow activity={item()} modelName={names().get(item().model ?? "")} onOpen={() => props.onOpen(item())} />
@@ -71,7 +73,7 @@ function UsageRow(props: { activity: RequestActivity; modelName?: string; onOpen
   const summary = () => usage().map(({ value, unit }) => [value, unit].join(" ")).join(", ");
   return (
     <PressTarget
-      accessibilityLabel={[client(), outcome().label, target(), summary(), cost(), formatTimestamp(at(), true)].filter(Boolean).join(", ") + ". View receipt"}
+      accessibilityLabel={t("receipt.view", { record: [client(), outcome().label, target(), summary(), cost(), formatTimestamp(at(), true)].filter(Boolean).join(", ") })}
       onPress={props.onOpen}
       class="rounded-lg py-2.5 hover:bg-accent/60 active:bg-accent"
     >
@@ -96,7 +98,7 @@ function UsageRow(props: { activity: RequestActivity; modelName?: string; onOpen
           </If>
         </View>
         <View class="min-w-0 items-end gap-0.5 @max-[720px]/records:items-start"
-          tooltip={usageRows(props.activity).map(([label, value]) => `${label}: ${value}`).join("\n")}>
+          tooltip={usageRows(props.activity).map(([label, value]) => t("receipt.figure", { label, value })).join("\n")}>
           <If when={!usage().length}><Text class="text-xs text-muted-foreground">—</Text></If>
           <Each of={usage()} key={(part) => part.unit}>
             {(part) => <Text class="text-sm text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
@@ -129,10 +131,10 @@ function ReceiptSheet(props: { listed: RequestActivity; onClose: () => void }): 
   const record = resource(() => props.listed.id, (id) => api.getUsageRecord(id), { initialValue: props.listed });
   const activity = () => record() ?? props.listed;
   return (
-    <Sheet open title="Request receipt" description={formatTimestamp(activity().at * 1_000, true)} onClose={props.onClose}>
+    <Sheet open title={t("receipt.title")} description={formatTimestamp(activity().at * 1_000, true)} onClose={props.onClose}>
       <View class="gap-5 pb-2">
         <If when={record.error()}>
-          <Text class="text-sm text-destructive">Could not refresh this record. The list's copy is shown.</Text>
+          <Text class="text-sm text-destructive">{t("receipt.stale")}</Text>
         </If>
         <Evidence activity={activity()} />
         <If when={activity().receiptId}>
@@ -147,12 +149,12 @@ function verdict(activity: RequestActivity) {
   const cancelled = isRequestCancelled(activity);
   const receiptVerified = activity.leftDevice && activity.verified === true && Boolean(activity.receiptId);
   const tone = cancelled ? "neutral" : receiptVerified ? "success" : activity.leftDevice && activity.verified === false ? "danger" : "neutral";
-  const title = cancelled ? (activity.status ? "Response stream cancelled" : "Request cancelled") : !activity.leftDevice ? "Request kept on this device" : receiptVerified ? "Signed receipt verified" : activity.verified === false ? "Receipt verification failed" : "No verified receipt";
+  const title = cancelled ? (activity.status ? t("receipt.streamCancelled") : t("receipt.requestCancelled")) : !activity.leftDevice ? t("receipt.kept") : receiptVerified ? t("receipt.verified") : activity.verified === false ? t("receipt.failed") : t("receipt.none");
   const detail = cancelled ? activity.detail
-    : !activity.leftDevice ? "Nothing was sent to the provider. No remote receipt is needed."
-    : activity.verified === false ? "Receipt audit failed. Content may already have reached the client and cannot be retracted. See the recorded reason below."
-    : receiptVerified ? "The signed receipt matches the request and response bytes recorded by the verifier."
-    : "No successful verification result is recorded for this request.";
+    : !activity.leftDevice ? t("receipt.keptText")
+    : activity.verified === false ? t("receipt.failedText")
+    : receiptVerified ? t("receipt.verifiedText")
+    : t("receipt.noneText");
   const icon = cancelled ? icons.circleStop : !activity.leftDevice ? icons.ban : receiptVerified ? icons.shieldCheck : icons.shieldX;
   return { icon, tone, title, detail } as const;
 }
@@ -164,9 +166,9 @@ function Evidence(props: { activity: RequestActivity }): JSX.Element {
   const failed = () => a().leftDevice && a().status !== 0 && (a().status < 200 || a().status >= 300);
   const deliveryUnconfirmed = () => a().leftDevice && a().verified !== false && !a().receiptId && [0, 502, 504].includes(a().status);
   const notes = () => [
-    a().streamed ? "Streamed response." : undefined,
-    a().localPolicyApplied ? "The verifier applied its routing policy before sending; the receipt binds those bytes." : undefined,
-    a().rewritten ? "The service rewrote the request before inference; the receipt records it." : undefined,
+    a().streamed ? t("receipt.streamed") : undefined,
+    a().localPolicyApplied ? t("receipt.policy") : undefined,
+    a().rewritten ? t("receipt.rewritten") : undefined,
   ].filter(Boolean).join(" ");
   const detailIsPlain = () => a().leftDevice && [402, 403, 429].includes(a().status);
   return (
@@ -179,31 +181,31 @@ function Evidence(props: { activity: RequestActivity }): JSX.Element {
         <Text class="select-text text-xs text-muted-foreground">{result().detail}</Text>
       </View>
       <View class="gap-3">
-        <Detail term="Agent">
+        <Detail term={t("common.agent")}>
           <View class="flex-row items-center gap-2">
             <AgentMark compact id={a().agent} name={agentName(a().agent)} />
             <View class="min-w-0 flex-1"><Value text={agentName(a().agent)} /></View>
           </View>
         </Detail>
-        <Detail term="Request"><Value mono text={a().method + " " + a().path} /></Detail>
-        <If when={a().model}>{(id) => <Detail term="Model">
+        <Detail term={t("receipt.request")}><Value mono text={a().method + " " + a().path} /></Detail>
+        <If when={a().model}>{(id) => <Detail term={t("common.model")}>
           <View class="flex-row items-center gap-2">
             <ModelMark id={id()} />
             <View class="min-w-0 flex-1"><Value mono text={id()} /></View>
           </View>
         </Detail>}</If>
-        <Detail term="Outcome">
+        <Detail term={t("receipt.outcome")}>
           <View class="flex-row items-center gap-2">
             <StateLabel tone={outcome().tone} text={outcome().label} />
             <If when={failed()}><Text class="text-xs text-muted-foreground">{`HTTP ${a().status}`}</Text></If>
           </View>
         </Detail>
-        <Detail term="Network">
-          <Value text={!a().leftDevice ? "Blocked locally; request content did not leave this device."
-            : deliveryUnconfirmed() ? "The request entered upstream delivery; whether the service received it could not be confirmed."
-            : "Forwarded to the attested service."} />
+        <Detail term={t("receipt.network")}>
+          <Value text={!a().leftDevice ? t("receipt.blocked")
+            : deliveryUnconfirmed() ? t("receipt.unconfirmed")
+            : t("receipt.forwarded")} />
         </Detail>
-        <Detail term="Usage">
+        <Detail term={t("common.usage")}>
           <View class="gap-1.5">
             <Each of={usageRows(a())} key="index">
               {(row) => (
@@ -215,16 +217,16 @@ function Evidence(props: { activity: RequestActivity }): JSX.Element {
             </Each>
           </View>
         </Detail>
-        <If when={a().receiptId}><Detail term="Receipt ID"><Value mono text={a().receiptId ?? ""} /></Detail></If>
-        <If when={notes()}><Detail term="Notes"><Value text={notes()} /></Detail></If>
+        <If when={a().receiptId}><Detail term={t("receipt.id")}><Value mono text={a().receiptId ?? ""} /></Detail></If>
+        <If when={notes()}><Detail term={t("receipt.notes")}><Value text={notes()} /></Detail></If>
       </View>
       <If when={!isRequestCancelled(a()) && a().detail}>
-        <If when={detailIsPlain()} else={<Note title="Verification details" text={a().detail} />}>
+        <If when={detailIsPlain()} else={<Note title={t("receipt.details")} text={a().detail} />}>
           <Text class="select-text text-sm text-foreground">{a().detail}</Text>
         </If>
       </If>
       <If when={a().leftDevice}>
-        <Note title="What verification checks" text="The verifier checks the request digest, the service signature against its attested keyset, and the response digest. This verifies the exchanged data, not answer accuracy." />
+        <Note title={t("receipt.checks")} text={t("receipt.checksText")} />
       </If>
     </View>
   );
@@ -264,16 +266,16 @@ function SignedReceipt(props: { recordId: string }): JSX.Element {
   const { copy, isCopied } = useCopy();
   return (
     <View class="gap-2 border-t border-border pt-3">
-      <If when={!receipt.error()} else={<Text class="text-sm text-destructive">Could not load the signed receipt.</Text>}>
-        <If when={receipt()} else={<Text class="text-xs text-muted-foreground">Loading the signed receipt…</Text>}>
+      <If when={!receipt.error()} else={<Text class="text-sm text-destructive">{t("receipt.loadFailed")}</Text>}>
+        <If when={receipt()} else={<Text class="text-xs text-muted-foreground">{t("receipt.loading")}</Text>}>
           {(document) => (
             <View class="gap-2">
               <View class="flex-row items-start justify-between gap-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text role="header" class="text-xs font-semibold text-foreground">Signed receipt</Text>
-                  <Text class="text-xs text-muted-foreground">Indented for reading; Copy gives the original document. It holds hashes and verification metadata, not request or response content.</Text>
+                  <Text role="header" class="text-xs font-semibold text-foreground">{t("receipt.signed")}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("receipt.signedText")}</Text>
                 </View>
-                <IconButton size="sm" label="Copy signed receipt" icon={isCopied(document()) ? icons.check : icons.copy} onPress={() => void copy(document())} />
+                <IconButton size="sm" label={t("receipt.copy")} icon={isCopied(document()) ? icons.check : icons.copy} onPress={() => void copy(document())} />
               </View>
               <Scroll horizontal class="rounded-xl bg-muted/50">
                 <Text class="select-text p-3 font-mono text-xs text-foreground">{readableReceipt(document())}</Text>

@@ -5,20 +5,17 @@ import { Button } from "../ui";
 import { AuthoredError } from "../../shared/lib/error-message";
 import type { AgentAccessStatus, NotificationConfiguration, NotificationPreferences } from "../../shared/contracts";
 import { failure, Notice, operation, Row, Toggle } from "./controls";
+import { t } from "../i18n";
 
-const NOTIFICATION_KINDS: ReadonlyArray<readonly [Exclude<keyof NotificationPreferences, "enabled">, string, string]> = [
-  ["gateway", "Protection problems", "Protection, connection and agent configuration errors."],
-  ["localApi", "Local API problems", "The local listener becomes unavailable."],
-  ["verification", "Response verification failures", "A response fails receipt verification."],
-];
+const NOTIFICATION_KINDS = ["gateway", "localApi", "verification"] as const satisfies ReadonlyArray<keyof NotificationPreferences>;
 
 function permissionNotice(config: NotificationConfiguration | undefined): string | undefined {
   if (!config?.preferences.enabled || (config.permission === "granted" && config.alertsEnabled !== false)) return undefined;
   switch (config.permission) {
-    case "granted": return "Notifications are allowed, but banner alerts are disabled in system settings.";
-    case "denied": return "Notifications are disabled in system settings.";
-    case "notDetermined": return "System permission is needed to show notifications.";
-    default: return "System notification permission could not be confirmed. Check your desktop notification settings.";
+    case "granted": return t("notifications.noBanners");
+    case "denied": return t("notifications.denied");
+    case "notDetermined": return t("notifications.undetermined");
+    default: return t("notifications.unknown");
   }
 }
 
@@ -31,7 +28,7 @@ export function Permissions(): JSX.Element {
     <If when={capabilities.notifications}><Notifications /></If>
     <If when={capabilities.sandboxHomeAccess}><HomeAccess /></If>
     <If when={!capabilities.notifications && !capabilities.sandboxHomeAccess}>
-      <Notice tone="neutral" text={"This version of the app needs no system permissions. Agent configurations are managed by the background service."} />
+      <Notice tone="neutral" text={t("notifications.nothing")} />
     </If>
   </View>;
 }
@@ -49,7 +46,7 @@ function Notifications(): JSX.Element {
       await api.saveNotificationSettings({ ...current.preferences, [key]: enabled });
       if (key === "enabled" && enabled && current.permission === "notDetermined") {
         await api.requestNotificationPermission().catch(() => {
-          throw new AuthoredError("Notifications are enabled in this app, but system permission could not be requested.");
+          throw new AuthoredError(t("notifications.requestFailed"));
         });
       }
     } finally {
@@ -68,20 +65,20 @@ function Notifications(): JSX.Element {
     <Notice tone="warning" text={permissionNotice(config())} />
     <If when={Boolean(permissionNotice(config())) && config()?.permission !== "unsupported"}>
       <View class="mb-2 flex-row justify-end">
-        <Button label={config()?.permission === "notDetermined" ? "Allow Notifications" : "Open System Settings"} disabled={busy()} onPress={() => void permissionAction()} />
+        <Button label={config()?.permission === "notDetermined" ? t("notifications.allowButton") : t("notifications.openSystem")} disabled={busy()} onPress={() => void permissionAction()} />
       </View>
     </If>
     <View>
-      <Toggle title="Allow notifications" checked={config()?.preferences.enabled} disabled={!config() || busy()} onToggle={() => void change("enabled", !config()?.preferences.enabled)} />
-      <Each of={NOTIFICATION_KINDS} key={(kind) => kind[0]}>
-        {(kind) => <Toggle title={kind()[1]} description={kind()[2]} checked={config()?.preferences[kind()[0]]} disabled={!config()?.preferences.enabled || busy()} onToggle={() => void change(kind()[0], !config()?.preferences[kind()[0]])} />}
+      <Toggle title={t("notifications.allow")} checked={config()?.preferences.enabled} disabled={!config() || busy()} onToggle={() => void change("enabled", !config()?.preferences.enabled)} />
+      <Each of={NOTIFICATION_KINDS} key={(kind) => kind}>
+        {(kind) => <Toggle title={t(`notifications.${kind()}`)} description={t(`notifications.${kind()}About`)} checked={config()?.preferences[kind()]} disabled={!config()?.preferences.enabled || busy()} onToggle={() => void change(kind(), !config()?.preferences[kind()])} />}
       </Each>
     </View>
     <Notice text={saving.error()} />
     <If when={config.error()}>
       {(error) => <View class="items-start">
-        <Notice text={failure("Could not read notification settings.", error())} />
-        <Button label="Retry" disabled={busy()} onPress={config.refetch} />
+        <Notice text={failure(t("notifications.readFailed"), error())} />
+        <Button label={t("common.retry")} disabled={busy()} onPress={config.refetch} />
       </View>}
     </If>
   </View>;
@@ -92,18 +89,18 @@ function HomeAccess(): JSX.Element {
   const status = signal<AgentAccessStatus | undefined>(undefined);
   const requesting = operation();
   void api.getAgentAccess().then((next) => status.set(next), report);
-  const describe = (value: AgentAccessStatus | undefined) => value === "authorized" ? "Allowed. Installed agents are detected and the connections you choose are managed."
-    : value === "reauthorizationRequired" ? "Access was lost. Allow it again to manage agent connections."
-    : "Allow it to detect installed agents and manage the connections you choose. Workspace files are not read.";
+  const describe = (value: AgentAccessStatus | undefined) => value === "authorized" ? t("access.granted")
+    : value === "reauthorizationRequired" ? t("access.lost")
+    : t("agentRow.accessText");
   return <View>
-    <Row title="Home folder access" description={describe(status())}>
+    <Row title={t("access.title")} description={describe(status())}>
       <If when={status() !== undefined && status() !== "authorized"}>
-        <Button label={requesting.busy() ? "Waiting…" : status() === "reauthorizationRequired" ? "Re-enable" : "Enable"} variant="primary" loading={requesting.busy()} disabled={requesting.busy()} onPress={() => void requesting.run(async () => {
+        <Button label={requesting.busy() ? t("common.waiting") : status() === "reauthorizationRequired" ? t("common.reenable") : t("common.enable")} variant="primary" loading={requesting.busy()} disabled={requesting.busy()} onPress={() => void requesting.run(async () => {
           status.set(await api.requestAgentAccess());
           await refresh();
         })} />
       </If>
     </Row>
-    <Notice text={requesting.error() && `Could not request access. ${requesting.error()}`} />
+    <Notice text={requesting.error() && t("access.requestFailed", { error: requesting.error() ?? "" })} />
   </View>;
 }

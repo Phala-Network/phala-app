@@ -118,7 +118,12 @@ paths:
                       required: [url, accepting]
                       properties:
                         url: {type: string, format: uri}
-                        accepting: {type: boolean, description: False while it drains before an update.}
+                        accepting:
+                          type: boolean
+                          description: >-
+                            False while it drains before an update. It then answers a new
+                            run with 503 and everything else as before. Each instance knows
+                            this only of itself, so ask the one that refused.
         default: {$ref: "#/components/responses/Error"}
 
   /v1/vaults:
@@ -289,11 +294,21 @@ paths:
       tags: [sealed]
       security: [{account: []}]
       summary: The models this account can use
-      description: The gateway's catalog from its TEE-only hostname.
+      description: >-
+        The entries of the gateway's catalog, unchanged, whose models it holds to its
+        signed list of releases. A run or a recording for any other model gets
+        `modelUnavailable`.
       responses:
         "200":
-          description: The gateway's model list, unchanged.
-          content: {application/json: {schema: {type: object}}}
+          description: The models.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, data]
+                properties:
+                  object: {const: list}
+                  data: {type: array, items: {type: object, required: [id], properties: {id: {type: string}}}}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/features:
@@ -316,7 +331,7 @@ paths:
                     required: [provider, perDay]
                     properties:
                       provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
-                      perDay: {type: integer, description: Searches a person may make in 24 hours.}
+                      perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults."}
                   transcription:
                     type: object
                     description: "`POST /v1/transcriptions`."
@@ -348,7 +363,8 @@ paths:
         has the recording and may send it again.
 
         `tooLarge`: more than 10 MiB. `invalidRequest`: another media type, or no
-        content. `timeout`: no answer within 2 minutes.
+        content. `timeout`: no answer within 2 minutes. `notFound`: `GET /v1/features`
+        has no `transcription`.
       parameters:
         - name: language
           in: query
@@ -375,7 +391,7 @@ paths:
                 properties:
                   text: {type: string, description: Empty when nothing was said.}
                   seconds: {type: integer, description: The length that is billed.}
-                  receipt: {$ref: "#/components/schemas/Receipt", description: "The gateway's proof, checked by the client as for a reply. Absent when the gateway gave none."}
+                  receipt: {$ref: "#/components/schemas/Receipt", description: "The gateway's proof, checked by the client as for a reply. Absent when the gateway gave none that proves this."}
         default: {$ref: "#/components/responses/Error"}
   /v1/keys/{version}:
     parameters:
@@ -1181,7 +1197,7 @@ components:
             usage: {$ref: "#/components/schemas/Usage", description: Of the run's last call. Absent when the model did not say or the events are gone.}
     Receipt:
       type: object
-      description: The gateway's signed receipt, unchanged. Its `workload_keyset_digest` names the report to fetch.
+      description: The gateway's signed receipt, unchanged. The service passes on only one that names this very exchange, its model and a verified upstream. Its `workload_keyset_digest` names the report to fetch.
     Usage:
       type: object
       required: [inputTokens, outputTokens]

@@ -24,10 +24,11 @@ export function Choices(): JSX.Element {
     <If when={question()}>
       {(asked) => {
         const only = () => asked().actions[0]!;
-        // As it opens rather than in `onOpen`, which waits for the fade: a quick Return would find nothing.
+        // As it opens rather than in `onOpen`: a quick Return would find nothing.
         const focus = (node: ViewRef) => queueMicrotask(() => node.focus());
         return (
-          <Dialog open role="alertdialog" animation="fade" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
+          // No fade: a question asked again at once would show beside the last one leaving.
+          <Dialog open role="alertdialog" animation="none" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
             onOpenChange={({ open }) => { if (!open) asked().answer(); }}
             class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-card p-5 shadow-md" backdropClass="bg-neutral-950/40">
             <View class="gap-2">

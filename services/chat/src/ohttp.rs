@@ -2,7 +2,7 @@
 //! path, credential and body are inside (`spec/ohttp-e2ee.md` of the gateway).
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use aci_ohttp::{
     CHUNKED_REQUEST, CHUNKED_RESPONSE, KEYS, OHTTP_GATEWAY_PATH, OHTTP_REQUEST_HEADER_LEN,
@@ -29,7 +29,7 @@ use crate::allowances::{Budget, Room};
 use crate::error::{Error, ErrorKind};
 use crate::proof::Proof;
 use crate::routes::REQUEST_LIMIT;
-use crate::{App, routes};
+use crate::{App, now, routes};
 
 /// Adds the chunks' framing, the encapsulated key and the inner header section.
 const SEALED_LIMIT: usize = REQUEST_LIMIT + REQUEST_LIMIT / 16 + 64 * 1024;
@@ -60,6 +60,7 @@ struct Outside {
     uploads: Budget,
     opening: Semaphore,
     instances: Vec<String>,
+    app: App,
     /// Serves what was opened. Nothing else reaches it.
     api: Router,
 }
@@ -81,6 +82,7 @@ pub fn router(
         uploads: Budget::new(UPLOAD_BYTES),
         opening: Semaphore::new(OPENED_AT_ONCE),
         instances,
+        app: app.clone(),
         api: routes::router(app).merge(attested.clone()),
     };
     Router::new()
@@ -121,10 +123,11 @@ async fn attestation(
 }
 
 async fn instance_list(State(outside): State<Arc<Outside>>) -> Response {
+    let accepting = |url: &String| *url != outside.app.instance || outside.app.is_open();
     let instances: Vec<_> = outside
         .instances
         .iter()
-        .map(|url| json!({ "url": url, "accepting": true }))
+        .map(|url| json!({ "url": url, "accepting": accepting(url) }))
         .collect();
     Json(json!({ "instances": instances })).into_response()
 }
@@ -236,10 +239,7 @@ impl Outside {
         let Some((request, date)) = request else {
             return Error::from(ErrorKind::InvalidRequest).into_response();
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = now();
         let Some(date) = date.filter(|date| date.abs_diff(now) <= DATE_WINDOW) else {
             let mut refusal = problem("date", "date not accepted");
             let date = httpdate::fmt_http_date(SystemTime::now());

@@ -18,6 +18,7 @@ pub const RAPID: &[u8] =
     include_bytes!("../../src/aci/verifier/fixtures/releases/gateway-rapid-2026-12-29.json");
 pub const HOLDERS: [u8; 3] = [1, 2, 3];
 pub const CI: u8 = 9;
+const FORBIDDEN: &[u8] = b"forbidden";
 
 pub fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -60,6 +61,8 @@ pub fn root(version: u64, holders: [u8; 3], expires: &str, by: &[u8]) -> Vec<u8>
 /// One state of the list.
 pub struct Edition<'a> {
     pub version: u64,
+    /// By how much the versions that CI signs alone are ahead of that.
+    pub ahead: u64,
     pub entries: &'a [(&'a str, &'a [u8])],
     /// Who signed the entries.
     pub by: &'a [u8],
@@ -71,6 +74,7 @@ impl Default for Edition<'_> {
     fn default() -> Self {
         Self {
             version: 1,
+            ahead: 0,
             entries: &[
                 ("gateway-stable.json", STABLE),
                 ("gateway-rapid.json", RAPID),
@@ -98,7 +102,11 @@ impl Host {
         let served = files.clone();
         let router = axum::Router::new().fallback(move |uri: Uri| async move {
             let file = served.lock().unwrap().get(uri.path()).cloned();
-            file.ok_or(StatusCode::NOT_FOUND)
+            match file {
+                Some(file) if file == FORBIDDEN => Err(StatusCode::FORBIDDEN),
+                Some(file) => Ok(file),
+                None => Err(StatusCode::NOT_FOUND),
+            }
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -117,10 +125,15 @@ impl Host {
         files.insert(format!("/{path}"), file.to_vec());
     }
 
+    pub fn forbid(&self, path: &str) {
+        self.put(path, FORBIDDEN);
+    }
+
     pub fn publish(&self, edition: Edition) {
         let Edition {
             version, entries, ..
         } = edition;
+        let ci = version + edition.ahead;
         let until = |role, days| day(if edition.expired == role { -1 } else { days });
         let mut targets = BTreeMap::new();
         for (name, entry) in entries {
@@ -138,14 +151,14 @@ impl Host {
         let targets = sign(signed, edition.by);
         self.put(&format!("metadata/{version}.targets.json"), &targets);
         let signed = json!({
-            "_type": "snapshot", "spec_version": "1.0.31", "version": version,
+            "_type": "snapshot", "spec_version": "1.0.31", "version": ci,
             "expires": until("snapshot", 30), "meta": { "targets.json": { "version": version } },
         });
         let snapshot = sign(signed, &[CI]);
-        self.put(&format!("metadata/{version}.snapshot.json"), &snapshot);
+        self.put(&format!("metadata/{ci}.snapshot.json"), &snapshot);
         let signed = json!({
-            "_type": "timestamp", "spec_version": "1.0.31", "version": version,
-            "expires": until("timestamp", 2), "meta": { "snapshot.json": { "version": version } },
+            "_type": "timestamp", "spec_version": "1.0.31", "version": ci,
+            "expires": until("timestamp", 2), "meta": { "snapshot.json": { "version": ci } },
         });
         self.put("metadata/timestamp.json", &sign(signed, &[CI]));
     }

@@ -67,6 +67,8 @@ export type VaultState =
   | { state: "unreachable" }
   /** The service does not take the sign-in any more. What the device keeps stays. */
   | { state: "expired" }
+  /** The service cannot have chats for this account, whatever the sign-in. */
+  | { state: "unsupported" }
   /** The service could not be verified. Nothing was sent. */
   | { state: "failed"; detail: string; /** The check that failed, if it was one of them. */ check?: ChannelCheckId }
   /** The service answered for another set of chats than the one unlocked. There is no way on. */
@@ -119,7 +121,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
   device: VaultDevice;
   passkeys?: Passkeys;
 }) {
-  const service = createService(platform, address);
+  const service = createService(platform, address, account);
   const state = signal<VaultState>({ state: "checking" });
   const error = signal<VaultTrouble | undefined>(undefined);
   const busy = signal(false);
@@ -183,6 +185,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
     else if (failure instanceof NotVerified) show({ state: "failed", detail: failure.message, check: failure.check });
+    else if (failure instanceof ChatError && failure.kind === "accountUnsupported") show({ state: "unsupported" });
     else show({ state: failure instanceof ChatError && failure.kind === "unauthorized" ? "expired" : "unreachable" });
   };
 

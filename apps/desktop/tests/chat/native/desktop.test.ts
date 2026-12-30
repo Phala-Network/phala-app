@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 
 const long = { timeout: 30_000 };
 
-test("signs in with the browser flow, sends, and signs out", async () => {
+test("signs in with the browser flow, sends, switches the account and back, and signs out", async () => {
   const app = await open("./App.tsx", { platform: "linux", width: 1200, height: 800, network: "live" });
   await app.waitFor("role:button[Continue with Phala]", long);
   await app.press("role:button[Continue with Phala]");
@@ -18,6 +18,22 @@ test("signs in with the browser flow, sends, and signs out", async () => {
   await app.waitFor("text:You said: Hello from the desktop", long);
   // On real hardware the gateway is a stand-in, which nothing proves.
   await app.waitFor("label:/^(Encrypted|Not verified|Not proven)\\. About this reply/", long);
+  // To somebody else, while a reply is on its way: that takes nothing from the first one.
+  const switchAccount = async () => {
+    await app.press("label:/^Account: /");
+    await app.press("text:Switch account");
+    await app.press("role:button[Continue with Phala]");
+  };
+  await app.type("id:composer", "On its way");
+  await app.press("role:button[Send]");
+  await switchAccount();
+  await app.waitFor("role:button[Create recovery code]", long);
+  await app.press("role:button[Create recovery code]");
+  await app.press("role:button[I have saved it]");
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
+  expect(app.shows("text:You said: Hello from the desktop")).toBe(false);
+  await switchAccount();
+  await app.waitFor("text:You said: On its way", long);
   await app.press("label:/^Account: /");
   await app.press("text:Sign out");
   await app.press("role:button[Sign out]");

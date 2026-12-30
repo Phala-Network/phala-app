@@ -80,8 +80,9 @@ export const webReleases = (releases: Releases | ReleaseList, values: KeyValues)
     return readReleaseList(releases, values).catch((error: Error) => { throw unreadableList(error.message, ["TypeError", "TimeoutError"].includes(error.name)); });
   }) : fixedReleases(releases);
 
-export const webPlatform = (accepted: AcceptedReleases, credential: () => Credential): ServicePlatform => ({
-  openChannel: (origin) => listedChannel(accepted, (releases) => openChannel(origin, releases, credential)),
+/** `credential` gives that of an account, and throws when another one is signed in. */
+export const webPlatform = (accepted: AcceptedReleases, credential: (account: string) => Credential): ServicePlatform => ({
+  openChannel: (origin, account) => listedChannel(accepted, (releases) => openChannel(origin, releases, () => credential(account))),
   cipher: {
     sealRecord: async (key, { vault, chat, record, revision }, content) => (await records()).sealRecord(key, vault, chat, record, revision, content),
     openRecord: async (key, { vault, chat, record, revision }, sealed) => (await records()).openRecord(key, vault, chat, record, revision, sealed),

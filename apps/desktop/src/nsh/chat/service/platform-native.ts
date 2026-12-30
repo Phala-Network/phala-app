@@ -26,7 +26,7 @@ interface NativeCopy {
 
 /** The module `chat-host`. Web builds, which share this folder, do not have it. */
 export interface ChatHostModule {
-  ChatChannel: new (origin: string, releases: string[]) => NativeChannel;
+  ChatChannel: new (origin: string, account: string, releases: string[]) => NativeChannel;
   ChatCopy: new (vault: string) => NativeCopy;
   /** The copies of all vaults. */
   ChatCopies: { clear(): Promise<void> };
@@ -42,9 +42,9 @@ export interface ChatHostModule {
 
 const explained = (error: unknown, proof?: string | null) => channelError(error as Error, proof ? JSON.parse(proof) : undefined);
 
-function openChannel({ ChatChannel }: ChatHostModule, origin: string, releases: string[]): SealedChannel {
+function openChannel({ ChatChannel }: ChatHostModule, origin: string, account: string, releases: string[]): SealedChannel {
   let channel: NativeChannel | undefined;
-  const opened = () => channel ??= new ChatChannel(origin, releases);
+  const opened = () => channel ??= new ChatChannel(origin, account, releases);
   return {
     async confirm(_signal, report) {
       try {
@@ -108,7 +108,7 @@ export const nativeReleases = ({ ChatReleases }: ChatHostModule, releases: Relea
 const texts = (releases: readonly object[]) => releases.map((release) => JSON.stringify(release));
 
 export const nativePlatform = (host: ChatHostModule, accepted: AcceptedReleases): ServicePlatform => ({
-  openChannel: (origin) => listedChannel(accepted, ({ service }) => openChannel(host, origin, texts(service))),
+  openChannel: (origin, account) => listedChannel(accepted, ({ service }) => openChannel(host, origin, account, texts(service))),
   cipher: cipherOf(host),
   refuteReceipt: (receipt, { nonce, report }) => refuted(accepted, async (gateway) =>
     await host.ChatReceipts.refute(JSON.stringify(receipt), JSON.stringify(report), nonce, texts(gateway)).catch((error) => { throw explained(error); }) ?? undefined),

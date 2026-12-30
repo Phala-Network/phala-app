@@ -641,6 +641,45 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   await expect(encrypted(page)).toBeVisible();
 });
 
+test("switching the account with a request under way keeps the chats, the key and the draft of the one before", async ({ page }) => {
+  const [first, second] = [newUser(), newUser()];
+  const switchTo = async (from, to) => {
+    await page.getByRole("button", { name: `Account: ${from}` }).click();
+    await page.getByText("Switch account").click();
+    await page.getByRole("button", { name: "Continue with RedPill" }).click();
+    await page.getByLabel("User").fill(to);
+    await page.getByRole("button", { name: "Agree" }).click();
+  };
+  await setUp(page, first);
+  await send(page, "Of the first");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  // It gets no answer any more.
+  const answers = await standIn(page, "**/.well-known/ohttp-gateway", () => {});
+  const asked = page.waitForRequest("**/.well-known/ohttp-gateway");
+  await send(page, "On its way");
+  await asked;
+  await composer(page).fill("Half a thought");
+  // Drafts are written after a short pause.
+  await page.waitForTimeout(1_000);
+  await switchTo(first, second);
+  await expect(page.getByLabel("User")).toHaveCount(0);
+  answers();
+  await page.reload();
+  await withCode(page).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await declinePasskey(page);
+  await expect(encrypted(page)).toBeVisible();
+  await expect(page.getByText("Of the first")).toHaveCount(0);
+
+  await switchTo(second, first);
+  // No code is asked for: the key is still here.
+  await expect(encrypted(page)).toBeVisible();
+  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(page.getByText("You said: Of the first")).toBeVisible();
+  // A message that never arrived is put before it.
+  await expect(composer(page)).toHaveValue(/Half a thought$/);
+});
+
 /** The provider gives keys that the service does not take, until the function it returns is called. */
 async function refuseSignIn(page) {
   const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };

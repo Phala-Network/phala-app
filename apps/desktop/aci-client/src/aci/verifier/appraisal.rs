@@ -9,6 +9,8 @@ use aci_verify::decode_hex_32;
 use aci_verify::dstack::{dstack_app_id, verify_dstack_compose_measurement};
 use aci_verify::quote::quote_binds_report_data;
 use aci_verify::report::{verify_report_binding, AciReportValidationError, ReportBinding};
+use dcap_qvl::configs::RustCryptoConfig;
+use dcap_qvl::verify::QuoteVerifier;
 use serde_json::Value;
 
 use super::dstack::verify_dstack_kms_receipt_custody;
@@ -89,8 +91,32 @@ impl CheckResult {
 /// `pccs_url` alone. `Offline` parses the quote and checks its binding, but never
 /// verifies it to the vendor root.
 pub enum QuoteSource<'a> {
-    Online { pccs_url: &'a str },
-    Offline { reason: &'a str },
+    Online {
+        pccs_url: &'a str,
+    },
+    Offline {
+        reason: &'a str,
+    },
+    /// `Online`, for hardware that a test made: the same check, up to the
+    /// test's own root certificate (DER).
+    #[cfg(feature = "test-root")]
+    TestRoot {
+        pccs_url: &'a str,
+        root: &'a [u8],
+    },
+}
+
+impl<'a> QuoteSource<'a> {
+    /// Where the collateral comes from, and the root it must lead to.
+    fn online(&self) -> Result<(&'a str, QuoteVerifier<RustCryptoConfig>), &'a str> {
+        let (pccs_url, root) = match *self {
+            Self::Online { pccs_url } => (pccs_url, QuoteVerifier::new_prod()),
+            #[cfg(feature = "test-root")]
+            Self::TestRoot { pccs_url, root } => (pccs_url, QuoteVerifier::new(root.to_vec())),
+            Self::Offline { reason } => return Err(reason),
+        };
+        Ok((pccs_url, root.with_config()))
+    }
 }
 
 /// `NotConfigured` is a caller with no custody policy: §9.1(5) is recorded as
@@ -312,12 +338,13 @@ async fn appraise_quote(
             Some(quote.report),
         );
     }
-    let result = match &inputs.quote {
+    let result = match inputs.quote.online() {
         // Fail closed: verifying live and unable to reach the vendor root
         // means the quote was never checked — the one thing a forged service
         // cannot pass.
-        QuoteSource::Online { pccs_url } => match verify_quote_to_root(
+        Ok((pccs_url, root)) => match verify_quote_to_root(
             &raw,
+            root,
             pccs_url,
             inputs.now_secs,
             &inputs.report.attestation.tee_type,
@@ -334,10 +361,10 @@ async fn appraise_quote(
             .with_warning(verified.tcb_warning),
             Err(e) => failed(CheckId::Quote, e.into()),
         },
-        QuoteSource::Offline { reason } => unevaluable(
+        Err(reason) => unevaluable(
             CheckId::Quote,
             format!("the quote binds report_data, but {reason}: not checked to the vendor root"),
-            *reason,
+            reason,
         ),
     };
     (result.with_explain(explain), Some(quote.report))

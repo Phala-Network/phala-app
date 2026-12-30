@@ -3,6 +3,7 @@
 //! The compose hash names the code only as far as the system that measured it
 //! can be believed. So a release is matched as a whole: application, key
 //! service, OS image, boot registers, VM shape and TLS keys, all from one entry.
+//! A service that requests are sealed to has a sealing key in place of TLS keys.
 //! `@phala/aci-verifier` compares the same fields.
 
 use std::collections::BTreeMap;
@@ -22,9 +23,13 @@ use crate::aci::types::WorkloadKeyset;
 pub struct GatewayRelease {
     name: String,
     machine: Machine,
-    /// The hash of each hostname's TLS key.
-    tls: BTreeMap<String, Sha256Hex>,
+    /// The hash of each hostname's TLS key. None for a service that requests are
+    /// sealed to (`sealed-service-measurements/v1`), which has no TLS key.
+    tls: Option<BTreeMap<String, Sha256Hex>>,
 }
+
+/// The keyset's name for a key that requests are sealed to (OHTTP E2EE).
+const SEALING_KEY: &str = "ohttp-mlkem768-x25519-hkdf-sha256-aes-256-gcm";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct Sha256Hex(#[serde(with = "hex::serde")] [u8; 32]);
@@ -37,6 +42,8 @@ pub enum GatewayReleaseError {
     Schema(String),
     #[error("a gateway measurements file with an empty {0}")]
     Empty(&'static str),
+    #[error("the measurements of a sealed service cannot have TLS keys")]
+    SealedServiceTls,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +95,7 @@ impl GatewayRelease {
             app: App,
             kms: K,
             os: Os,
-            tls: BTreeMap<String, Sha256Hex>,
+            tls: Option<BTreeMap<String, Sha256Hex>>,
         }
         #[derive(Deserialize)]
         struct KmsV1 {
@@ -106,17 +113,22 @@ impl GatewayRelease {
                 let file: File<KmsV1> = serde_json::from_slice(measurements)?;
                 (file.release, file.app, file.kms.root_key, file.os, file.tls)
             }
-            "gateway-measurements/v2" => {
+            "gateway-measurements/v2" | "sealed-service-measurements/v1" => {
                 let file: File<KmsV2> = serde_json::from_slice(measurements)?;
                 let ca_public_key = file.kms.ca_public_key;
                 (file.release, file.app, ca_public_key, file.os, file.tls)
             }
             _ => return Err(GatewayReleaseError::Schema(schema)),
         };
+        let sealed = schema == "sealed-service-measurements/v1";
+        if sealed && tls.is_some() {
+            return Err(GatewayReleaseError::SealedServiceTls);
+        }
+        let no_tls = tls.as_ref().is_none_or(BTreeMap::is_empty);
         for (field, empty) in [
             ("release", name.is_empty()),
             ("kms", ca_public_key.is_empty()),
-            ("tls", tls.is_empty()),
+            ("tls", no_tls && !sealed),
             ("os.image", os.image.is_empty()),
             ("os.vcpus", os.vcpus == 0),
             ("os.memory_bytes", os.memory_bytes == 0),
@@ -139,13 +151,18 @@ impl GatewayRelease {
 
     /// Whether this release answers at a hostname.
     pub fn lists(&self, host: &str) -> bool {
-        self.tls.contains_key(host)
+        self.tls.as_ref().is_some_and(|tls| tls.contains_key(host))
     }
 
     /// Whether the keyset holds this release's TLS key for each of its
-    /// hostnames, and no other.
+    /// hostnames, and no other. That of a sealed service holds a sealing key
+    /// and no TLS key, so the two kinds never match each other.
     fn serves(&self, keyset: &WorkloadKeyset) -> bool {
-        self.tls.iter().all(|(host, listed)| {
+        let Some(tls) = &self.tls else {
+            let mut keys = keyset.e2ee_public_keys.iter();
+            return keyset.tls_public_keys.is_empty() && keys.any(|key| key.algo == SEALING_KEY);
+        };
+        tls.iter().all(|(host, listed)| {
             let keys = keyset.tls_keys_for_host(host);
             let listed = hex::encode(listed.0);
             !keys.is_empty()
@@ -497,6 +514,45 @@ mod tests {
         other.spki_sha256_hex = "11".repeat(32);
         keyset.tls_public_keys.push(other);
         assert!(!stable.serves(&keyset));
+    }
+
+    #[tokio::test]
+    async fn a_sealed_service_and_a_gateway_never_match_each_other() {
+        let gateway: Value = serde_json::from_str(STABLE_RELEASE).unwrap();
+        let mut entry = gateway.clone();
+        entry["schema"] = "sealed-service-measurements/v1".into();
+        assert!(GatewayRelease::parse(entry.to_string().as_bytes()).is_err());
+        entry["tls"] = serde_json::json!({});
+        assert!(GatewayRelease::parse(entry.to_string().as_bytes()).is_err());
+        entry.as_object_mut().unwrap().remove("tls");
+        let service = release(&entry.to_string());
+        assert!(!service.lists("tee.redpill.ai"));
+
+        let (report, nonce) = recorded();
+        let listed = [service.clone()];
+        let refused = provenance(checks(&report, &nonce, Some(&listed), None).await);
+        assert!(refused.unwrap_err().ends_with("but tls is not"));
+
+        let keyset = &report["attestation"]["workload_keyset"];
+        let sealing =
+            serde_json::json!([{ "key_id": "k", "algo": SEALING_KEY, "public_key": "ab" }]);
+        let keyset = |tls: &Value, sealing: &Value| {
+            let mut keyset = keyset.clone();
+            keyset["tls_public_keys"] = tls.clone();
+            keyset["e2ee_public_keys"] = sealing.clone();
+            serde_json::from_value::<WorkloadKeyset>(keyset).unwrap()
+        };
+        let (tls, none) = (&keyset_tls(&report), &serde_json::json!([]));
+        assert!(service.serves(&keyset(none, &sealing)));
+        assert!(!service.serves(&keyset(tls, &sealing)));
+        assert!(!service.serves(&keyset(none, none)));
+        let other = serde_json::json!([{ "key_id": "k", "algo": "other", "public_key": "ab" }]);
+        assert!(!service.serves(&keyset(none, &other)));
+        assert!(!release(STABLE_RELEASE).serves(&keyset(none, &sealing)));
+    }
+
+    fn keyset_tls(report: &Value) -> Value {
+        report["attestation"]["workload_keyset"]["tls_public_keys"].clone()
     }
 
     /// With a release to match, evidence that is missing is a refusal, whether

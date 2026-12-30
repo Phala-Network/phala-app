@@ -10,9 +10,10 @@ use std::time::Duration;
 use aci_verify::quote::quote_bytes;
 pub use aci_verify::quote::QuoteStepError;
 use dcap_qvl::collateral::{CollateralClient, PHALA_PCCS_URL};
-use dcap_qvl::configs::DefaultConfig;
+use dcap_qvl::configs::{DefaultConfig, RustCryptoConfig};
 use dcap_qvl::http::{HttpClient, HttpResponse};
 use dcap_qvl::quote::Quote;
+use dcap_qvl::verify::QuoteVerifier;
 use serde_json::Value;
 
 use crate::aci::tls::{error_chain_message, webpki_client};
@@ -38,9 +39,11 @@ pub(super) fn parse_quote_evidence(evidence: &Value) -> Result<(Vec<u8>, Quote),
 
 /// Verify the quote to its vendor root and confirm the report's claimed
 /// `tee_type` is the one the quote actually carries. Collateral comes only
-/// from `pccs_url`.
+/// from `pccs_url`. `root` is the vendor's, but for tests with hardware of
+/// their own.
 pub(super) async fn verify_quote_to_root(
     raw_quote: &[u8],
+    root: QuoteVerifier<RustCryptoConfig>,
     pccs_url: &str,
     now_secs: u64,
     claimed_tee_type: &str,
@@ -58,7 +61,8 @@ pub(super) async fn verify_quote_to_root(
             url: pccs_url.to_string(),
             reason: format!("{error:#}"),
         })?;
-    let verified = dcap_qvl::verify::rustcrypto::verify(raw_quote, &collateral, now_secs)
+    let verified = root
+        .verify(raw_quote, &collateral, now_secs)
         .map_err(|e| QuoteStepError::Verification(e.to_string()))?;
     let tee_type = if verified.report.is_sgx() {
         "sgx"

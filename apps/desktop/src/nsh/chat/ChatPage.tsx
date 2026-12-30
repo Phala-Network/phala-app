@@ -1,4 +1,4 @@
-import { announce, effect, keyboardFrame, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { announce, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
@@ -71,10 +71,11 @@ export function ChatPage(props: {
 
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
+  let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
   bindShortcuts({
-    create, focusMessage,
+    create, focusMessage, find: () => { if (written()) find?.(); },
     search: () => searching.set(true),
     copyReply: () => {
       const reply = store.messages().findLast((message) => message.role === "assistant" && !message.erased);
@@ -113,7 +114,7 @@ export function ChatPage(props: {
   );
   const options = () => (
     <If when={written() && !selected().temporary && !selected().binnedUntil}>
-      <ConversationMenu store={store} conversation={selected()} onRename={rename} />
+      <ConversationMenu store={store} conversation={selected()} onRename={rename} onFind={() => find?.()} />
     </If>
   );
   const trailing = () => <>
@@ -136,7 +137,7 @@ export function ChatPage(props: {
         {() => (
           <If when={written()} else={<Welcome store={store} suggestions={props.suggestions ?? []} sample={props.sample} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} places={places} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} places={places} onFind={(open) => { find = open; }} onFindEnd={() => { if (platform.desktop) focusMessage(); }} actions={{
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },

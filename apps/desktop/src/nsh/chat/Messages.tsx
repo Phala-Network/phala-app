@@ -10,7 +10,8 @@ import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
-import { Caret, type CodeFolds, Markdown } from "./Markdown";
+import { asDocument, type Found } from "./find";
+import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import type { SaveFile } from "./save-file";
 
 export interface MessageActions {
@@ -102,7 +103,7 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
   );
 }
 
-export function SentMessage(props: { message: UserMessage; version: Version; actions: MessageActions }) {
+export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; actions: MessageActions }) {
   const text = () => textOf(props.message);
   return (
     <View class="items-end gap-1 py-2">
@@ -116,8 +117,13 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
           <Each of={passagesOf(text())}>
             {(passage, index) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
+                <If when={!props.found(index())} else={
+                  <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
+                    class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-[15px] leading-6 text-foreground"} />
+                }>
                 <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
                   class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-[15px] leading-6 text-foreground": !passage().quote }}>{passage().text}</Text>
+                </If>
               </View>
             )}
           </Each>
@@ -153,6 +159,8 @@ export function Reply(props: {
   reasoningOpen: (index: number) => boolean;
   onToggleReasoning: (index: number) => void;
   folds?: CodeFolds;
+  /** What was found in the part at this place. */
+  found: (index: number) => Found | undefined;
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
@@ -175,7 +183,7 @@ export function Reply(props: {
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} saveFile={props.saveFile} />}
+        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} saveFile={props.saveFile} found={props.found(index())} />}
       </Each>
       <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -247,11 +255,11 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile }) {
+function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   return (
-    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} saveFile={props.saveFile} />}</If>}>
+    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
       {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

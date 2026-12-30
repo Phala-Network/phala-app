@@ -5,6 +5,8 @@ import { t, type TextKey } from "./i18n";
 
 export interface Commands {
   search: () => void;
+  /** Finds text in the open chat. */
+  find: () => void;
   create: () => void;
   copyReply: () => void;
   focusMessage: () => void;
@@ -17,7 +19,7 @@ export interface Commands {
 export const QUOTE_KEYS = "mod+shift+9";
 
 const KEYS = {
-  search: "mod+k", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
+  search: "mod+k", find: "mod+f", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
 } as const satisfies Record<keyof Commands, string>;
 
 /** Binds them while `active` says so: a page that is hidden must not take keys from the one shown. */
@@ -43,6 +45,7 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },
   { keys: KEYS.search, text: "list.search" },
+  { keys: KEYS.find, text: "find.title" },
   { keys: KEYS.settings, text: "common.settings" },
   { keys: KEYS.shortcuts, text: "keys.title" },
 ];

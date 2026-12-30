@@ -1,9 +1,10 @@
-import { Clipboard, openUrl, signal, Text, View, type JSX } from "nsh";
-import { TextView, type TextViewCodeBlock, type TextViewTable } from "nsh/base";
+import { Clipboard, effect, openUrl, signal, Text, View, type JSX } from "nsh";
+import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, icons } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { displayMath } from "./engine/markdown";
+import type { Found } from "./find";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
 import type { SaveFile } from "./save-file";
@@ -11,12 +12,27 @@ import type { SaveFile } from "./save-file";
 /** Coloring takes about 4 ms for each line, all at once when the block comes into view. */
 const FOLD_OVER = 40;
 const FOLDED = 20;
+const BEFORE = 5;
 const COLORED = 200;
 
 /** Which long code blocks of a reply are shown whole. */
 export interface CodeFolds {
   isOpen: (code: string) => boolean;
+  /** The line to have in view, of a search. */
+  found: (code: string) => number | undefined;
   toggle: (code: string) => void;
+}
+
+/** A text that marks what was found in it, and brings the match gone to into view. */
+export function FoundText(props: TextViewProps & { found?: Found }) {
+  let view: TextViewRef | undefined;
+  effect(() => {
+    const { ranges, current } = props.found ?? {};
+    const range = current === undefined ? undefined : ranges?.[current];
+    // By then a row that was out of view has its place.
+    if (range) requestAnimationFrame(() => view?.revealRange(range));
+  });
+  return <TextView {...props} ref={(ref) => { view = ref; }} searchMatches={props.found?.ranges} currentSearchMatch={props.found?.current} />;
 }
 
 /**
@@ -24,12 +40,14 @@ export interface CodeFolds {
  * tell their host who reads the reply, and a prompt could smuggle text out in
  * the address. The address shows instead, and opens only when the user asks.
  */
-export function Markdown(props: { text: string; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile }): JSX.Element {
+export function Markdown(props: { text: string; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile; found?: Found }): JSX.Element {
   return (
-    <TextView
+    <FoundText
+      found={props.found}
       selectable
       renderCodeBlock={props.folds && ((block) => <CodeBlock block={block} folds={props.folds!} />)}
-      renderTableActions={(table) => <TableMenu table={table} saveFile={props.saveFile} />}
+      // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
+      renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       links="open"
       markdown={displayMath(props.text)}
       options={{ streaming: props.streaming }}
@@ -42,6 +60,7 @@ export function Markdown(props: { text: string; streaming: boolean; /** Absent f
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
+        table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
       }}
     />
   );
@@ -52,6 +71,8 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
   const lines = code.split("\n");
   const long = lines.length > FOLD_OVER;
   const open = () => props.folds.isOpen(code);
+  /** A folded block starts at the line looked for, with a few before it. */
+  const from = () => Math.max(0, Math.min((props.folds.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
   const copied = signal(false);
   const copy = async () => {
     await Clipboard.writeText(code);
@@ -63,7 +84,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
       <TextView
         selectable
         document={{ blocks: [{
-          type: "codeBlock", ...props.block, code: long && !open() ? lines.slice(0, FOLDED).join("\n") : code,
+          type: "codeBlock", ...props.block, code: long && !open() ? lines.slice(from(), from() + FOLDED).join("\n") : code,
           language: lines.length > COLORED && open() ? undefined : props.block.language,
         }] }}
         codeBlockActions={[{ id: "copyAll", label: t("message.copyCode") }]}

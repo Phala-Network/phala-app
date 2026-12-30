@@ -24,6 +24,7 @@ type WirePart = { type: "text"; text: string } | { type: "image_url"; image_url:
 
 /** A failed or empty reply is not part of what the model said, and neither is its reasoning. */
 function wireMessage(message: Message): { role: Message["role"]; content: string | WirePart[] }[] {
+  if (message.erased) return [];
   const text = textOf(message);
   if (message.role === "assistant") return text ? [{ role: "assistant", content: text }] : [];
   const attachments = attachmentsOf(message);

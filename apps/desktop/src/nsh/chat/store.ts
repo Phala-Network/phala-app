@@ -115,7 +115,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const model = computed(() => {
     const own = picked()[selected().id];
     if (own) return own;
-    const last = messages().findLast((message) => message.role === "assistant");
+    const last = messages().findLast((message) => message.role === "assistant" && !message.erased);
     if (last?.role === "assistant") return last.model;
     const listed = models();
     return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";

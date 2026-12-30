@@ -110,6 +110,9 @@ once per backend version.
 - Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can
   undo for 30 days. The service deletes it then, not the client. A chat in the
   bin can be read, and saves nothing until it is restored.
+- Deleting a message (`ChatStorage.erase`) is final. Only its place in the tree
+  stays, for the messages after it. Images that no other message has and every
+  summary that covers it go in the same step.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

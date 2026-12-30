@@ -47,6 +47,9 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
       return data && open(data, "blob", chat, id);
     },
     writeBlob: async (chat, id, data) => storage.writeBlob(chat, id, await seal(data, "blob", chat, id)),
+    erase: async (chat, erased) => storage.erase(chat, {
+      ...erased, messages: await Promise.all(erased.messages.map(async (record) => ({ ...record, data: await seal(record.data, "record", chat, record.id, record.revision) }))),
+    }),
     bin: storage.bin,
     restore: storage.restore,
     remove: storage.remove,

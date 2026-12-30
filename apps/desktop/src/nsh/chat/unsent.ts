@@ -128,12 +128,11 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     const waiting = Object.entries(queues()).filter(([, queue]) => queue.length);
     for (const [chat, [next]] of waiting) {
       const reply = lastReply(chat);
-      if (!reply) continue;
       if (isOpen(reply)) {
         running.add(chat);
         continue;
       }
-      if (running.delete(chat)) {
+      if (reply && running.delete(chat)) {
         const whole = reply.status === "done" && !reply.truncated;
         if (hurried.delete(chat) || whole) untracked(() => setDue(chat, true));
       }
@@ -214,7 +213,9 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     hold: (): Hold | undefined => {
       const chat = place();
       const reply = lastReply(chat);
-      if (!queue().length || due().has(chat) || !reply || isOpen(reply)) return undefined;
+      if (!queue().length || due().has(chat) || isOpen(reply)) return undefined;
+      // The reply they waited for was deleted.
+      if (!reply) return "closed";
       return reply.status === "stopped" ? "stopped" : reply.status === "done" && !reply.truncated ? "closed" : "failed";
     },
     /** Puts the draft at the end of the queue. */

@@ -9,7 +9,7 @@ import { BinSheet } from "./BinSheet";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList, UnreadDot } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
-import { RenameSheet } from "./dialogs";
+import { deleteMessage, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Conversation, UserMessage } from "./engine/types";
@@ -76,7 +76,7 @@ export function ChatPage(props: {
     create, focusMessage,
     search: () => { drawer.set(false); searching.set(true); },
     copyReply: () => {
-      const reply = store.messages().findLast((message) => message.role === "assistant");
+      const reply = store.messages().findLast((message) => message.role === "assistant" && !message.erased);
       if (reply?.role === "assistant" && reply.status !== "streaming") void copyReply(reply);
     },
     shortcuts: () => shortcuts.set(true),
@@ -146,6 +146,7 @@ export function ChatPage(props: {
                   edit: (message) => { endEditing(); editing.set(message); },
                   retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); },
                   chooseModel: choosing.set,
+                  remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) endEditing(); }),
                   quote: (passage) => field?.quote(passage),
                   sayWish: (reply) => { endEditing(); wishing.set(reply); },
                   resume: (reply) => store.engine.resume(reply.id),

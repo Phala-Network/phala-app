@@ -4,7 +4,7 @@ import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
 import { BIN, type ChatStorage, type KeyValues } from "./storage";
-import { activePath, append, attachmentsOf, choose, reveal, textOf, versionsOf } from "./tree";
+import { activePath, append, attachmentsOf, choose, reveal, shellOf, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
   type MessagePart, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
@@ -668,7 +668,7 @@ export function createChatEngine(options: EngineOptions) {
     retry(replyId: string, model: string, wish?: string) {
       const id = state.selectedId;
       const reply = replyOf(id, replyId);
-      if (!reply?.parentId || !free(id)) return;
+      if (!reply?.parentId || messageOf(id, reply.parentId)?.erased || !free(id)) return;
       const path = activePath(find(id)!);
       const again = wish?.trim() && textOf(reply)
         ? { wish: wish.trim(), messages: path.slice(0, path.findIndex((message) => message.id === replyId) + 1) }
@@ -697,6 +697,37 @@ export function createChatEngine(options: EngineOptions) {
       const message: UserMessage = { ...original, id: newId(), createdAt: now(), parts };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
+    },
+
+    /**
+     * Deletes a message for good, with all that follow it if asked, in every
+     * version. With nothing left the chat goes too. Rejects when it could not be done.
+     */
+    async erase(messageId: string, following: boolean) {
+      const id = state.selectedId;
+      const conversation = find(id);
+      if (!conversation || !messageOf(id, messageId)) return;
+      if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
+      const local = following ? withFollowing(conversation.messages, messageId).map((message) => message.id) : [messageId];
+      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following);
+      const gone = new Set([...local, ...stored.ids]);
+      // They hold what earlier messages said.
+      for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);
+      if (!stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id))) {
+        drop([id]);
+        if (!conversation.temporary) records.remove(id);
+        return;
+      }
+      change(id, (current) => {
+        const messages = current.messages.map((message) => gone.has(message.id) ? shellOf(message) : message);
+        const next = { ...current, messages };
+        // An automatic title is made from how the chat began.
+        const first = (messageId: string | null) => messageId === null || conversation.messages.some((message) => message.id === messageId && message.parentId === null);
+        if (current.renamed || !conversation.messages.some((message) => gone.has(message.id) && first(message.parentId))) return next;
+        const question = activePath(next).find((message) => message.role === "user" && !message.erased);
+        return { ...next, title: question?.role === "user" ? firstLine(question) : NO_TITLE };
+      });
+      save(id);
     },
 
     /** Shows the version `step` places after (or, negative, before) this one. */
@@ -735,6 +766,8 @@ export function createChatEngine(options: EngineOptions) {
   };
 }
 
+const NO_TITLE = "New chat";
+
 function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();
   return trimmed ? [...attachments, { type: "text", text: trimmed }] : [...attachments];
@@ -743,5 +776,5 @@ function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
 function firstLine(message: UserMessage): string {
   const passages = passagesOf(textOf(message));
   const { text = "" } = passages.find(({ quote }) => !quote) ?? passages[0] ?? {};
-  return cutTitle(text.trim().split("\n", 1)[0]!) || attachmentsOf(message)[0]?.name || "New chat";
+  return cutTitle(text.trim().split("\n", 1)[0]!) || attachmentsOf(message)[0]?.name || NO_TITLE;
 }

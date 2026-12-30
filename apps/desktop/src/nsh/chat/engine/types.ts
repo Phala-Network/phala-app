@@ -175,6 +175,8 @@ interface MessageBase {
   parentId: string | null;
   createdAt: number;
   parts: readonly MessagePart[];
+  /** It was deleted. Only its place is left, for the messages after it. */
+  erased?: boolean;
 }
 
 export interface UserMessage extends MessageBase {

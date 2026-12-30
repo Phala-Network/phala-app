@@ -16,6 +16,13 @@ export interface ChatHead extends ChatRecord {
   binnedUntil?: number;
 }
 
+export interface Erased {
+  messages: readonly ChatRecord[];
+  images: readonly string[];
+  /** Every compaction that covers one of the messages, as it still holds what they said. */
+  compactions: readonly string[];
+}
+
 /** Someone else wrote the record first: another tab, or another device. */
 export class RevisionConflict extends Error {
   readonly current: ChatRecord;
@@ -46,6 +53,12 @@ export interface ChatStorage {
   /** An image, kept apart from its message and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;
+  /**
+   * Deletes messages for good, all in one step: writes these shells over them, and
+   * removes the images and the summaries named. Throws `RevisionConflict`, or
+   * `ChatError` with `conflict`, when anything changed meanwhile: read the chat again then.
+   */
+  erase(chat: string, erased: Erased): Promise<void>;
   /**
    * Puts a chat into the bin, and tells when it is deleted for good. Nothing of it
    * is lost until then, but it takes nothing new: `ChatError` with `binned`.
@@ -123,6 +136,20 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     async writeBlob(chat, id, data) {
       await takesNew(chat);
       await values.setItem(image(chat, id), data);
+    },
+    erase(chat, { messages, images, compactions }) {
+      const written = last.then(async () => {
+        await takesNew(chat);
+        for (const { id, revision } of messages) {
+          const current = await read(chat, id);
+          if (current?.revision !== revision - 1) throw current ? new RevisionConflict(current) : new ChatError("conflict", "The message is gone.");
+        }
+        for (const { id, revision, data } of messages) await values.setItem(place(chat, id), `${revision} ${data}`);
+        for (const id of images) await values.removeItem(image(chat, id));
+        for (const id of compactions) await values.removeItem(place(chat, id));
+      });
+      last = written.catch(() => {});
+      return written;
     },
     async bin(chat) {
       await existing(chat);

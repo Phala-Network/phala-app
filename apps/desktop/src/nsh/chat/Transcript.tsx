@@ -3,7 +3,7 @@ import { Button, IconButton, icons } from "../ui";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
-import { type MessageActions, Reply, SentMessage, type Version } from "./Messages";
+import { DeletedMessage, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 import type { SaveFile } from "./save-file";
 import { QUOTE_KEYS } from "./shortcuts";
 
@@ -142,26 +142,29 @@ export function Transcript(props: {
               <View class="w-full max-w-3xl self-center px-4"
                 style={{ minHeight: resting() && message().parentId === resting() && props.messages.at(-1)?.id === message().id ? Math.max(0, height() - shown() - PADDING) : undefined }}
                 onLayout={({ bounds }) => { if (role() === "user") measure(message().id, bounds.size.height); }}>
-                <If when={role() === "user"} else={
-                  <Reply
-                    message={message() as AssistantMessage}
-                    version={version(message())}
-                    last={props.messages.at(-1)?.id === message().id}
-                    reconnecting={props.reconnecting.includes(message().id)}
-                    modelName={modelName((message() as AssistantMessage).model)}
-                    temporary={Boolean(props.conversation.temporary)}
-                    sample={props.sample}
-                    saveFile={props.saveFile}
-                    reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
-                    onToggleReasoning={(index) => {
-                      const key = `${message().id} ${index}`;
-                      reasoning.update((open) => ({ ...open, [key]: !open[key] }));
-                    }}
-                    folds={foldsOf(message() as AssistantMessage)}
-                    actions={props.actions}
-                  />
-                }>
-                  <SentMessage message={message() as UserMessage} version={version(message())} actions={props.actions} />
+                <If when={!message().erased} else={<DeletedMessage message={message()} version={version(message())} actions={props.actions} />}>
+                  <If when={role() === "user"} else={
+                    <Reply
+                      message={message() as AssistantMessage}
+                      version={version(message())}
+                      asked={!props.messages.find(({ id }) => id === message().parentId)?.erased}
+                      last={props.messages.at(-1)?.id === message().id}
+                      reconnecting={props.reconnecting.includes(message().id)}
+                      modelName={modelName((message() as AssistantMessage).model)}
+                      temporary={Boolean(props.conversation.temporary)}
+                      sample={props.sample}
+                      saveFile={props.saveFile}
+                      reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
+                      onToggleReasoning={(index) => {
+                        const key = `${message().id} ${index}`;
+                        reasoning.update((open) => ({ ...open, [key]: !open[key] }));
+                      }}
+                      folds={foldsOf(message() as AssistantMessage)}
+                      actions={props.actions}
+                    />
+                  }>
+                    <SentMessage message={message() as UserMessage} version={version(message())} actions={props.actions} />
+                  </If>
                 </If>
               </View>
             );

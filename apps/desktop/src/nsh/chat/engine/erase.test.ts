@@ -1,0 +1,96 @@
+import { expect, test } from "nsh/test";
+import { createChatEngine } from "./engine";
+import { type ChatStorage, memoryValues, plainStorage } from "./storage";
+import { decode, encode, recordsOf } from "./stored";
+import { activePath, textOf, versionsOf } from "./tree";
+import { ChatError, type ChatTransport, type Conversation, type Message, type MessagePart } from "./types";
+import { contextOf } from "./wire";
+
+const transport: ChatTransport = {
+  verify: async () => {}, listModels: async () => [], check: async () => ({ state: "verified" }),
+  start: () => Promise.reject(new ChatError("network", "None.")), follow: () => { throw new ChatError("network", "None."); }, cancel: async () => {},
+};
+const user = (id: string, parentId: string | null, createdAt: number, ...parts: MessagePart[]): Message =>
+  ({ role: "user", id, parentId, createdAt, parts: [...parts, { type: "text", text: `Question ${id}` }] });
+const reply = (id: string, parentId: string, createdAt: number): Message => ({
+  role: "assistant", id, parentId, createdAt, model: "m", status: "done", parts: [{ type: "text", text: `Answer ${id}` }], responses: [],
+  run: { id: `run-${id}`, cursor: 1, at: 1, state: "over" }, verification: { state: "verified" },
+} as Message);
+const image: MessagePart = { type: "image", id: "picture", name: "a.png", dataUrl: "" };
+
+/** One question in two versions with the same image, and more after the second. */
+const chat: Conversation = {
+  id: "chat", title: "Question q1", createdAt: 1, updatedAt: 1, chosen: {},
+  messages: [user("q1", null, 1, image), reply("a1", "q1", 2), user("q1b", null, 3, image), reply("a1b", "q1b", 4), user("q2", "a1b", 5), reply("a2", "q2", 6)],
+};
+
+async function saved(wrap: (storage: ChatStorage) => ChatStorage = (storage) => storage) {
+  const values = memoryValues();
+  const storage = plainStorage(values);
+  for (const record of recordsOf(chat)) await storage.write(record);
+  await storage.writeBlob("chat", "picture", "data:image/png;base64,AA==");
+  const summary = (id: string, parentId: string) => storage.write({ chat: "chat", id, revision: 1, data: encode({ role: "compaction", id, parentId, createdAt: 9, summary: "What was said" }) });
+  await summary("early", "a1b");
+  await summary("late", "a2");
+  const open = async () => {
+    const engine = createChatEngine({ transport, storage: wrap(storage), account: "account", device: memoryValues(), onChange: () => {} });
+    await engine.load();
+    engine.select("chat");
+    await engine.readAll(["chat"]);
+    return { engine, now: () => engine.state().conversations.find(({ id }) => id === "chat")! };
+  };
+  const everything = async () => JSON.stringify(await Promise.all((await values.keys()).map((key) => values.getItem(key))));
+  return { storage, open, everything };
+}
+const shown = (conversation: Conversation) => activePath(conversation).map(({ id, erased }) => erased ? "deleted" : id);
+
+test("deleting one message leaves nothing of it but its place, on every device", async () => {
+  const { storage, open, everything } = await saved();
+  const { engine, now } = await open();
+  await engine.erase("q2", false);
+  await engine.saved();
+  expect(shown(now())).toEqual(["q1b", "a1b", "deleted", "a2"]);
+  expect(decode((await storage.record("chat", "q2"))!.data)).toEqual({ role: "user", id: "q2", parentId: "a1b", createdAt: 5, erased: true });
+  expect((await everything()).includes("Question q2")).toBe(false);
+  // The summary up to it is gone, the one before it stays, and neither is a message.
+  expect([await storage.record("chat", "late"), Boolean(await storage.record("chat", "early"))]).toEqual([undefined, true]);
+  const other = await open();
+  expect(shown(other.now())).toEqual(["q1b", "a1b", "deleted", "a2"]);
+  expect(contextOf({ messages: activePath(other.now()) }).map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
+  // With its last follower gone, its place is not needed any more.
+  await other.engine.erase("a2", false);
+  expect(shown(other.now())).toEqual(["q1b", "a1b"]);
+});
+
+test("deleting all that follows, and what the versions of a message share", async () => {
+  const { storage, open } = await saved();
+  const { engine, now } = await open();
+  await engine.erase("q1b", true);
+  await engine.saved();
+  expect([shown(now()), versionsOf(now(), now().messages[0]!).length]).toEqual([["q1", "a1"], 1]);
+  expect(Boolean(await storage.readBlob("chat", "picture"))).toBe(true);
+  await engine.erase("q1", false);
+  await engine.saved();
+  expect([Boolean(await storage.readBlob("chat", "picture")), now().title.includes("Question")]).toEqual([false, false]);
+  await engine.erase("a1", false);
+  await engine.saved();
+  expect([now(), await storage.records("chat")]).toEqual([undefined, []]);
+});
+
+test("a message that another device added meanwhile goes too, and one that cannot be deleted stays", async () => {
+  let before = async () => {};
+  const { storage, open, everything } = await saved((storage) => ({ ...storage, erase: async (id, erased) => { await before(); return storage.erase(id, erased); } }));
+  const { engine, now } = await open();
+  before = () => Promise.reject(new ChatError("network", "None."));
+  await expect(engine.erase("q2", true)).rejects.toThrow();
+  expect(shown(now())).toEqual(["q1b", "a1b", "q2", "a2"]);
+  before = async () => {
+    before = async () => {};
+    await storage.write({ chat: "chat", id: "a2", revision: 2, data: encode(reply("a2", "q2", 6)) });
+    await storage.write({ chat: "chat", id: "q3", revision: 1, data: encode(user("q3", "a2", 7)) });
+  };
+  await engine.erase("q2", true);
+  await engine.saved();
+  expect([shown(now()), now().messages.map(textOf).includes("Question q2")]).toEqual([["q1b", "a1b"], false]);
+  expect(/Question q[23]|Answer a2/.test(await everything())).toBe(false);
+});

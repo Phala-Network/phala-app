@@ -21,6 +21,7 @@ export interface MessageActions {
   sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
   switchVersion: (message: Message, step: number) => void;
+  remove: (message: Message) => void;
   quote: (passage: string) => void;
   openBilling: () => void;
 }
@@ -33,6 +34,15 @@ export interface Version {
 
 function Action(props: { label: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
   return <IconButton ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
+}
+
+function MenuButton(props: { label: string; icon: IconSource }) {
+  return (
+    <View role="button" focusable accessibilityLabel={props.label}
+      class="size-8 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      <Icon source={props.icon} />
+    </View>
+  );
 }
 
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
@@ -57,6 +67,27 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
         <Action label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, 1)} />
       </View>
     </If>
+  );
+}
+
+/** Actions that are rarely needed. */
+function More(props: { message: Message; actions: MessageActions }) {
+  return (
+    <If when={!props.actions.busy()} else={<Action label={t("message.more")} icon={icons.ellipsis} disabled onPress={() => {}} />}>
+      <Menu trigger={<MenuButton label={t("message.more")} icon={icons.ellipsis} />}>
+        <MenuItem label={t("message.delete")} icon={icons.trash} destructive onSelect={() => props.actions.remove(props.message)} />
+      </Menu>
+    </If>
+  );
+}
+
+/** Where a deleted message was, while others still follow it. */
+export function DeletedMessage(props: { message: Message; version: Version; actions: MessageActions }) {
+  return (
+    <View class="min-h-8 flex-row flex-wrap items-center gap-2 py-2" classList={{ "justify-end": props.message.role === "user" }}>
+      <Note text={t("message.deleted")} />
+      <Versions message={props.message} version={props.version} actions={props.actions} />
+    </View>
   );
 }
 
@@ -88,6 +119,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
             onPress={() => void copy(props.message.id, text())} />
         </If>
         <Action label={t("message.edit")} icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.edit(props.message)} />
+        <More message={props.message} actions={props.actions} />
       </View>
     </View>
   );
@@ -96,6 +128,8 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
 export function Reply(props: {
   message: AssistantMessage;
   version: Version;
+  /** The message it answers is still there, so it can be asked for again. */
+  asked: boolean;
   /** Nothing follows it, so it can go on. */
   last: boolean;
   /** Its stream is lost for now. */
@@ -138,7 +172,7 @@ export function Reply(props: {
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
-          <If when={props.last}>
+          <If when={props.last && (text() || props.asked)}>
             <Button size="xs" label={text() ? t("message.continue") : t("common.tryAgain")} disabled={props.actions.busy() || !props.actions.ready()}
               onPress={() => (text() ? props.actions.resume : props.actions.retry)(props.message)} />
           </If>
@@ -155,7 +189,7 @@ export function Reply(props: {
               <If when={error().kind !== "verification"}>
                 <View class="flex-row gap-2">
                   <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={props.actions.openBilling} /></If>
-                  <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
+                  <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} /></If>
                 </View>
               </If>
             </View>
@@ -169,9 +203,10 @@ export function Reply(props: {
             <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
               onPress={() => void copyReply(props.message)} />
           </If>
-          <If when={!props.message.error}>
+          <If when={!props.message.error && props.asked}>
             <Again message={props.message} actions={props.actions} />
           </If>
+          <More message={props.message} actions={props.actions} />
         </View>
       </If>
     </View>
@@ -184,12 +219,7 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
   const disabled = () => actions.busy() || !actions.ready();
   return (
     <If when={!disabled()} else={<Action label={t("message.regenerate")} icon={icons.refreshCw} disabled onPress={() => {}} />}>
-      <Menu trigger={
-        <View role="button" focusable accessibilityLabel={t("message.regenerate")}
-          class="size-8 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-          <Icon source={icons.refreshCw} />
-        </View>
-      }>
+      <Menu trigger={<MenuButton label={t("message.regenerate")} icon={icons.refreshCw} />}>
         <MenuItem label={t("common.tryAgain")} icon={icons.refreshCw} onSelect={() => actions.retry(props.message)} />
         <If when={textOf(props.message)}>
           <MenuItem label={t("again.shorter")} icon={icons.listMinus} onSelect={() => actions.retry(props.message, WISHES.shorter)} />

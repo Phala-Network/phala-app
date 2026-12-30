@@ -43,6 +43,7 @@ for (const colorScheme of ["light", "dark"]) {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.emulateMedia({ colorScheme });
     await open(page);
+    await expect(page.getByRole("button", { name: "Why the orders query is slow", exact: true })).toBeVisible();
     await expectAccessible(page, "a new chat");
     await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
     await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();

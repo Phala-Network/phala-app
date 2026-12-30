@@ -10,9 +10,15 @@ const errors = [];
 const outside = (url) => url.hostname === "127.0.0.1";
 const { service: { address }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
+const watch = (context) => {
+  context.on("weberror", (event) => errors.push(event.error().message));
+  // What the headers of the build forbid.
+  context.on("console", (message) => { if (/Content.Security.Policy/i.test(message.text())) errors.push(message.text()); });
+};
+
 test.beforeEach(({ context }) => {
   errors.length = 0;
-  context.on("weberror", (event) => errors.push(event.error().message));
+  watch(context);
 });
 test.afterEach(() => expect(errors).toEqual([]));
 
@@ -27,12 +33,6 @@ async function addPasskeyDevice(page) {
   return { devtools, authenticatorId };
 }
 
-/** Another device of the same user, with nothing on it yet. */
-async function newDevice(browser) {
-  const context = await browser.newContext();
-  context.on("weberror", (event) => errors.push(event.error().message));
-  return context.newPage();
-}
 /** Answers in place of a server until the function it returns is called. The route itself stays: Firefox can fail to take one off. */
 async function standIn(page, address, answer) {
   let on = true;
@@ -40,6 +40,12 @@ async function standIn(page, address, answer) {
   return () => { on = false; };
 }
 
+/** Another device of the same user, with nothing on it yet. */
+async function newDevice(browser) {
+  const context = await browser.newContext();
+  watch(context);
+  return context.newPage();
+}
 
 test("a chat is there again after a reload, and on a second device with the recovery code", async ({ page, browser }) => {
   const user = newUser();
@@ -135,6 +141,28 @@ test("a new question goes to the other instance while one is drained for an upda
   } finally {
     await request.delete(operator, { data: origin });
   }
+});
+
+test("a request whose connection hangs goes out once more", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  let hung = 0;
+  const work = await standIn(page, "**/.well-known/ohttp-gateway", () => { hung++; });
+  await send(page, "Did it arrive?");
+  await expect.poll(() => hung).toBeGreaterThan(0);
+  await page.waitForTimeout(1_000);
+  work();
+  await expect(page.getByText("You said: Did it arrive?")).toBeVisible({ timeout: 25_000 });
+});
+
+test("the build says what its server has to send", async ({ page }) => {
+  const headers = (await page.goto("/")).headers();
+  expect(headers["content-security-policy"]).toContain("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self';");
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(headers["permissions-policy"]).toContain("camera=()");
+  const list = await page.request.get("/list/metadata/timestamp.json");
+  expect(list.headers()["cache-control"]).toBe("no-store");
 });
 
 test("a lost connection does not stop the reply, Stop does", async ({ page }) => {

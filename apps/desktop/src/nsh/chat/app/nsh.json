@@ -33,11 +33,6 @@
         "https",
         "http"
       ]
-    },
-    "fs": {
-      "write": [
-        "${homeDir}"
-      ]
     }
   }
 }

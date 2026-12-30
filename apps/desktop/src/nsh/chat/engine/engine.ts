@@ -1,7 +1,7 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { uuidv7 } from "./ids";
 import { createRecords } from "./records";
-import { applyEvent, changeReply, cutTitle, endReply, type ReceivedEvent } from "./reply";
+import { applyEvent, changeReply, cutTitle, endReply, type ReceivedEvent, withProof } from "./reply";
 import type { ChatStorage } from "./storage";
 import { activePath, append, attachmentsOf, choose, textOf, versionsOf } from "./tree";
 import {
@@ -289,7 +289,7 @@ export function createChatEngine(options: EngineOptions) {
       if (message.role !== "assistant" || message.status !== "streaming") continue;
       const run = followers.get(message.id);
       if (run) close(run);
-      updateReply(id, message.id, (reply) => ({ ...reply, status: "stopped", verification: undefined, run: { ...reply.run, state: "cancelling" } }));
+      updateReply(id, message.id, (reply) => withProof({ ...reply, status: "stopped", run: { ...reply.run, state: "cancelling" } }));
       save(id);
       void cancel(id, message.id, message.run.id);
     }
@@ -317,10 +317,9 @@ export function createChatEngine(options: EngineOptions) {
 
   /** Asks for a reply to the message shown last. */
   const answer = (id: string, parentId: string, model: string) => {
-    const reply: AssistantMessage = {
-      role: "assistant", id: newId(), parentId, createdAt: now(), model, parts: [], status: "streaming",
-      verification: { state: "verifying" }, run: newRun(),
-    };
+    const reply = withProof({
+      role: "assistant", id: newId(), parentId, createdAt: now(), model, parts: [], status: "streaming", proofs: [], run: newRun(),
+    }, { state: "verifying" });
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now() }));
     run(id, reply.id, model);
   };
@@ -449,9 +448,8 @@ export function createChatEngine(options: EngineOptions) {
       if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
       if (previous) close(previous);
-      updateReply(id, replyId, (current) => ({
-        ...current, status: "streaming", truncated: undefined, verification: { state: "verifying" }, run: newRun(),
-      }));
+      const next = newRun();
+      updateReply(id, replyId, (current) => withProof({ ...current, status: "streaming", truncated: undefined, run: next }, { state: "verifying" }));
       run(id, replyId, reply.model, true);
     },
 

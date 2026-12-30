@@ -4,6 +4,7 @@ import { sampleService } from "../pilot/runs";
 import { createChatEngine } from "./engine";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
 import { displayMath } from "./markdown";
+import { verificationOf } from "./reply";
 import { type ChatStorage, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
 import { activePath, textOf, versionsOf } from "./tree";
@@ -146,7 +147,7 @@ test("a stopped reply keeps its text and ignores what arrives later", async () =
   engine.stop();
   requests[0]!.push({ type: "text", text: "lo" });
   await settle();
-  expect([textOf(last()), last().status, last().verification]).toEqual(["Hel", "stopped", undefined]);
+  expect([textOf(last()), last().status, verificationOf(last())]).toEqual(["Hel", "stopped", undefined]);
   expect(cancelled).toEqual([requests[0]!.turn.id]);
 });
 
@@ -403,6 +404,29 @@ test("a reply cut off at the length limit goes on in the same message", async ()
   expect(last().truncated).toBe(undefined);
 });
 
+test("a reply written by several runs is only as proven as its weakest one", async () => {
+  const { engine, requests, last } = await ready();
+  const finish = async (state: "verified" | "failed", truncated: boolean) => {
+    requests.at(-1)!.push({ type: "text", text: "x" }, { type: "finish", truncated }, { type: "verification", verification: { state } });
+    requests.at(-1)!.end();
+    await settle();
+  };
+  engine.send({ text: "one" }, "m");
+  await finish("failed", true);
+  engine.resume(last().id);
+  expect(verificationOf(last())?.state).toBe("failed");
+  await finish("verified", false);
+  expect([verificationOf(last())?.state, last().proofs.length]).toEqual(["failed", 2]);
+
+  engine.retry(last().id, "m");
+  await finish("verified", true);
+  expect(verificationOf(last())?.state).toBe("verified");
+  engine.resume(last().id);
+  expect(verificationOf(last())?.state).toBe("verifying");
+  engine.stop();
+  expect(verificationOf(last())).toBe(undefined);
+});
+
 test("a reply keeps streaming into its conversation while another is open", async () => {
   const { engine, requests, messages, texts } = await ready();
   engine.send({ text: "one" }, "m");
@@ -521,7 +545,7 @@ function chat(id: string, title: string, updatedAt: number, texts: string[] = []
     id, title, createdAt: updatedAt, updatedAt, chosen: {}, ...extra,
     messages: texts.map((text, at) => ({
       id: `${id}${at}`, parentId: at ? `${id}${at - 1}` : null, createdAt: updatedAt, parts: [{ type: "text", text }],
-      ...(at % 2 ? { role: "assistant", model: "m", status: "done", run: { id: "", cursor: 0, at: 0, state: "over" } } : { role: "user" }),
+      ...(at % 2 ? { role: "assistant", model: "m", status: "done", proofs: [], run: { id: "", cursor: 0, at: 0, state: "over" } } : { role: "user" }),
     })),
   };
 }

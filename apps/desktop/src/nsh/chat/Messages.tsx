@@ -3,6 +3,7 @@ import { TextView } from "nsh/base";
 import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { EncryptionLock } from "./Encryption";
+import { verificationOf } from "./engine/reply";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, ReasoningPart, UserMessage } from "./engine/types";
 import { Caret, Markdown } from "./Markdown";
@@ -97,7 +98,7 @@ export function Reply(props: {
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
         <Text class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
-        <If when={props.message.verification}>
+        <If when={verificationOf(props.message)}>
           {(verification) => <EncryptionLock scope="reply" verification={verification()} sample={props.sample} />}
         </If>
       </View>
@@ -111,7 +112,10 @@ export function Reply(props: {
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
-          <If when={props.last}><Button size="xs" label="Continue" disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.resume(props.message)} /></If>
+          <If when={props.last}>
+            <Button size="xs" label={text() ? "Continue" : "Try again"} disabled={props.actions.busy() || !props.actions.ready()}
+              onPress={() => (text() ? props.actions.resume : props.actions.retry)(props.message)} />
+          </If>
         </View>
       </If>
       <If when={props.message.status === "stopped"}><Note text="You stopped this reply." /></If>

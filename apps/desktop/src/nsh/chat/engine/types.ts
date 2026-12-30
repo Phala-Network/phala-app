@@ -86,6 +86,12 @@ export interface Verification {
   detail?: string;
 }
 
+/** What this device found out about one run. Without a verification nothing is proven, as when the run was stopped. */
+export interface Proof {
+  run: string;
+  verification?: Verification;
+}
+
 interface MessageBase {
   id: string;
   /** The message this one follows; `null` for the first. Messages with one parent are versions of each other. */
@@ -119,7 +125,8 @@ export interface AssistantMessage extends MessageBase {
   /** The model reached its output limit, so the text ends early. */
   truncated?: boolean;
   error?: { kind: ChatErrorKind; message: string };
-  verification?: Verification;
+  /** One for each run that wrote a part of this reply, oldest first. */
+  proofs: readonly Proof[];
   /** The run that writes this reply, or the last one that did. */
   run: RunProgress;
 }

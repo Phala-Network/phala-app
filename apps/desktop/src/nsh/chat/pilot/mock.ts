@@ -119,8 +119,8 @@ function sent(id: string, parentId: string | null, createdAt: number, text: stri
 
 function replied(id: string, parentId: string, createdAt: number, { reasoning, text }: Sample, model: string): AssistantMessage {
   return {
-    role: "assistant", id, parentId, createdAt, model, status: "done", verification: { state: "verified" },
-    run: { id, cursor: 1, at: createdAt, state: "over" },
+    role: "assistant", id, parentId, createdAt, model, status: "done",
+    proofs: [{ run: id, verification: { state: "verified" } }], run: { id, cursor: 1, at: createdAt, state: "over" },
     parts: [...(reasoning ? [{ type: "reasoning" as const, text: reasoning, ms: 4000 }] : []), { type: "text", text }],
   };
 }

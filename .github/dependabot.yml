@@ -1,38 +1,7 @@
-# Dependabot version updates for the gateway, desktop app and clients.
-# `chore(deps)` commits do not bump the desktop version
-# or appear in its release-please changelog. Clients releases are manual; see
-# clients/releasing.md.
+# Dependabot version updates. `chore(deps)` commits do not bump the version or
+# appear in the release-please changelog.
 version: 2
 updates:
-  # Review each verifier SDK and its trust roots in a separate PR.
-  - package-ecosystem: uv
-    directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore(verifier)
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-        exclude-patterns:
-          - tinfoil
-          - secretvm-verify
-          - dcap-qvl
-        update-types:
-          - minor
-          - patch
-
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore(verifier)
-    allow:
-      - dependency-name: dcap-qvl
-      - dependency-name: dstack-sdk
-
   # The release-submit Dockerfile owns the desktop packaging images and their
   # digest pins.
   - package-ecosystem: docker
@@ -96,31 +65,6 @@ updates:
           - windows-registry
           - windows-result
       desktop-cargo:
-        patterns:
-          - "*"
-        update-types:
-          - minor
-          - patch
-
-  - package-ecosystem: npm
-    directory: /clients
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore(clients)
-    # Advance exact pins without widening them for the published verifier.
-    versioning-strategy: increase
-    ignore:
-      # Review type majors against the verifier's Node >=20.18.1 floor.
-      - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
-      # Preserve Node >=20.18.1 support; undici 8 requires Node >=22.19.0.
-      - dependency-name: undici
-        update-types: ["version-update:semver-major"]
-    groups:
-      # Runtime and crypto dependencies stay in individual PRs for review.
-      clients-dev:
-        dependency-type: development
         patterns:
           - "*"
         update-types:

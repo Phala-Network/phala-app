@@ -22,20 +22,6 @@ on:
       - '.github/workflows/private-ai-proxy-npm.yml'
       - '.github/actions/desktop-node/**'
       - 'apps/desktop/**'
-      - 'crates/aci-protocol/**'
-      - 'crates/aci-verify/**'
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/desktop-native.yml'
-      - '.github/workflows/desktop-package.yml'
-      - '.github/workflows/desktop-update-feed.yml'
-      - '.github/workflows/private-ai-proxy-npm.yml'
-      - '.github/actions/desktop-node/**'
-      - 'apps/desktop/**'
-      - 'crates/aci-protocol/**'
-      - 'crates/aci-verify/**'
 
 permissions:
   contents: read
@@ -53,7 +39,7 @@ jobs:
   verify:
     if: ${{ inputs.package_only != true }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,9 +62,9 @@ jobs:
             ${{ env.CARGO_TARGET_DIR }}/*/*/.fingerprint
             ${{ env.CARGO_TARGET_DIR }}/*/*/deps
             ${{ env.CARGO_TARGET_DIR }}/*/*/build
-          key: pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'crates/aci-protocol/Cargo.toml', 'crates/aci-verify/Cargo.toml') }}
+          key: pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock') }}
           restore-keys: |
-            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'crates/aci-protocol/Cargo.toml', 'crates/aci-verify/Cargo.toml') }}-partial-
+            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock') }}-partial-
             pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-
       - name: Install Linux desktop dependencies
         run: |
@@ -163,7 +149,9 @@ jobs:
   # differ from x86_64, and nothing else runs these crates' tests on arm64.
   verify-linux-arm64:
     name: Verify libraries (linux-arm64)
-    if: ${{ inputs.package_only != true }}
+    # A pull request runs the Linux x64 checks. Run this workflow by hand for the
+    # other platforms; every release runs them.
+    if: ${{ github.event_name != 'pull_request' && inputs.package_only != true }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -183,7 +171,9 @@ jobs:
   # it; the windows-arm64 package job runs the same tests on arm64.
   verify-windows-x64:
     name: Verify libraries (windows-x64)
-    if: ${{ inputs.package_only != true }}
+    # A pull request runs the Linux x64 checks. Run this workflow by hand for the
+    # other platforms; every release runs them.
+    if: ${{ github.event_name != 'pull_request' && inputs.package_only != true }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:

@@ -44,7 +44,7 @@ Working on it:
 - [Mac App Store preparation](docs/mac-app-store.md)
 - [Codex baseline and catalog refresh](docs/codex-catalog.md)
 - [Live end-to-end test](e2e/README.md)
-- [ACI specification](../../spec/aci.md)
+- [ACI specification](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/spec/aci.md)
 
 ## Repository Layout
 
@@ -58,8 +58,8 @@ Working on it:
 | `core` | Client side shared by the app, CLI and background service: contracts, the management API and its client, the local endpoint, the `config.toml` model, paths |
 | `runtime` | Persistent background service: controller, settings files, the management API server, verifier sessions, usage, account login, web UI |
 | `agent-bridge` | Coding-agent bridge: Local API proxy, agent tokens, catalog, reversible agent configuration, and the `private-ai-proxy-helper` binary |
-| `../../crates/aci-protocol` | Shared ACI wire types and deterministic encoding rules |
-| `../../crates/aci-verify` | Shared policy-neutral ACI verification mechanisms: report binding, dstack event-log replay and KMS custody chain, declared TLS selection |
+| [`aci-protocol`](https://github.com/Dstack-TEE/private-ai-gateway/tree/main/crates/aci-protocol) | Shared ACI wire types and deterministic encoding rules |
+| [`aci-verify`](https://github.com/Dstack-TEE/private-ai-gateway/tree/main/crates/aci-verify) | Shared policy-neutral ACI verification mechanisms: report binding, dstack event-log replay and KMS custody chain, declared TLS selection |
 | [`brand`](brand/dstack/README.md) | Source branding and icon assets |
 | [`npm`](npm/README.md) | npm packaging of the CLI |
 | `scripts` | Reproducible build, packaging, and release tooling |

@@ -59,7 +59,7 @@ test("only release tags publish, after every package, in order", async () => {
   // Only release tags start Desktop release, so its run number counts releases.
   assert.deepEqual(release.on, { push: { tags: ["desktop-v*"] } });
   assert.equal(release.jobs.release.uses, "./.github/workflows/desktop-native.yml");
-  assert.equal(direct.on.push.tags, undefined);
+  assert.equal(direct.on.push, undefined);
   assert.equal(direct.jobs["mac-app-store"].with.build_number, "${{ needs.version.outputs.app_store_build_number }}");
   // npm trusted publishing checks the top-level workflow, so the npm
   // publisher is dispatched, never called.

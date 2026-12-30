@@ -25,8 +25,8 @@ name = "private-ai-proxy-service"
 path = "service.rs"
 
 [dependencies]
-aci-protocol = { path = "../../../crates/aci-protocol" }
-aci-verify = { path = "../../../crates/aci-verify" }
+aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+aci-verify = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
 agent-bridge = { package = "private-ai-proxy-agent-bridge", path = "../agent-bridge" }
 anyhow = "1"
 async-stream = "0.3"

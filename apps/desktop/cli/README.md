@@ -23,14 +23,14 @@ The CLI maps verification outcomes to a pass, fail, or honest skip.
 
 Deliberate differences from the specification, such as the CLI's honest skips
 and checks only a relying party can run, are recorded in
-[the ACI conformance notes](../../../docs/reviews/aci-spec-conformance-gaps.md).
-[The ACI quickstart](../../../docs/quickstart.md) walks through the commands
+[the ACI conformance notes](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/reviews/aci-spec-conformance-gaps.md).
+[The ACI quickstart](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/quickstart.md) walks through the commands
 against a live deployment.
 
 A session contains an establishing-evidence snapshot. A reused session does not supply evidence from every later verification round. Session and evidence hashes prove integrity; they do not perform provider-specific deep audit. Fixed session pins require explicit replacement after expiry or material migration.
 
 `pap serve` supports serving constraints on multipart
-`POST /v1/audio/transcriptions` and `POST /v1/images/edits` requests; see [ACI §5.3](../../../spec/aci.md#53-serving-constraints-aggregators).
+`POST /v1/audio/transcriptions` and `POST /v1/images/edits` requests; see [ACI §5.3](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/spec/aci.md#53-serving-constraints-aggregators).
 The `X-ACI-Provider` carrier must be US-ASCII; use JSON `\uXXXX` escapes for
 non-ASCII string values.
 

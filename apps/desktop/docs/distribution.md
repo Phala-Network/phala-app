@@ -71,16 +71,11 @@ release with that changelog section as its notes.
   not mention the marker anywhere else in the PR description, and separate
   entries with blank lines. Then run `Desktop release PR` manually to refresh
   the release PR.
-- **Shared crates**: release-please assigns a commit to Private AI Proxy only
-  if it changes a file under `apps/desktop/`
-  ([commit splitting](https://github.com/googleapis/release-please/blob/v17.11.2/src/util/commit-split.ts)),
-  and it has no option to add other paths. A commit that changes only
-  `crates/aci-protocol` or `crates/aci-verify` therefore never reaches the
-  Private AI Proxy changelog or version, even when run manually. When such a
-  change affects Private AI Proxy, include a change under `apps/desktop/` in
-  the same commit, or follow it with an empty commit whose Conventional Commit
-  title describes the user-visible change (release-please counts an empty commit for
-  every package), then run `Desktop release PR` manually.
+- **Shared crates**: `aci-protocol` and `aci-verify` come from
+  [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at the commit pinned in `cli/Cargo.toml` and
+  `runtime/Cargo.toml`. To take a change, update both `rev` values and
+  `Cargo.lock` in one commit whose Conventional Commit title describes the
+  user-visible change.
 
 The tag starts `Desktop release` (`desktop-release.yml`), which runs only for
 release tags and calls `Desktop Native Shell` (`desktop-native.yml`) at the tagged
@@ -219,7 +214,7 @@ version, and `<next-patch>` the patch version after `<version>`.
 
 #### Checking and restoring the package-host feeds
 
-The **Resolve the published stable desktop release** job in the nightly
+The **Resolve the published stable desktop release** job in the manual
 **Desktop live E2E** workflow checks both `latest.json` and `latest-version`
 on each channel. The stable files must match the latest published stable
 desktop release. The beta files must be at least as new as the greater of the
@@ -256,7 +251,7 @@ agent jobs, Linux systemd installs, macOS DMG installs, Windows NSIS installs
 and the Windows script rows. Record the run and its head SHA. Run the gate again if
 `main` advances before the release PR is merged.
 
-The nightly and manual no-tag runs report independently failing published
+Manual runs without a tag report independently failing published
 channels under `published stable <version> channel check`. Read **Release
 gate** for the candidate verdict and the channel jobs for the published
 version's results. Check the upgrade logs for the previous stable version.

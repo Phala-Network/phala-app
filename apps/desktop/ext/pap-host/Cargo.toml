@@ -12,12 +12,16 @@ name = "dock"
 harness = false
 
 [features]
-mac-app-store = ["private-ai-proxy-core/mac-app-store"]
+mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store/protected"]
 
 [dependencies]
 private-ai-proxy-core = { path = "../../core" }
 nsh-core = "=0.10.0"
 base64 = "0.23"
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+hex = "0.4"
+keyring-core = "1"
+sha2 = "0.11"
 minisign-verify = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 tempfile = "3"
@@ -33,6 +37,7 @@ tracing = "0.1"
 auto-launch = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
 nsh-updater = "=0.10.0"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
 objc2-service-management = "0.3"
@@ -43,11 +48,13 @@ objc2 = "0.6"
 block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1", default-features = false }
 windows-registry = "0.101"
 windows = { version = "0.101", features = ["UI_Notifications"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "6"
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [dev-dependencies]
 minisign = "0.11"

@@ -3,6 +3,7 @@
 use desktop_core::agent_access;
 mod alerts;
 mod autostart;
+mod chat_history;
 mod cli;
 mod clipboard;
 mod distribution;
@@ -13,6 +14,7 @@ mod supervision;
 mod tray;
 mod update;
 
+use chat_history::{credential_store, ChatHistory};
 use desktop_core::{
     agents::Agent,
     brand::AboutLink,
@@ -485,7 +487,45 @@ async fn save(name: &str, value: Value) -> Result<(), String> {
     }
     Ok(())
 }
+/// The chat history of one account, for the chat's own storage.
+async fn chat_history(name: &str, params: &Value) -> Result<Value, String> {
+    static HISTORY: OnceLock<ChatHistory> = OnceLock::new();
+    let name = name.to_owned();
+    let account: String = field(params, "account")?;
+    let key: Option<String> = field(params, "key")?;
+    let data: Option<String> = field(params, "data")?;
+    // The credential store may ask the user, so nothing else waits for it.
+    blocking(move || {
+        let history = match HISTORY.get() {
+            Some(history) => history,
+            None => {
+                let dir = desktop_core::paths::app_data_dir()?.join("chats");
+                HISTORY.get_or_init(|| ChatHistory::new(dir, credential_store()))
+            }
+        };
+        let done = match (name.as_str(), key, data) {
+            ("chat_history_open", None, None) => history.open(&account).map(|opened| json!(opened)),
+            ("chat_history_set", Some(key), Some(data)) => {
+                history.set(&account, &key, &data).map(|()| Value::Null)
+            }
+            ("chat_history_remove", Some(key), None) => {
+                history.remove(&account, &key).map(|()| Value::Null)
+            }
+            ("chat_history_clear", None, None) => history.clear(&account).map(|()| Value::Null),
+            _ => return Err(INVALID.into()),
+        };
+        done.map_err(|error| {
+            tracing::warn!("Chat history: {error}");
+            "The chat history on this device could not be read or saved.".into()
+        })
+    })
+    .await
+}
+
 async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
+    if name.starts_with("chat_history_") {
+        return Ok(chat_history(name, &params).await?);
+    }
     let host = host().await;
     let client = host.0.clone();
     match name {

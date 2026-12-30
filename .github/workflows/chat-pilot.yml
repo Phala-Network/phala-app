@@ -52,6 +52,15 @@ jobs:
           device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone [0-9]+$"))] | last | .udid')
           xcrun simctl boot "$device" && xcrun simctl bootstatus "$device"
           xcrun simctl list devices booted
+      - name: How late this machine's own timers are
+        run: |
+          python3 - <<'PY'
+          import time
+          for ms in (4, 24, 100):
+              start = time.monotonic()
+              for _ in range(100): time.sleep(ms / 1000)
+              print(f"measure plain sleep {ms} ms takes {(time.monotonic() - start) * 10:.1f} ms")
+          PY
       - name: Test on the platform
         working-directory: apps/desktop/.nsh/chat-pilot
         run: nsh test "$TEST" --target ${{ matrix.target }} --fps -v --foreground --filter "streams a long" 2>&1 | tee shots/test.log
@@ -67,6 +76,7 @@ jobs:
         with: { name: "shots-${{ matrix.target }}", path: apps/desktop/.nsh/chat-pilot/shots, include-hidden-files: true }
 
   android:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

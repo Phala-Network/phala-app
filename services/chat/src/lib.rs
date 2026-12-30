@@ -13,14 +13,17 @@ mod error;
 mod gateway;
 mod guest;
 mod issuer;
+mod job;
 mod link;
 mod ohttp;
 mod proof;
 mod registry;
 mod reply;
+mod request;
 mod routes;
 mod runs;
 mod store;
+mod title;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -112,7 +115,7 @@ struct State {
     pool: PgPool,
     issuers: Vec<Arc<issuer::Issuer>>,
     registry: registry::Registry,
-    /// Accounts that changed, on any instance.
+    /// Vaults that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
 }
 
@@ -206,10 +209,10 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
     loop {
         match listener.recv().await {
             Ok(note) => {
-                if let Ok(account) = note.payload().parse() {
+                if let Ok(vault) = note.payload().parse() {
                     // Nobody may be waiting.
-                    let _ = app.changed.send(account);
-                    let held = app.registry.held_by(account);
+                    let _ = app.changed.send(vault);
+                    let held = app.registry.held_by(vault);
                     if !held.is_empty() {
                         let app = app.clone();
                         // A failure is logged where it happens. The next
@@ -239,5 +242,8 @@ async fn purge(app: App) {
     loop {
         tick.tick().await;
         let _ = store::purge(&app.pool).await;
+        if let Ok((many_vaults, at_the_limit)) = store::unusual_people(&app.pool).await {
+            tracing::info!(many_vaults, at_the_limit, "people");
+        }
     }
 }

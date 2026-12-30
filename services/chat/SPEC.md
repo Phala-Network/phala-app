@@ -60,6 +60,8 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 
 - *Before unlocking*, a signed-in device gets a list of the person's vaults: id, day made, day last used, key version, wrapped keys and a date of deletion if one was asked for. It tries the user's passkey or recovery code on them.
 - *Nobody can slip in a vault of theirs.* A device uses a vault only if the user's own passkey or code opens a wrap and the service then accepts the access secret made from that key for that very id. A wrap copied into a vault of somebody else fails the second test. A device makes a vault only with a key it has just made itself, never because the service offers one, and asks the user first if there are vaults it cannot open.
+- *Only for its operator* is there a way to mislead a device: who controls the database can let the owner's secret lead to another row. The service then names another vault id than the one the secret was made for, so the device stops. Nothing leaks even if it does not look: what the owner's keys sealed opens for nobody else, and the service refuses records that were sealed for another vault. A device keeps to the vault it used before and never changes to another by itself.
+- *The client shows every vault* of the person, with both dates and a way to delete it, so that an owner sees one they did not make. It then says to sign out all other sign-ins.
 - *Deleting* is immediate with the access secret. Without it, for a user who lost the key, a vault goes after 90 days in which nobody used it; any use cancels that.
 - *Limits* bind only the making of vaults, so that nobody can use up what an existing one needs:
 
@@ -88,17 +90,17 @@ Everything visible in the database, besides ciphertext sizes:
 
 ```sql
 people   (issuer, subject, vaults_made)
-accounts (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, created_at, used_on, deletion_asked_on)
-key_wraps(account_id, id, key_version, kind, wrapped, removal_verifier, created_at)
-chats    (account_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
-records  (account_id, chat_id, id, revision, seq, ciphertext, updated_at)
-blobs    (account_id, chat_id, id, ciphertext, created_at)
-runs     (account_id, id, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
+vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, created_at, used_on, deletion_asked_on)
+key_wraps(vault_id, id, key_version, kind, wrapped, removal_verifier, created_at)
+chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
+records  (vault_id, chat_id, id, revision, seq, ciphertext, updated_at)
+blobs    (vault_id, chat_id, id, ciphertext, created_at)
+runs     (vault_id, id, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 ```
 
-A row of `accounts` is a vault. Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record.
 
-- **Sync:** writes take the next `accounts.seq` under a row lock; clients read changes after a cursor.
+- **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor.
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
 - **Deletion** needs the access secret and is immediate. It removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
 - **Limits:** record 1 MiB, image 10 MiB, vault 2 GiB or 64 MiB (§2), wrapped keys included; 64 key wraps. Documents store extracted text only.
@@ -118,7 +120,7 @@ The database is a managed Postgres near the instances, with 7-day recovery. The 
 - Two dstack instances, updated one at a time after draining. KMS protects only the disk, which the service never writes.
 - Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are database and metrics credentials.
 - The compose has no pre-launch script and no SSH access, and runs on the production OS.
-- Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only.
+- Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins.
 
 **Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `tough` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other. The service refuses to start if it is given anything but gateway entries for its gateways.
 
@@ -208,4 +210,4 @@ Public text may use a sentence only when its row says "enforced" and the release
 | Messages are opened only inside verified secure hardware | The service's proof (§2), the client's check of it, the gateway's check of the model | `an_instance_proves_the_key_it_opens_requests_with`, `a_machine_that_cannot_prove_itself_serves_nobody` | Not yet: signed release list, clients, real hardware |
 | We do not have your key | The API has no field for the account key; clients must keep it | None | Not yet: clients |
 | A new device needs your passkey or recovery code | Key wraps (§2) | `keys_rotate_as_a_whole` covers storage only | Not yet: clients |
-| A leaked sign-in key can neither read, change nor hide your chats, nor delete them while you use them | The access secret (§2) on every route but four; vaults do not affect each other | `a_sign_in_key_alone_reads_and_destroys_nothing`, `vaults_leave_each_other_alone` | Not yet: being built |
+| A leaked sign-in key can neither read, change nor hide your chats, nor delete them while you use them | The access secret (§2) on every route but four; vaults do not affect each other | `a_sign_in_key_alone_reads_and_destroys_nothing`, `vaults_leave_each_other_alone`, `a_vault_is_deleted_without_its_key_only_if_nobody_uses_it` | Enforced |

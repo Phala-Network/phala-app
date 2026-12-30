@@ -420,7 +420,7 @@ pub struct Device {
     config: Vec<u8>,
     issuer: &'static str,
     credential: String,
-    pub account: Uuid,
+    pub vault: Uuid,
     /// The account key, on a device that is unlocked, and its version.
     key: Option<[u8; 32]>,
     version: i32,
@@ -491,13 +491,14 @@ async fn varint(body: &mut Plain) -> io::Result<u64> {
 }
 
 impl Device {
-    /// Signs in at an instance.
+    /// Signs in at an instance. Its vault is the user's first, or one to be made.
     pub async fn new(instance: impl ToString, issuer: &'static str, credential: &str) -> Self {
         let mut device = Self::stranger(instance, issuer, credential).await;
-        let session = device.get("/v1/session").await;
-        assert_eq!(session.status, 200);
-        let session = session.json().await;
-        device.account = session["account_id"].as_str().unwrap().parse().unwrap();
+        let vaults = device.vaults().await;
+        device.vault = match vaults.first() {
+            Some(vault) => vault["id"].as_str().unwrap().parse().unwrap(),
+            None => Uuid::new_v4(),
+        };
         device
     }
 
@@ -515,7 +516,7 @@ impl Device {
             instance,
             issuer,
             credential: credential.into(),
-            account: Uuid::nil(),
+            vault: Uuid::nil(),
             key: Some(Sha256::digest(credential).into()),
             version: 1,
         }
@@ -524,7 +525,7 @@ impl Device {
     /// The same device, talking to another instance.
     pub async fn at(&self, instance: impl ToString) -> Self {
         let mut other = Self::stranger(instance, self.issuer, &self.credential).await;
-        other.account = self.account;
+        other.vault = self.vault;
         other.key = self.key;
         other.version = self.version;
         other
@@ -547,7 +548,7 @@ impl Device {
     /// Shows that this device holds the account key.
     pub fn access_secret(&self) -> Option<[u8; 32]> {
         let mut secret = [0; 32];
-        let info = format!("phala-chat access v1|{}|{}", self.account, self.version);
+        let info = format!("phala-chat access v1|{}|{}", self.vault, self.version);
         Hkdf::<Sha256>::new(None, &self.key?)
             .expand(info.as_bytes(), &mut secret)
             .unwrap();
@@ -645,17 +646,53 @@ impl Device {
         self.send("PUT", path, body.to_string().as_bytes()).await
     }
 
-    /// Sets a first account key, whose wraps only need the right form here.
-    pub async fn set_first_key(&self) {
-        assert_eq!(self.put("/v1/keys/1", &self.first_key()).await.status, 204);
+    /// Makes its vault, whose wraps only need the right form here.
+    pub async fn make_vault(&self) {
+        assert_eq!(self.try_vault().await.status, 204);
     }
 
-    pub fn first_key(&self) -> Value {
+    pub async fn try_vault(&self) -> Answer {
+        let seen: Vec<_> = self.vaults().await;
+        let seen: Vec<_> = seen.iter().map(|vault| &vault["id"]).collect();
+        self.put(
+            &format!("/v1/vaults/{}", self.vault),
+            &self.new_vault(&json!(seen)),
+        )
+        .await
+    }
+
+    pub fn new_vault(&self, seen: &Value) -> Value {
         json!({
             "access_verifier": self.access_verifier(),
             "wraps": [wrap("recovery", b"removal")],
-            "chat_keys": {},
+            "seen": seen,
         })
+    }
+
+    /// The same user's device with a vault and an account key of its own.
+    pub fn with_other_vault(&self, key: [u8; 32]) -> Self {
+        let mut other = self.with_key(Some(key), 1);
+        other.vault = Uuid::new_v4();
+        other
+    }
+
+    /// What a sign-in key alone shows, page by page.
+    pub async fn vaults(&self) -> Vec<Value> {
+        let mut vaults = Vec::new();
+        let mut path = "/v1/vaults".to_owned();
+        loop {
+            let page = self.get(&path).await;
+            assert_eq!(page.status, 200);
+            let mut page = page.json().await;
+            vaults.append(page["vaults"].as_array_mut().unwrap());
+            if page["more"] == false {
+                return vaults;
+            }
+            path = format!(
+                "/v1/vaults?after={}",
+                vaults.last().unwrap()["id"].as_str().unwrap()
+            );
+        }
     }
 
     pub fn access_verifier(&self) -> String {
@@ -731,7 +768,7 @@ pub fn wrap(kind: &str, secret: &[u8]) -> Value {
 /// A chat as a device knows it. Seals records on its own, not with the service's code.
 #[derive(Clone)]
 pub struct ChatOnDevice {
-    pub account: Uuid,
+    pub vault: Uuid,
     pub id: Uuid,
     pub key: [u8; 32],
 }
@@ -741,7 +778,7 @@ impl ChatOnDevice {
         let mut key = [0; 32];
         getrandom::fill(&mut key).unwrap();
         Self {
-            account: device.account,
+            vault: device.vault,
             id: Uuid::now_v7(),
             key,
         }
@@ -754,7 +791,7 @@ impl ChatOnDevice {
     fn place(&self, record: Uuid, revision: i64) -> String {
         format!(
             r#"{{"account":"{}","chat":"{}","record":"{record}","revision":{revision},"v":1}}"#,
-            self.account, self.id
+            self.vault, self.id
         )
     }
 

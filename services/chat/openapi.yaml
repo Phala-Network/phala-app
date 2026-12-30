@@ -125,8 +125,9 @@ paths:
         vaults, and can copy into them wraps they have read here.
 
         A vault that nothing of the user's opens is shown as one that cannot be
-        opened. The client never uses it, and never makes a new one by itself
-        because of it.
+        opened, with both dates and a way to delete it, so that a user sees one
+        they did not make. The client never uses it, and never makes a new one by
+        itself because of it. It keeps to the vault it used before.
       parameters:
         - {name: after, in: query, schema: {$ref: "#/components/schemas/Id"}, description: The last vault of the page before.}
       responses:
@@ -233,6 +234,9 @@ paths:
       operationId: vault
       tags: [sealed]
       summary: The vault whose access secret is shown
+      description: >-
+        A client asks this when it unlocks. If the id is not that of the vault it
+        made the secret for, it stops: the database has been tampered with.
       responses:
         "200":
           description: The vault and the limits.

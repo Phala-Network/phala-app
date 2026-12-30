@@ -58,9 +58,7 @@ $$
 
 **Example.** For $x^2 - 5x + 6 = 0$ we have $a = 1$, $b = -5$ and $c = 6$:
 
-$$
-x = \\frac{5 \\pm \\sqrt{25 - 24}}{2} = \\frac{5 \\pm 1}{2}
-$$
+$$x = \\frac{5 \\pm \\sqrt{25 - 24}}{2} = \\frac{5 \\pm 1}{2}$$
 
 So $x = 3$ or $x = 2$. Check: $3 \\cdot 2 = 6$ and $3 + 2 = 5$.
 

@@ -1,6 +1,7 @@
 import { openUrl, Text, View, type JSX } from "nsh";
 import { TextView } from "nsh/base";
 import { Button, Icon, icons } from "../ui";
+import { displayMath } from "./engine/markdown";
 
 /**
  * A reply's Markdown. Remote images are never loaded: the request alone would
@@ -12,7 +13,7 @@ export function Markdown(props: { text: string; streaming: boolean }): JSX.Eleme
     <TextView
       selectable
       links="open"
-      markdown={props.text}
+      markdown={displayMath(props.text)}
       options={{ streaming: props.streaming }}
       streamingCaret={props.streaming ? <Caret /> : undefined}
       codeBlockActions={[{ id: "copy", label: "Copy code" }]}

@@ -3,6 +3,7 @@ import { completionsClient, httpError } from "./completions";
 import { sampleService } from "../pilot/runs";
 import { createChatEngine } from "./engine";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
+import { displayMath } from "./markdown";
 import { type ChatStorage, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
 import { activePath, textOf, versionsOf } from "./tree";
@@ -524,6 +525,13 @@ function chat(id: string, title: string, updatedAt: number, texts: string[] = []
     })),
   };
 }
+
+test("a formula alone on its line becomes a display formula, but not in code or in a sentence", () => {
+  expect(displayMath("So:\n$$x^2$$\nand $$y$$ here")).toBe("So:\n$$\nx^2\n$$\nand $$y$$ here");
+  expect(displayMath("1. a\n   $$x$$")).toBe("1. a\n   $$\n   x\n   $$");
+  const code = "```tex\n$$x$$\n```\n$$\ny\n$$";
+  expect(displayMath(code)).toBe(code);
+});
 
 test("search reads titles and messages, in any script", () => {
   const chats = [

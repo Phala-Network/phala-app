@@ -101,10 +101,10 @@ mod tests {
                 .expect("tauri.appstore.conf.json is valid JSON");
         assert_eq!(store["identifier"], DATA_IDENTIFIER);
 
-        assert!(
-            include_str!("../../src-tauri/installer/windows.nsh").contains(&format!(
-                "!define PAP_DATA_IDENTIFIER \"{DATA_IDENTIFIER}\"\n"
-            ))
-        );
+        // A Windows checkout ends the lines with CRLF.
+        let define = format!("!define PAP_DATA_IDENTIFIER \"{DATA_IDENTIFIER}\"");
+        assert!(include_str!("../../src-tauri/installer/windows.nsh")
+            .lines()
+            .any(|line| line == define));
     }
 }

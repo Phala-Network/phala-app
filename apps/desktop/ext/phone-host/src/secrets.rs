@@ -52,14 +52,16 @@ impl Secrets {
     }
 
     pub fn read(&self, name: &str) -> Result<Option<Secret>, SecretError> {
-        read(&self.entry(&mut self.lock(), name)?)
+        let mut store = self.lock();
+        let entry = self.entry(&mut store, name)?;
+        self.read_entry(&store, &entry, name)
     }
 
     /// Makes a random 256-bit key. `false` when there is one already, which stays.
     pub fn create(&self, name: &str) -> Result<bool, SecretError> {
         let mut store = self.lock();
         let entry = self.entry(&mut store, name)?;
-        if read(&entry)?.is_some() {
+        if self.read_entry(&store, &entry, name)?.is_some() {
             return Ok(false);
         }
         write(&entry, &Key::generate())?;
@@ -75,6 +77,30 @@ impl Secrets {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(error) => Err(reason(&error)),
         }
+    }
+
+    /// Android's store answers "no entry" for a value it cannot decode, so there
+    /// is none only if it does not list one either.
+    fn read_entry(
+        &self,
+        store: &Option<Arc<CredentialStore>>,
+        entry: &Entry,
+        name: &str,
+    ) -> Result<Option<Secret>, SecretError> {
+        let secret = read(entry)?;
+        if cfg!(target_os = "android") && secret.is_none() {
+            let user = format!("^{name}$");
+            let spec = std::collections::HashMap::from([("user", user.as_str())]);
+            let listed = store
+                .as_ref()
+                .ok_or(SecretError::Unavailable)?
+                .search(&spec)
+                .map_err(|error| reason(&error))?;
+            if !listed.is_empty() {
+                return Err(SecretError::Lost);
+            }
+        }
+        Ok(secret)
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Arc<CredentialStore>>> {

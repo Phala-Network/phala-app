@@ -6,7 +6,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [apk, service] = process.argv.slice(2);
-const APP = "org.dstack.phala-chat-probe";
+// NSH writes the hyphens of nsh.json's id as underscores on Android.
+const APP = "org.dstack.phala_chat_probe";
 const PORT = 8790;
 const PREFS = `/data/data/${APP}/shared_prefs`;
 
@@ -105,18 +106,24 @@ try {
   // Never readable outside the app, and never the key itself.
   assert.ok(!stored.includes("mock-token"));
 
-  await test("a changed key file is reported and stays as it is", async () => {
-    shell(`cp -p ${PREFS}/${file} /data/local/tmp/kept.xml`);
-    const changed = stored.replace(/>([^<]{8})([^<]*)</g, (_, start, end) => `>${start}${end.replace(/[A-Za-z]/, (c) => c === "A" ? "B" : "A")}<`);
-    assert.notEqual(changed, stored);
-    execFileSync("adb", ["shell", `cat > ${PREFS}/${file}`], { input: changed });
-    launch();
-    const broken = await step("key");
-    await step("done");
-    assert.deepEqual([broken.before, broken.after], ["lost", "lost"]);
-    kill();
-    assert.equal(shell(`cat ${PREFS}/${file}`), changed);
-  });
+  shell(`cp -p ${PREFS}/${file} /data/local/tmp/kept.xml`);
+  const entry = /(<string name="account-key[^>]*>)([^<]+)/;
+  assert.match(stored, entry);
+  for (const [damage, change] of [
+    ["a byte", (value) => value.slice(0, 40) + (value[40] === "A" ? "B" : "A") + value.slice(41)],
+    ["the encoding", (value) => `!${value}`],
+  ]) {
+    await test(`a key with ${damage} changed is lost, and stays as it is`, async () => {
+      const changed = stored.replace(entry, (_, name, value) => name + change(value));
+      execFileSync("adb", ["shell", `cat > ${PREFS}/${file}`], { input: changed });
+      launch();
+      const broken = await step("key");
+      await step("done");
+      assert.deepEqual([broken.before, broken.after], ["lost", "lost"]);
+      kill();
+      assert.equal(shell(`cat ${PREFS}/${file}`), changed);
+    });
+  }
 
   await test("a reinstalled app starts without a key", async () => {
     adb("uninstall", APP);

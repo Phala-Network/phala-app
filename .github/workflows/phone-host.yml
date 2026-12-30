@@ -62,13 +62,6 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" < <(yes) > /dev/null
           rustup target add x86_64-linux-android
-          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          {
-            echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME"
-            echo "CC_x86_64_linux_android=$bin/x86_64-linux-android26-clang"
-            echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android26-clang++"
-            echo "AR_x86_64_linux_android=$bin/llvm-ar"
-          } >> "$GITHUB_ENV"
       - name: Build the mock service
         run: cargo build --locked --example mock-service --features mock-service
       - name: Package the probe app

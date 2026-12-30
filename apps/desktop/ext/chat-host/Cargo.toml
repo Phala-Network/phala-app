@@ -15,6 +15,7 @@ test-root = ["chat-channel/test-root", "dep:base64", "uuid/v4"]
 [dependencies]
 base64 = { version = "0.23", optional = true }
 chat-channel = { path = "../../chat-channel" }
+chat-recorder = { path = "../../chat-recorder" }
 chat-records = { path = "../../chat-records" }
 nsh-core = "=0.10.0"
 serde_json = "1"
@@ -22,8 +23,30 @@ tokio = { version = "1", features = ["rt", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 uuid = "1"
 
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = "=0.10.0"
+
 [dev-dependencies]
 tempfile = "3"
+
+# Apple's systems show these when they first ask, and end an app that asks without them.
+[package.metadata.nsh.ios.infoPlist]
+NSMicrophoneUsageDescription = "Phala writes down what you say."
+
+[package.metadata.nsh.ios.infoPlistStrings.zh-Hans]
+NSMicrophoneUsageDescription = "Phala 把你说的话写成文字。"
+
+[package.metadata.nsh.macos.infoPlist]
+NSMicrophoneUsageDescription = "Phala writes down what you say."
+
+[package.metadata.nsh.macos.infoPlistStrings.zh-Hans]
+NSMicrophoneUsageDescription = "Phala 把你说的话写成文字。"
+
+[package.metadata.nsh.macos.entitlements]
+"com.apple.security.device.audio-input" = true
+
+[package.metadata.nsh.android]
+permissions = ["android.permission.RECORD_AUDIO"]
 
 [lints.rust]
 unsafe_code = "deny"

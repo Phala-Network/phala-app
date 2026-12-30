@@ -7,6 +7,8 @@ export const createHost = (player) => {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
       if (name === "page.address") return location.href;
       if (name === "page.go" && typeof value === "string" && /^https?:/.test(value)) return location.assign(value);
+      // In a task of its own: WebKit runs timers inside `window.open`, and NSH breaks when one enters it during a call.
+      if (name === "page.open" && typeof value === "string" && /^https?:/i.test(value)) return void setTimeout(() => window.open(value, "_blank", "noopener"));
       // Takes a sign-in's code out of the address and the history.
       if (name === "page.dropQuery") return history.replaceState(null, "", location.pathname);
       if (name === "microphone.start") return microphone.start();

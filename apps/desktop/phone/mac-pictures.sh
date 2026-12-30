@@ -1,0 +1,38 @@
+#!/bin/bash
+# Pictures of the desktop app's Chat with its sample data, light and dark:
+#   phone/mac-pictures.sh <directory for pictures>
+# For a disposable Mac only: it starts the app's service and changes the system's appearance.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+shots=$1
+mkdir -p "$shots"
+
+npm run build:sidecars:debug -- --with-chat
+nsh run AppWithChat.tsx &
+app=$!
+trap 'kill $app' EXIT
+
+# The app's window, once there is one. The first start builds its native module.
+window() {
+  swift - <<'SWIFT'
+import CoreGraphics
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
+for window in windows where window["kCGWindowLayer"] as? Int == 0 {
+  let owner = (window["kCGWindowOwnerName"] as? String ?? "").lowercased()
+  if owner.contains("phala") || owner.contains("nsh") { print(window["kCGWindowNumber"]!); break }
+}
+SWIFT
+}
+for _ in {1..120}; do
+  kill -0 $app
+  id=$(window)
+  [ -z "$id" ] || break
+  sleep 10
+done
+[ -n "$id" ] || { echo "no window"; exit 1; }
+
+for dark in false true; do
+  osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark"
+  sleep 10
+  screencapture -x -o -l "$id" "$shots/desktop-$([ $dark = true ] && echo dark || echo light).png"
+done

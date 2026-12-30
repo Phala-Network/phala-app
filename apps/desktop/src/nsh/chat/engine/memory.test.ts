@@ -55,6 +55,8 @@ test("only when it is on, a question adds to what later chats know, on every dev
   expect(first.engine.state().settings.memories![0]!.from).toBe(first.sent[0]!.messages[0]!.id);
 
   const second = await device(storage, () => "NONE");
+  // What was asked for the list is no chat.
+  expect(second.engine.state().conversations.map(({ title }) => title).filter(Boolean)).toEqual(["I live in Lisbon.", "I live in Lisbon."]);
   await second.send("Where can I swim?");
   expect(String(contextOf(second.sent[0]!)[0]!.content)).toContain("- Lives in Lisbon.");
   second.engine.setMemory({ remember: undefined });

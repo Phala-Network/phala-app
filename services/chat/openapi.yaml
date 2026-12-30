@@ -1334,6 +1334,14 @@ components:
         pinned: {type: boolean}
         archived: {type: boolean, description: Listed apart from the other chats.}
         search: {type: boolean, description: The user turned web search on for this chat. Absent when it is off.}
+        imported:
+          type: object
+          description: The chat was taken over from another app. The same one is not taken over again, and automatic deletion counts from `at` when that is later than the last message.
+          required: [from, id, at]
+          properties:
+            from: {type: string, description: "`ChatGPT` or `Claude`. Clients accept others."}
+            id: {type: string, description: The chat's id in that app.}
+            at: {type: integer}
         unread: {type: boolean}
         unfinished: {type: boolean, description: A reply was still being written.}
         createdAt: {type: integer}
@@ -1346,7 +1354,7 @@ components:
       type: object
       properties:
         instructions: {type: string}
-        autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message. Absent: never."}
+        autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message, or after they were imported. Absent: never."}
     Source:
       type: object
       required: [n, url, title]

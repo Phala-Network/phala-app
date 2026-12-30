@@ -11,8 +11,6 @@ mod distribution;
 mod dock;
 mod pdf;
 mod permission;
-#[cfg(not(target_os = "macos"))]
-mod recorder;
 mod sealed_values;
 mod supervision;
 mod tray;
@@ -132,22 +130,22 @@ pub struct Microphone;
 impl Microphone {
     /// Starts a recording in place of any other.
     pub async fn start() -> Result<(), String> {
-        record(recorder::start).await?.map_err(Into::into)
+        record(chat_recorder::start).await?.map_err(Into::into)
     }
 
     /// How loud it was since the last call, from 0 to 1, or null once the recording has ended.
     pub fn level() -> Option<f64> {
-        recorder::level()
+        chat_recorder::level()
     }
 
     /// Ends the recording and returns it as a WAV file.
     pub async fn stop() -> Result<Vec<u8>, String> {
-        record(recorder::stop).await?.map_err(Into::into)
+        record(chat_recorder::stop).await?.map_err(Into::into)
     }
 
     /// Forgets the recording.
     pub async fn cancel() -> Result<(), String> {
-        record(recorder::cancel).await
+        record(chat_recorder::cancel).await
     }
 }
 

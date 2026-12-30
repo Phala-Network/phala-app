@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, openUrl, signal, Text, untracked, View, type JSX } from "nsh";
+import { cleanup, Clipboard, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, icons } from "../ui";
 import { notify } from "../ui/Notifications";
@@ -8,6 +8,7 @@ import type { Source } from "./engine/types";
 import type { Found } from "./find";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
+import { openLink } from "./open-link";
 import type { SaveFile } from "./save-file";
 
 const FOLD_OVER = 40;
@@ -71,7 +72,7 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
       renderCodeBlock={props.folds && ((block) => <CodeBlock block={block} folds={props.folds!} />)}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
-      links="open"
+      onLinkPress={({ url }) => { if (!url.startsWith("#")) openLink(url); }}
       markdown={citeSources(displayMath(props.text), props.sources ?? [])}
       options={{ streaming: props.streaming }}
       streamingCaret={props.streaming ? <Caret /> : undefined}
@@ -169,7 +170,7 @@ function ImageLink(props: { source: string; alt?: string }) {
         {web() ? t("message.imageBlocked", { address: props.source }) : t("message.imageInvalid")}
       </Text>
       <If when={web()}>
-        <View class="flex-row"><Button size="xs" label={t("message.openBrowser")} icon={icons.externalLink} onPress={() => void openUrl(props.source)} /></View>
+        <View class="flex-row"><Button size="xs" label={t("message.openBrowser")} icon={icons.externalLink} onPress={() => openLink(props.source)} /></View>
       </If>
     </View>
   );

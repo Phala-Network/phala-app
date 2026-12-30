@@ -51,7 +51,7 @@ export function RecoveryCodeSheet(props: { vault: VaultStore; saveFile?: SaveFil
       <Button size="md" variant="primary" label={t(code() ? "vault.codeSaved" : "vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
-        <Text class="text-sm leading-5 text-muted-foreground">{t(code() ? "vault.codeText" : "vault.codeOffer")}</Text>
+        <Text class="text-sm leading-5 text-muted-foreground">{t(code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
         <If when={code()}>{(shown) => <CodeBox code={shown()} saveFile={props.saveFile} />}</If>
         <VaultError vault={vault} />
       </View>

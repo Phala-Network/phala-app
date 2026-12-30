@@ -245,6 +245,8 @@ export interface AssistantMessage extends MessageBase {
 
 export type Message = UserMessage | AssistantMessage;
 
+export type ImportSource = "ChatGPT" | "Claude";
+
 export interface Conversation {
   id: string;
   title: string;
@@ -257,6 +259,8 @@ export interface Conversation {
   search?: boolean;
   /** The project it is in. One that is gone counts as none. */
   project?: string;
+  /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */
+  imported?: { from: ImportSource; id: string; at: number };
   /** Kept in memory only, and gone once the user leaves it. */
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
@@ -375,13 +379,13 @@ export interface Turn {
 
 export type ReplyEvent =
   /** The whole reply so far. At most one comes, before every other event. */
-  /** `responses`: the calls of this run so far, whose receipts it also stands for. Needed only after a search. */
-  | { type: "snapshot"; parts: readonly MessagePart[]; responses?: readonly ReplyResponse[] }
+  /** `responses`: the calls of this run so far. The last one is the current call. */
+  | { type: "snapshot"; parts: readonly MessagePart[]; responses: readonly ReplyResponse[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
-  /** The model asked for a search, which ends this call of it. The query leaves for the search provider. */
+  /** The current call of the model ended with a query, which leaves for the search provider. `usage` is that call's. */
   | { type: "search"; query: string; shortened?: boolean; usage?: Usage }
-  /** That search is over. The model goes on with what it found. */
+  /** That search is over. The model is called again. */
   | { type: "sources"; sources?: readonly Source[]; error?: SearchPart["error"] }
   /** The model finished: no text follows, and a stop changes nothing any more. */
   | { type: "finish"; truncated: boolean; reason?: string }

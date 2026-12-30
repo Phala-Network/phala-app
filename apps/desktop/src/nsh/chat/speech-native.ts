@@ -1,7 +1,7 @@
-// Recording in the desktop app on Windows and Linux. Rust holds the sound: `ext/pap-host/src/recorder.rs`.
+// Recording in an app. Rust holds the sound: `chat-recorder`.
 import { microphoneError, type Speech } from "./dictation";
 
-/** The commands of the desktop's host. */
+/** The commands of the app's host. */
 export interface Microphone {
   start: () => Promise<void>;
   /** Null once the recording has ended. */

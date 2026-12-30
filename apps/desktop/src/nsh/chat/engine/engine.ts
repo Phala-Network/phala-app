@@ -26,6 +26,8 @@ export interface EngineOptions {
   contextLength?: (model: string) => number | undefined;
   /** Called once a message the user sent is stored in its chat. */
   onStored?: (messageId: string) => void;
+  /** Called when a reply ends and the user did not stop it. `whole`: nothing of it is missing. */
+  onReply?: (id: string, whole: boolean) => void;
   /**
    * Runs the callback later to apply the text that arrived meanwhile, so a fast
    * stream renders once per frame. Without it every event applies at once.
@@ -327,7 +329,11 @@ export function createChatEngine(options: EngineOptions) {
   };
   const noteEnd = (id: string, replyId: string) => {
     suggestTitle(id, replyId);
-    if (id !== state.selectedId && replyOf(id, replyId)?.status !== "stopped") change(id, (conversation) => ({ ...conversation, unread: true }));
+    const status = replyOf(id, replyId)?.status;
+    if (status && status !== "stopped") {
+      if (id !== state.selectedId) change(id, (conversation) => ({ ...conversation, unread: true }));
+      options.onReply?.(id, status === "done");
+    }
     save(id);
   };
   const finishReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) => {
@@ -747,6 +753,36 @@ export function createChatEngine(options: EngineOptions) {
       save(state.selectedId);
     },
 
+    /**
+     * Stores chats from another app, one after another, and tells how many there
+     * are so far. Ends when the signal says so or the service takes no more.
+     */
+    async importChats(chats: readonly Conversation[], signal: AbortSignal, onProgress: (imported: number) => void): Promise<number> {
+      let imported = 0;
+      let fresh: Conversation[] = [];
+      /** Not one by one, as each change draws the list again. */
+      const list = () => {
+        publish({ ...state, conversations: [...state.conversations, ...fresh] });
+        fresh = [];
+      };
+      for (const chat of chats) {
+        if (signal.aborted || lifetime.signal.aborted) break;
+        try {
+          await records.add(chat);
+        } catch (error) {
+          // Only what is wrong with this one chat does not hold up the others.
+          if (error instanceof ChatError && ["tooLarge", "invalidRequest"].includes(error.kind)) continue;
+          break;
+        }
+        fresh.push({ ...chat, messages: [], body: "absent" });
+        onProgress(imported += 1);
+        if (fresh.length === LISTED) list();
+      }
+      list();
+      renewDates();
+      return imported;
+    },
+
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
     archive(id: string, archived: boolean) {
       const conversation = find(id);
@@ -978,6 +1014,8 @@ export function createChatEngine(options: EngineOptions) {
 }
 
 const NO_TITLE = "New chat";
+/** So many imported chats come into the list at a time. */
+const LISTED = 50;
 
 function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();

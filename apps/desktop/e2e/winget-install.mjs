@@ -61,7 +61,7 @@ async function checkCli() {
   for (const name of [binaries[0], ...aliases]) {
     const command = (await run("where.exe", [name])).split(/\r?\n/)[0];
     assert.equal(path.dirname(command).toLowerCase(), directory.toLowerCase(), `${name} resolved outside the package`);
-    assert.equal(await run("cmd.exe", ["/d", "/c", name, "--version"]), `${name === "phala-app" ? name : binaries[0]} ${version}`);
+    assert.equal(await run("cmd.exe", ["/d", "/c", name, "--version"]), `${name === "phala-ai" ? name : binaries[0]} ${version}`);
   }
 
   try {

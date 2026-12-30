@@ -16,11 +16,11 @@ protection with a RedPill profile and checks, for each agent:
 
 1. it is detected;
 2. after a user setting is written to its configuration and
-   `phala-app agents connect <id> --model z-ai/glm-5.3-flash`, the agent's one-shot
+   `phala-ai agents connect <id> --model z-ai/glm-5.3-flash`, the agent's one-shot
    command replies `PAP-OK` through its default model (surrounding quotes,
    `*`, backticks and trailing punctuation are ignored);
 3. every usage record the reply created is HTTP 200 and Verified;
-4. `phala-app agents disconnect` keeps that user setting and restores the rest of
+4. `phala-ai agents disconnect` keeps that user setting and restores the rest of
    the agent's configuration files, apart from the provider definitions kept
    by design;
 5. the agent's old token gets 401.
@@ -29,7 +29,7 @@ It also saves a second profile, `redpill-alt`, for the same service and key,
 and switches back to `redpill` if adding it changed the active profile. With
 the agents that passed connected again, the test asks `run.sh` to disconnect
 the container from its Docker network, confirms the service is unreachable,
-and runs `phala-app profiles use redpill-alt`, which restarts protection on a
+and runs `phala-ai profiles use redpill-alt`, which restarts protection on a
 profile it cannot verify now. The phase must be `reconnecting` or
 `interrupted`, each agent's configuration must still point at the Local API,
 every agent token and the Local API client token must get 503
@@ -39,8 +39,8 @@ left the device; a failure lists each such request with its agent, time and
 status. Releases up to 0.2.0-beta.11 withdraw agent tokens during an outage
 and answer 401 instead, so that check fails for them. After the network is
 reconnected, protection must be Protected again within three minutes, with the
-tokens accepted and a real reply through one agent. Finally, `phala-app stop` must
-restore every agent and revoke every token, and `phala-app service stop` must leave
+tokens accepted and a real reply through one agent. Finally, `phala-ai stop` must
+restore every agent and revoke every token, and `phala-ai service stop` must leave
 them restored.
 
 When an agent's one-shot command times out or does not reply `PAP-OK`, the
@@ -94,9 +94,9 @@ the `opencode` command, so the workflow tests OpenCode 2 in a second job with
 `--agents opencode`.
 
 `--deb` needs the package's `SHA256SUMS` in the same directory. The key is
-piped to the test's stdin and from there only to `phala-app profiles add
+piped to the test's stdin and from there only to `phala-ai profiles add
 --key-stdin` inside the container: it is never an argument, printed, or
-written outside the container. The processes that see it (`node` and `phala-app`)
+written outside the container. The processes that see it (`node` and `phala-ai`)
 run from root-owned absolute paths with the system `PATH`; only the agents
 search the directories their installers write to (`AGENT_PATH`). A run
 takes about 10 minutes and sends about a dozen tiny prompts.
@@ -120,9 +120,9 @@ to replace the CLI DEB with the desktop DEB and back while the user service
 is running, and checks which executable systemd starts. The Arch row signs
 both packages and a local repository with a throwaway key, requires package
 and database signatures, and upgrades with `pacman -Syu`. For candidate
-packages, it also checks that `phala-app update` shows that command while offline.
+packages, it also checks that `phala-ai update` shows that command while offline.
 The native package rows check that the package manager replaces active
-backends before any `phala-app` command and leaves stopped and disabled user units
+backends before any `phala-ai` command and leaves stopped and disabled user units
 inactive. They compare the persisted session and OpenCode configuration
 across the restart and exercise the helper without a user manager. The Arch
 row checks two active users, that the hook skips a chroot, and that candidate
@@ -142,8 +142,8 @@ uninstall.
 
 The script row checks the new install receipt and, for targets with installer
 restart support, checks that the installer replaces the running backend before
-reboot. It checks that a live session resumes without `phala-app start`. For older
-published targets it checks the documented stopped state and runs `phala-app start`
+reboot. It checks that a live session resumes without `phala-ai start`. For older
+published targets it checks the documented stopped state and runs `phala-ai start`
 before the relogin check. The npm row installs the exact target version into
 the same nvm prefix. The default `NODE_VERSION=latest` for this installation
 resolves to the latest Node 24 release. All rows check the CLI version, that
@@ -233,10 +233,10 @@ The macOS rows inspect the backend's LaunchAgent and replay a login with
 `launchctl bootout` and `bootstrap`. The Windows desktop rows replay the
 quoted HKCU `Run` command and check that it starts the installed backend. The
 Windows standalone CLI has no login registration. Windows rows exercise the
-backend's session-preserving `phala-app service restart`.
+backend's session-preserving `phala-ai service restart`.
 
 Pull requests and dispatches off `main` run without a key. They check the
-installed aliases, backend start and restart, `phala-app doctor`, uninstall, and
+installed aliases, backend start and restart, `phala-ai doctor`, uninstall, and
 that cleanup preserves an existing OpenCode configuration. Schedule and
 dispatch on `main` also use the `PAP_E2E_API_KEY` secret to verify a
 profile and exercise OpenCode before and after restart. These runs leave
@@ -244,8 +244,8 @@ OpenCode connected and check that uninstall restores the original config and
 removes the Phala-created provider. Pass `skip_request: true` to dispatch just
 the native smoke on `main` with `matrix: native`.
 
-Manual cleanup uses `phala-app --yes service disable --for-uninstall`,
-`phala-app --yes service stop`, and `phala-app --yes stop --offline --for-uninstall`.
+Manual cleanup uses `phala-ai --yes service disable --for-uninstall`,
+`phala-ai --yes service stop`, and `phala-ai --yes stop --offline --for-uninstall`.
 A row fails if its published CLI lacks a required flag. Uninstall must restore
 the original OpenCode configuration.
 

@@ -212,7 +212,7 @@ export type ListenConfig = { listenAddress: string, allowNetworkAccess: boolean,
 /**
  * The service-hosted browser UI. It is off until the user enables it and
  * listens on loopback unless network access is explicitly allowed. Browsers
- * sign in with a generated password (`phala-app web-ui password show`).
+ * sign in with a generated password (`phala-ai web-ui password show`).
  */
 export type WebUiConfig = { enabled: boolean, listenAddress: string, allowNetworkAccess: boolean, port: number, clientHost?: string, };
 /**
@@ -377,12 +377,12 @@ releaseUrl?: string | null, };
  */
 export type DownloadEvent = { "event": "Started", "data": { contentLength: number | null, } } | { "event": "Progress", "data": { chunkLength: number, } } | { "event": "Finished" };
 /**
- * A `phala-app cli status|install|uninstall` result; the desktop shell reads it
+ * A `phala-ai cli status|install|uninstall` result; the desktop shell reads it
  * from the CLI's JSON output.
  */
 export type CommandRegistration = {
 /**
- * The command name to show: `phala-app`, or `private-ai-proxy` while
+ * The command name to show: `phala-ai`, or `private-ai-proxy` while
  * another program has that name.
  */
 command: string, executable: string, commandPath: string, installed: boolean, onPath: boolean,
@@ -391,12 +391,12 @@ command: string, executable: string, commandPath: string, installed: boolean, on
  */
 systemManaged: boolean, };
 /**
- * The `phala-app` command registration the renderer shows, with the error from
+ * The `phala-ai` command registration the renderer shows, with the error from
  * the desktop app's automatic registration attempt, if any.
  */
 export type CliRegistration = { startupError?: string,
 /**
- * The command name to show: `phala-app`, or `private-ai-proxy` while
+ * The command name to show: `phala-ai`, or `private-ai-proxy` while
  * another program has that name.
  */
 command: string, executable: string, commandPath: string, installed: boolean, onPath: boolean,

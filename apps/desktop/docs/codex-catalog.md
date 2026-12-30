@@ -17,7 +17,7 @@ one. If it does, the window offers to stop it with
 the tray shows the window to ask. The next `codex` run starts the server again
 with the new settings and the user's own environment. Phala runs the executable from the
 daemon's package in the Codex home, needs no PATH, and never starts the server
-itself. `phala-app agents connect/disconnect codex` prints the command instead, and
+itself. `phala-ai agents connect/disconnect codex` prints the command instead, and
 the Mac App Store build, which cannot run Codex, only notes it. In those cases,
 and after a model catalog change, run `codex app-server daemon restart` (this
 stops running Codex sessions). Then quit and reopen the Codex app, which runs

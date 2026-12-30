@@ -45,7 +45,7 @@ fn redacting(values: &[(&'static str, &str)]) -> Assert {
 }
 
 fn pap() -> Command {
-    Command::new(cargo_bin!("private-ai-proxy")).env(desktop_core::launch::ALIAS_ENV, "phala-app")
+    Command::new(cargo_bin!("private-ai-proxy")).env(desktop_core::launch::ALIAS_ENV, "phala-ai")
 }
 
 /// A plain-HTTP service that answers with `body`, as an ACI service serves
@@ -102,7 +102,7 @@ fn aci_output_stops_quietly_when_stdout_is_closed() {
 fn help() {
     // The version line keeps its old text under the old names.
     for (name, version_name) in [
-        ("phala-app", "phala-app"),
+        ("phala-ai", "phala-ai"),
         ("private-ai-proxy", "private-ai-proxy"),
         ("pap", "private-ai-proxy"),
         ("aci", "private-ai-proxy"),
@@ -125,7 +125,7 @@ fn help() {
         .stdout_eq(str![[r#"
 Phala: manage local protection and verify confidential AI services
 
-Usage: phala-app [OPTIONS] <COMMAND>
+Usage: phala-ai [OPTIONS] <COMMAND>
 
 Commands:
   status       Show background service and protection state. This does not start the background service
@@ -139,7 +139,7 @@ Commands:
   settings     Inspect or change settings (config.toml; API keys and passwords are in credentials.toml)
   token        Manage the Local API token and active profile credential
   web-ui       Manage the browser UI hosted by the background service
-  cli          Manage installation of the phala-app command
+  cli          Manage installation of the phala-ai command
   app          Open the installed desktop app. Its background service may start protection when Protect on launch (`connect-on-launch`) is on
   doctor       Report independent local installation and background service diagnostics without starting services
   update       Install the newer release of the saved update channel, if there is one. The background service restarts and resumes protection
@@ -182,7 +182,7 @@ Global Options:
         .stdout_eq(str![[r#"
 Fetch /v1/aci/attestation with a fresh nonce, run the spec 9.1 checks under the dstack tdx verifier policy (spec 1.3), and print a verification transcript. Exits 0 only if the verdict is VERIFIED.
 
-Usage: phala-app verify [OPTIONS] <BASE_URL>
+Usage: phala-ai verify [OPTIONS] <BASE_URL>
 
 Arguments:
   <BASE_URL>
@@ -227,7 +227,7 @@ Global Options:
         .stdout_eq(str![[r#"
 Change one setting. This may restart the Local API or protection
 
-Usage: phala-app settings set [OPTIONS] <KEY> [VALUE]
+Usage: phala-ai settings set [OPTIONS] <KEY> [VALUE]
 
 Arguments:
   <KEY>    The setting's dotted path in config.toml, for example web-ui.enabled [possible values: auto-cli-registration, notifications.enabled, notifications.gateway, notifications.local-api, notifications.verification, connect-on-launch, appearance, update-channel, local-api.listen-address, local-api.allow-network-access, local-api.port, local-api.client-host, web-ui.enabled, web-ui.port, web-ui.listen-address, web-ui.allow-network-access, web-ui.client-host, web-ui.password]
@@ -247,7 +247,7 @@ Global Options:
     let script = pap().args(["completions", "bash"]).output().unwrap().stdout;
     snapbox::assert_data_eq!(
         hex::encode(Sha256::digest(&script)),
-        str!["878e16a0eeec1f0c8d17946e4fafca260188eda05d06c4f20f9a11d5ea98d172"]
+        str!["eb25442efbb7bb4e00622256a038c76f4db09549d0a9dc706a56f9e38a002df5"]
     );
     let service_help = pap().args(["service", "--help"]).output().unwrap();
     assert!(service_help.status.success());
@@ -398,7 +398,7 @@ For more information, try '--help'.
 error: the following required arguments were not provided:
   --accept-dstack-kms-root-public-key <HEX>
 
-Usage: phala-app audit --report <FILE> --accept-subject <app-id:0xHEX> --accept-dstack-kms-root-public-key <HEX>
+Usage: phala-ai audit --report <FILE> --accept-subject <app-id:0xHEX> --accept-dstack-kms-root-public-key <HEX>
 
 For more information, try '--help'.
 
@@ -407,7 +407,7 @@ For more information, try '--help'.
 error: the following required arguments were not provided:
   --accept-subject <app-id:0xHEX>
 
-Usage: phala-app audit --report <FILE> --accept-dstack-kms-root-public-key <HEX> --accept-subject <app-id:0xHEX>
+Usage: phala-ai audit --report <FILE> --accept-dstack-kms-root-public-key <HEX> --accept-subject <app-id:0xHEX>
 
 For more information, try '--help'.
 
@@ -463,7 +463,7 @@ error: unexpected argument '--api-key' found
 
   tip: a similar argument exists: '--api-key-stdin'
 
-Usage: phala-app send --api-key-stdin <BASE_URL>
+Usage: phala-ai send --api-key-stdin <BASE_URL>
 
 For more information, try '--help'.
 
@@ -475,7 +475,7 @@ For more information, try '--help'.
     .stderr_eq(str![[r#"
 error: the argument '--allow-unverified' cannot be used with '--session <SESSION_ID>'
 
-Usage: phala-app send --allow-unverified <BASE_URL>
+Usage: phala-ai send --allow-unverified <BASE_URL>
 
 For more information, try '--help'.
 
@@ -501,7 +501,7 @@ error: request URL must not contain a fragment
 
 "#]]);
     fails(125, &["curl", "https://example.com/v1", "--", "-L"]).stderr_eq(str![[r#"
-error: curl argument "-L" is not supported by phala-app curl; use a single URL and supported request options
+error: curl argument "-L" is not supported by phala-ai curl; use a single URL and supported request options
 
 "#]]);
     fails(125, &["curl", "https://example.com/v1", "--", "--header"]).stderr_eq(str![[r#"
@@ -516,7 +516,7 @@ error: 127.0.0.1 refused the connection. Check the endpoint URL and port.
 error: the following required arguments were not provided:
   <URL>
 
-Usage: phala-app curl <URL> [-- <CURL_ARG>...]
+Usage: phala-ai curl <URL> [-- <CURL_ARG>...]
 
 For more information, try '--help'.
 
@@ -549,7 +549,7 @@ error: 127.0.0.1 refused the connection. Check the endpoint URL and port.
     .stderr_eq(str![[r#"
 error: the argument '--session <SESSION_ID>' cannot be used with '--allow-unverified'
 
-Usage: phala-app serve --session <SESSION_ID> <BASE_URL>
+Usage: phala-ai serve --session <SESSION_ID> <BASE_URL>
 
 For more information, try '--help'.
 
@@ -558,17 +558,17 @@ For more information, try '--help'.
     fails(2, &["unknown-command"]).stderr_eq(str![[r#"
 error: unrecognized subcommand 'unknown-command'
 
-Usage: phala-app [OPTIONS] <COMMAND>
+Usage: phala-ai [OPTIONS] <COMMAND>
 
 For more information, try '--help'.
 
 "#]]);
     fails(2, &["--json", "--non-interactive", "unknown-command"]).stderr_eq(str![[r#"
-{"error":{"code":"invalid_arguments","message":"error: unrecognized subcommand 'unknown-command'\n\nUsage: phala-app [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"}}
+{"error":{"code":"invalid_arguments","message":"error: unrecognized subcommand 'unknown-command'\n\nUsage: phala-ai [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"}}
 
 "#]]);
     fails(2, &["verify", &refused, "--json", "--unknown-option"]).stderr_eq(str![[r#"
-{"error":{"code":"invalid_arguments","message":"error: unexpected argument '--unknown-option' found\n\n  tip: to pass '--unknown-option' as a value, use '-- --unknown-option'\n\nUsage: phala-app verify --json <BASE_URL>\n\nFor more information, try '--help'.\n"}}
+{"error":{"code":"invalid_arguments","message":"error: unexpected argument '--unknown-option' found\n\n  tip: to pass '--unknown-option' as a value, use '-- --unknown-option'\n\nUsage: phala-ai verify --json <BASE_URL>\n\nFor more information, try '--help'.\n"}}
 
 "#]]);
 }
@@ -587,11 +587,11 @@ fn management_without_a_backend() {
 
 "#]]);
     fails(1, &["status", "--watch"]).stderr_eq(str![[r#"
-error: Background service is not running. Run phala-app service start.
+error: Background service is not running. Run phala-ai service start.
 
 "#]]);
     fails(1, &["--json", "profiles", "list"]).stderr_eq(str![[r#"
-{"error":{"code":"command_failed","message":"Background service is not running. Run phala-app service start."}}
+{"error":{"code":"command_failed","message":"Background service is not running. Run phala-ai service start."}}
 
 "#]]);
     for args in [
@@ -599,7 +599,7 @@ error: Background service is not running. Run phala-app service start.
         &["models", "list", "--refresh", "--json"][..],
     ] {
         fails(1, args).stderr_eq(str![[r#"
-{"error":{"code":"command_failed","message":"Background service is not running. Run phala-app start to verify the service and enable protection."}}
+{"error":{"code":"command_failed","message":"Background service is not running. Run phala-ai start to verify the service and enable protection."}}
 
 "#]]);
     }
@@ -634,7 +634,7 @@ error: A custom provider needs --url. RedPill and Phala profiles use their prese
 error: the following required arguments were not provided:
   --name <NAME>
 
-Usage: phala-app profiles add --id <ID> --name <NAME>
+Usage: phala-ai profiles add --id <ID> --name <NAME>
 
 For more information, try '--help'.
 
@@ -650,7 +650,7 @@ error: Unknown agent ID. Supported IDs: claude-code, codex, dsh, hermes, pi, oh-
     .stderr_eq(str![[r#"
 error: the argument '--dry-run' cannot be used with '--revision <REVISION>'
 
-Usage: phala-app agents connect --dry-run <ID>
+Usage: phala-ai agents connect --dry-run <ID>
 
 For more information, try '--help'.
 
@@ -664,7 +664,7 @@ For more information, try '--help'.
     fails(2, &["settings", "set", "appearance"]).stderr_eq(str![[r#"
 error: Missing the value for appearance
 
-Usage: phala-app [OPTIONS] <COMMAND>
+Usage: phala-ai [OPTIONS] <COMMAND>
 
 For more information, try '--help'.
 
@@ -695,7 +695,7 @@ error: Pass the web UI password with --value-stdin or at the hidden prompt, not 
     )
     .unwrap();
     fails(1, &["profiles", "add", "--id", "t", "--name", "T"]).stderr_eq(str![[r#"
-error: Profile ID already exists. Use phala-app profiles verify to update its credential.
+error: Profile ID already exists. Use phala-ai profiles verify to update its credential.
 
 "#]]);
     assert!(!settings.join("credentials.toml").exists());
@@ -849,7 +849,7 @@ error: Confirmation required. Pass --yes for noninteractive changes.
 
 "#]]);
     fails(1, &["models", "list", "--json"]).stderr_eq(str![[r#"
-{"error":{"code":"command_failed","message":"No verified model catalog. Run phala-app start to start and verify protection."}}
+{"error":{"code":"command_failed","message":"No verified model catalog. Run phala-ai start to start and verify protection."}}
 
 "#]]);
     json(&["token", "rotate", "--yes"]).stdout_eq(str![[r#"

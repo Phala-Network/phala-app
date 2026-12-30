@@ -4,7 +4,7 @@ set -eu
 REPOSITORY="Dstack-TEE/private-ai-gateway"
 # This installer runs standalone. CI checks these against packaging/distribution.json.
 BINARIES="private-ai-proxy private-ai-proxy-service private-ai-proxy-helper"
-ALIASES="pap aci phala-app"
+ALIASES="pap aci phala-ai"
 COMMANDS="private-ai-proxy $ALIASES"
 CHANNEL="stable"
 VERSION=""
@@ -24,8 +24,8 @@ Options:
   --channel stable|beta  Release channel for discovery and version validation.
   --version VERSION      Install an exact published version.
   --install-dir PATH     Versioned installation root.
-  --bin-dir PATH         Directory for the phala-app command and its aliases.
-  --skip-service-stop    Used by phala-app update after it stops and locks the background service.
+  --bin-dir PATH         Directory for the phala-ai command and its aliases.
+  --skip-service-stop    Used by phala-ai update after it stops and locks the background service.
   -h, --help             Show this help.
 
 The installer does not require root and never edits shell startup files.
@@ -160,9 +160,9 @@ fi
 
 mkdir "$TEMP_DIR/extracted"
 tar -tzf "$archive_path" | sort > "$TEMP_DIR/archive.list"
-# Archives up to 0.17.0 have no phala-app link.
+# Archives up to 0.17.0 have no phala-ai link.
 ARCHIVE_ALIASES=$ALIASES
-grep -Fqx "$BASE/phala-app" "$TEMP_DIR/archive.list" || ARCHIVE_ALIASES="pap aci"
+grep -Fqx "$BASE/phala-ai" "$TEMP_DIR/archive.list" || ARCHIVE_ALIASES="pap aci"
 {
   printf '%s/\n' "$BASE"
   # shellcheck disable=SC2086
@@ -211,16 +211,16 @@ read_managed_link() {
 }
 
 old_executable=""
-SHOWN_COMMAND=phala-app
+SHOWN_COMMAND=phala-ai
 # shellcheck disable=SC2086
 for command_name in $COMMANDS; do
   command_path="$BIN_DIR/$command_name"
   if [ -e "$command_path" ] || [ -L "$command_path" ]; then
-    if [ "$command_name" = phala-app ]; then
+    if [ "$command_name" = phala-ai ]; then
       # Added after 0.17.0: another program's file must not block an update, and
       # older installers leave this link at the version they replace.
       if ! read_managed_link "$command_path"; then
-        printf 'Skipping the phala-app command: %s. Run %s/private-ai-proxy instead.\n' "$link_error" "$BIN_DIR" >&2
+        printf 'Skipping the phala-ai command: %s. Run %s/private-ai-proxy instead.\n' "$link_error" "$BIN_DIR" >&2
         COMMANDS="private-ai-proxy pap aci"
         SHOWN_COMMAND=private-ai-proxy
       fi

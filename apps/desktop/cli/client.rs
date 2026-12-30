@@ -272,7 +272,7 @@ impl AciClient {
     }
 
     /// A request builder on the pinned/recording transport. The local proxy
-    /// (`phala-app serve`) uses it to forward arbitrary methods and paths upstream so
+    /// (`phala-ai serve`) uses it to forward arbitrary methods and paths upstream so
     /// every hop still enforces the attested SPKI pin.
     pub fn request(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
         self.http().request(method, url)

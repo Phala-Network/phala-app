@@ -137,7 +137,7 @@ fn invocation_command() -> (clap::Command, &'static str) {
     let mut command = Cli::command().bin_name(name);
     // Installers and scripts compare the `private-ai-proxy <version>` line of
     // the older names.
-    if name == desktop_core::distribution::PHALA_APP {
+    if name == desktop_core::distribution::PHALA_AI {
         command = command.display_name(name);
     }
     (command, name)
@@ -154,7 +154,7 @@ fn invocation_name(argv0: Option<&OsStr>, alias: Option<&OsStr>) -> &'static str
             }
         }
     }
-    desktop_core::distribution::PHALA_APP
+    desktop_core::distribution::PHALA_AI
 }
 
 #[cfg(test)]
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn every_alias_channel_is_recognized() {
         let name = |value: &'static str| Some(OsStr::new(value));
-        // Linux packages and `phala-app cli install` symlinks, and the npm launcher's argv0.
+        // Linux packages and `phala-ai cli install` symlinks, and the npm launcher's argv0.
         assert_eq!(invocation_name(name("/usr/bin/aci"), None), "aci");
         assert_eq!(invocation_name(name("pap"), None), "pap");
         // A Windows `.cmd` shim runs the executable by its own path.
@@ -176,6 +176,6 @@ mod tests {
             invocation_name(name("private-ai-proxy"), None),
             "private-ai-proxy"
         );
-        assert_eq!(invocation_name(None, None), "phala-app");
+        assert_eq!(invocation_name(None, None), "phala-ai");
     }
 }

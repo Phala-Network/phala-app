@@ -569,7 +569,7 @@ update feed.
 after stable desktop releases. It derives the package identifiers from the
 Tauri publisher and product name and uses the released x64 and ARM64 NSIS
 installers and CLI ZIPs. The portable manifest adds the CLI directory to PATH,
-where the ZIP supplies `phala-app` and its [old names](cli.md#old-names) alongside the
+where the ZIP supplies `phala-ai` and its [old names](cli.md#old-names) alongside the
 service and helper executables. The desktop Cargo workspace links the
 MSVC CRT statically. Windows packaging checks the CLI ZIP and the installed NSIS
 payload for Redistributable DLL imports. The Windows npm packages repack the
@@ -578,7 +578,7 @@ same verified CLI binaries.
 The NSIS post-install hook gives CLI registration 30 seconds to complete. It
 suppresses Windows loader dialogs and releases the startup lock before finishing
 the installation. If registration fails, the installer details show how to
-retry with `phala-app cli install` from the installed executable.
+retry with `phala-ai cli install` from the installed executable.
 
 WinGet packaging requires the release assets `SHA256SUMS` and
 `SHA256SUMS.asc`. It verifies the OpenPGP signature before checking the
@@ -651,7 +651,7 @@ the repository secret `AUR_SSH_PRIVATE_KEY` supplies the key.
 ## Updates by installation
 
 Direct installations with an in-app updater follow the saved update channel (the desktop app's
-**Update channel** toggle, or `phala-app settings set update-channel beta|stable`); without a saved
+**Update channel** toggle, or `phala-ai settings set update-channel beta|stable`); without a saved
 choice it follows the channel of the running build. Each client reads one
 static Tauri manifest at `https://pkg.redpill.ai/desktop/<channel>/latest.json`. Stable releases
 are published to both feeds (as electron-builder's
@@ -738,21 +738,21 @@ agent settings.
 | --- | --- | --- | --- |
 | macOS DMG app | `darwin-<arch>` (`.app.tar.gz`) | In-app: the NSH updater replaces the app bundle | The owned backend is stopped first. The relaunched app starts the new backend using the same LaunchAgent when enabled |
 | Windows desktop via WinGet | WinGet or the signed NSIS updater | Upgrade with WinGet or in the desktop app | Close the desktop window for package manager upgrades. On supported installs, the setup restarts a running backend and resumes protection. A stopped backend stays stopped |
-| Windows CLI via WinGet | WinGet stable package | `phala-app update` prints the WinGet upgrade command | Existing processes must close before upgrading |
+| Windows CLI via WinGet | WinGet stable package | `phala-ai update` prints the WinGet upgrade command | Existing processes must close before upgrading |
 | Windows NSIS (current user) | `windows-<arch>` (the updater falls back from `windows-<arch>-nsis`) | Run the signed setup manually, or update in-app with `/P /UPDATE /R` | In-place manual setup restarts a running backend on supported installs. In-app updates stop the owned backend first and relaunch the app to resume protection. If an in-app installer check fails before file replacement, it relaunches the installed app |
-| Linux DEB or RPM with a repository | Stable and beta repositories. Automatic setup for APT and DNF unless opted out. Manual setup for Zypper. | `phala-app update` and Settings > About show the APT, DNF, or Zypper upgrade command | The upgrade queues a graceful restart for a running systemd user service |
+| Linux DEB or RPM with a repository | Stable and beta repositories. Automatic setup for APT and DNF unless opted out. Manual setup for Zypper. | `phala-ai update` and Settings > About show the APT, DNF, or Zypper upgrade command | The upgrade queues a graceful restart for a running systemd user service |
 | Linux desktop DEB without its repository | `linux-<arch>-deb` | In-app: `pkexec dpkg -i` (then zenity/kdialog with `sudo -S`, then `sudo`) | The owned backend is stopped first. The relaunched app starts the new backend using the packaged systemd user service when enabled |
 | Linux desktop RPM without its repository | `linux-<arch>-rpm` | In-app: [reuse the registered key or import the embedded release certificate](#linux-release-signing), then run `rpm -U`. Privileged operations use `pkexec` with the same fallbacks as DEB | As DEB |
 | Arch User Repository desktop and CLI packages | Stable releases | Update with an AUR helper or rebuild with `makepkg`. The app shows the AUR package details | Pacman queues a restart of the running systemd user service and prints a reopen reminder for the desktop package |
-| Arch desktop or CLI package with the pacman repository | Configured repository | Run `sudo pacman -Syu`. Settings > About and `phala-app update` show this command | Same as the AUR packages |
-| Arch desktop package without its repository | Version from `latest.json` | Settings > About directs users to `phala-app update`, which verifies the package against the signed `SHA256SUMS` before `sudo pacman -U ./<file>` | `phala-app update` restarts the backend after installation |
-| CLI-only DEB without its repository | Same | `phala-app update` verifies the DEB against the release's signed `SHA256SUMS`, then runs `sudo apt install ./<file>` | `phala-app update` restarts the backend after installation |
-| CLI-only RPM without its repository | Same | `phala-app update` verifies the RPM against the signed `SHA256SUMS`, then runs `sudo rpm -U ./<file>` with the release key | As above |
-| CLI-only Arch without its repository | Same | `phala-app update` verifies the package against the signed `SHA256SUMS`, then runs `sudo pacman -U ./<file>` | As above |
-| Homebrew formula | Homebrew tap | `phala-app update` prints `brew upgrade private-ai-proxy` | Close any running processes before upgrading |
-| npm, pnpm, Bun, Yarn Classic | Version from `latest.json` | `phala-app update` prints the manager’s global command. npm targets the prefix of the installed wrapper | As above |
-| Official Windows install script | Same | `phala-app update` verifies the tagged installer and schedules it to run in the recorded install directory once the CLI exits | The installer stops the running backend in update mode, replaces the directory, and restarts protection with the saved session |
-| Official install script (macOS and Linux) | Same | `phala-app update`, or **Install Update** in the [web UI](cli.md#updates-from-the-web-ui), which runs it, verifies and runs the target release's installer using the recorded install directory and existing command links. `phala-app doctor` prints manual steps | `phala-app update` stops the backend under the update locks. Rerunning the installer switches the links first. Both restart the running backend and retain its protection session |
+| Arch desktop or CLI package with the pacman repository | Configured repository | Run `sudo pacman -Syu`. Settings > About and `phala-ai update` show this command | Same as the AUR packages |
+| Arch desktop package without its repository | Version from `latest.json` | Settings > About directs users to `phala-ai update`, which verifies the package against the signed `SHA256SUMS` before `sudo pacman -U ./<file>` | `phala-ai update` restarts the backend after installation |
+| CLI-only DEB without its repository | Same | `phala-ai update` verifies the DEB against the release's signed `SHA256SUMS`, then runs `sudo apt install ./<file>` | `phala-ai update` restarts the backend after installation |
+| CLI-only RPM without its repository | Same | `phala-ai update` verifies the RPM against the signed `SHA256SUMS`, then runs `sudo rpm -U ./<file>` with the release key | As above |
+| CLI-only Arch without its repository | Same | `phala-ai update` verifies the package against the signed `SHA256SUMS`, then runs `sudo pacman -U ./<file>` | As above |
+| Homebrew formula | Homebrew tap | `phala-ai update` prints `brew upgrade private-ai-proxy` | Close any running processes before upgrading |
+| npm, pnpm, Bun, Yarn Classic | Version from `latest.json` | `phala-ai update` prints the manager’s global command. npm targets the prefix of the installed wrapper | As above |
+| Official Windows install script | Same | `phala-ai update` verifies the tagged installer and schedules it to run in the recorded install directory once the CLI exits | The installer stops the running backend in update mode, replaces the directory, and restarts protection with the saved session |
+| Official install script (macOS and Linux) | Same | `phala-ai update`, or **Install Update** in the [web UI](cli.md#updates-from-the-web-ui), which runs it, verifies and runs the target release's installer using the recorded install directory and existing command links. `phala-ai doctor` prints manual steps | `phala-ai update` stops the backend under the update locks. Rerunning the installer switches the links first. Both restart the running backend and retain its protection session |
 | Portable archive | Same | As above with the archive URL; extract it into a fresh directory | As above |
 | Mac App Store | App Store | App Store | MAS has no feed checks |
 | AppImage (legacy) | None | Unsupported; migrate to a native package manually | — |
@@ -783,7 +783,7 @@ restarted by the user or a client.
 
 The install scripts check whether the target CLI supports installer restarts.
 Earlier target releases, including 0.12.0, retain the original script behavior.
-The installer ends protection with `phala-app service stop`, and `phala-app start`
+The installer ends protection with `phala-ai service stop`, and `phala-ai start`
 turns protection back on. Installing without a running backend does not start one.
 
 The CLI reads the installer receipt before querying Linux package ownership
@@ -809,7 +809,7 @@ sorts a trailing letter segment before the release (`vercmp`). Every earlier pac
 Package managers can replace running executables on Linux and refuse files
 owned by another package. On supported distributions, the upgrade then
 restarts the active systemd user service. A backend outside that service
-keeps running its old build until it stops. Run `phala-app service restart` as
+keeps running its old build until it stops. Run `phala-ai service restart` as
 the owning user to switch it to the new build. Package metadata (name,
 maintainer, homepage and the desktop description) comes from the brand
 configuration, and every entry carries the commit time (or
@@ -819,7 +819,7 @@ Removing a package runs its uninstall cleanup, including when APT or DNF
 switches between the desktop and CLI packages. For each user the removal hook
 can reach, it unregisters the login service, stops protection, restores
 managed agent settings, and removes provider entries created by Phala
-. After switching, run `phala-app start` as the affected user, or open the
+. After switching, run `phala-ai start` as the affected user, or open the
 desktop app and choose **Start Protection** if protection is off. Reconnect
 any agents that should use protection. Cleanup failures are reported and do
 not block removal.

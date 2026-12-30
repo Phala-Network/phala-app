@@ -1,6 +1,6 @@
 # Phala
 
-Private AI on your computer: a desktop app, the `phala-app` command-line client and a
+Private AI on your computer: a desktop app, the `phala-ai` command-line client and a
 local API that send coding agents and other clients through verified
 confidential AI services.
 

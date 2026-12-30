@@ -76,7 +76,7 @@ pub enum Action {
         #[command(subcommand)]
         command: WebUi,
     },
-    /// Manage installation of the phala-app command.
+    /// Manage installation of the phala-ai command.
     Cli {
         #[command(subcommand)]
         command: Registration,
@@ -148,15 +148,15 @@ pub enum App {
 
 #[derive(Subcommand)]
 pub enum Registration {
-    /// Show whether phala-app is registered on PATH.
+    /// Show whether phala-ai is registered on PATH.
     Status,
-    /// Register phala-app in a user-writable directory.
+    /// Register phala-ai in a user-writable directory.
     Install {
         /// Installation directory; omit to use the platform default.
         #[arg(long)]
         directory: Option<PathBuf>,
     },
-    /// Remove a phala-app registration previously installed by this app.
+    /// Remove a phala-ai registration previously installed by this app.
     Uninstall {
         /// Registration directory; omit to use the platform default.
         #[arg(long)]
@@ -407,7 +407,7 @@ pub enum Agents {
     List,
     /// Connect an agent to the Local API.
     Connect {
-        /// Agent ID reported by `phala-app agents list`.
+        /// Agent ID reported by `phala-ai agents list`.
         id: String,
         /// Optional default model from the verified catalog.
         #[arg(long)]
@@ -421,7 +421,7 @@ pub enum Agents {
     },
     /// Disconnect an agent and restore its managed configuration.
     Disconnect {
-        /// Agent ID reported by `phala-app agents list`.
+        /// Agent ID reported by `phala-ai agents list`.
         id: String,
         /// Preview changes and return a revision without applying them.
         #[arg(long, conflicts_with = "revision")]

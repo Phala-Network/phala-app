@@ -1,6 +1,6 @@
 # Phala CLI
 
-`phala-app` is the command-line interface of Phala. It manages the same
+`phala-ai` is the command-line interface of Phala. It manages the same
 per-user background service as the desktop app, without an open window, and
 includes the ACI verification commands. [CLI distribution](cli-distribution.md)
 describes the files of an installation. Releases up to 0.17.0 and Homebrew
@@ -11,49 +11,49 @@ For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 ## First Run
 
 ```sh
-phala-app profiles login work        # sign in to RedPill or Phala in the browser
-phala-app start                      # verify the service and start protection
-phala-app agents list                # the coding agents found on this machine
-phala-app agents connect codex       # route one through the Local API
+phala-ai profiles login work        # sign in to RedPill or Phala in the browser
+phala-ai start                      # verify the service and start protection
+phala-ai agents list                # the coding agents found on this machine
+phala-ai agents connect codex       # route one through the Local API
 ```
 
-`phala-app agents connect` checks the agent ID before starting protection or saving
+`phala-ai agents connect` checks the agent ID before starting protection or saving
 the connection. When protection is off, the command starts it first and exits
 `1` if it cannot verify the service. `--dry-run` previews against the running
 background service without starting the background service or protection.
 
 With an API key instead of an account, replace the first step with
-`phala-app profiles add --id work --name Work`, which asks for
+`phala-ai profiles add --id work --name Work`, which asks for
 the key at a hidden prompt. RedPill and Phala profiles always use their
 preset endpoint URLs (`https://rapid.api.redpill.ai` and `https://rapid.inference.phala.com`).
 Omitting `--provider` uses RedPill with no `--url` and a custom provider when
 `--url` is supplied. To explicitly select Phala, use `--provider phala`.
-`phala-app status` shows what protection is doing and why at any time.
+`phala-ai status` shows what protection is doing and why at any time.
 
-On supported Linux and macOS CLI installations, `phala-app start` registers the
-background service with systemd or launchd, as does `phala-app agents connect` when it starts
+On supported Linux and macOS CLI installations, `phala-ai start` registers the
+background service with systemd or launchd, as does `phala-ai agents connect` when it starts
 protection. Protection resumes after login and crashes. Both commands report
 automatic registration failures as advisory warnings once protection is
 verified. Automatic registration skips shells with HTTP proxy overrides, custom XDG
 directories for Phala itself or settings that Phala cannot forward, such as
 inline OpenCode config.
-The first notice names the variables and gives the `phala-app service enable`
+The first notice names the variables and gives the `phala-ai service enable`
 command. Configure those variables in the service manager's environment
-first, then run `phala-app service enable`, which also starts the background service under the
+first, then run `phala-ai service enable`, which also starts the background service under the
 service manager now. Phala path overrides keep automatic supervision
-off and require the default Phala paths for `phala-app service enable`. If the background service
-started directly while the manager was unavailable, `phala-app start` or
-`phala-app service enable` can move it under its already enabled login service.
-`phala-app service disable` stops protection, restores agents, and turns off
-supervision. `phala-app service disable --for-uninstall` also removes provider
+off and require the default Phala paths for `phala-ai service enable`. If the background service
+started directly while the manager was unavailable, `phala-ai start` or
+`phala-ai service enable` can move it under its already enabled login service.
+`phala-ai service disable` stops protection, restores agents, and turns off
+supervision. `phala-ai service disable --for-uninstall` also removes provider
 entries Phala created while leaving pre-existing provider settings intact. The
 Linux and direct macOS app uses this same registration for
 **Start background service at login**. **Open at login** opens the app in the
 menu bar on macOS and in the tray elsewhere.
 On Windows it starts on by default once, and opening the tray starts the
-background service. You can also run `phala-app start` to turn on protection after restarting
+background service. You can also run `phala-ai start` to turn on protection after restarting
 the machine.
-`phala-app status` and `phala-app doctor` show whether the background service starts at login and explain why
+`phala-ai status` and `phala-ai doctor` show whether the background service starts at login and explain why
 automatic registration is skipped when applicable.
 
 When you connect an agent, Phala uses your shell's PATH and the agent's
@@ -61,7 +61,7 @@ configuration overrides, such as `CODEX_HOME`. The background service validates 
 saves them with that connection so it can resume after a restart or login.
 Reconnect from the environment you want to use if you change these settings.
 If the configuration file moves, disconnect first so Phala can restore the
-old file. `phala-app agents list` uses your shell's overrides to discover agents
+old file. `phala-ai agents list` uses your shell's overrides to discover agents
 that have no saved connection. On Linux and direct macOS, the desktop app
 reads the login shell once when it first needs agent settings after a
 graphical launch.
@@ -70,17 +70,17 @@ Phala compares only the presence of `OPENCODE_CONFIG_CONTENT` and
 `PRIVATE_AI_PROXY_DSH_TOKEN`. A mismatch blocks connection. For a systemd
 user service, match the setting using `environment.d` and restart Phala.
 On macOS, `launchctl setenv` applies for the current login. For a detached
-background service, run `phala-app service restart` from a shell with the desired setting.
+background service, run `phala-ai service restart` from a shell with the desired setting.
 
 See [Standalone CLI](cli-distribution.md#standalone-cli).
 
 ## Discover Commands
 
-Run `phala-app` without arguments to print the command summary to standard output
-and exit with status `0`. Use `phala-app --help` for detailed help and
-`phala-app <command> --help` for help with a specific command.
+Run `phala-ai` without arguments to print the command summary to standard output
+and exit with status `0`. Use `phala-ai --help` for detailed help and
+`phala-ai <command> --help` for help with a specific command.
 
-`phala-app completions bash` prints shell completion code without installing it or
+`phala-ai completions bash` prints shell completion code without installing it or
 changing shell configuration. Other supported shells are listed in its help.
 
 ## Old names
@@ -89,11 +89,11 @@ The command used to be called `pap` and `private-ai-proxy`. Both names, and
 `aci`, still run the same executable with the same commands, so existing
 scripts keep working.
 
-- `--version` prints `phala-app <version>` for `phala-app` and
+- `--version` prints `phala-ai <version>` for `phala-ai` and
   `private-ai-proxy <version>` for the other names.
 - `completions` registers the name you run, for example
   `pap completions bash` for `pap`.
-- If another program already has a `phala-app` file in the command directory,
+- If another program already has a `phala-ai` file in the command directory,
   installing and updating leave it alone and register only the old names.
 
 ## ACI Commands
@@ -103,12 +103,12 @@ These commands are the relying party of the
 
 | Command | Purpose |
 | --- | --- |
-| `phala-app verify <url>` | Fetch the attestation report with a fresh nonce, run the spec 9.1 identity checks, and print the transcript. Exits 0 only when the verdict is `VERIFIED`. |
-| `phala-app audit` | Run the same checks offline over saved artifacts (report, receipt, bodies, session); see `audit --help` for inputs. |
-| `phala-app sessions <url>` | Audit the service's current attested sessions (spec 9.2), optionally under a `--require-claim` policy. The ids that pass are what you pin (spec 5.3). |
-| `phala-app send <url>` | Send one chat completion over the pinned channel, then verify its receipt and the session it cites. |
-| `phala-app curl <https-url> -- [options]` | Verify the service, then run system curl for one request with the attested TLS key pinned. |
-| `phala-app serve <url>` | Run a [local verifying proxy](#local-verifying-proxy) that streams over the pinned channel and audits receipts after delivery. |
+| `phala-ai verify <url>` | Fetch the attestation report with a fresh nonce, run the spec 9.1 identity checks, and print the transcript. Exits 0 only when the verdict is `VERIFIED`. |
+| `phala-ai audit` | Run the same checks offline over saved artifacts (report, receipt, bodies, session); see `audit --help` for inputs. |
+| `phala-ai sessions <url>` | Audit the service's current attested sessions (spec 9.2), optionally under a `--require-claim` policy. The ids that pass are what you pin (spec 5.3). |
+| `phala-ai send <url>` | Send one chat completion over the pinned channel, then verify its receipt and the session it cites. |
+| `phala-ai curl <https-url> -- [options]` | Verify the service, then run system curl for one request with the attested TLS key pinned. |
+| `phala-ai serve <url>` | Run a [local verifying proxy](#local-verifying-proxy) that streams over the pinned channel and audits receipts after delivery. |
 
 `verify`, `audit`, `sessions`, `send` and `curl` do not start the background service
 service or read the settings files.
@@ -153,7 +153,7 @@ pin mismatch stops the request.
 `--api-key-stdin`, from stdin (as `docker login --password-stdin` does), never
 from an argument that other local processes can see.
 
-Use `phala-app send <url> --max-tokens <N>` to limit the generated response to a
+Use `phala-ai send <url> --max-tokens <N>` to limit the generated response to a
 positive number of tokens. This sends `max_tokens: N` in the chat completion
 body; when omitted, no token limit is sent.
 
@@ -190,14 +190,14 @@ Report, receipt, and session files use the same size limits as live artifact
 fetches: 64 MiB, 64 KiB, and 64 MiB respectively. Oversized files are rejected
 before JSON parsing.
 
-`phala-app audit` receipt-only options (`--request-body`, `--response-body`,
+`phala-ai audit` receipt-only options (`--request-body`, `--response-body`,
 `--session`, `--require-claim`, `--pin`, and `--require-verified`) require
 `--receipt`; using one without it is a usage error (exit 2).
 
 ### One pinned curl request
 
 ```sh
-phala-app curl https://rapid.api.redpill.ai/v1/chat/completions -- \
+phala-ai curl https://rapid.api.redpill.ai/v1/chat/completions -- \
   --fail-with-body --no-buffer \
   --header @auth-headers.txt \
   --header 'content-type: application/json' \
@@ -208,12 +208,12 @@ Create `auth-headers.txt` with an `Authorization: Bearer …` line and restrict
 its permissions to your user. Passing the file path keeps the key out of the
 process argument list; do not pass a literal authorization header in argv.
 
-`phala-app curl` verifies a fresh service report under the
+`phala-ai curl` verifies a fresh service report under the
 [verification policy](#verification-policy) flags, then starts system curl with
 the attested TLS key pinned. The response stays on stdout and verification
 output goes to stderr; with `--json` the transcript is one JSON line on stderr.
-This command does not audit the response receipt; use `phala-app send` or
-`phala-app serve` when that is required.
+This command does not audit the response receipt; use `phala-ai send` or
+`phala-ai serve` when that is required.
 
 curl also validates the certificate chain against the system CA store, so the
 service needs a CA-issued certificate. Production deployments normally have one.
@@ -233,11 +233,11 @@ URL is never globbed, so `[1-3]` or `{a,b}` in it is sent as written.
 
 | Exit code | Meaning |
 | --- | --- |
-| 125 | `phala-app` refused the request or could not start curl: invalid options, failed verification, or curl missing. curl did not run. |
+| 125 | `phala-ai` refused the request or could not start curl: invalid options, failed verification, or curl missing. curl did not run. |
 | Signal N (Unix) | curl received signal N; shells normally report this as 128 + N. |
 | Any other | curl's own exit code; 0 is success. |
 
-On Unix, `phala-app` replaces itself with curl after verification, so curl keeps the
+On Unix, `phala-ai` replaces itself with curl after verification, so curl keeps the
 same PID, receives signals directly, and determines the exact exit status or
 signal. Windows starts curl and waits for its exit code. Child processes do
 not inherit the CLI alias variable (`PRIVATE_AI_PROXY_ALIAS`).
@@ -246,7 +246,7 @@ Command-line usage errors, such as a missing URL, exit 2 before verification.
 
 ### Local verifying proxy
 
-`phala-app serve <url>` verifies the service, prints the transcript, and refuses to
+`phala-ai serve <url>` verifies the service, prints the transcript, and refuses to
 start unless the verdict is `VERIFIED`. It then listens on plain HTTP at
 `127.0.0.1:4180` (`--listen` changes the address), so any OpenAI- or
 Anthropic-compatible client can use it as a local base URL.
@@ -272,7 +272,7 @@ For example, a Docker container can reach a host-running proxy by its Docker
 host name:
 
 ```sh
-phala-app serve https://gateway.example \
+phala-ai serve https://gateway.example \
   --listen 0.0.0.0:4180 --control 0.0.0.0:4183 \
   --allow-network-access --client-host host.docker.internal
 curl http://host.docker.internal:4180/v1/models
@@ -341,7 +341,7 @@ Standalone `serve` also opens a control listener on `127.0.0.1:4183`
 store. `GET /receipts` lists recent exchanges, newest first.
 `POST /receipts/<id>/verify` runs that receipt's audit again and returns the
 verdict as JSON; send the service's `Authorization` header if the receipt fetch
-needs it. `phala-app start` runs the same verifier inside the background service, which
+needs it. `phala-ai start` runs the same verifier inside the background service, which
 opens neither listener: agents reach it through the Local API, and Usage keeps
 its receipt audits.
 
@@ -356,12 +356,12 @@ unsuccessful exit. Human diagnostics stay on stderr.
 ## Lifecycle
 
 ```sh
-phala-app service start
-phala-app profiles list
-phala-app start --profile work --timeout 90
-phala-app status
-phala-app stop
-phala-app service stop --yes
+phala-ai service start
+phala-ai profiles list
+phala-ai start --profile work --timeout 90
+phala-ai status
+phala-ai stop
+phala-ai service stop --yes
 ```
 
 `service start` starts the background service; Protect on launch
@@ -388,7 +388,7 @@ The Windows uninstaller runs it after `service disable --for-uninstall` and
 uninstaller shows why and asks whether to uninstall anyway, keeping the restore
 data (a silent uninstall continues and logs why). If the app data was also
 to be deleted, it cancels instead, since the app data holds the restore data.
-On macOS and Linux, run `phala-app service disable --for-uninstall` before removing a supervised
+On macOS and Linux, run `phala-ai service disable --for-uninstall` before removing a supervised
 CLI or desktop installation, or turn off **Start background service at login** in
 Settings and then choose Stop Background Service and Quit. On Windows, uninstall removes the
 app's Open at login entry. Mac App Store builds restore
@@ -417,7 +417,7 @@ depend on how the session was started: `XDG_RUNTIME_DIR`, else `/run/user/$UID`,
 on Linux, and the user's `/var/folders/…/T/` on macOS. A 0.2 beta background service
 started with a custom `TMPDIR`, or on Linux without `XDG_RUNTIME_DIR`, listens
 elsewhere: newer clients do not find it, and a new background service cannot start while it
-runs. Stop it with the old build's `phala-app service stop`, or sign out or restart.
+runs. Stop it with the old build's `phala-ai service stop`, or sign out or restart.
 
 On Windows the background service starts detached from the console, like Node's `detached`
 processes, but inside the caller's job object: a job that ends its processes
@@ -473,7 +473,7 @@ check, such as PARTIAL or an incomplete report, is reported the same way and
 names the verdict. The desktop app shows **Verification failed**, with
 **Retrying…** while it retries, the failed check and the start of its reason;
 the privacy dialog shows the full message.
-The service log records it at warn level. `phala-app verify URL` prints the full
+The service log records it at warn level. `phala-ai verify URL` prints the full
 transcript without the background service.
 
 Read-only commands do not start a missing background service. A successful `status` means
@@ -488,10 +488,10 @@ Settings live in `config.toml` and the user's credentials in `credentials.toml`.
 edits and syncing.
 
 ```sh
-phala-app settings show                          # settings in effect and both file paths; never secrets
-phala-app settings set appearance dark           # edits config.toml in place, keeping comments
-phala-app settings set local-api.port 4190       # a key is its dotted path in config.toml
-phala-app settings schema > config.schema.json
+phala-ai settings show                          # settings in effect and both file paths; never secrets
+phala-ai settings set appearance dark           # edits config.toml in place, keeping comments
+phala-ai settings set local-api.port 4190       # a key is its dotted path in config.toml
+phala-ai settings schema > config.schema.json
 ```
 
 A `settings set` key is the setting's dotted path in `config.toml`, the way
@@ -508,7 +508,7 @@ invalid edits and unknown keys; see [Editing](configuration.md#editing).
 
 ### Reset Settings
 
-`phala-app settings reset --yes` stops protection, disconnects managed agents, and
+`phala-ai settings reset --yes` stops protection, disconnects managed agents, and
 returns every setting in `config.toml` except the profiles and the active
 profile to its default (including the Local API listener), and replaces the
 web UI password with a new generated one. Profiles, their API keys, the Local
@@ -526,12 +526,12 @@ App Store build. Set it up in the desktop app's Settings > Web UI, or with the
 settings command; changes apply immediately without restarting the service:
 
 ```sh
-phala-app settings set web-ui.enabled true
-phala-app web-ui password show              # the sign-in password; treat the output as a secret
-phala-app app open --web                    # opens or prints the address
-phala-app settings set web-ui.port 4182     # default; must differ from the Local API (4180)
-phala-app settings show                     # settings, file paths, and the web UI address or bind error
-phala-app settings set web-ui.enabled false # closes the listener and ends every browser session
+phala-ai settings set web-ui.enabled true
+phala-ai web-ui password show              # the sign-in password; treat the output as a secret
+phala-ai app open --web                    # opens or prints the address
+phala-ai settings set web-ui.port 4182     # default; must differ from the Local API (4180)
+phala-ai settings show                     # settings, file paths, and the web UI address or bind error
+phala-ai settings set web-ui.enabled false # closes the listener and ends every browser session
 ```
 
 Browsers sign in with a password. As code-server does on first run, the service
@@ -542,10 +542,10 @@ key. The desktop app's Settings > Web UI shows it with Copy and **Generate New
 Password**; in a terminal:
 
 ```sh
-phala-app web-ui password show              # asks first; --yes for scripts
-phala-app web-ui password rotate            # generates a new one and signs out every browser
-printf '%s\n' "$PASSWORD" | phala-app settings set web-ui.password --value-stdin --yes
-phala-app settings set web-ui.password      # or type your own at a hidden prompt
+phala-ai web-ui password show              # asks first; --yes for scripts
+phala-ai web-ui password rotate            # generates a new one and signs out every browser
+printf '%s\n' "$PASSWORD" | phala-ai settings set web-ui.password --value-stdin --yes
+phala-ai settings set web-ui.password      # or type your own at a hidden prompt
 ```
 
 A password you choose must be at least 12 characters (at most 256); there are
@@ -573,23 +573,23 @@ its status. The listener otherwise uses the same rules as the Local API's
 Changing the address, port or client host moves the listener at once and ends
 every browser session. If the address cannot be opened (for example, `Port 4182
 is already in use on 127.0.0.1`), the service keeps running and reports the
-error in `phala-app status`, `phala-app settings show` and the desktop app's Settings page.
+error in `phala-ai status`, `phala-ai settings show` and the desktop app's Settings page.
 
 Open `http://HOST:PORT/` (the client host or, without one, the listen address)
 and sign in with the password. The desktop app's Web UI settings have **Open in
 Browser**, and in a terminal:
 
 ```sh
-phala-app app open --web
-phala-app web-ui password show
+phala-ai app open --web
+phala-ai web-ui password show
 ```
 
-`phala-app app open` still opens the installed desktop app when one is present and a
+`phala-ai app open` still opens the installed desktop app when one is present and a
 graphical session is available. Without either, or with `--web`, it opens the
 web UI address in a browser in a local graphical session (never a terminal
 browser) and prints it. The address carries no secret. When the web UI is off,
 it asks `Web UI is off. Enable it on <address>:<port>? [y/N]`; `--yes` enables it without prompting, and `--non-interactive` without
-`--yes` fails with a hint to run `phala-app settings set web-ui.enabled true`.
+`--yes` fails with a hint to run `phala-ai settings set web-ui.enabled true`.
 
 Signing in sets a session cookie, so reloading and other tabs of the same
 browser share the session until it ends. As in code-server, sessions do not
@@ -680,7 +680,7 @@ The browser UI degrades desktop-only integration:
 
 Where the macOS or Linux install script installed Phala, Settings > About offers
 **Install Update** once the saved channel has a newer release. After a
-confirmation the background service runs its own `phala-app update`, which verifies
+confirmation the background service runs its own `phala-ai update`, which verifies
 the release as it does in a terminal. The browser sends no version, address,
 channel or path. Every other installation needs root, another package manager
 or its files unlocked, so its page shows the command only.
@@ -705,13 +705,13 @@ holds the latest attempt only.
 ### Remote Access
 
 Prefer these options, in order. Sign in with the password from
-`phala-app web-ui password show`.
+`phala-ai web-ui password show`.
 
 1. **SSH tunnel.** Keep the listener on loopback and forward it:
 
    ```sh
    # Remote shell
-   phala-app settings set web-ui.enabled true --yes
+   phala-ai settings set web-ui.enabled true --yes
 
    # Local shell
    ssh -N -L 4182:127.0.0.1:4182 user@example-host
@@ -727,9 +727,9 @@ Prefer these options, in order. Sign in with the password from
 
    ```sh
    tailscale serve --bg --tcp 4182 tcp://127.0.0.1:4182
-   phala-app settings set web-ui.client-host example-host.tailnet-name.ts.net --yes
-   phala-app settings set web-ui.enabled true --yes
-   phala-app app open --web    # http://example-host.tailnet-name.ts.net:4182
+   phala-ai settings set web-ui.client-host example-host.tailnet-name.ts.net --yes
+   phala-ai settings set web-ui.enabled true --yes
+   phala-ai app open --web    # http://example-host.tailnet-name.ts.net:4182
    ```
 
    Use `--tcp`, not the default HTTPS proxy: that proxy presents an `https://`
@@ -739,12 +739,12 @@ Prefer these options, in order. Sign in with the password from
 3. **Direct LAN listening.** Bind a LAN address only on a network you trust:
 
    ```sh
-   phala-app settings set web-ui.allow-network-access true --yes
-   phala-app settings set web-ui.listen-address 192.168.1.20 --yes
+   phala-ai settings set web-ui.allow-network-access true --yes
+   phala-ai settings set web-ui.listen-address 192.168.1.20 --yes
    # or every interface, with the name clients use:
-   # phala-app settings set web-ui.client-host studio.local --yes
-   # phala-app settings set web-ui.listen-address 0.0.0.0 --yes
-   phala-app app open --web    # http://192.168.1.20:4182
+   # phala-ai settings set web-ui.client-host studio.local --yes
+   # phala-ai settings set web-ui.listen-address 0.0.0.0 --yes
+   phala-ai app open --web    # http://192.168.1.20:4182
    ```
 
    The connection is **unencrypted HTTP**. Anyone who can observe or
@@ -762,11 +762,11 @@ instead.
 ## Profiles And Credentials
 
 ```sh
-phala-app profiles show work
-phala-app profiles edit work --name "Work gateway"
-phala-app profiles verify work
-phala-app profiles export --output profiles.json
-phala-app profiles import profiles.json --yes
+phala-ai profiles show work
+phala-ai profiles edit work --name "Work gateway"
+phala-ai profiles verify work
+phala-ai profiles export --output profiles.json
+phala-ai profiles import profiles.json --yes
 ```
 
 Adding, editing and verifying a profile use the background service's verification and
@@ -781,9 +781,9 @@ fails, nothing is saved and the command exits `1` with the reason, as `start`
 reports it. Verification attests the service and reads its model list; a
 service that lists models without authentication does not reject a wrong key
 there, so a bad key first shows as `service_key_rejected` on a request.
-Replace a saved key with `phala-app profiles verify <id> --replace-key` (hidden
+Replace a saved key with `phala-ai profiles verify <id> --replace-key` (hidden
 prompt) or `--key-stdin`. To restore an account credential, run
-`phala-app profiles login <id>`. For RedPill, `--funding subscription|balance` picks the
+`phala-ai profiles login <id>`. For RedPill, `--funding subscription|balance` picks the
 billing method, and with Subscription `--balance-use` or `--no-balance-use` picks
 whether the key may bill the account balance beyond the plan (off by default; see
 [account login](account-login.md#device-code-and-cli)). Credentials use a hidden prompt
@@ -791,13 +791,13 @@ or explicit `--key-stdin`. Never pass a credential as an argument. Changing an
 endpoint URL requires a credential for that destination, not implicit forwarding
 of the old one. Exported profiles do not contain credentials.
 
-`phala-app profiles use ID` exits `0` once the switch is applied and prints the
+`phala-ai profiles use ID` exits `0` once the switch is applied and prints the
 resulting status. While protection is on, it restarts on the new profile, so
 that status may still be reconnecting or show why protection could not start
 or verify. A profile without a credential is refused while protection is on,
 and neither the active profile nor protection changes.
 
-`phala-app profiles show ID` writes `Verified at` as a local time and adds, for a
+`phala-ai profiles show ID` writes `Verified at` as a local time and adds, for a
 RedPill account the service can read, what the app shows beside the profile:
 the account balance with any promo credits, and the weekly subscription usage
 or `Subscription inactive`. With `--json` they are `subscriptionInactive` and,
@@ -816,16 +816,16 @@ one JSON snapshot per line: the current state, then one per change (0.1
 also repeated an unchanged snapshot every second). Human-readable output is
 not a parsing contract.
 
-`phala-app status --json` and `phala-app service start --json` report the background service as the
+`phala-ai status --json` and `phala-ai service start --json` report the background service as the
 management API's `GET /api/version` answers it: `apiVersion`, `product`,
 `version`, `instanceId`, `processId` and `executable` (0.1 named the first
 field `protocolVersion`). The local version response can also include
 `agentPathOverrides` as an object mapping selector names to path strings,
 `agentValidationOverrides` as an array of variable names, an
 `acceptsAgentEnvironment` capability flag and a `supervised` boolean.
-`phala-app start --json` and `phala-app status --json` include `agentPathWarnings` when applicable.
-`phala-app doctor --json` reports the same warnings under `warnings.agentPaths`.
-The `phala-app status --json` and `phala-app doctor --json`
+`phala-ai start --json` and `phala-ai status --json` include `agentPathWarnings` when applicable.
+`phala-ai doctor --json` reports the same warnings under `warnings.agentPaths`.
+The `phala-ai status --json` and `phala-ai doctor --json`
 reports include a `loginService` object. Its `enabled` and `active` booleans
 report login registration and current activity independently. They describe
 the login service managed by the OS. The `reason` field is `null` for an
@@ -833,8 +833,8 @@ ordinary state, or one of `disabled_by_user`, `skipped_environment_overrides`,
 `automatic_registration_unavailable`, `path_overrides`, `unsupported`,
 `service_manager_unavailable`, or `inspection_failed`. When Phala cannot inspect
 the service, both booleans are false and the reason explains why. The
-`detail` field contains human-readable text. `phala-app start --json` and
-`phala-app agents connect --json` include `supervisionNotice` when they produce an
+`detail` field contains human-readable text. `phala-ai start --json` and
+`phala-ai agents connect --json` include `supervisionNotice` when they produce an
 automatic registration warning. A command that fails prints
 `{"error": {"code": "CODE", "message": "MESSAGE"}}` on stderr. `error.code` is
 the background service's stable error code, such as `invalid_state`, `busy` or
@@ -846,11 +846,11 @@ and the web UI receive the same `code` and `message`.
 For reviewed agent changes, obtain a preview first:
 
 ```sh
-phala-app --json agents connect codex --model MODEL --dry-run
-phala-app --json --yes agents connect codex --model MODEL --revision REVISION
+phala-ai --json agents connect codex --model MODEL --dry-run
+phala-ai --json --yes agents connect codex --model MODEL --revision REVISION
 ```
 
-`phala-app --json agents list` reports `recorded: true` for every saved connection
+`phala-ai --json agents list` reports `recorded: true` for every saved connection
 and `connected: true` only while the agent's configuration routes it through
 the Local API. A connection suspended because protection is off has its own
 configuration restored: it reports `connected: false` (recorded but inactive)
@@ -858,7 +858,7 @@ until protection resumes.
 
 Use the returned revision with the same agent, direction and options. A changed
 configuration is rejected rather than silently re-previewed and approved.
-When reviewing a connection while protection is off, run `phala-app start` before
+When reviewing a connection while protection is off, run `phala-ai start` before
 previewing so the revision includes the verified model catalog.
 Do not automatically retry mutations after a timeout or lost connection: they
 may have completed. Query state before deciding what to do next.
@@ -886,11 +886,11 @@ failing `doctor`. `logs` is the directory of the service's log files.
 
 ### Magpie
 
-Start protection with `phala-app start`, then add the Local API as a custom provider
+Start protection with `phala-ai start`, then add the Local API as a custom provider
 in [Magpie](https://github.com/yetone/magpie).
 
 ```sh
-magpie provider add "Phala" url=http://127.0.0.1:4180/v1 key="$(phala-app token show)"
+magpie provider add "Phala" url=http://127.0.0.1:4180/v1 key="$(phala-ai token show)"
 ```
 
 Magpie [skips automatic balance probes on loopback hosts](https://github.com/yetone/magpie/blob/main/internal/provider/balance_probe.go).
@@ -901,13 +901,13 @@ usage URL and balance field.
 magpie provider set <id> balance=http://127.0.0.1:4180/v1/usage balance.path='$balance'
 ```
 
-After running `phala-app token rotate`, update the provider's key in Magpie with the
+After running `phala-ai token rotate`, update the provider's key in Magpie with the
 new Local API token.
 
 ## Logs
 
 The background service writes its diagnostics to `service.<date>.log` in the
-`logs` directory of the app data directory (`phala-app doctor` prints the path), one
+`logs` directory of the app data directory (`phala-ai doctor` prints the path), one
 file per day with the last seven kept, like Ollama's `~/.ollama/logs`. The
 CLI and the desktop app print theirs on stderr. Only this app's own events are
 logged, not its libraries'. The service log also records startup, every
@@ -936,7 +936,7 @@ directory with the home directory shown as `~`.
 | Installation and connection diagnostics | `doctor` |
 | Package upgrades | `update` |
 
-When a system package owns the command, `phala-app --json cli status` reports
+When a system package owns the command, `phala-ai --json cli status` reports
 `systemManaged: true`. Settings → Advanced shows the command directory and
 leaves removal to the package manager.
 
@@ -988,7 +988,7 @@ and `speech_characters` columns. Exports refuse existing destination files.
 
 `usage show <id> --receipt` prints the signed receipt document (ACI spec §7.2)
 the record's audit checked, byte for byte as the service returned it, to archive
-or re-verify offline with `phala-app audit --receipt`. Receipts hold hashes and
+or re-verify offline with `phala-ai audit --receipt`. Receipts hold hashes and
 verification metadata, never request or response content. They stay in the
 local usage database, and `usage clear` deletes them with the records.
 Requests already forwarded when you clear history can finish, but their late
@@ -1003,13 +1003,13 @@ crashes. On Windows, the desktop app manages **Open at login**. Notification
 permissions and installer-based app updates are managed by the desktop app or
 the OS installer. `doctor` also reports whether the saved update
 channel (`settings set update-channel beta|stable`) has a newer release and shows
-upgrade steps for this installation. `phala-app update` updates installs from the
+upgrade steps for this installation. `phala-ai update` updates installs from the
 official macOS, Linux, and Windows scripts. It verifies the target release's
 OpenPGP-signed `SHA256SUMS` and the installer before stopping the background service or
 handing off to the Windows installer. For supported package installations it
 either performs the update or prints the package manager command. It directs
 desktop app and portable archive users to their update source.
-For updates performed by `phala-app` on macOS or Linux, connected agents stay
+For updates performed by `phala-ai` on macOS or Linux, connected agents stay
 pointed at the Local API while the background service is stopped. Protection resumes
 after the replacement, or the previous background service restarts if installation fails.
 See [Updates by installation](distribution.md#updates-by-installation).

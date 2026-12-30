@@ -30,17 +30,23 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - &cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/ext/phone-host/target
-          key: phone-host-${{ github.job }}-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          key: phone-host-test-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features mock-service -- -D warnings
       - run: cargo test --locked --features mock-service
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.10.0 }
+      - name: Type check
+        run: |
+          # NSH takes only files inside an app's directory.
+          cp channel.ts probe/
+          nsh check probe
       - name: No proxy crate, and no mock without its feature
         run: |
           for target in aarch64-linux-android aarch64-apple-ios; do
@@ -53,7 +59,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - *checkout
-      - *cache
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &android-cache |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.nsh/builds
+            apps/desktop/ext/phone-host/target
+          key: &android-key phone-host-android-${{ github.sha }}
+          restore-keys: phone-host-android-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
@@ -66,12 +80,14 @@ jobs:
         run: cargo build --locked --example mock-service --features mock-service
       - name: Package the probe app
         run: |
-          # NSH takes only files inside an app's directory.
           cp channel.ts probe/
           rm -f ~/.android/debug.keystore
           nsh package probe --target android --abi x86_64 --out "$RUNNER_TEMP/apk"
           cp "$(find "$RUNNER_TEMP/apk" -name '*.apk')" "$RUNNER_TEMP/probe.apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/probe.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
+      # Before the emulator, so that a failing test does not lose a long build.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: *android-cache, key: *android-key }
       - name: Allow KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

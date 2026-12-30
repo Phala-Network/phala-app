@@ -97,7 +97,7 @@ const RESUME = "Your last reply was cut off. Go on exactly where it ended, witho
 
 function completionBody({ model, messages, instructions, resume }: CompletionRequest) {
   return {
-    model, stream: true,
+    model, stream: true, stream_options: { include_usage: true },
     messages: [
       ...(instructions ? [{ role: "system" as const, content: instructions }] : []),
       ...messages.flatMap(wireMessage),
@@ -135,10 +135,14 @@ function parseChunk(data: string): { events: ReplyEvent[]; finishReason?: string
   if (!isRecord(chunk)) return { events: [] };
   // An error after the headers were sent arrives inside the stream.
   if (chunk.error) throw httpError(200, data);
+  const usage = isRecord(chunk.usage) ? chunk.usage : {};
+  const counted: ReplyEvent[] = typeof usage.prompt_tokens === "number" && typeof usage.completion_tokens === "number"
+    ? [{ type: "usage", usage: { input: usage.prompt_tokens, output: usage.completion_tokens } }] : [];
   const choice: unknown = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
-  if (!isRecord(choice)) return { events: [] };
+  // The count comes in a last chunk of its own, without a choice.
+  if (!isRecord(choice)) return { events: counted };
   const delta = isRecord(choice.delta) ? choice.delta : {};
-  const events: ReplyEvent[] = [];
+  const events: ReplyEvent[] = counted;
   // Servers name the reasoning text either way (vLLM and SGLang, OpenRouter).
   const reasoning = delta.reasoning_content ?? delta.reasoning;
   if (typeof reasoning === "string" && reasoning) events.push({ type: "reasoning", text: reasoning });
@@ -152,6 +156,7 @@ const MESSAGES: Partial<Record<ChatErrorKind, string>> = {
   quota: "Your credit is used up.",
   rateLimit: "Too many requests. Wait a moment, then try again.",
   unauthorized: "Sign in again to continue.",
+  contextTooLong: "This chat is too long for the model. Start a new chat, or choose a model that reads more.",
   modelUnavailable: "This model is not available. Choose another model.",
 };
 
@@ -166,6 +171,7 @@ export function httpError(status: number, body: string): ChatError {
   const declared = [error.code, error.type].filter((value) => typeof value === "string");
   const kind: ChatErrorKind = status === 402 || declared.some((code) => QUOTA_CODES.has(code)) ? "quota"
     : status === 429 || declared.includes("rate_limit_exceeded") ? "rateLimit"
+    : declared.includes("context_length_exceeded") ? "contextTooLong"
     : declared.includes("model_not_found") ? "modelUnavailable"
     : status === 401 || status === 403 ? "unauthorized"
     : status >= 400 && status < 500 ? "invalidRequest"
@@ -191,8 +197,12 @@ function chatModel(value: unknown): ChatModel[] {
     name: typeof value.name === "string" ? value.name : value.id,
     description: typeof value.description === "string" ? value.description : undefined,
     acceptsImages: inputs.includes("image"),
+    contextLength: positive(value.context_length),
+    maxOutput: positive(value.max_output_length),
   }];
 }
+
+const positive = (value: unknown) => typeof value === "number" && value > 0 ? value : undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import { completionsClient, httpError } from "./completions";
 import { sampleService } from "../pilot/runs";
 import { createChatEngine } from "./engine";
-import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
+import { groupConversations, nearlyFull, searchConversations, toJson, toMarkdown } from "./history";
 import { displayMath } from "./markdown";
 import { verificationOf } from "./reply";
 import { type ChatStorage, memoryStorage, memoryValues, plainStorage } from "./storage";
@@ -676,6 +676,19 @@ test("a stream is read whatever its chunks and line ends", async () => {
   expect(events).toEqual([
     { type: "reasoning", text: "想" }, { type: "text", text: "你好" }, { type: "finish", cut: "length" },
   ]);
+});
+
+test("the count of tokens is read, and warns before the model's limit; unknown stays unknown", async () => {
+  expect(await read(streamed('data: {"choices":[],"usage":{"prompt_tokens":90,"completion_tokens":10}}\n\ndata: [DONE]\n\n')))
+    .toEqual([{ type: "usage", usage: { input: 90, output: 10 } }, { type: "finish", cut: undefined }]);
+  const model = { id: "m", name: "M", acceptsImages: false, contextLength: 200_000, maxOutput: 8_000 };
+  const path = (input?: number) => {
+    const [user, reply] = chat("a", "", 0, ["one", "two"]).messages as [Conversation["messages"][0], AssistantMessage];
+    return [user, { ...reply, usage: input === undefined ? undefined : { input, output: 0 } }];
+  };
+  expect([nearlyFull(path(169_000), model), nearlyFull(path(171_000), model)]).toEqual([false, true]);
+  expect([nearlyFull(path(), model), nearlyFull(path(171_000), { ...model, contextLength: undefined }), nearlyFull([], model)]).toEqual([false, false, false]);
+  expect(httpError(400, '{"error":{"code":"context_length_exceeded","message":"x"}}').kind).toBe("contextTooLong");
 });
 
 test("used-up credit, a rate limit and a filtered or failed reply are told apart", async () => {

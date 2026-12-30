@@ -46,6 +46,8 @@ function addEvent(reply: AssistantMessage, { cursor, at, event }: ReceivedEvent)
       return { ...next, status: "done", cut: event.cut };
     case "end":
       return endReply({ ...next, error: event.state === "failed" ? event.error : undefined }, event.state === "failed" ? "error" : event.state);
+    case "usage":
+      return { ...next, usage: event.usage };
     case "title":
       return next;
   }

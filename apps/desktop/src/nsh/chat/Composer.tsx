@@ -135,7 +135,7 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
   );
 }
 
-/** Why nothing can be sent now, when the reason is not in the composer itself. */
+/** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
 function Blocker(props: { store: ChatStore }) {
   const { store } = props;
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string } | undefined => {
@@ -145,6 +145,9 @@ function Blocker(props: { store: ChatStore }) {
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: "The service could not be reached.", retry: "Try again" };
     if (state === "verified" && store.models().length && !store.selectedModel()) {
       return { tone: "warning", icon: icons.triangleAlert, text: "This chat's model is not available any more. Choose another model to go on." };
+    }
+    if (state === "verified" && store.nearlyFull()) {
+      return { tone: "warning", icon: icons.triangleAlert, text: "This chat is close to the length this model reads. For a new topic, start a new chat." };
     }
     return undefined;
   };

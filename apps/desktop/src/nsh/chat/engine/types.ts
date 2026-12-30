@@ -45,6 +45,16 @@ export interface ChatModel {
   name: string;
   description?: string;
   acceptsImages: boolean;
+  /** Tokens that a chat and its reply may have together, when the catalog says so. */
+  contextLength?: number;
+  /** Tokens one reply may have, when the catalog says so. */
+  maxOutput?: number;
+}
+
+/** What the model counted for one reply, in tokens. */
+export interface Usage {
+  input: number;
+  output: number;
 }
 
 export type ChatErrorKind =
@@ -55,6 +65,8 @@ export type ChatErrorKind =
   | "invalidRequest"
   /** The service does not offer this model, or not any more. */
   | "modelUnavailable"
+  /** The chat has more tokens than the model reads. */
+  | "contextTooLong"
   /** The channel could not prove the service's identity. Nothing was sent. */
   | "verification"
   /** The service could not be reached. */
@@ -124,6 +136,8 @@ export interface AssistantMessage extends MessageBase {
   status: ReplyStatus;
   /** Why the text ends early: at the model's output limit, or by a content filter. */
   cut?: "length" | "filter";
+  /** Unset when the service did not say. */
+  usage?: Usage;
   error?: { kind: ChatErrorKind; message: string };
   /** One for each run that wrote a part of this reply, oldest first. */
   proofs: readonly Proof[];
@@ -199,6 +213,7 @@ export type ReplyEvent =
   /** What this device found when it checked the reply's signed receipt. */
   | { type: "verification"; verification: Verification }
   | { type: "title"; title: string }
+  | { type: "usage"; usage: Usage }
   /** The model finished or stopped. A receipt or a title may still follow. */
   | { type: "finish"; cut?: "length" | "filter" }
   /** The last event of every run. `stopped` by the user, here or on another screen. */

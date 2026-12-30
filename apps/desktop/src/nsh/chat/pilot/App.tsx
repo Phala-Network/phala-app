@@ -25,6 +25,8 @@ const STATES: readonly { state: DemoState; label: string }[] = [
   { state: "unreachable", label: "Service does not answer" },
   { state: "offline", label: "Offline" },
   { state: "outOfCredit", label: "Out of credit" },
+  { state: "nearlyFull", label: "Chat nearly full" },
+  { state: "tooLong", label: "Chat too long" },
   { state: "modelGone", label: "Model unavailable" },
   { state: "unverified", label: "Reply not verified" },
   { state: "cutOff", label: "Reply cut off" },
@@ -35,7 +37,7 @@ const STATES: readonly { state: DemoState; label: string }[] = [
 ];
 
 /** These show in a reply, so choosing one asks a question. */
-const IN_REPLY: readonly DemoState[] = ["outOfCredit", "unverified", "cutOff", "lost"];
+const IN_REPLY: readonly DemoState[] = ["outOfCredit", "nearlyFull", "tooLong", "unverified", "cutOff", "lost"];
 /** These change what is stored, so the page starts over. */
 const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long"];
 

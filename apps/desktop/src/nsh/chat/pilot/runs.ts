@@ -2,7 +2,7 @@
 // with the page open or not. It opens no connection and proves nothing.
 import { type KeyValues, memoryValues } from "../engine/storage";
 import { attachmentsOf, textOf } from "../engine/tree";
-import { ChatError, type ChatModel, type ChatTransport, type ReasoningPart, type ReplyEvent, type RunEvent, type TextPart, type Turn } from "../engine/types";
+import { ChatError, type ChatModel, type ChatTransport, type ReasoningPart, type ReplyEvent, type RunEvent, type TextPart, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
 import { sampleFor } from "./samples";
 
@@ -25,6 +25,7 @@ interface SampleRun {
   text: string;
   cut?: "length";
   verified: boolean;
+  usage: Usage;
 }
 
 /** An event and when it happens, in milliseconds since the run started. */
@@ -64,6 +65,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
       await wait(pace * 10, signal);
       if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
+      if (state() === "tooLong") throw new ChatError("contextTooLong", "This chat is too long for the model. Start a new chat, or choose a model that reads more.");
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, now())));
     },
@@ -106,6 +108,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
   const cut = state === "cutOff" && !turn.resume ? "length" : undefined;
   return {
     startedAt, pace, cut, verified: state !== "unverified",
+    usage: { input: state === "nearlyFull" ? 250_000 : 400, output: 200 },
     title: turn.title ? sample.title : undefined,
     reasoning: turn.resume ? "" : sample.reasoning ?? "",
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, cut ? Math.min(420, sample.text.length - 40) : undefined),
@@ -113,7 +116,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ pace, title, reasoning, text, cut, verified }: SampleRun): TimedEvent[] {
+function timeline({ pace, title, reasoning, text, cut, verified, usage }: SampleRun): TimedEvent[] {
   const events: TimedEvent[] = [];
   let at = 0;
   const add = (event: ReplyEvent, steps: number) => {
@@ -124,6 +127,7 @@ function timeline({ pace, title, reasoning, text, cut, verified }: SampleRun): T
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
   add({ type: "finish", cut }, 0);
+  add({ type: "usage", usage }, 0);
   if (title) add({ type: "title", title }, 10);
   add({ type: "verification", verification: verified ? { state: "verified" }
     : { state: "failed", detail: "Sample failure: the signed receipt does not match this reply." } }, 10);

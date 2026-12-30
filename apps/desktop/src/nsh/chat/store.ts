@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, effect, network, signal } from "nsh";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage } from "./engine/storage";
+import { nearlyFull } from "./engine/history";
 import { activePath } from "./engine/tree";
 import type { Attachment, ChatModel, ChatState, ChatTransport } from "./engine/types";
 
@@ -114,6 +115,8 @@ export function createChatStore(options: ChatStoreOptions) {
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
     unread: computed(() => state().conversations.some(({ unread }) => unread)),
+    /** Whether the next message may be more than the model reads. */
+    nearlyFull: computed(() => nearlyFull(messages(), selectedModel())),
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
     ready: computed(() => online() && !selected().body && state().channel.state === "verified" && Boolean(selectedModel())),
   };

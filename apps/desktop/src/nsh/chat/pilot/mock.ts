@@ -8,7 +8,7 @@ import { type Sample, samples } from "./samples";
 /** What the preview shows. Everything but `normal` is a state real use can reach. */
 export type DemoState =
   | "normal" | "checking" | "checkFailed" | "unreachable" | "offline"
-  | "outOfCredit" | "modelGone" | "unverified" | "cutOff" | "lost"
+  | "outOfCredit" | "nearlyFull" | "tooLong" | "modelGone" | "unverified" | "cutOff" | "lost"
   | "loading" | "empty" | "long";
 
 const GLM = "z-ai/glm-5.3";
@@ -19,9 +19,9 @@ const QWEN = "qwen/qwen4-35b-a3b";
 export const GONE = QWEN;
 
 export const MODELS: readonly ChatModel[] = [
-  { id: QWEN, name: "Qwen4 35B A3B", description: "Fast answers for everyday questions, in many languages.", acceptsImages: true },
-  { id: KIMI, name: "Kimi K3.1 Pro", description: "Long documents, writing and careful reasoning.", acceptsImages: true },
-  { id: GLM, name: "GLM 5.3", description: "Code and multi-step problems.", acceptsImages: false },
+  { id: QWEN, contextLength: 262_144, maxOutput: 65_536, name: "Qwen4 35B A3B", description: "Fast answers for everyday questions, in many languages.", acceptsImages: true },
+  { id: KIMI, contextLength: 1_048_576, maxOutput: 1_048_576, name: "Kimi K3.1 Pro", description: "Long documents, writing and careful reasoning.", acceptsImages: true },
+  { id: GLM, contextLength: 202_752, maxOutput: 131_072, name: "GLM 5.3", description: "Code and multi-step problems.", acceptsImages: false },
   { id: "deepseek/deepseek-v4", name: "DeepSeek V4", description: "Math and analysis with visible reasoning.", acceptsImages: false },
   { id: "openai/gpt-oss-120b", name: "GPT OSS 120B", description: "General questions and structured output.", acceptsImages: false },
 ];

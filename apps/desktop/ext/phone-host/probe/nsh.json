@@ -1,0 +1,9 @@
+{
+  "name": "Phone Host Probe",
+  "id": "org.dstack.phala-chat-probe",
+  "version": "0.0.1",
+  "entry": "App.tsx",
+  "dependencies": {
+    "phone-host": { "path": "..", "features": ["mock-service"] }
+  }
+}

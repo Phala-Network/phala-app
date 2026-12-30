@@ -1,0 +1,100 @@
+// Uses the module on a phone against the mock service, and writes what happened
+// to the log for drive.mjs. It has no controls: the driver starts and kills it.
+import { mount, signal, Text, View } from "nsh";
+import { PhoneKey, PhoneProbe } from "phone-host";
+import { phoneChannel } from "./channel";
+
+const SERVICE = "http://127.0.0.1:8790";
+const last = signal("starting");
+
+function report(step: string, result: Record<string, unknown> = {}) {
+  console.log(`probe ${JSON.stringify({ step, ...result })}`);
+  last.set(step);
+}
+
+const failure = (error: unknown) => error instanceof Error
+  ? { error: "code" in error ? error.code : error.name, message: error.message } : { error: String(error) };
+
+async function attempt(step: string, work: () => Promise<Record<string, unknown>>) {
+  try {
+    report(step, { ok: true, ...await work() });
+    return true;
+  } catch (error) {
+    report(step, { ok: false, ...failure(error) });
+    return false;
+  }
+}
+
+const channel = phoneChannel(SERVICE);
+const api = async (path: string, init?: RequestInit) => {
+  const response = await channel.fetch(`${SERVICE}/v1${path}`, init);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+};
+
+async function startRun(model: string) {
+  const id = crypto.randomUUID();
+  await api(`/runs/${id}`, { method: "PUT", body: JSON.stringify({ model }), headers: { "Content-Type": "application/json" } });
+  return id;
+}
+
+/** Follows a run to its end; `onEvent` sees each cursor. */
+async function follow(id: string, onEvent?: (cursor: number) => void, signal?: AbortSignal) {
+  const response = await api(`/runs/${id}/events`, { signal });
+  let text = "", buffer = "", state = "";
+  const decoder = new TextDecoder();
+  for await (const piece of response.body!) {
+    buffer += decoder.decode(piece, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop()!;
+    for (const block of events) {
+      const data = block.split("\n").find((line) => line.startsWith("data:"));
+      if (!data) continue;
+      const { cursor, event } = JSON.parse(data.slice(5));
+      if (event.type === "snapshot") text = event.parts[0].text;
+      if (event.type === "text") text += event.text;
+      if (event.type === "end") state = event.state;
+      onEvent?.(cursor);
+    }
+  }
+  return { state, length: text.length, whole: text.startsWith("第0句") && !text.includes("\uFFFD") };
+}
+
+async function run() {
+  const before = await PhoneKey.state();
+  const after = before === "absent" ? await PhoneKey.create() : before;
+  report("key", { before, after, fingerprint: await PhoneProbe.keyFingerprint().catch(() => null) });
+  if (after !== "ready") return;
+  await attempt("samples", async () => { await PhoneProbe.replaySamples(); return {}; });
+  await attempt("signIn", async () => { await PhoneProbe.signIn("mock-token"); return {}; });
+  const verified = await attempt("confirm", async () => { await channel.confirm(); return {}; });
+  await attempt("models", async () => ({ models: (await (await api("/models")).json()).data.length }));
+  if (!verified) return;
+
+  await attempt("reply", async () => {
+    const active = (await (await api("/runs")).json()).runs[0]?.id;
+    const id = active ?? await startRun("mock/slow");
+    report("following", { resumed: active !== undefined });
+    let first = 0;
+    const reply = await follow(id, (cursor) => {
+      first ||= cursor;
+      if (cursor % 10 === 0) report("event", { cursor });
+    });
+    return { resumed: active !== undefined, first, ...reply };
+  });
+  await attempt("stop", async () => {
+    const id = await startRun("mock/slow");
+    const controller = new AbortController();
+    const error = await follow(id, () => controller.abort(), controller.signal).then(() => "none", (cause) => cause.name);
+    const { state } = await (await api(`/runs/${id}/cancel`, { method: "POST" })).json();
+    return { error, state };
+  });
+  await attempt("long", async () => {
+    const started = Date.now();
+    const reply = await follow(await startRun("mock/long"));
+    return { ...reply, ms: Date.now() - started };
+  });
+}
+
+mount(() => <View class="flex-1 items-center justify-center bg-background"><Text>{last()}</Text></View>);
+run().then(() => report("done"), (error) => report("done", failure(error)));

@@ -1,0 +1,93 @@
+# The phone apps' own module, checked on Linux and on an Android emulator.
+name: Phone host
+
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/phone-host.yml
+      - apps/desktop/ext/phone-host/**
+  push:
+    branches: [feat/chat-phone]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/desktop/ext/phone-host
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - &cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/ext/phone-host/target
+          key: phone-host-${{ github.job }}-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --features mock-service -- -D warnings
+      - run: cargo test --locked --features mock-service
+      - name: No proxy crate, and no mock without its feature
+        run: |
+          for target in aarch64-linux-android aarch64-apple-ios; do
+            cargo tree --locked -e normal --prefix none --target "$target" > tree.txt
+            ! grep -E '^(private-ai-proxy|pap-|desktop-core|ed25519-dalek|aci-)' tree.txt
+          done
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *cache
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.10.0, components: android }
+      - name: Android SDK and Rust target
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" < <(yes) > /dev/null
+          rustup target add x86_64-linux-android
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME"
+            echo "CC_x86_64_linux_android=$bin/x86_64-linux-android26-clang"
+            echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android26-clang++"
+            echo "AR_x86_64_linux_android=$bin/llvm-ar"
+          } >> "$GITHUB_ENV"
+      - name: Build the mock service
+        run: cargo build --locked --example mock-service --features mock-service
+      - name: Package the probe app
+        run: |
+          # NSH takes only files inside an app's directory.
+          cp channel.ts probe/
+          rm -f ~/.android/debug.keystore
+          nsh package probe --target android --abi x86_64 --out "$RUNNER_TEMP/apk"
+          cp "$(find "$RUNNER_TEMP/apk" -name '*.apk')" "$RUNNER_TEMP/probe.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/probe.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          working-directory: apps/desktop/ext/phone-host
+          script: node probe/drive.mjs "$RUNNER_TEMP/probe.apk" target/debug/examples/mock-service

@@ -108,6 +108,7 @@ impl Service {
             .route("/v1/aci/attestation", get(attestation))
             .route("/v1/session", get(session))
             .route("/v1/models", get(models))
+            .route("/v1/runs", get(active))
             .route("/v1/runs/{run}", put(start).get(run))
             .route("/v1/runs/{run}/events", get(events))
             .route("/v1/runs/{run}/cancel", post(cancel))
@@ -324,6 +325,21 @@ async fn start(
         run.send_modify(|run| run.state = "done");
     });
     Ok((StatusCode::CREATED, Json(started)))
+}
+
+async fn active(
+    State(service): State<Service>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Refusal> {
+    signed_in(&headers)?;
+    let runs = service.0.runs.lock().unwrap();
+    let active: Vec<_> = runs
+        .iter()
+        .map(|(id, run)| (id, run.borrow()))
+        .filter(|(_, run)| run.state == "running")
+        .map(|(id, run)| run_json(id, &run))
+        .collect();
+    Ok(Json(json!({ "runs": active })))
 }
 
 async fn run(

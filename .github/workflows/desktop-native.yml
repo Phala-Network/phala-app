@@ -342,7 +342,7 @@ jobs:
         run: |
           set -euo pipefail
           GH_TOKEN="$SOURCE_TOKEN" gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body \
-            | node apps/desktop/scripts/release-notes.mjs release "$GH_REPO" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+            | node apps/desktop/scripts/release-notes.mjs release "$GH_REPO" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/release-notes.md"
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
       - name: Publish desktop version
         env:

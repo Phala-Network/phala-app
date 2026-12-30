@@ -37,11 +37,10 @@ const archiveSuffixes = { macos: [".tar.gz"], windows: [".zip"], linux: [".tar.g
  * The download and integrity sections for the release in `directory`, whose
  * latest.json names the version. Only files present in `directory` are linked.
  */
-export async function releaseSections(directory, repository, commit) {
+export async function releaseSections(directory, repository) {
   if (!directory || !/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) {
     throw new Error("Supply artifact directory and repository");
   }
-  if (!/^[0-9a-f]{40}$/.test(commit ?? "")) throw new Error("Supply the 40-character build commit");
 
   const manifest = JSON.parse(await readFile(path.join(directory, "latest.json"), "utf8"));
   const release = releaseChannel(manifest.version, manifest.channel);
@@ -85,7 +84,7 @@ export async function releaseSections(directory, repository, commit) {
   }
   integrity.push("- Automatic updates verify Tauri signatures before installation.");
   if (dmg) integrity.push("- macOS desktop packages are Developer ID signed and notarized.");
-  integrity.push(`- Built from commit \`${commit.slice(0, 7)}\` of the app's private source repository. This release's tag and GitHub's "Source code" archives hold the public gateway's source, not the app's.`);
+  integrity.push("- This release's tag and GitHub's \"Source code\" archives hold the gateway's source, not the app's.");
 
   return { downloads: block(downloadsBlock, downloads), integrity: block(integrityBlock, integrity) };
 }
@@ -132,10 +131,10 @@ async function readStdin() {
 }
 
 // Reads the current notes on stdin and prints them with the release sections:
-// node release-notes.mjs <artifact-directory> <owner/repository> <source owner/repository> <commit> < notes.md
+// node release-notes.mjs <artifact-directory> <owner/repository> <source owner/repository> < notes.md
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
-  const [directory, repository, source, commit] = process.argv.slice(2);
-  const sections = await releaseSections(directory, repository, commit);
+  const [directory, repository, source] = process.argv.slice(2);
+  const sections = await releaseSections(directory, repository);
   process.stdout.write(withReleaseSections(publicChangelog(await readStdin(), source), sections));
 }

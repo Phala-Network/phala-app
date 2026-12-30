@@ -327,6 +327,11 @@ impl ReplyLog {
             )
     }
 
+    /// Whether the chat was deleted.
+    pub fn gone(&self) -> bool {
+        self.gone
+    }
+
     /// The chat was deleted: nothing of it is left here, or comes back.
     pub fn wipe(&mut self) {
         self.gone = true;

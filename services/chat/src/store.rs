@@ -159,10 +159,23 @@ pub async fn find_account(pool: &PgPool, issuer: &str, subject: &str) -> Result<
 }
 
 pub async fn delete_account(pool: &PgPool, account: Uuid) -> Result<()> {
-    // Its runs go with it: their instances find no row and stop.
+    let mut tx = pool.begin().await?;
+    // Its runs go with it: their instances are told, find no row and stop.
     sqlx::query("delete from accounts where id = $1")
         .bind(account)
-        .execute(pool)
+        .execute(&mut *tx)
+        .await?;
+    notify_changed(&mut tx, account).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Tells every instance once this transaction commits.
+async fn notify_changed(tx: &mut Transaction<'_, Postgres>, account: Uuid) -> Result<()> {
+    sqlx::query("select pg_notify($1, $2)")
+        .bind(CHANGED)
+        .bind(account.to_string())
+        .execute(&mut **tx)
         .await?;
     Ok(())
 }
@@ -460,11 +473,7 @@ impl Writer {
         .bind(self.stored_bytes)
         .execute(&mut *self.tx)
         .await?;
-        sqlx::query("select pg_notify($1, $2)")
-            .bind(CHANGED)
-            .bind(self.account.to_string())
-            .execute(&mut *self.tx)
-            .await?;
+        notify_changed(&mut self.tx, self.account).await?;
         self.tx.commit().await?;
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! The runs this instance holds in memory, and how much that may be.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
@@ -70,7 +70,11 @@ impl ActiveRun {
 
 /// What the registry itself knows of a run, so that it never asks the log.
 struct Held {
-    run: Arc<ActiveRun>,
+    /// Whoever follows a run keeps its log alive, so a deletion has to find it
+    /// for as long.
+    run: Weak<ActiveRun>,
+    /// Keeps the log for those who come later, until it gives way.
+    kept: Option<Arc<ActiveRun>>,
     /// When the run ended, and what its log holds since then.
     finished: Option<(Instant, usize)>,
 }
@@ -104,19 +108,30 @@ impl Registry {
     }
 
     pub fn get(&self, key: RunKey) -> Option<Arc<ActiveRun>> {
-        self.runs().get(&key).map(|held| held.run.clone())
+        self.runs().get(&key)?.run.upgrade()
     }
 
     pub fn insert(&self, key: RunKey, run: Arc<ActiveRun>) {
         let held = Held {
-            run,
+            run: Arc::downgrade(&run),
+            kept: Some(run),
             finished: None,
         };
-        self.runs().insert(key, held);
+        let mut runs = self.runs();
+        runs.retain(|_, held| held.run.strong_count() > 0);
+        runs.insert(key, held);
     }
 
+    /// Nobody can find the run from here on.
     pub fn remove(&self, key: RunKey) -> Option<Arc<ActiveRun>> {
-        self.runs().remove(&key).map(|held| held.run)
+        self.runs().remove(&key)?.run.upgrade()
+    }
+
+    /// Keeps the run no longer than its followers do.
+    pub fn release(&self, key: RunKey) {
+        if let Some(held) = self.runs().get_mut(&key) {
+            held.kept = None;
+        }
     }
 
     pub fn held(&self) -> Vec<RunKey> {
@@ -147,11 +162,10 @@ impl Registry {
             }
             let mut runs = self.runs();
             let oldest = runs
-                .iter()
-                .filter_map(|(key, held)| Some((held.finished?.0, *key)))
-                .min();
-            let (_, key) = oldest.ok_or_else(full)?;
-            runs.remove(&key);
+                .values_mut()
+                .filter(|held| held.kept.is_some() && held.finished.is_some())
+                .min_by_key(|held| held.finished);
+            oldest.ok_or_else(full)?.kept = None;
         }
     }
 
@@ -179,19 +193,16 @@ impl Registry {
             held.finished = Some((Instant::now(), weight));
         }
         let mut finished: Vec<_> = runs
-            .iter()
-            .filter(|(other, _)| other.0 == key.0)
-            .filter_map(|(key, held)| {
-                let (ended, weight) = held.finished?;
-                Some((ended, *key, weight))
-            })
+            .iter_mut()
+            .filter(|(other, held)| other.0 == key.0 && held.kept.is_some())
+            .filter_map(|(_, held)| Some((held.finished?, held)))
             .collect();
-        finished.sort_unstable();
+        finished.sort_unstable_by_key(|(finished, _)| *finished);
         let mut bytes = 0;
-        for (_, key, weight) in finished.into_iter().rev() {
+        for ((_, weight), held) in finished.into_iter().rev() {
             bytes += weight;
             if bytes > ACCOUNT_BYTES {
-                runs.remove(&key);
+                held.kept = None;
             }
         }
     }

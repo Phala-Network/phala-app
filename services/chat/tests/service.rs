@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use common::*;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgListener};
 use uuid::Uuid;
 
 /// One instance and a signed-in device with a key.
@@ -518,6 +518,18 @@ async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
         let last = rest.await.expect("the follower ends").pop().unwrap();
         assert_eq!(last["event"]["type"], "end");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn deleting_an_account_tells_every_instance(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let mut listener = PgListener::connect_with(&pool).await.unwrap();
+    listener.listen("chat_account_changed").await.unwrap();
+    let deleted = device.send("DELETE", "/v1/account", b"").await;
+    assert_eq!(deleted.status, 204);
+    let told = tokio::time::timeout(Duration::from_secs(5), listener.recv()).await;
+    let told = told.expect("the instances are told").unwrap();
+    assert_eq!(told.payload(), device.account.to_string());
 }
 
 #[sqlx::test(migrations = false)]

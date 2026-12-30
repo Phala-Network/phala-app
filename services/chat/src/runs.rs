@@ -367,7 +367,7 @@ async fn supervise(
     drop(active);
     // Whoever comes back soon can still read it.
     sleep(app.config.timing.log_kept).await;
-    app.registry.remove(key);
+    app.registry.release(key);
 }
 
 async fn interrupt(app: &App, (account, id): RunKey) -> Result<()> {
@@ -819,31 +819,19 @@ fn clean_title(answer: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Config, State, Timing, registry::Registry};
+    use crate::Timing;
     use sqlx::PgPool;
-    use tokio::sync::broadcast;
 
     #[sqlx::test]
     async fn a_run_whose_work_panics_is_over(pool: PgPool) {
         let account = store::open_account(&pool, "redpill", "alice")
             .await
             .unwrap();
-        let config = Config {
-            instance: "here".into(),
-            issuers: Vec::new(),
-            origins: Vec::new(),
-            timing: Timing {
-                log_kept: Duration::ZERO,
-                ..Timing::default()
-            },
+        let timing = Timing {
+            log_kept: Duration::ZERO,
+            ..Timing::default()
         };
-        let app = App(Arc::new(State {
-            config,
-            pool: pool.clone(),
-            issuers: Vec::new(),
-            registry: Registry::default(),
-            changed: broadcast::channel(1).0,
-        }));
+        let app = App::idle(pool.clone(), timing);
         let key = (account.id, Uuid::now_v7());
         let mut writer = Writer::begin(&pool, key.0).await.unwrap();
         let run = NewRun {
@@ -867,6 +855,7 @@ mod tests {
         let stored = store::find_run(&pool, key.0, key.1).await.unwrap().unwrap();
         assert_eq!(stored.state, RunState::Interrupted);
         assert!(active.log.borrow().ended());
+        drop(active);
         assert!(app.registry.get(key).is_none());
     }
 

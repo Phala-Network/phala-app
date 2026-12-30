@@ -5,8 +5,8 @@ phone adds (`../ext/phone-host`). It has no proxy, and asks for no permission
 the proxy would need.
 
 ```sh
-node scripts/stage-phone.mjs   # from apps/desktop: puts the app in .nsh/chat
-nsh package .nsh/chat --target ios-simulator
+node scripts/stage-phone.mjs   # from apps/desktop: puts the app in .nsh/phone
+nsh package .nsh/phone --target ios-simulator
 ```
 
 The app's id is `com.phala.app`, here in `nsh.json` only. The staged test build

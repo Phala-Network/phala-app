@@ -13,9 +13,12 @@ import { sampleService, wait } from "./runs";
 import { samples, suggestions } from "./samples";
 
 const MODEL = "chat.model";
-/** The chat this tab shows, for a reload. A new tab has none and opens a new chat. */
+/** The chat shown last, for a tab that reloads and an app that is unlocked. A new tab or start opens a new chat. */
 const SELECTED = "chat.selected";
-const tab = typeof sessionStorage === "undefined" ? undefined : sessionStorage;
+const shown = new Map<string, string>();
+const tab = typeof sessionStorage !== "undefined" ? sessionStorage : {
+  getItem: (key: string) => shown.get(key), setItem: (key: string, id: string) => void shown.set(key, id), removeItem: (key: string) => void shown.delete(key),
+};
 
 const STATES: readonly DemoState[] = [
   "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "nearlyFull", "tooLong",
@@ -70,7 +73,7 @@ function Chat(props: {
       models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
     }),
     storage,
-    selected: tab?.getItem(SELECTED) ?? undefined,
+    selected: tab.getItem(SELECTED) ?? undefined,
     model: props.model,
     onModelChange: props.onModel,
     online: () => props.state !== "offline",
@@ -79,8 +82,8 @@ function Chat(props: {
   effect(() => {
     const { id, temporary, messages: { length } } = store.selected();
     if (store.history().state !== "ready") return;
-    if (length && !temporary) tab?.setItem(SELECTED, id);
-    else tab?.removeItem(SELECTED);
+    if (length && !temporary) tab.setItem(SELECTED, id);
+    else tab.removeItem(SELECTED);
   });
   const restart = async () => {
     store.removeAll();

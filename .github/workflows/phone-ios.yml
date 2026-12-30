@@ -31,6 +31,9 @@ defaults:
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app
   SHOTS: ${{ github.workspace }}/shots
+  # These builds are only tested: without the optimization of the whole program they take a fraction of the time.
+  CARGO_PROFILE_RUNNER_LTO: "off"
+  CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
 
 jobs:
   simulator:
@@ -75,7 +78,7 @@ jobs:
           cp ext/phone-host/{channel,files,storage}.ts ext/phone-host/probe/
           nsh package ext/phone-host/probe --target ios-simulator --out "$RUNNER_TEMP/probe"
           node scripts/stage-phone.mjs
-          nsh package .nsh/chat --target ios-simulator --out "$RUNNER_TEMP/chat"
+          nsh package .nsh/phone --target ios-simulator --out "$RUNNER_TEMP/chat"
           du -sh "$RUNNER_TEMP"/{probe,chat}/*.app
       # Before the tests, so that a failing one does not lose a long build.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

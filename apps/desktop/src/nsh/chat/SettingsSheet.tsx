@@ -4,10 +4,11 @@ import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Section, Segmented, Select, Sheet, Switch } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
+import { setLock } from "./AppLock";
 import { ASK_KEYS, askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, LANGUAGES, t } from "./i18n";
-import { askAnywhere, enterKey, textSize } from "./preferences";
+import { askAnywhere, enterKey, lockAfter, textSize } from "./preferences";
 import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
 
@@ -21,6 +22,7 @@ export interface AppearanceSetting {
 
 const MAX_INSTRUCTIONS = 4000;
 const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
+const LOCK_AFTER = [1, 5, 15, 60];
 const AUTO_DELETE = [7, 30, 90, 365];
 
 export function SettingsSheet(props: {
@@ -97,6 +99,14 @@ export function SettingsSheet(props: {
             <Row title={t("ask.setting")} description={t(askOffer() === "refused" ? "ask.refused" : "ask.about", { keys: keymap.label(ASK_KEYS) })}>
               <Switch label={t("ask.setting")} checked={askAnywhere.value() === "on"} onToggle={(on) => askAnywhere.set(on ? "on" : "off")} />
             </Row>
+          </If>
+          <If when={store.lock}>
+            {(user) => (
+              <Row title={t("lock.title")} description={t("lock.about")}>
+                <Select compact label={t("lock.title")} value={lockAfter.value()} onChange={(after) => void setLock(user(), after)}
+                  options={[{ value: "off", label: t("lock.off") }, ...LOCK_AFTER.map((count) => ({ value: String(count), label: t("lock.after", { count }) }))]} />
+              </Row>
+            )}
           </If>
           <Row title={t("settings.theme")} last>
             <Segmented iconOnly label={t("settings.theme")} value={props.appearance.value()} onChange={props.appearance.set} options={[

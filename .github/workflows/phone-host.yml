@@ -27,6 +27,11 @@ defaults:
     shell: bash
     working-directory: apps/desktop/ext/phone-host
 
+env:
+  # These builds are only tested: without the optimization of the whole program they take a fraction of the time.
+  CARGO_PROFILE_RUNNER_LTO: "off"
+  CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -100,8 +105,8 @@ jobs:
         run: |
           npm ci --ignore-scripts
           node scripts/stage-phone.mjs
-          nsh check .nsh/chat
-          echo "APP=$PWD/.nsh/chat" >> "$GITHUB_ENV"
+          nsh check .nsh/phone
+          echo "APP=$PWD/.nsh/phone" >> "$GITHUB_ENV"
       - name: Package
         run: |
           rm -f ~/.android/debug.keystore

@@ -211,6 +211,39 @@ await test("landscape", async () => {
 });
 phone.landscape(false);
 
+await test("the app locks, and shows nothing of the chats until it is opened", async () => {
+  phone.setUpLock();
+  await toList();
+  await press(CHAT);
+  await toList();
+  await press(/^Account: /);
+  await press("Settings");
+  await see("Custom instructions");
+  await phone.scroll();
+  await shot("settings-lock");
+  await press("App lock");
+  await press("After 1 min away");
+  await sleep(3000);
+  await phone.authenticate();
+  await sleep(2000);
+  phone.background();
+  await sleep(1500);
+  phone.appSwitcher();
+  await shot("app-switcher");
+  phone.kill();
+  phone.launch();
+  await sleep(4000);
+  await phone.refuse();
+  await see("Phala is locked");
+  assert.equal(find("Message"), undefined);
+  await shot("locked");
+  await press("Unlock");
+  await sleep(3000);
+  await phone.authenticate();
+  await see("Message");
+});
+phone.removeLock();
+
 await test("signs out, and in again", async () => {
   await toList();
   await press(/^Account: /);

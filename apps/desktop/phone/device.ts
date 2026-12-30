@@ -5,7 +5,7 @@ import { KeyLost } from "./src/nsh/chat/engine/sealed";
 import { type ChatStorage, RevisionConflict } from "./src/nsh/chat/engine/storage";
 import { phoneStorage } from "./src/phone/storage";
 
-const never = () => Promise.reject(new Error("Drafts have no bin."));
+const never = () => Promise.reject(new Error("Drafts have no history."));
 
 /** Rejects when the key is locked, lost or cannot be kept. Nothing is replaced then. */
 export async function openDevice(account: string): Promise<ChatStorage> {
@@ -19,5 +19,5 @@ export async function openDevice(account: string): Promise<ChatStorage> {
       return openDevice(account);
     });
   }
-  return { ...storage, erase: never, bin: never, restore: never };
+  return { ...storage, erase: never, bin: never, restore: never, setDeleteDates: never };
 }

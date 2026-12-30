@@ -44,6 +44,7 @@ function android(app) {
     background: () => shell("input keyevent KEYCODE_HOME"),
     appSwitcher: () => shell("input keyevent KEYCODE_APP_SWITCH"),
     setUpLock: () => shell("locksettings set-pin 1234"),
+    removeLock: () => shell("locksettings clear --old 1234"),
     async authenticate() {
       shell("input text 1234");
       shell("input keyevent KEYCODE_ENTER");
@@ -76,6 +77,7 @@ function android(app) {
     },
     tapAt: (x, y) => shell(`input tap ${Math.round(x)} ${Math.round(y)}`),
     holdAt: (x, y) => shell(`input swipe ${Math.round(x)} ${Math.round(y)} ${Math.round(x)} ${Math.round(y)} 1200`),
+    drag: (x, from, to) => shell(`input swipe ${[x, from, x, to].map(Math.round).join(" ")} 500`),
     type: (text) => shell(`input text '${text.replaceAll(" ", "%s")}'`),
     back: () => shell("input keyevent KEYCODE_BACK"),
     screenshot: (file) => run("sh", ["-c", 'adb exec-out screencap -p > "$1"', "sh", file]),
@@ -147,6 +149,7 @@ function ios(app) {
       simctl("spawn", udid, "notifyutil", "-s", "com.apple.BiometricKit.enrollmentChanged", "1");
       simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit.enrollmentChanged");
     },
+    removeLock: () => simctl("spawn", udid, "notifyutil", "-s", "com.apple.BiometricKit.enrollmentChanged", "0"),
     authenticate: async () => simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.match"),
     async refuse() {
       simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.nomatch");
@@ -198,6 +201,7 @@ function ios(app) {
     },
     tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
     holdAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--hold", "1.2"),
+    drag: (x, from, to) => axe("swipe", "--start-x", String(Math.round(x)), "--start-y", String(Math.round(from)), "--end-x", String(Math.round(x)), "--end-y", String(Math.round(to)), "--duration", "0.5"),
     type: (text) => axe("type", text),
     back: () => axe("gesture", "swipe-from-left-edge"),
     screenshot: (file) => simctl("io", udid, "screenshot", file),
@@ -242,6 +246,12 @@ export function device(platform, build) {
       const { x, y, width, height } = await phone.see(label, seconds);
       phone.tapAt(x + width / 2, y + height / 2);
       await sleep(400);
+    },
+    /** Moves the page up by half a screen. */
+    async scroll() {
+      const { width, height } = phone.nodes()[0];
+      phone.drag(width / 2, height * 0.75, height * 0.25);
+      await sleep(1000);
     },
     async hold(label) {
       const { x, y, width, height } = await phone.see(label);

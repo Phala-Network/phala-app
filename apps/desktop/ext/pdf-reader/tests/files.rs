@@ -90,3 +90,10 @@ fn broken_and_hostile_files_end_with_a_reason_or_no_text() {
     let nested = format!("BT /F 9 Tf {} ET", "[".repeat(2_000_000));
     assert!(read(&pages(1, &nested), 1000).lines().count() <= 1);
 }
+
+/// Banks protect statements against changes. Anyone may open them.
+#[test]
+fn a_file_with_only_an_owner_password_is_read() {
+    let text = read(include_bytes!("files/owner-password.pdf"), 100_000);
+    assert!(text.contains("Statement of account 4711"), "{text}");
+}

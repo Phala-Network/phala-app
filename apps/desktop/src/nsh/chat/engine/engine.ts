@@ -29,6 +29,8 @@ export interface EngineOptions {
   schedule?: (apply: () => void) => void;
   /** The pause before a lost stream is opened again, after this many attempts in a row. */
   retryDelay?: (attempts: number) => number;
+  /** Whether this model can search the web now. Without it none can. */
+  searches?: (model: string) => boolean;
   /** How long the service may say nothing at all before its stream counts as lost. */
   silence?: number;
   now?: () => number;
@@ -501,6 +503,7 @@ export function createChatEngine(options: EngineOptions) {
     void follow(id, before.id, { before, turn: {
       id: begun.run.id, model: before.model, resume, instructions: state.settings.instructions || undefined,
       messages: resume ? path : again?.messages ?? path.slice(0, -1), wish: again?.wish,
+      search: (conversation.search && options.searches?.(before.model)) || undefined,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
   };
@@ -603,6 +606,12 @@ export function createChatEngine(options: EngineOptions) {
     pin(id: string, pinned: boolean) {
       change(id, (conversation) => ({ ...conversation, pinned: pinned || undefined }));
       save(id);
+    },
+
+    /** Lets the models of the open chat search the web, or no longer. */
+    setSearch(on: boolean) {
+      change(state.selectedId, (conversation) => ({ ...conversation, search: on || undefined }));
+      save(state.selectedId);
     },
 
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */

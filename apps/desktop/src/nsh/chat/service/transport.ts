@@ -54,7 +54,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       const reply = await askRun(turn.id, {
         method: "PUT", signal,
         body: {
-          model: turn.model, messages: contextOf(turn), title: turn.title, store,
+          model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });

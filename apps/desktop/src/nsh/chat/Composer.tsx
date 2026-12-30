@@ -1,7 +1,7 @@
-import { announce, platform, signal, Storage, Text, View, type InputRef } from "nsh";
+import { announce, platform, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
 import { DictationBar } from "./DictationBar";
@@ -14,6 +14,7 @@ import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
+import { turnSearchOn } from "./WebSearch";
 import type { ComposerDraft } from "./unsent";
 
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
@@ -146,6 +147,8 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     if (!proven) notify(t("dictation.unproven"), "neutral");
     if (platform.desktop) requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
   });
+  const canSearch = () => store.searches(store.model());
+  const searches = () => Boolean(store.selected().search) && canSearch();
   const reading = () => props.editing ? [] : store.unsent.draft().reading;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
@@ -196,9 +199,18 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
               sections={[{ actions: [
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
                 { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, pickFiles) },
-              ] }]}>
+              ] }, ...(store.features().search ? [{ actions: [
+                { label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe", disabled: !canSearch(), onSelect: () => searches() ? store.engine.setSearch(false) : void turnSearchOn(store) },
+              ] }] : [])]}>
               <Icon source={icons.plus} />
             </ActionMenu>
+          </If>
+          <If when={searches() && !props.editing}>
+            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => store.engine.setSearch(false)}
+              class="h-9 min-w-9 pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-full bg-success/10 px-2.5 hover:bg-success/20">
+              <Icon source={icons.globe} color={toneColor("success")} />
+              <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
+            </PressTarget>
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
           <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>

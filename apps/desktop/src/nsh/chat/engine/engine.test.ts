@@ -955,13 +955,13 @@ test("an event stream is read whatever its chunks and line ends", async () => {
 
 test("the catalog's text models are listed with their limits", () => {
   expect(chatModels({ data: [
-    { id: "a", name: "A", input_modalities: ["text", "image"], context_length: 100, max_output_length: 0 },
+    { id: "a", name: "A", input_modalities: ["text", "image"], context_length: 100, max_output_length: 0, supported_features: ["tools"] },
     { id: "b", supported_endpoints: ["/v1/embeddings"] },
-  ] })).toEqual([{ id: "a", name: "A", description: undefined, acceptsImages: true, contextLength: 100, maxOutput: undefined }]);
+  ] })).toEqual([{ id: "a", name: "A", description: undefined, acceptsImages: true, takesTools: true, contextLength: 100, maxOutput: undefined }]);
 });
 
 test("the count of tokens warns before the model's limit; unknown stays unknown", () => {
-  const model = { id: "m", name: "M", acceptsImages: false, contextLength: 200_000, maxOutput: 8_000 };
+  const model = { id: "m", name: "M", acceptsImages: false, takesTools: false, contextLength: 200_000, maxOutput: 8_000 };
   const path = (inputTokens?: number) => {
     const [user, reply] = chat("a", "", 0, ["one", "two"]).messages as [Conversation["messages"][0], AssistantMessage];
     return [user, { ...reply, responses: [{ runId: "r", model: "m", usage: inputTokens === undefined ? undefined : { inputTokens, outputTokens: 0 } }] }];

@@ -106,7 +106,7 @@ export function Transcript(props: {
   };
   cleanup(() => clearTimeout(still));
   // List cells are reused, so a row's own state is kept here, by message and part.
-  const reasoning = signal<Record<string, boolean>>({});
+  const openParts = signal<Record<string, boolean>>({});
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
@@ -239,10 +239,10 @@ export function Transcript(props: {
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
-                      reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
-                      onToggleReasoning={(index) => {
+                      partOpen={(index) => Boolean(openParts()[`${message().id} ${index}`])}
+                      onTogglePart={(index) => {
                         const key = `${message().id} ${index}`;
-                        reasoning.update((open) => ({ ...open, [key]: !open[key] }));
+                        openParts.update((open) => ({ ...open, [key]: !open[key] }));
                       }}
                       folds={foldsOf(message() as AssistantMessage)}
                       found={(index) => foundIn().get(`${message().id} ${index}`)}

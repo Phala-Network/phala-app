@@ -73,6 +73,7 @@ export function createChatStore(options: ChatStoreOptions) {
     account: options.account,
     device: options.device,
     onChange: (state) => publish(state),
+    searches: (id) => searches(id),
     onStored: (messageId) => unsent.noteStored(messageId),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
@@ -131,6 +132,9 @@ export function createChatStore(options: ChatStoreOptions) {
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
   const open = () => online() && state().channel.state === "verified";
+  /** Whether this model can search the web, and the service does it. */
+  const searches = (id: string) => Boolean(features().search && models().find((listed) => listed.id === id)?.takesTools);
+
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
     open,
@@ -174,7 +178,7 @@ export function createChatStore(options: ChatStoreOptions) {
       options.onModelChange?.(id);
     },
     readPdf: options.host?.readPdf,
-    unsent, dictation,
+    unsent, dictation, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
     /**
      * Asks in a new chat. What cannot be sent now waits in its message field.

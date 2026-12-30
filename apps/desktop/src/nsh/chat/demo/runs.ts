@@ -4,9 +4,9 @@ import { applyEvent, beginRun } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, encode } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
-import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Turn, type Usage } from "../engine/types";
+import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
-import { sampleFor } from "./samples";
+import { sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 
 export interface SampleServiceOptions {
@@ -23,6 +23,8 @@ export interface SampleServiceOptions {
 
 /** A recorded reply and when it began. What the user wrote is not part of it. */
 interface SampleRun {
+  id: string;
+  model: string;
   /** Its place among the stored chats. */
   reply?: { chat: string; id: string };
   /** What an earlier run wrote. */
@@ -30,6 +32,7 @@ interface SampleRun {
   startedAt: number;
   pace: number;
   title?: string;
+  search?: { query: string; sources: readonly Source[] };
   reasoning: string;
   text: string;
   truncated: boolean;
@@ -111,7 +114,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 } }),
 
     async transcribe(_recording, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -187,20 +190,22 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
 function record(turn: Turn, state: DemoState, pace: number, startedAt: number): SampleRun {
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
-  const sample = sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const sample = turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
+    id: turn.id, model: turn.model,
     reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: turn.resume ? turn.messages.at(-1)!.parts : [],
     startedAt, pace, truncated, verified: state !== "unverified",
     usage: { inputTokens: state === "nearlyFull" ? 250_000 : 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
+    search: turn.search && !turn.resume ? searchSample.search : undefined,
     reasoning: turn.resume ? "" : sample.reasoning ?? "",
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ startedAt, pace, title, reasoning, text, truncated, verified }: SampleRun): RunEvent[] {
+function timeline({ startedAt, pace, title, search, reasoning, text, truncated, verified }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
@@ -208,6 +213,12 @@ function timeline({ startedAt, pace, title, reasoning, text, truncated, verified
     events.push({ cursor: events.length + 1, at, event });
   };
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
+  if (search) {
+    add({ type: "search", query: search.query }, 5);
+    add({ type: "sources", sources: search.sources }, 60);
+    add({ type: "receipt", receipt: { valid: verified } }, 5);
+    at += 20 * pace;
+  }
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
   add({ type: "finish", truncated }, 0);
   add({ type: "receipt", receipt: { valid: verified } }, 5);
@@ -226,14 +237,13 @@ function until(events: readonly RunEvent[], stopped: number): readonly RunEvent[
 
 /** The reply so far as one event, for someone who comes back. */
 function snapshot(run: SampleRun, events: readonly RunEvent[], now: number, after: number): RunEvent | undefined {
-  const written = events.filter(({ at, event }) => at <= now && (event.type === "text" || event.type === "reasoning"));
-  const last = written.at(-1);
+  const last = events.findLast(({ at, event }) => at <= now && (event.type === "text" || event.type === "reasoning"));
   if (!last || last.cursor < after + (after ? 2 : 1)) return undefined;
-  const { parts } = written.reduce(applyEvent, {
-    role: "assistant", id: "", parentId: "", createdAt: 0, model: "", status: "streaming", parts: run.before, responses: [],
-    run: { id: "", cursor: 0, at: run.startedAt, state: "open" },
+  const { parts, responses } = events.filter(({ cursor }) => cursor <= last.cursor).reduce(applyEvent, {
+    role: "assistant", id: "", parentId: "", createdAt: 0, model: "", status: "streaming", parts: run.before, responses: [{ runId: run.id, model: run.model }],
+    run: { id: run.id, cursor: 0, at: run.startedAt, state: "open" },
   } satisfies AssistantMessage as AssistantMessage);
-  return { ...last, event: { type: "snapshot", parts } };
+  return { ...last, event: { type: "snapshot", parts, responses } };
 }
 
 async function expire(storage: KeyValues, now: number) {

@@ -1,11 +1,12 @@
-import { type ClipboardItem, signal, Text, View } from "nsh";
+import { type ClipboardItem, computed, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
-import { attachmentsOf, textOf } from "./engine/tree";
-import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
+import { citeSources } from "./engine/markdown";
+import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
+import type { AssistantMessage, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
@@ -13,6 +14,7 @@ import { errorText, t } from "./i18n";
 import { asDocument, type Found } from "./find";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import type { SaveFile } from "./save-file";
+import { WebSearch } from "./WebSearch";
 
 export interface MessageActions {
   busy: () => boolean;
@@ -60,7 +62,7 @@ async function copy(id: string, item: ClipboardItem) {
 
 /** Apps that take formatting get it, others the Markdown. */
 export const copyReply = (message: AssistantMessage) =>
-  copy(message.id, { text: textOf(message), html: toHtml(TextView.parse(textOf(message))) });
+  copy(message.id, { text: textWithSources(message), html: toHtml(TextView.parse(citeSources(textWithSources(message), sourcesOf(message)))) });
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
@@ -154,9 +156,9 @@ export function Reply(props: {
   temporary: boolean;
   saveFile?: SaveFile;
   sample?: string;
-  /** Whether the reasoning at this place among the parts is open. */
-  reasoningOpen: (index: number) => boolean;
-  onToggleReasoning: (index: number) => void;
+  /** Whether the reasoning or the search at this place among the parts is open. */
+  partOpen: (index: number) => boolean;
+  onTogglePart: (index: number) => void;
   folds?: CodeFolds;
   /** What was found in the part at this place. */
   found: (index: number) => Found | undefined;
@@ -166,6 +168,12 @@ export function Reply(props: {
   const stopping = () => props.message.run.state === "cancelling";
   const text = () => textOf(props.message);
   const parts = () => props.message.parts;
+  const sources = computed(() => sourcesOf(props.message));
+  /** The model has yet to write its first words, or reads what a search found. */
+  const waiting = () => {
+    const last = parts().at(-1);
+    return !last || (last.type === "search" && Boolean(last.sources ?? last.error));
+  };
   /** The part being written now. */
   const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
   /** Why the reply ends early, when it can go on from there. */
@@ -182,9 +190,9 @@ export function Reply(props: {
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} saveFile={props.saveFile} found={props.found(index())} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.partOpen(index())} onToggle={() => props.onTogglePart(index())} folds={props.folds} saveFile={props.saveFile} found={props.found(index())} />}
       </Each>
-      <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
+      <If when={streaming() && !stopping() && waiting()}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping()}><Note text={t("message.stopping")} /></If>
       <If when={early()}>
@@ -260,11 +268,12 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
+  const search = () => props.part?.type === "search" ? props.part : undefined;
   return (
-    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
+    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={value()} sources={props.sources} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
       {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

@@ -1,0 +1,11 @@
+# Fixtures
+
+Samples of the contract in [openapi.yaml](../openapi.yaml). The service and every client replay them in tests.
+
+| File | Holds | A client checks | The service checks |
+| --- | --- | --- | --- |
+| `runs.json` | Runs: the `base` record a run continues, all its `events`, what a `follow` after a cursor receives, and the final `record` | Each `follow`, applied to a reply at that cursor, gives the parts and status of `record` | The events give the same `follow` answers and `record` |
+| `records.json` | One content of each `StoredRecord` kind, with a part no version knows | It reads each one, and writes it back without losing anything | |
+| `sealed.json` | A key, and a sealed record and blob with their associated data | It opens and refuses them as the service does | It opens the record, and only at its place |
+
+`sealed.json` was made with libsodium. Its key and fixed nonce are for tests only.

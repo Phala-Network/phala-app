@@ -9,7 +9,8 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 - `PUT /v1/runs/{id}` starts a run. The id is a client-made UUIDv7. One transaction inserts it (unique per account) with the sealed user message, before the model is called.
 - Repeating an id returns the existing run, on either instance. Ids older than 24 h are refused; rows are purged after 48 h. Model requests are never resent, so a run is billed at most once.
 - `GET …/events?after=<cursor>` follows from an in-memory log. Disconnecting changes nothing.
-- `POST …/cancel` keeps the partial text; tokens already produced are billed.
+- `POST …/cancel` keeps the partial text; tokens already produced are billed. An unknown id is recorded as stopped, so a late start never runs.
+- A run names the reply revision it builds on. Continuing a reply appends to it. While a run is active, only the service writes that reply.
 - The partial reply is saved every 5 s, sealed with the chat key.
 
 | On restart | Result | Choice |
@@ -42,7 +43,10 @@ The service holds chat key, credential and text in memory until the reply and re
 | --- | --- |
 | Chrome, Edge, Safari | Passkey, tested by a real PRF result |
 | macOS 15+ app | Passkey; needs the associated-domain entitlement |
-| Firefox, Windows and Linux apps, older systems | Recovery code; passkey once tested |
+| Windows and Linux apps | Recovery code only at launch |
+| Firefox, older systems | Recovery code; passkey once tested |
+
+The web app is `https://chat.phala.com`, for both sign-ins. The passkey domain (RP ID) is `chat.phala.com`, never the parent domain, so no sibling site can ask for the key.
 
 Web keeps a non-extractable account key in IndexedDB; desktop uses the system credential store.
 
@@ -63,7 +67,7 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 Everything visible in the database, besides ciphertext sizes:
 
 ```sql
-accounts (id, issuer, subject, seq, key_version, stored_bytes, created_at)
+accounts (id, issuer, subject, seq, purged_seq, key_version, stored_bytes, created_at)
 key_wraps(account_id, id, key_version, kind, wrapped, removal_verifier, created_at)
 chats    (account_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
 records  (account_id, chat_id, id, revision, seq, ciphertext, updated_at)
@@ -71,7 +75,7 @@ blobs    (account_id, chat_id, id, ciphertext, created_at)
 runs     (account_id, id, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 ```
 
-Titles, models, receipts and settings are ciphertext. Temporary runs store only the run row, without chat or record.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record.
 
 - **Sync:** writes take the next `accounts.seq` under a row lock; clients read changes after a cursor.
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
@@ -146,7 +150,7 @@ Web and desktop with text, images and everything above; not Web Push, compaction
 
 Needed from outside:
 
-- The web address, which is also the passkey domain. It is one configuration value; changing it later invalidates every passkey.
+- DNS for `chat.phala.com`. It is one configuration value; changing it later invalidates every passkey.
 - OAuth client, redirect address and allowed origin at RedPill and Phala.
 - A stable user id from each issuer (§3).
 - npm release of the verifier with `/ohttp`; OS-image check in both verifiers.

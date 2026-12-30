@@ -1,22 +1,11 @@
 import { signal } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { Button, Field, Sheet } from "../ui";
+import { ask, canAsk, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
-
-async function confirmed(title: string, description: string, confirmLabel: string): Promise<boolean> {
-  const { action } = await AlertDialog.show({
-    title, description,
-    actions: [
-      { label: t("common.cancel"), role: "cancel", id: "cancel" },
-      { label: confirmLabel, role: "destructive", id: "confirm" },
-    ],
-  });
-  return action === "confirm";
-}
 
 /** The day a chat in the bin is deleted for good. */
 export const binDate = (until: number) => new Date(until).toLocaleDateString(t("language.tag"), { month: "long", day: "numeric" });
@@ -35,15 +24,15 @@ export function binConversation(store: ChatStore, { id, title }: Conversation) {
 }
 
 export async function deleteForGood(store: ChatStore, { id, title }: Conversation) {
-  if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("bin.deleteNow"))) store.remove(id);
+  if (await confirmed({ title: t("delete.oneTitle"), description: t("delete.one", { title }), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) store.remove(id);
 }
 
 export async function emptyBin(store: ChatStore) {
-  if (await confirmed(t("bin.emptyTitle"), t("bin.emptyAbout"), t("bin.empty"))) store.emptyBin();
+  if (await confirmed({ title: t("bin.emptyTitle"), description: t("bin.emptyAbout"), confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
 }
 
 export async function binAll(store: ChatStore) {
-  if (await confirmed(t("delete.allTitle"), t("delete.all"), t("delete.allConfirm"))) store.engine.binAll();
+  if (await confirmed({ title: t("delete.allTitle"), description: t("delete.all"), confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) store.engine.binAll();
 }
 
 async function save(store: ChatStore, name: string, content: string) {
@@ -69,6 +58,13 @@ export async function exportAll(store: ChatStore) {
   if (store.conversations().some(({ body }) => body)) return notify(t("export.someUnread"), "danger");
   const now = Date.now();
   await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), now));
+}
+
+/** Asks for the new name in the system's alert. Where that has no field, `sheet` opens ours. */
+export async function renameConversation(store: ChatStore, conversation: Conversation, sheet: () => void) {
+  if (!canAsk) return sheet();
+  const title = await ask({ title: t("rename.title"), label: t("rename.name"), value: conversation.title, confirm: t("common.rename"), cancel: t("common.cancel") });
+  if (title?.trim()) store.engine.rename(conversation.id, title);
 }
 
 export function RenameSheet(props: { store: ChatStore; conversation: Conversation; onClose: () => void }) {

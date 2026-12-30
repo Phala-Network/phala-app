@@ -1,3 +1,4 @@
+export { type Action, ActionArea, ActionMenu, type ActionSection } from "./Actions";
 export { Button, IconButton, PressTarget, type ButtonSize, type ButtonVariant } from "./Button";
 export { Card, CardHeader, Section, SURFACE } from "./Card";
 export { Badge, Detail, Divider, Empty, Label, Muted, StateLabel, Stat, TONE_TEXT, toneColor, Value } from "./Display";
@@ -5,6 +6,7 @@ export { Field } from "./Field";
 export { AgentMark, BrandMark, ModelMark, providerMark } from "./Marks";
 export { Icon } from "./Icon";
 export { icons, type IconSource } from "./icons";
+export { applyPlatform, isMobileApp, isPhone } from "./platform";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 export { Segmented, Select } from "./Selection";
 export { Sheet, SheetFrame, SheetContent } from "./Sheet";

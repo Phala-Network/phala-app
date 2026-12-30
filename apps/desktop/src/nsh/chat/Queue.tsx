@@ -1,5 +1,5 @@
 import { announce, Scroll, Text, View } from "nsh";
-import { Button, Icon, icons, Menu, MenuItem, MenuSeparator } from "../ui";
+import { type ActionSection, ActionMenu, Button, Icon, icons } from "../ui";
 import type { Queued } from "./engine/drafts";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
@@ -35,23 +35,23 @@ function Row(props: { store: ChatStore; item: Queued; index: number; count: numb
     unsent.moveQueued(props.item.id, step);
     announce(t("queue.place", { index: props.index + 1, count: props.count }));
   };
+  const actions = (): readonly ActionSection[] => [
+    { actions: [
+      { label: unsent.writing() ? t("queue.stopAndSend") : t("queue.sendNow"), icon: icons.arrowUp, symbol: "arrow.up", disabled: !props.store.ready(), onSelect: () => unsent.sendQueued(props.item.id) },
+      { label: t("common.edit"), icon: icons.pencil, symbol: "pencil", onSelect: () => unsent.editing.set(props.item.id) },
+      { label: t("queue.up"), icon: icons.chevronUp, symbol: "chevron.up", disabled: props.index === 0, onSelect: () => move(-1) },
+      { label: t("queue.down"), icon: icons.chevronDown, symbol: "chevron.down", disabled: props.index === props.count - 1, onSelect: () => move(1) },
+    ] },
+    { actions: [{ label: t("queue.remove"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => unsent.removeQueued(props.item.id) }] },
+  ];
   return (
     <View class="min-h-9 flex-row items-center gap-2 pl-4 pr-1.5" classList={{ "opacity-50": unsent.editing() === props.item.id }}>
       <If when={props.item.attachments.length}><Icon source={icons.paperclip} size={14} muted /></If>
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{text().replace(/\s+/g, " ")}</Text>
-      <Menu placement="top" align="end" trigger={
-        <View role="button" focusable accessibilityLabel={t("queue.options", { text: text() })}
-          class="size-8 pointer-coarse:size-11 shrink-0 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-          <Icon source={icons.ellipsis} />
-        </View>
-      }>
-        <MenuItem label={unsent.writing() ? t("queue.stopAndSend") : t("queue.sendNow")} icon={icons.arrowUp} disabled={!props.store.ready()} onSelect={() => unsent.sendQueued(props.item.id)} />
-        <MenuItem label={t("common.edit")} icon={icons.pencil} onSelect={() => unsent.editing.set(props.item.id)} />
-        <MenuItem label={t("queue.up")} icon={icons.chevronUp} disabled={props.index === 0} onSelect={() => move(-1)} />
-        <MenuItem label={t("queue.down")} icon={icons.chevronDown} disabled={props.index === props.count - 1} onSelect={() => move(1)} />
-        <MenuSeparator />
-        <MenuItem destructive label={t("queue.remove")} icon={icons.trash} onSelect={() => unsent.removeQueued(props.item.id)} />
-      </Menu>
+      <ActionMenu placement="top" align="end" label={t("queue.options", { text: text() })} sections={actions()}
+        class="size-8 pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        <Icon source={icons.ellipsis} />
+      </ActionMenu>
     </View>
   );
 }

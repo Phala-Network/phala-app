@@ -1,7 +1,7 @@
 import { announce, effect, keymap, platform, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import type { Tone } from "../../shared/contracts";
-import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
 import type { Attachment } from "./engine/types";
@@ -167,14 +167,13 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
         </Each>
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
-            <Menu placement="top" trigger={
-              <View role="button" focusable accessibilityLabel={t("composer.attach")} class="size-9 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-                <Icon source={icons.plus} />
-              </View>
-            }>
-              <MenuItem label={t("composer.images")} icon={icons.image} disabled={full()} onSelect={() => void addAttachments(store, pickImages)} />
-              <MenuItem label={t("composer.files")} icon={icons.paperclip} disabled={full()} onSelect={() => void addAttachments(store, pickFiles)} />
-            </Menu>
+            <ActionMenu placement="top" label={t("composer.attach")} class="size-9 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+              sections={[{ actions: [
+                { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
+                { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, pickFiles) },
+              ] }]}>
+              <Icon source={icons.plus} />
+            </ActionMenu>
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
           <If when={store.streaming() && !props.editing?.queued}>

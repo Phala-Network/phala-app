@@ -3,6 +3,7 @@
 import { mount, setColorScheme, signal, Storage, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Head } from "nsh/web";
+import { applyPlatform } from "../../ui";
 import { Notifications } from "../../ui/Notifications";
 import type { Appearance } from "../SettingsSheet";
 import { restoreLanguage, t } from "../i18n";
@@ -13,6 +14,7 @@ const APPEARANCE = "chat.appearance";
 
 /** `host` is what this platform does for the chat. */
 export async function start(host: ChatHost) {
+  applyPlatform();
   const [{ model }, saved] = await Promise.all([readChoices(), Storage.getItem(APPEARANCE), restoreLanguage()]);
   const appearance = signal<Appearance>(saved === "light" || saved === "dark" ? saved : "system");
   setColorScheme(appearance());

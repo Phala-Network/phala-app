@@ -14,6 +14,9 @@ const PADDING = 12;
 const TALL = 160;
 const TALL_SHOWN = 96;
 
+/** The message at the top of each conversation the reader left before its end, and how far into it. Kept while the app runs. */
+export type Places = Map<string, { messageId: string; offset: number }>;
+
 /**
  * One conversation. Mount a new one for another conversation, so it opens at its end.
  *
@@ -30,9 +33,13 @@ export function Transcript(props: {
   models: readonly ChatModel[];
   sample?: string;
   saveFile?: SaveFile;
+  places: Places;
   actions: MessageActions;
 }) {
   let list: ListRef | undefined;
+  const { places, conversation: { id: conversationId } } = props;
+  // Read now, as opening at the end already counts as scrolling.
+  const place = places.get(conversationId);
   const offset = signal(0);
   const contentHeight = signal(0);
   const atEnd = () => offset() + height() >= contentHeight() - FOLLOW;
@@ -57,6 +64,7 @@ export function Transcript(props: {
     const opening = untracked(height) === 0;
     resting.set(asked);
     following.set(false);
+    if (opening && place) return;
     // Two frames later the new rows have their room.
     requestAnimationFrame(() => requestAnimationFrame(() => rest(!opening)));
   });
@@ -69,6 +77,17 @@ export function Transcript(props: {
     // It was out of view until now, so the way there did not count with its size.
     if (first && id === resting() && size > TALL) rest();
   };
+  // Who had scrolled away from the end finds the same lines again.
+  const keepPlace = async () => {
+    const at = await list?.measureScrollPosition();
+    const message = at && props.messages[at.index];
+    if (!message || untracked(atEnd)) places.delete(conversationId);
+    else places.set(conversationId, { messageId: message.id, offset: at.offset });
+  };
+  requestAnimationFrame(() => {
+    const index = props.messages.findIndex(({ id }) => id === place?.messageId);
+    if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
+  });
   // List cells are reused, so a row's own state is kept here, by message and part.
   const reasoning = signal<Record<string, boolean>>({});
   const openCode = signal<ReadonlySet<string>>(new Set());
@@ -110,6 +129,7 @@ export function Transcript(props: {
             // Growing text never moves the page up, so that was the reader.
             if (y < offset() - 1) following.set(false);
             offset.set(y);
+            void keepPlace();
           }}
           accessibilityLabel={t("message.list")}
           testID="transcript"

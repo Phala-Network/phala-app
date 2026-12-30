@@ -11,7 +11,7 @@ const RECENT = 20;
 const rowId = ({ conversation, snippet }: SearchResult) => `${conversation.id} ${snippet ?? ""}`;
 
 /** Finds a chat by its title or by what was said in it. */
-export function SearchDialog(props: { store: ChatStore; onClose: () => void }) {
+export function SearchDialog(props: { store: ChatStore; onChosen: () => void; onClose: () => void }) {
   const query = signal("");
   // Results fill in as the chats not opened yet are read.
   void props.store.engine.readAll();
@@ -41,6 +41,7 @@ export function SearchDialog(props: { store: ChatStore; onClose: () => void }) {
           if (!result) return;
           props.store.engine.select(result.conversation.id);
           if (result.messageId) props.store.engine.reveal(result.conversation.id, result.messageId);
+          props.onChosen();
           props.onClose();
         }}
         searchPrefix={<Icon source={icons.search} muted />}

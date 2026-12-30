@@ -5,11 +5,19 @@ import type { ChatModel, FilePart, Message, Turn } from "./types";
 
 const RESUME = "Your last reply was cut off. Go on exactly where it ended, without repeating anything or commenting on it.";
 
+/** What a reply can be asked for with one press. */
+export const WISHES = {
+  shorter: "Make it clearly shorter. Keep what matters most.",
+  longer: "Go into more detail, with explanations and examples where they help.",
+};
+const rewrite = (wish: string) => `Write your last answer again, with this change: ${wish}\n\nKeep the language of that answer unless the change asks for another one. Give only the new answer, and do not comment on the change.`;
+
 /** The whole context of a turn, instructions first. */
-export const contextOf = ({ messages, instructions, resume }: Pick<Turn, "messages" | "instructions" | "resume">) => [
+export const contextOf = ({ messages, instructions, resume, wish }: Pick<Turn, "messages" | "instructions" | "resume" | "wish">) => [
   ...(instructions ? [{ role: "system" as const, content: instructions }] : []),
   ...messages.flatMap(wireMessage),
   ...(resume ? [{ role: "user" as const, content: RESUME }] : []),
+  ...(wish ? [{ role: "user" as const, content: rewrite(wish) }] : []),
 ];
 
 type WirePart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };

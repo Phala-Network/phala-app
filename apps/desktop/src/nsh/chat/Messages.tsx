@@ -1,10 +1,11 @@
 import { announce, Clipboard, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
-import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
+import { Button, Icon, IconButton, icons, Menu, MenuItem, MenuSeparator, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
+import { WISHES } from "./engine/wire";
 import { errorText, t } from "./i18n";
 import { Caret, type CodeFolds, Markdown } from "./Markdown";
 import type { SaveFile } from "./save-file";
@@ -13,7 +14,10 @@ export interface MessageActions {
   busy: () => boolean;
   ready: () => boolean;
   edit: (message: UserMessage) => void;
-  retry: (message: AssistantMessage) => void;
+  /** Asks for another version, with what should be different if anything. */
+  retry: (message: AssistantMessage, wish?: string) => void;
+  chooseModel: (message: AssistantMessage) => void;
+  sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
   switchVersion: (message: Message, step: number) => void;
   openBilling: () => void;
@@ -157,11 +161,38 @@ export function Reply(props: {
               onPress={() => void copyReply(props.message)} />
           </If>
           <If when={!props.message.error}>
-            <Action label={t("message.regenerate")} icon={icons.refreshCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
+            <Again message={props.message} actions={props.actions} />
           </If>
         </View>
       </If>
     </View>
+  );
+}
+
+/** Asks for another version of a reply. The earlier ones stay. */
+function Again(props: { message: AssistantMessage; actions: MessageActions }) {
+  const { actions } = props;
+  const disabled = () => actions.busy() || !actions.ready();
+  return (
+    <If when={!disabled()} else={<Action label={t("message.regenerate")} icon={icons.refreshCw} disabled onPress={() => {}} />}>
+      <Menu trigger={
+        <View role="button" focusable accessibilityLabel={t("message.regenerate")}
+          class="size-8 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+          <Icon source={icons.refreshCw} />
+        </View>
+      }>
+        <MenuItem label={t("common.tryAgain")} icon={icons.refreshCw} onSelect={() => actions.retry(props.message)} />
+        <If when={textOf(props.message)}>
+          <MenuItem label={t("again.shorter")} icon={icons.listMinus} onSelect={() => actions.retry(props.message, WISHES.shorter)} />
+          <MenuItem label={t("again.longer")} icon={icons.listPlus} onSelect={() => actions.retry(props.message, WISHES.longer)} />
+        </If>
+        <MenuSeparator />
+        <MenuItem label={t("again.model")} icon={icons.bot} onSelect={() => actions.chooseModel(props.message)} />
+        <If when={textOf(props.message)}>
+          <MenuItem label={t("again.say")} icon={icons.pencil} onSelect={() => actions.sayWish(props.message)} />
+        </If>
+      </Menu>
+    </If>
   );
 }
 

@@ -36,6 +36,8 @@ import lockOpen from "./icons/lock-open.svg";
 import lock from "./icons/lock.svg";
 import logOut from "./icons/log-out.svg";
 import keyboard from "./icons/keyboard.svg";
+import listMinus from "./icons/list-minus.svg";
+import listPlus from "./icons/list-plus.svg";
 import messageCircle from "./icons/message-circle.svg";
 import messageCircleDashed from "./icons/message-circle-dashed.svg";
 import mic from "./icons/mic.svg";
@@ -97,6 +99,8 @@ export const icons = {
   keyboard,
   layoutGrid,
   listChecks,
+  listMinus,
+  listPlus,
   loaderCircle,
   lock,
   lockOpen,

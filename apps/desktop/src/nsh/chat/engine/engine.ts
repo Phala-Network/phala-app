@@ -67,6 +67,9 @@ interface Start {
   before: AssistantMessage;
 }
 
+/** A reply to write again: the messages down to it, and what should be different. */
+type Again = Required<Pick<Turn, "messages" | "wish">>;
+
 export type ChatEngine = ReturnType<typeof createChatEngine>;
 
 export function createChatEngine(options: EngineOptions) {
@@ -87,6 +90,8 @@ export function createChatEngine(options: EngineOptions) {
   /** Runs to stop, and how to try again now. */
   const cancelling = new Map<string, () => void>();
   const stopKey = `chat.stop.${options.account}.`;
+  /** How replies were asked for that are written in place of another. */
+  const wishes = new Map<string, Again>();
   /** Runs whose receipts are being checked. */
   const checking = new Set<string>();
   const lifetime = new AbortController();
@@ -474,7 +479,7 @@ export function createChatEngine(options: EngineOptions) {
   };
 
   /** Starts a run that writes a reply already in the conversation. */
-  const run = (id: string, before: AssistantMessage, resume?: boolean) => {
+  const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
     const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
     updateReply(id, before.id, () => ({ ...begun, verification: before.verification?.state === "failed" ? before.verification : { state: "verifying" } }));
     const conversation = find(id)!;
@@ -482,19 +487,20 @@ export function createChatEngine(options: EngineOptions) {
     const { temporary } = conversation;
     void follow(id, before.id, { before, turn: {
       id: begun.run.id, model: before.model, resume, instructions: state.settings.instructions || undefined,
-      messages: resume ? path : path.slice(0, -1),
+      messages: resume ? path : again?.messages ?? path.slice(0, -1), wish: again?.wish,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
   };
 
   /** Asks for a reply to the message shown last. */
-  const answer = (id: string, parentId: string, model: string) => {
+  const answer = (id: string, parentId: string, model: string, again?: Again) => {
     const reply: AssistantMessage = {
       role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
       run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
     };
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now() }));
-    run(id, reply);
+    if (again) wishes.set(reply.id, again);
+    run(id, reply, { again });
   };
 
   const replyOf = (id: string, replyId: string) => find(id)?.messages.find(
@@ -657,12 +663,17 @@ export function createChatEngine(options: EngineOptions) {
     /** Stops the selected conversation's reply and keeps what arrived. */
     stop: () => stop(state.selectedId),
 
-    /** Asks again, for another version of a reply. */
-    retry(replyId: string, model: string) {
+    /** Asks again, for another version of a reply. With a wish, the model reads the reply and what should be different. */
+    retry(replyId: string, model: string, wish?: string) {
       const id = state.selectedId;
-      const parentId = messageOf(id, replyId)?.parentId;
-      if (!parentId || !replyOf(id, replyId) || !free(id)) return;
-      answer(id, parentId, model);
+      const reply = replyOf(id, replyId);
+      if (!reply?.parentId || !free(id)) return;
+      const path = activePath(find(id)!);
+      const again = wish?.trim() && textOf(reply)
+        ? { wish: wish.trim(), messages: path.slice(0, path.findIndex((message) => message.id === replyId) + 1) }
+        // One that failed is asked for in the same way.
+        : reply.status === "error" ? wishes.get(replyId) : undefined;
+      answer(id, reply.parentId, model, again);
     },
 
     /** Goes on with a reply that ended early, in a run of its own. */
@@ -672,7 +683,7 @@ export function createChatEngine(options: EngineOptions) {
       if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
       if (previous) close(previous);
-      run(id, reply, true);
+      run(id, reply, { resume: true });
     },
 
     /** Sends another version of a message. Its attachments stay. */

@@ -6,7 +6,7 @@ import { applyPlatform } from "../../ui";
 import { Choices } from "../../ui/Choices";
 import { Notifications } from "../../ui/Notifications";
 import { AppLock, type PhoneUser } from "../AppLock";
-import { deviceChoice } from "../device-choice";
+import { deviceChoice } from "../../device-choice";
 import { t } from "../i18n";
 import { restorePreferences } from "../preferences";
 import type { AppearanceSetting } from "../SettingsSheet";

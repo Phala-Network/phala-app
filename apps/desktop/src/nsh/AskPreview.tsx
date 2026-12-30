@@ -2,7 +2,7 @@
 import { mount } from "nsh";
 import { Menu, Window } from "nsh/desktop";
 import { askEntry } from "./chat/AskWindow";
-import { deviceChoice } from "./chat/device-choice";
+import { deviceChoice } from "./device-choice";
 import { ChatDemo } from "./chat/demo/Demo";
 import { Notifications } from "./ui/Notifications";
 

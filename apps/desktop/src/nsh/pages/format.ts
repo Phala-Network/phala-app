@@ -1,7 +1,8 @@
 import { AGENTS, type RequestActivity, type Tone } from "../../shared/contracts";
 
-import { formatCompact } from "../../shared/lib/format";
-export { countOf, currency, formatCalendarDate, formatCompact, formatCount, formatDay, formatMoney, formatTimestamp } from "../../shared/lib/format";
+import { formatCompact, formatCount } from "../../shared/lib/format";
+import { t } from "../i18n";
+export { currency, formatCalendarDate, formatCompact, formatCount, formatDay, formatMoney, formatTimestamp } from "../../shared/lib/format";
 
 export function formatTokens(tokens: number): string {
   return formatCompact(tokens);
@@ -18,12 +19,12 @@ export function elapsed(seconds: number): string {
 /** A billed audio duration such as "45s", "2m 05s" or "1h 02m 05s". */
 export function formatAudioDuration(totalSeconds: number): string {
   const seconds = Math.max(Math.round(totalSeconds), 0);
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return t("duration.seconds", { seconds });
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const remainder = String(seconds % 60).padStart(2, "0");
-  if (hours === 0) return `${minutes}m ${remainder}s`;
-  return `${hours.toLocaleString()}h ${String(minutes).padStart(2, "0")}m ${remainder}s`;
+  if (hours === 0) return t("duration.minutes", { minutes, seconds: remainder });
+  return t("duration.hours", { hours: formatCount(hours), minutes: String(minutes).padStart(2, "0"), seconds: remainder });
 }
 
 export function isRequestCancelled(activity: RequestActivity): boolean {
@@ -32,19 +33,19 @@ export function isRequestCancelled(activity: RequestActivity): boolean {
 }
 
 export function outcomeOf(activity: RequestActivity): { label: string; tone: Tone } {
-  if (!activity.leftDevice) return { label: "Blocked locally", tone: "neutral" };
-  if (isRequestCancelled(activity)) return { label: "Cancelled", tone: "neutral" };
-  if (activity.verified === false) return { label: "Verification failed", tone: "danger" };
-  if (activity.status < 200 || activity.status >= 300) return { label: "Upstream failed", tone: "danger" };
-  if (activity.verified === true) return { label: "Protected", tone: "success" };
-  if (activity.receiptId) return { label: "Receipt not verified", tone: "warning" };
-  return { label: "Receipt unavailable", tone: "warning" };
+  if (!activity.leftDevice) return { label: t("outcome.blocked"), tone: "neutral" };
+  if (isRequestCancelled(activity)) return { label: t("outcome.cancelled"), tone: "neutral" };
+  if (activity.verified === false) return { label: t("outcome.failedProof"), tone: "danger" };
+  if (activity.status < 200 || activity.status >= 300) return { label: t("outcome.upstream"), tone: "danger" };
+  if (activity.verified === true) return { label: t("outcome.protected"), tone: "success" };
+  if (activity.receiptId) return { label: t("outcome.unverified"), tone: "warning" };
+  return { label: t("outcome.noReceipt"), tone: "warning" };
 }
 
 /** The client a usage record names: an agent, or the Local API's own key. */
 export function agentName(id?: string): string {
-  if (id === "local-tools") return "Local API";
-  return AGENTS.find((agent) => agent.id === id)?.name ?? id ?? "Unknown client";
+  if (id === "local-tools") return t("format.localApi");
+  return AGENTS.find((agent) => agent.id === id)?.name ?? id ?? t("format.unknownClient");
 }
 
 type UsageFigures = Pick<RequestActivity, "inputTokens" | "outputTokens" | "imageCount" | "audioSeconds" | "speechCharacters">;
@@ -60,11 +61,11 @@ export function hasMediaUsage(item: UsageFigures): boolean {
 /** Billed images and audio, then tokens, each as a figure and its unit. */
 export function usageParts(item: UsageFigures): { value: string; unit: string }[] {
   const parts: { value: string; unit: string }[] = [];
-  if (item.imageCount) parts.push({ value: item.imageCount.toLocaleString(), unit: item.imageCount === 1 ? "image" : "images" });
-  if (item.audioSeconds) parts.push({ value: formatAudioDuration(item.audioSeconds), unit: "audio" });
-  if (item.speechCharacters) parts.push({ value: item.speechCharacters.toLocaleString(), unit: "characters" });
+  if (item.imageCount) parts.push({ value: formatCount(item.imageCount), unit: item.imageCount === 1 ? t("unit.image") : t("unit.images") });
+  if (item.audioSeconds) parts.push({ value: formatAudioDuration(item.audioSeconds), unit: t("unit.audio") });
+  if (item.speechCharacters) parts.push({ value: formatCount(item.speechCharacters), unit: t("unit.characters") });
   const tokens = usageTokens(item);
-  if (tokens !== undefined && (tokens > 0 || parts.length === 0)) parts.push({ value: formatTokens(tokens), unit: "tokens" });
+  if (tokens !== undefined && (tokens > 0 || parts.length === 0)) parts.push({ value: formatTokens(tokens), unit: t("unit.tokens") });
   return parts;
 }
 

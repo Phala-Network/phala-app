@@ -4,6 +4,7 @@ import type { ModelSummary } from "../../shared/contracts";
 import { Badge, ModelMark, IconButton, icons, StateLabel, PressTarget } from "../ui";
 import { formatCalendarDate } from "./format";
 import { displayName, modelLifecycle, type ModelColumn } from "./models";
+import { t } from "../i18n";
 
 interface ModelTableProps {
   label: string;
@@ -40,11 +41,11 @@ function figureClass(column: ModelColumn) {
 function HeaderRow(props: { columns: ModelColumn[] }): JSX.Element {
   return (
     <TableRow class="items-center px-2 py-1.5 @max-[420px]/models:hidden">
-      <TableHead class="min-w-0 flex-1"><Text class="text-xs font-medium text-muted-foreground">Model</Text></TableHead>
+      <TableHead class="min-w-0 flex-1"><Text class="text-xs font-medium text-muted-foreground">{t("common.model")}</Text></TableHead>
       <Each of={props.columns} key={(column) => column.label}>
         {(column) => (
           <TableHead class={figureClass(column())}>
-            <Text class="text-right text-xs font-medium text-muted-foreground">{column().label}</Text>
+            <Text class="text-right text-xs font-medium text-muted-foreground">{t(column().label)}</Text>
           </TableHead>
         )}
       </Each>
@@ -66,24 +67,24 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; copied: 
         </View>
         <View class="@container/identity min-w-0 flex-1">
           <PressTarget
-            accessibilityLabel={`${displayName(props.model)}. View details`}
+            accessibilityLabel={t("modelTable.details", { model: displayName(props.model) })}
             onPress={props.onOpen}
             class="flex-row items-center gap-x-1.5 gap-y-1 rounded-md active:bg-accent @max-[320px]/identity:flex-wrap"
           >
             <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground @max-[320px]/identity:w-full" tooltip={displayName(props.model)}>{title()}</Text>
             <If when={props.model.isTee}><Badge text="TEE" /></If>
-            <If when={props.model.uncensored}><Badge text="Uncensored" /></If>
+            <If when={props.model.uncensored}><Badge text={t("models.uncensored")} /></If>
             <If when={lifecycle()}>
               {(state) => state().status === "deprecated"
-                ? <StateLabel tone="danger" text="Deprecated" />
-                : <View tooltip={`Will be deprecated on ${formatCalendarDate(state().date)}`}><StateLabel tone="warning" text="Deprecating" /></View>}
+                ? <StateLabel tone="danger" text={t("modelTable.deprecated")} />
+                : <View tooltip={t("models.deprecatesOn", { date: formatCalendarDate(state().date) })}><StateLabel tone="warning" text={t("modelTable.deprecating")} /></View>}
             </If>
           </PressTarget>
           <View class="flex-row items-center gap-1">
             <View class="min-w-0 shrink" onPress={props.onOpen} focusable={false}>
               <Text class="truncate font-mono text-xs text-muted-foreground" tooltip={props.model.id}>{props.model.id}</Text>
             </View>
-            <IconButton ghost size="xs" label={`Copy ${props.model.id}`} icon={props.copied ? icons.check : icons.copy} onPress={props.onCopy} />
+            <IconButton ghost size="xs" label={t("modelTable.copy", { id: props.model.id })} icon={props.copied ? icons.check : icons.copy} onPress={props.onCopy} />
           </View>
         </View>
       </TableCell>
@@ -91,7 +92,7 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; copied: 
         {(column) => (
           <TableCell class={figureClass(column())}>
             <View onPress={props.onOpen} focusable={false} class="items-end @max-[420px]/models:flex-row @max-[420px]/models:items-center @max-[420px]/models:gap-1">
-              <Text class="hidden text-xs text-muted-foreground @max-[420px]/models:flex">{column().label}</Text>
+              <Text class="hidden text-xs text-muted-foreground @max-[420px]/models:flex">{t(column().label)}</Text>
               <Text class={column().value(props.model) ? "text-right text-sm text-foreground" : "text-right text-sm text-muted-foreground/60"} style={{ fontVariant: ["tabular-nums"] }}>
                 {column().value(props.model) ?? "—"}
               </Text>

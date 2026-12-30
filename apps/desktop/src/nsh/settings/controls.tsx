@@ -1,13 +1,13 @@
 import { context, signal, Text, View } from "nsh";
 import type { ImageAsset, JSX } from "nsh";
 import { BrandMark, Icon, icons, type IconSource, Switch, PressTarget, toneColor } from "../ui";
-import { errorMessage } from "../../shared/lib/error-message";
+import { errorText, t } from "../i18n";
 
 export { ask as confirm } from "../confirm";
 
 /** What a failure says to the user, after what could not be done. */
 export function failure(summary: string, error: unknown): string {
-  return `${summary} ${errorMessage(error)}`;
+  return `${summary}${t("language.sentenceSpace")}${errorText(error)}`;
 }
 
 /**
@@ -28,7 +28,7 @@ export function operation() {
       try {
         return await task();
       } catch (failure) {
-        error.set(errorMessage(failure));
+        error.set(errorText(failure));
         return undefined;
       } finally {
         busy.set(false);

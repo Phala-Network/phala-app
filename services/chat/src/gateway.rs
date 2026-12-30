@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
 use reqwest::{Client, ClientBuilder, Response, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use sse_stream::{Sse, SseByteStream};
@@ -251,15 +251,32 @@ impl Gateway {
     }
 }
 
-/// The body of a request for a streamed reply.
-pub fn reply_request(model: &str, messages: &RawValue) -> Result<Zeroizing<Vec<u8>>> {
+/// The body of a request for a streamed reply to these messages and those `added`.
+pub fn reply_request(
+    model: &str,
+    messages: &RawValue,
+    added: &[Value],
+) -> Result<Zeroizing<Vec<u8>>> {
     #[derive(Serialize)]
     struct Request<'a> {
         model: &'a str,
-        messages: &'a RawValue,
+        messages: Messages<'a>,
         stream: bool,
         stream_options: StreamOptions,
         provider: Provider,
+    }
+    struct Messages<'a>(Vec<&'a RawValue>, &'a [Value]);
+    impl Serialize for Messages<'_> {
+        fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+            let mut list = serializer.serialize_seq(None)?;
+            self.0
+                .iter()
+                .try_for_each(|given| list.serialize_element(given))?;
+            self.1
+                .iter()
+                .try_for_each(|added| list.serialize_element(added))?;
+            list.end()
+        }
     }
     #[derive(Serialize)]
     struct StreamOptions {
@@ -271,7 +288,10 @@ pub fn reply_request(model: &str, messages: &RawValue) -> Result<Zeroizing<Vec<u
     }
     let request = Request {
         model,
-        messages,
+        messages: Messages(
+            serde_json::from_str(messages.get()).map_err(|_| ErrorKind::InvalidRequest)?,
+            added,
+        ),
         stream: true,
         stream_options: StreamOptions {
             include_usage: true,
@@ -279,7 +299,8 @@ pub fn reply_request(model: &str, messages: &RawValue) -> Result<Zeroizing<Vec<u
         provider: Provider { aci_verified: true },
     };
     // Large enough from the start, so that growing leaves no copy behind.
-    let length = messages.get().len() + 6 * model.len() + 256;
+    let added: usize = added.iter().map(|added| added.to_string().len() + 1).sum();
+    let length = messages.get().len() + added + 6 * model.len() + 256;
     let mut body = Zeroizing::new(Vec::with_capacity(length));
     serde_json::to_writer(&mut *body, &request).map_err(|_| ErrorKind::InvalidRequest)?;
     Ok(body)

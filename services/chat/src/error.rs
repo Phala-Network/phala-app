@@ -22,6 +22,7 @@ pub enum ErrorKind {
     NotFound,
     InvalidRequest,
     Conflict,
+    Binned,
     TooLarge,
     StorageFull,
     Quota,
@@ -45,6 +46,7 @@ impl ErrorKind {
             Self::NotFound => "This does not exist.",
             Self::InvalidRequest => "The request is not valid.",
             Self::Conflict => "Something newer is stored.",
+            Self::Binned => "This chat is in the bin.",
             Self::TooLarge => "This is too large.",
             Self::StorageFull => "The vault's storage is full.",
             Self::Quota => "The credit is used up.",
@@ -68,7 +70,7 @@ impl ErrorKind {
             Self::InvalidRequest | Self::ContextTooLong | Self::ModelUnavailable => {
                 StatusCode::BAD_REQUEST
             }
-            Self::Conflict | Self::Busy => StatusCode::CONFLICT,
+            Self::Conflict | Self::Binned | Self::Busy => StatusCode::CONFLICT,
             Self::TooLarge | Self::StorageFull => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Quota => StatusCode::PAYMENT_REQUIRED,
             Self::RateLimit => StatusCode::TOO_MANY_REQUESTS,

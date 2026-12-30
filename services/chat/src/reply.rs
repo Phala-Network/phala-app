@@ -11,7 +11,7 @@ use zeroize::Zeroize;
 
 use crate::error::ErrorKind;
 use crate::gateway::Usage;
-use crate::store::RECORD_CONTENT_LIMIT;
+use crate::store::{RECORD_CONTENT_LIMIT, RunKind};
 
 const RECORD_VERSION: u64 = 1;
 /// What a run may add to a reply, counted as it is stored: escaped JSON.
@@ -141,6 +141,7 @@ pub struct RunEvent {
 /// The reply record a run writes into.
 #[derive(Debug)]
 pub struct ReplyHead {
+    pub kind: RunKind,
     pub record_id: Uuid,
     pub parent_id: Uuid,
     pub created_at: i64,
@@ -194,7 +195,10 @@ impl ReplyLog {
     pub fn new(run: Uuid, started_at: i64, model: String, head: Option<&ReplyHead>) -> Self {
         let value = match head {
             Some(head) => match json!({
-                "role": "assistant",
+                "role": match head.kind {
+                    RunKind::Reply => "assistant",
+                    RunKind::Compaction => "compaction",
+                },
                 "id": head.record_id,
                 "parentId": head.parent_id,
                 "createdAt": head.created_at,
@@ -691,6 +695,7 @@ mod tests {
             let id = |value: &Value| value.as_str().unwrap().parse().unwrap();
             let expected = &run["record"]["value"];
             let head = ReplyHead {
+                kind: RunKind::Reply,
                 record_id: id(&expected["id"]),
                 parent_id: id(&expected["parentId"]),
                 created_at: expected["createdAt"].as_i64().unwrap(),

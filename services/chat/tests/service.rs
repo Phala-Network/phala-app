@@ -2,6 +2,10 @@
 //! and the gateway and the issuers are stand-ins.
 
 mod common;
+#[path = "service/compaction.rs"]
+mod compaction;
+#[path = "service/deletion.rs"]
+mod deletion;
 #[path = "../../../apps/desktop/aci-client/tests/list_host/mod.rs"]
 #[rustfmt::skip]
 #[allow(dead_code, reason = "aci-client's own tests need the rest")]
@@ -1085,6 +1089,10 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("GET", "/v1/changes".into(), &none),
         ("PUT", format!("/v1/chats/{new}"), &none),
         ("DELETE", format!("/v1/chats/{id}"), &none),
+        ("PUT", format!("/v1/chats/{id}/bin"), &none),
+        ("DELETE", format!("/v1/chats/{id}/bin"), &none),
+        ("POST", "/v1/chats/delete-at".into(), &none),
+        ("POST", format!("/v1/chats/{id}/erase"), &none),
         ("PUT", format!("/v1/chats/{id}/records/{reply}"), &record),
         ("PUT", format!("/v1/chats/{id}/blobs/{new}"), &none),
         ("GET", format!("/v1/chats/{id}/blobs/{new}"), &none),
@@ -1127,7 +1135,8 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     // has a test of its own.
     let api = include_str!("../openapi.yaml");
     let sealed = api.matches("tags: [sealed]").count();
-    assert_eq!(sealed, refused.len() - 1 + 3 + 1);
+    // Two are not built yet: features and transcriptions.
+    assert_eq!(sealed, refused.len() - 1 + 3 + 1 + 2);
     assert_eq!(stored().await.len(), before);
     assert!(follower.event().await.is_some());
     assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);

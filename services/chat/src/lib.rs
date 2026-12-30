@@ -9,6 +9,7 @@ compile_error!("`stand-ins` skips a check of the hardware: it is for tests only"
 
 mod access;
 mod answer;
+mod compaction;
 mod crypto;
 mod error;
 mod gateway;

@@ -1,6 +1,9 @@
-//! Records the microphone for the chat's dictation, on Windows and Linux. The
+//! Records the microphone for the chat's dictation, on desktop and phones. The
 //! sound rests in memory only: the renderer gets it as a WAV file once the
 //! recording stops, and nothing else keeps it.
+
+#[cfg(target_vendor = "apple")]
+mod apple;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -16,10 +19,10 @@ const RATE: u32 = 16_000;
 const LONGEST_SECONDS: usize = 310;
 
 /// Why there is no recording, in the words of the renderer (`MicrophoneTrouble`).
-type Trouble = &'static str;
-const DENIED: Trouble = "denied";
+pub type Trouble = &'static str;
+pub const DENIED: Trouble = "denied";
 const UNAVAILABLE: Trouble = "unavailable";
-const FAILED: Trouble = "failed";
+pub const FAILED: Trouble = "failed";
 
 /// One channel at the rate of the microphone.
 #[derive(Default)]
@@ -33,6 +36,8 @@ struct Sound {
 struct Recording {
     /// Records while it is there.
     _stream: cpal::Stream,
+    #[cfg(target_os = "ios")]
+    _session: apple::Session,
     sound: Arc<Mutex<Sound>>,
     rate: u32,
 }
@@ -43,8 +48,13 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts a recording in place of any other.
-pub(crate) fn start() -> Result<(), Trouble> {
+/// Starts a recording in place of any other. On Apple's systems it asks for the
+/// microphone first. On Android the app must have asked.
+pub fn start() -> Result<(), Trouble> {
+    #[cfg(target_vendor = "apple")]
+    if !apple::allowed() {
+        return Err(DENIED);
+    }
     let mut current = lock(&CURRENT);
     *current = None;
     *current = Some(record().map_err(|error| {
@@ -55,7 +65,7 @@ pub(crate) fn start() -> Result<(), Trouble> {
 }
 
 /// How loud it was since the last call, from 0 to 1, or nothing once the recording has ended.
-pub(crate) fn level() -> Option<f64> {
+pub fn level() -> Option<f64> {
     let current = lock(&CURRENT);
     let mut sound = lock(&current.as_ref()?.sound);
     let new = &sound.samples[sound.told..];
@@ -66,22 +76,21 @@ pub(crate) fn level() -> Option<f64> {
 }
 
 /// Ends the recording and returns it as a WAV file.
-pub(crate) fn stop() -> Result<Vec<u8>, Trouble> {
-    let Recording {
-        _stream,
-        sound,
-        rate,
-    } = lock(&CURRENT).take().ok_or(FAILED)?;
-    drop(_stream);
+pub fn stop() -> Result<Vec<u8>, Trouble> {
+    let recording = lock(&CURRENT).take().ok_or(FAILED)?;
+    let (sound, rate) = (recording.sound.clone(), recording.rate);
+    drop(recording);
     let samples = std::mem::take(&mut lock(&sound).samples);
     wav(&samples, rate).ok_or(FAILED)
 }
 
-pub(crate) fn cancel() {
+pub fn cancel() {
     *lock(&CURRENT) = None;
 }
 
 fn record() -> Result<Recording, Error> {
+    #[cfg(target_os = "ios")]
+    let session = apple::Session::start().ok_or(ErrorKind::DeviceNotAvailable)?;
     let device = cpal::default_host()
         .default_input_device()
         .ok_or(ErrorKind::DeviceNotAvailable)?;
@@ -99,6 +108,8 @@ fn record() -> Result<Recording, Error> {
     stream.play()?;
     Ok(Recording {
         _stream: stream,
+        #[cfg(target_os = "ios")]
+        _session: session,
         sound,
         rate: config.sample_rate(),
     })

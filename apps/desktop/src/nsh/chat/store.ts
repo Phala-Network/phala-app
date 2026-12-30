@@ -3,6 +3,7 @@ import { createDictation, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
+import type { PhoneUser } from "./AppLock";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createUnsent } from "./unsent";
@@ -14,6 +15,10 @@ export interface ChatHost {
   /** Saves a file where the user chooses. */
   saveFile?: SaveFile;
   readPdf?: ReadPdf;
+  /** Lets the user lock the app. */
+  lock?: PhoneUser;
+  /** Hands over what another app shares. What comes before anybody listens waits. Returns how to stop. */
+  incoming?: (receive: (shared: { text?: string; files: readonly File[] }) => void) => () => void;
   /** Without it there is no dictation. */
   speech?: Speech;
   /**
@@ -170,6 +175,8 @@ export function createChatStore(options: ChatStoreOptions) {
     projects,
     /** That of the open chat. */
     project,
+    incoming: options.host?.incoming,
+    lock: options.host?.lock,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */

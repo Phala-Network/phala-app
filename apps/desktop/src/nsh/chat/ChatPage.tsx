@@ -89,6 +89,12 @@ export function ChatPage(props: {
   cleanup(() => noticeAbove.set(0));
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
+  cleanup(store.incoming?.(({ text, files }) => {
+    endEditing();
+    navigation.openChat();
+    if (text) store.unsent.writeDraft((draft) => ({ ...draft, text: draft.text ? `${draft.text}\n\n${text}` : text }));
+    void receive(store, { files: [...files], uris: [] });
+  }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
   takeQuestions((question) => {
     const { sent, ends, show } = store.ask(question);

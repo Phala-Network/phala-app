@@ -4,6 +4,7 @@
 
 mod channel;
 mod copy;
+mod microphone;
 mod records;
 
 use nsh_core::prelude::*;
@@ -19,6 +20,7 @@ fn module(registry: &mut Registry) {
         .class::<channel::ChatRequest>()
         .class::<copy::ChatCopy>()
         .module::<channel::ChatReceipts>()
+        .module::<microphone::Microphone>()
         .module::<records::ChatRecords>();
 }
 

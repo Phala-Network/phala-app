@@ -1,0 +1,263 @@
+// Uses Chat on a phone as a person does, and takes a picture of each step:
+//   node drive.mjs <android|ios> <app> <directory for pictures>
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { device, until } from "../ext/phone-host/probe/device.mjs";
+
+const [platform, app, shots] = process.argv.slice(2);
+mkdirSync(shots, { recursive: true });
+const phone = device(platform, "test");
+
+let picture = 0;
+async function shot(name) {
+  // A change of the system's appearance takes this long to show.
+  await sleep(2000);
+  phone.screenshot(path.join(shots, `${String(++picture).padStart(2, "0")}-${name}.png`));
+}
+const { find, see, press, hold } = phone;
+/** A chat of the sample data. */
+const CHAT = "Launch announcement";
+/** The system's way back: a swipe from the edge on iPhone, the back button on Android. */
+async function toList() {
+  phone.back();
+  await see("Search chats");
+}
+const failures = [];
+/** One failure does not hide the others: the app starts again for the next test. */
+async function test(name, work) {
+  const started = Date.now();
+  try {
+    phone.kill();
+    phone.launch();
+    await see("Demo", 60);
+    await work();
+    console.log(`ok: ${name} (${Date.now() - started} ms)`);
+  } catch (error) {
+    failures.push(name);
+    console.log(`failed: ${name}\n${error.stack}`);
+    await shot(`failed-${name.replaceAll(/\W+/g, "-")}`).catch(() => {});
+  }
+}
+
+await phone.prepare();
+phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
+const files = mkdtempSync(path.join(tmpdir(), "phone-"));
+copyFileSync(path.resolve(import.meta.dirname, "../ext/pdf-reader/tests/files/chrome-zh.pdf"), path.join(files, "report.pdf"));
+mkdirSync(path.join(files, "word"));
+writeFileSync(path.join(files, "word/document.xml"), "<w:document><w:body><w:p><w:r><w:t>Notes, 季度报告</w:t></w:r></w:p></w:body></w:document>");
+execFileSync("zip", ["-qr", "notes.docx", "word"], { cwd: files });
+for (const name of ["report.pdf", "notes.docx"]) phone.addFile(path.join(files, name));
+phone.install(app);
+
+await test("starts with a new chat, light and dark", async () => {
+  await see("Message");
+  await shot("new-chat-light");
+  phone.dark(true);
+  await shot("new-chat-dark");
+  phone.dark(false);
+});
+
+await test("the keyboard leaves the message in sight, and a reply arrives", async () => {
+  const rest = await see("Message");
+  await press("Message");
+  const top = await until(() => phone.keyboardTop(), "no keyboard");
+  await shot("keyboard");
+  const lifted = await see("Message");
+  assert.ok(lifted.y < rest.y && lifted.y + lifted.height <= top, JSON.stringify({ rest, lifted, top }));
+  phone.type("Hello from this phone");
+  await press("Send");
+  await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
+  await shot("reply");
+});
+
+await test("an unsent message survives closing the app", async () => {
+  await press("Message");
+  phone.type("An unsent thought");
+  await sleep(2000);
+  phone.kill();
+  phone.launch();
+  await until(() => phone.nodes().some(({ value }) => value === "An unsent thought"), "the draft is gone", 60);
+  await shot("draft-kept");
+  await press("Send");
+  await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
+});
+
+await test("the list is one step back, and its menu moves a chat to the bin and back", async () => {
+  await toList();
+  await shot("list-light");
+  phone.dark(true);
+  await shot("list-dark");
+  phone.dark(false);
+  await sleep(1000);
+  await hold(CHAT);
+  await shot("chat-menu");
+  await press("Move to the bin");
+  const undo = await see("Undo");
+  await shot("undo");
+  const { height } = phone.nodes()[0];
+  console.log(`  Undo ends ${Math.round(height - undo.y - undo.height)} above the bottom of ${height}`);
+  await press("Undo");
+  await see(CHAT);
+});
+
+await test("a chat opens from the list, and is exported through the share sheet", async () => {
+  await toList();
+  await press(CHAT);
+  await see(`Options for ${CHAT}`);
+  await shot("chat");
+  await press(`Options for ${CHAT}`);
+  await shot("options");
+  await press("Export");
+  await until(() => phone.sharing(), "no share sheet");
+  await shot("share-sheet");
+  await phone.closeShare();
+  await until(() => phone.exports().length === 0, "the export is left");
+});
+
+await test("the sheets for protection and settings", async () => {
+  await press("See how your chat is protected");
+  await shot("protection");
+  phone.dark(true);
+  await shot("protection-dark");
+  phone.dark(false);
+  phone.kill();
+  phone.launch();
+  await see("Demo", 60);
+  await toList();
+  await press(/^Account: /);
+  await shot("account-menu");
+  await press("Settings");
+  await shot("settings");
+});
+
+await test("a picture is attached from the phone's own picker", async () => {
+  await press("Attach");
+  await press("Add images");
+  await see(phone.photo);
+  await shot("photo-picker");
+  await press(phone.photo);
+  await press(/^(Add|Done|Add \(1\))$/);
+  await see(/^Remove /);
+  await shot("picture-attached");
+});
+
+for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\d+ B$/]]) {
+  await test(`${name} is attached with its text`, async () => {
+    await press("Attach");
+    await press("Add files");
+    await sleep(2000);
+    await shot(`file-picker-${path.parse(name).name}`);
+    await phone.chooseFile(name);
+    // Without its text the file is refused, and there is no such line.
+    await see(extent);
+    await shot(`${path.parse(name).name}-attached`);
+  });
+}
+
+// An iPhone gets text and links only through an extension, which the app has not yet.
+if (platform === "android") {
+  await test("text shared from another app opens the app with it, unsent", async () => {
+    phone.kill();
+    phone.shareText("Shared from elsewhere");
+    await until(() => phone.nodes().some(({ value }) => value === "Shared from elsewhere"), "the text did not arrive", 60);
+    await shot("shared-text");
+  });
+
+  await test("text shared while a message is edited goes to the draft", async () => {
+    await toList();
+    await press(CHAT);
+    await press("Edit message");
+    await see("Cancel editing");
+    phone.shareText("Shared while editing");
+    await until(() => !find("Cancel editing") && phone.nodes().some(({ value }) => value.includes("Shared while editing")), "the text did not arrive");
+    await shot("shared-while-editing");
+  });
+
+  await test("more files than a message takes, shared from the system's file app", async () => {
+    for (let note = 1; note <= 8; note++) {
+      writeFileSync(path.join(files, `note-${note}.txt`), `Note ${note}`);
+      phone.addFile(path.join(files, `note-${note}.txt`));
+    }
+    phone.kill();
+    await phone.shareFiles("note-1.txt", "Phala Test");
+    await see("A message takes up to 8 attachments.", 60);
+    await until(() => phone.nodes().filter(({ label }) => label.startsWith("Remove ")).length > 1, "no attachments");
+    await shot("shared-files");
+    await until(() => phone.shared().length === 0, "the system's copies are left");
+  });
+}
+
+await test("large text", async () => {
+  phone.largeText(true);
+  await see("Message");
+  await shot("large-text");
+  await toList();
+  await shot("large-text-list");
+});
+phone.largeText(false);
+
+await test("landscape", async () => {
+  phone.landscape(true);
+  await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
+  await see("Message");
+  await shot("landscape");
+  await press("Message");
+  await until(() => phone.keyboardTop(), "no keyboard");
+  await shot("landscape-keyboard");
+});
+phone.landscape(false);
+
+await test("the app locks, and shows nothing of the chats until it is opened", async () => {
+  phone.setUpLock();
+  await toList();
+  await press(CHAT);
+  await toList();
+  await press(/^Account: /);
+  await press("Settings");
+  await see("Custom instructions");
+  await phone.scroll();
+  await shot("settings-lock");
+  await press("App lock");
+  await press("After 1 min away");
+  await sleep(3000);
+  await phone.authenticate();
+  await sleep(2000);
+  phone.background();
+  await sleep(1500);
+  phone.appSwitcher();
+  await shot("app-switcher");
+  phone.kill();
+  phone.launch();
+  await sleep(4000);
+  await phone.refuse();
+  await see("Phala is locked");
+  assert.equal(find("Message"), undefined);
+  await shot("locked");
+  await press("Unlock");
+  await sleep(3000);
+  await phone.authenticate();
+  await see("Message");
+});
+phone.removeLock();
+
+await test("signs out, and in again", async () => {
+  await toList();
+  await press(/^Account: /);
+  await press("Sign out");
+  await see("Sign in to chat");
+  await shot("sign-in");
+  await press("Continue with Phala");
+  await shot("sign-in-waiting");
+  await see("Message");
+  await shot("signed-in");
+});
+
+if (failures.length) {
+  console.log(phone.crash());
+  throw new Error(`failed: ${failures.join("; ")}`);
+}
+console.log("\nall passed");

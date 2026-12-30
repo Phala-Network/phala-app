@@ -10,12 +10,12 @@ const targets = JSON.parse(await readFile(path.join(import.meta.dirname, "featur
 const nsh = process.env.NSH_BIN || "nsh";
 
 /** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
-const SHARED = [/^src\/nsh\/(ui\/|theme\.json$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//];
+const SHARED = [/^src\/nsh\/(ui\/|theme\.json$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^(device\.ts$|src\/phone\/)/];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined : /^(src\/nsh\/chat|node_modules\/pdfjs-dist)\//.test(module) ? "chat" : "proxy";
-const STAGED = ".nsh/chat/";
+const STAGED = /^\.nsh\/(chat|phone)\//;
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 
-execFileSync(process.execPath, ["scripts/stage-chat.mjs"], { cwd: root, stdio: "ignore" });
+execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: "ignore" });
 const failures = [];
 const { entry: released } = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 if (released !== targets.desktop.entry) failures.push(`releases build ${released}, not the entry checked here`);
@@ -37,7 +37,7 @@ for (const [target, { entry, features }] of Object.entries(targets)) {
       const word = PROXY_WORDS.exec(await readFile(path.join(out, "bundle.js"), "utf8"));
       if (word) failures.push(`${target}: the bundle says "${word[0]}"`);
       const manifest = JSON.parse(await readFile(path.join(root, path.dirname(entry), "nsh.json"), "utf8"));
-      if (Object.keys(manifest.dependencies ?? {}).some((name) => name !== "pdf-reader")) failures.push(`${target}: other native modules are linked`);
+      if (Object.keys(manifest.dependencies ?? {}).some((name) => !["pdf-reader", "phone-host"].includes(name))) failures.push(`${target}: other native modules are linked`);
     }
     console.log(`${target}: ${features.join(", ")} (${modules.length} modules)`);
   } finally {

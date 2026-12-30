@@ -234,7 +234,7 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         if model == "slow" || model == "long" {
             for number in 1..=60 {
                 let wait = match (model.as_str(), number) {
-                    ("slow", _) => 200,
+                    ("slow", _) => 400,
                     (_, 31) => 80_000,
                     _ => 2_700,
                 };

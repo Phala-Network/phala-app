@@ -53,7 +53,8 @@ async function run() {
   const chat = crypto.randomUUID();
 
   const one = newDevice();
-  await reach(one, "new");
+  // The user may have other chats, of the other test.
+  for (let tries = 0; one.state().state === "checking" && tries < 300; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
   await one.createWithPasskey();
   const made = await reach(one, "open");
   check("The chats start with a passkey alone, and lack a code.", made.codeMissing && !made.canAddPasskey);

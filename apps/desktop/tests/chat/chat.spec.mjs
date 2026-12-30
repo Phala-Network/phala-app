@@ -152,13 +152,13 @@ test("a reply goes on while the page is closed, and another device follows it on
     await other.getByRole("button", { name: "A title from the model" }).first().click();
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
   }
-  await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 20_000 });
+  await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(other, "Encrypted")).toHaveCount(2);
 
   const back = await context.newPage();
   await back.goto("/");
   await back.getByRole("button", { name: "A title from the model" }).first().click();
-  await expect(back.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 20_000 });
+  await expect(back.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(back, "Encrypted")).toHaveCount(2);
 });
 
@@ -170,7 +170,7 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
   await page.context().setOffline(true);
   await page.waitForTimeout(1000);
   await page.context().setOffline(false);
-  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
 
   await send(page, "Again");
   await expect(page.getByText(/\bn3\b/).nth(1)).toBeVisible();
@@ -309,7 +309,12 @@ test("two devices that write to one chat at once keep both messages", async ({ p
   await expect(other.getByText("You said: The start")).toBeVisible();
 
   await Promise.all([composer(page).fill("From one"), composer(other).fill("From two")]);
+  // Nothing leaves before both have sent, so neither can know of the other's message.
+  let release;
+  const both = new Promise((resolve) => { release = resolve; });
+  for (const each of [page, other]) await each.route("**/ohttp-gateway", async (route) => { await both; await route.continue(); });
   await Promise.all([page, other].map((each) => each.getByRole("button", { name: "Send", exact: true }).click()));
+  release();
   for (const each of [page, other]) await expect(each.getByText(/^[12]\/2$/).first()).toBeVisible({ timeout: 20_000 });
   // The service writes one reply of a chat at a time, so one of the two may have to be asked for again.
   const sent = page.getByLabel(/^You: From (one|two)$/);

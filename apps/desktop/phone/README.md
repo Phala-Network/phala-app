@@ -1,0 +1,49 @@
+# Phala on the phone
+
+The iPhone and Android app: the shared Chat (`../src/nsh/chat`) with what a
+phone adds (`../ext/phone-host`). It has no proxy, and asks for no permission
+the proxy would need.
+
+```sh
+node scripts/stage-phone.mjs   # from apps/desktop: puts the app in .nsh/chat-pilot
+nsh package .nsh/chat-pilot --target ios-simulator
+```
+
+The app's id is `com.phala.app`, here in `nsh.json` only. The staged test build
+adds `.test`, so that it never takes the real app's place.
+
+## What works, and where it was tested
+
+A feature is done when both phones have it. "Emulator" is Android 14 and
+"simulator" iPhone 17 with iOS 26.2, in the *Phone host* and *Phone iOS*
+workflows. Nothing was tested on a real phone yet.
+
+| Feature | Android emulator | iPhone simulator | Real phone |
+| --- | --- | --- | --- |
+| (filled in once both runs are green) | | | |
+
+## What the simulator cannot show
+
+| Needs a real iPhone | Why |
+| --- | --- |
+| Keys stay locked after a restart until the first unlock | The simulator's keychain has no hardware behind it and no passcode |
+| Passkey that opens the chats | The site must name the app with its team, and the app must be signed with that domain |
+| Notifications sent by the service | Apple's push needs a signed app and a key |
+| Haptics, the camera, speed and memory | There is no such hardware |
+
+It takes these records at Apple. None was made for this app yet:
+
+1. The App ID `com.phala.app` in the company's team, with Associated Domains and
+   Push Notifications.
+2. A development certificate, the test iPhone's registration, and a provisioning
+   profile. A distribution certificate and profile, for TestFlight later.
+3. A key for push (APNs), kept by the service.
+4. The app's record in App Store Connect, for TestFlight later.
+
+And on `chat.phala.com`, which need no account at Apple or Google:
+
+- `/.well-known/apple-app-site-association` names `<team>.com.phala.app` and the
+  Mac app's `<team>.org.dstack.private-ai-proxy` under `webcredentials`. Both
+  apps carry the entitlement `webcredentials:chat.phala.com`.
+- `/.well-known/assetlinks.json` names `com.phala.app` with the SHA-256 of the
+  certificate that signs the Android app.

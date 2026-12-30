@@ -1,4 +1,4 @@
-import { platform, signal, Text, View, type InputRef } from "nsh";
+import { effect, keymap, platform, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import type { Tone } from "../../shared/contracts";
 import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSource } from "../ui";
@@ -38,12 +38,20 @@ export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttac
   attach([...files.map(sourceOf), ...await Promise.all(uris.map(sourceOfUri))], limit));
 
 /** Writes a new message, or another version of `editing`. */
-export function Composer(props: { store: ChatStore; editing?: UserMessage; onEditEnd: () => void }) {
+export function Composer(props: { store: ChatStore; editing?: UserMessage; onEditEnd: () => void; /** Hands out how to put the caret in the field. */ onFocusable?: (focus: () => void) => void }) {
   const { store } = props;
   problems.set([]);
   const edited = signal(props.editing ? textOf(props.editing) : "");
   const height = signal(LINE);
   let input: InputRef | undefined;
+
+  const focused = signal(false);
+  // Only from the field: with a dialog or a menu open, Escape closes that.
+  effect(() => {
+    const run = !focused() ? undefined : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined;
+    if (run) keymap.bind("escape", run, { when: "always" });
+  });
+  props.onFocusable?.(() => input?.focus());
 
   const text = () => props.editing ? edited() : store.draft().text;
   const setText = (value: string) => {
@@ -101,6 +109,8 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
           // Return sends where there is a keyboard, Shift+Return adds a line. Phones keep Return for lines.
           submitBehavior={platform.desktop ? "submit" : "newline"}
           onSubmit={send}
+          onFocus={() => focused.set(true)}
+          onBlur={() => focused.set(false)}
           // Reported, not inserted: a file copied in a file manager also has its name on the clipboard.
           pasteBehavior="report"
           onPaste={({ text: pasted, files, uris }) => {

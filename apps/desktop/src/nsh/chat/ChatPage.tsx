@@ -1,4 +1,4 @@
-import { keyboardFrame, keymap, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { announce, effect, keyboardFrame, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Sheet as Drawer } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons } from "../ui";
@@ -12,8 +12,10 @@ import { ChannelLock } from "./Encryption";
 import type { Conversation, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { ProtectionSheet } from "./Protection";
+import { copyReply } from "./Messages";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
+import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { Transcript } from "./Transcript";
 
@@ -42,17 +44,43 @@ export function ChatPage(props: {
   const renaming = signal<Conversation | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
+  const shortcuts = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
   const written = () => store.messages().length > 0 || Boolean(selected().body);
   const title = () => selected().temporary ? t("page.temporary") : selected().title || t("page.newChat");
 
-  keymap.bind("mod+k", () => { if (props.active?.() === false) return; drawer.set(false); searching.set(true); });
+  let focusMessage = () => {};
+  const create = () => { editing.set(undefined); drawer.set(false); store.engine.create(); focusMessage(); };
+  bindShortcuts({
+    create, focusMessage: () => focusMessage(),
+    search: () => { drawer.set(false); searching.set(true); },
+    copyReply: () => {
+      const reply = store.messages().findLast((message) => message.role === "assistant");
+      if (reply?.role === "assistant" && reply.status !== "streaming") void copyReply(reply);
+    },
+    shortcuts: () => shortcuts.set(true),
+    // Beside other pages, the app's own settings have this key.
+    settings: props.active ? undefined : () => settings.set(true),
+  }, () => props.active?.() !== false);
+
+  // The end of a reply is silent for who does not see it.
+  let before = { id: "", streaming: false };
+  effect(() => {
+    const now = { id: selected().id, streaming: store.streaming() };
+    if (now.id === before.id && now.streaming !== before.streaming) {
+      const reply = untracked(() => store.messages().at(-1));
+      const status = reply?.role === "assistant" ? reply.status : undefined;
+      announce(t(now.streaming ? "announce.writing" : status === "done" ? "announce.done" : status === "stopped" ? "message.stopped" : "announce.ended"));
+    }
+    before = now;
+  });
 
   const sidebar = (onChosen?: () => void) => <>
     <ConversationList store={store} wide={wide()} onRename={(conversation) => { onChosen?.(); renaming.set(conversation); }}
       onSearch={() => { onChosen?.(); searching.set(true); }} onChosen={() => { editing.set(undefined); onChosen?.(); }} />
-    <AccountMenu store={props.accounts} account={props.account} onSettings={() => { onChosen?.(); settings.set(true); }} />
+    <AccountMenu store={props.accounts} account={props.account} onSettings={() => { onChosen?.(); settings.set(true); }}
+      onShortcuts={hasKeyboard() ? () => { onChosen?.(); shortcuts.set(true); } : undefined} />
   </>;
 
   return (
@@ -73,7 +101,7 @@ export function ChatPage(props: {
             </If>
             <View class="min-w-0 flex-1 flex-row items-center gap-1.5 pl-2">
               <If when={selected().temporary}><Icon source={icons.messageCircleDashed} muted /></If>
-              <Text role="header" class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
+              <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
               <If when={written() && !selected().temporary}>
                 <ConversationMenu store={store} conversation={selected()} onRename={renaming.set} />
               </If>
@@ -107,7 +135,7 @@ export function ChatPage(props: {
           </Each>
           {/* A draft belongs to its conversation, or to the message being edited. */}
           <Each of={[editing()?.id ?? selected().id]}>
-            {() => <Composer store={store} editing={editing()} onEditEnd={() => editing.set(undefined)} />}
+            {() => <Composer store={store} editing={editing()} onEditEnd={() => editing.set(undefined)} onFocusable={(focus) => { focusMessage = focus; }} />}
           </Each>
           <If when={dropping()}>
             <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -123,6 +151,7 @@ export function ChatPage(props: {
       </Drawer>
       <If when={searching()}><SearchDialog store={store} onClose={() => { editing.set(undefined); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
+      <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onClose={() => settings.set(false)} />
       </If>

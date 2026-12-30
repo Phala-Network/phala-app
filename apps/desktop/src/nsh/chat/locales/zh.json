@@ -243,5 +243,16 @@
   "protect.releaseAsk": "它运行的软件是否在经过签名的已发布版本清单中？",
   "protect.keyAsk": "加密你消息的密钥是否属于该硬件？",
   "receipt.signedAsk": "凭证的签名是否有效，并指明了经过验证的模型硬件？",
-  "receipt.belongsAsk": "凭证是否属于这段文字？只有服务能够比对。"
+  "receipt.belongsAsk": "凭证是否属于这段文字？只有服务能够比对。",
+  "keys.title": "键盘快捷键",
+  "keys.send": "发送消息",
+  "keys.newLine": "换行",
+  "keys.stop": "停止回复，或取消编辑",
+  "keys.focus": "跳到消息输入框",
+  "keys.copyReply": "复制最后一条回复",
+  "message.sent": "你：%{text}",
+  "message.from": "%{model} 的回复",
+  "announce.writing": "正在生成回复。",
+  "announce.done": "回复已完成。",
+  "announce.ended": "回复提前结束。"
 }

@@ -1,4 +1,4 @@
-import { Clipboard, signal, Text, View } from "nsh";
+import { announce, Clipboard, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -33,9 +33,14 @@ function Action(props: { label: string; icon: IconSource; disabled?: boolean; on
 const copied = signal("");
 async function copy(id: string, text: string) {
   await Clipboard.writeText(text);
+  announce(t("common.copied"));
   copied.set(id);
   setTimeout(() => { if (copied() === id) copied.set(""); }, 1600);
 }
+
+/** A reply without its Markdown marks. */
+const plainText = (message: AssistantMessage) => TextView.plainText(TextView.parse(textOf(message)));
+export const copyReply = (message: AssistantMessage) => copy(message.id, plainText(message));
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
@@ -60,7 +65,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
       </If>
       <If when={text()}>
         <View class="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5">
-          <Text class="select-text text-[15px] leading-6 text-foreground">{text()}</Text>
+          <Text accessibilityLabel={t("message.sent", { text: text() })} class="select-text text-[15px] leading-6 text-foreground">{text()}</Text>
         </View>
       </If>
       <View class="-mr-2 flex-row items-center">
@@ -102,11 +107,10 @@ export function Reply(props: {
     : props.message.status === "interrupted" ? props.temporary
       ? t("message.temporaryLost")
       : t("message.interrupted") : undefined;
-  const plain = () => TextView.plainText(TextView.parse(text()));
   return (
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
-        <Text class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
+        <Text role="header" accessibilityLevel={3} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
         <If when={props.message.verification}>
           {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
         </If>
@@ -149,7 +153,7 @@ export function Reply(props: {
           <Versions message={props.message} version={props.version} actions={props.actions} />
           <If when={text()}>
             <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
-              onPress={() => void copy(props.message.id, plain())} />
+              onPress={() => void copyReply(props.message)} />
           </If>
           <If when={!props.message.error}>
             <Action label={t("message.regenerate")} icon={icons.refreshCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />

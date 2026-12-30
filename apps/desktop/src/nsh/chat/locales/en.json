@@ -243,5 +243,16 @@
   "protect.releaseAsk": "Is the software it runs on the signed list of published releases?",
   "protect.keyAsk": "Does the key your messages are encrypted to belong to this hardware?",
   "receipt.signedAsk": "Is the receipt's signature valid, and does it name verified model hardware?",
-  "receipt.belongsAsk": "Does the receipt belong to this text? Only the service can compare them."
+  "receipt.belongsAsk": "Does the receipt belong to this text? Only the service can compare them.",
+  "keys.title": "Keyboard shortcuts",
+  "keys.send": "Send the message",
+  "keys.newLine": "New line",
+  "keys.stop": "Stop the reply, or cancel editing",
+  "keys.focus": "Go to the message field",
+  "keys.copyReply": "Copy the last reply",
+  "message.sent": "You: %{text}",
+  "message.from": "Reply by %{model}",
+  "announce.writing": "The reply is being written.",
+  "announce.done": "The reply is finished.",
+  "announce.ended": "The reply ended early."
 }

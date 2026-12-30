@@ -68,7 +68,7 @@ export function AccountAvatar(props: { account: Account }) {
     fallbackClass="items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground" />;
 }
 
-export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void }) {
+export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onShortcuts?: () => void }) {
   const { store } = props;
   const switching = signal(false);
   return (
@@ -92,6 +92,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
         </Each>
         <MenuSeparator />
         <MenuItem label={t("common.settings")} icon={icons.settings} onSelect={props.onSettings} />
+        <If when={props.onShortcuts}>{(show) => <MenuItem label={t("keys.title")} icon={icons.keyboard} onSelect={() => show()()} />}</If>
         <MenuItem label={t("common.billing")} icon={icons.creditCard} onSelect={() => void store.openBilling()} />
         <MenuItem label={t("account.switch")} icon={icons.users} onSelect={() => switching.set(true)} />
         <MenuItem label={t("common.signOut")} icon={icons.logOut} onSelect={() => void store.signOut()} />

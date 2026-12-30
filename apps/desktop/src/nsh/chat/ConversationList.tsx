@@ -72,7 +72,7 @@ function Row(props: { store: ChatStore; conversation: Conversation; wide: boolea
   const selected = () => props.store.selected().id === props.conversation.id;
   return (
     <View class="group h-(--height-nav) pointer-coarse:h-11 flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
-      <PressTarget accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ selected: selected() }}
+      <PressTarget accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
         class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>

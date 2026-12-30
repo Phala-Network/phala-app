@@ -522,7 +522,6 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
         }
         #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
         "previous_app_status" => {
-            let client = host().await.0;
             return Ok(json!(
                 blocking(move || Ok(previous::copy::status(&client))).await?
             ));

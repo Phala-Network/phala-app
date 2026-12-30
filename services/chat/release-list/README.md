@@ -51,8 +51,8 @@ Needed: a repository made from [tuf-on-ci-template](https://github.com/theupdate
 
 1. Its author adds `targets/gateway-<name>.json` on a branch `sign/<name>` and pushes it. The author's own signature is never one of the two; the tool does not check that, so whoever merges does.
 2. Two holders run `tuf-on-ci-sign sign/<name>`. Before the PIN, each compares the compose hash with what they computed themselves from the released source and image.
-3. The pull request is merged. CI signs and publishes. Clients see it within an hour.
-4. Only then does the rollout start. Both the old and the new release stay listed while both answer.
+3. The pull request is merged. CI signs and publishes. The service reads the list every hour, clients daily and when they meet a release they do not know.
+4. An hour after that the rollout may start. Both the old and the new release stay listed while both answer.
 5. After the rollout the old file is removed in the same way.
 
 A withdrawal is step 1 with the file removed. It reaches a running service within 70 minutes: it reads the list every hour and checks its gateway again every 10 minutes.

@@ -127,7 +127,8 @@ pub struct AppraisalInputs<'a> {
     /// Compose hashes this verifier accepts; empty verifies without pinning.
     pub accepted_composes: &'a [String],
     /// Gateway releases this verifier accepts. If given, the machine must match
-    /// one of them whole: compose, key service, OS, boot registers and shape.
+    /// one of them whole: compose, key service, OS, boot registers, shape and
+    /// TLS keys.
     /// With an empty list nothing passes.
     pub accepted_releases: Option<&'a [GatewayRelease]>,
     pub custody: CustodyEvidence<'a>,
@@ -185,7 +186,8 @@ pub async fn appraise_report(inputs: AppraisalInputs<'_>) -> Result<Appraisal, S
     let keyset = identity.as_ref().map(|b| &b.keyset);
     results.push(appraise_expiry(&inputs, keyset));
 
-    let (provenance_result, app_id) = appraise_provenance(&inputs, verified_quote.as_ref()).await;
+    let (provenance_result, app_id) =
+        appraise_provenance(&inputs, verified_quote.as_ref(), keyset).await;
     results.push(provenance_result);
 
     results.push(appraise_custody(&inputs, keyset, app_id.as_deref()));
@@ -375,6 +377,7 @@ fn appraise_expiry(inputs: &AppraisalInputs<'_>, keyset: Option<&WorkloadKeyset>
 async fn appraise_provenance(
     inputs: &AppraisalInputs<'_>,
     quote_report: Option<&dcap_qvl::quote::Report>,
+    keyset: Option<&WorkloadKeyset>,
 ) -> (CheckResult, Option<Vec<u8>>) {
     let evidence = &inputs.report.attestation.evidence;
     let provenance: &SourceProvenance = &inputs.report.attestation.source_provenance;
@@ -438,7 +441,10 @@ async fn appraise_provenance(
         .then(|| format!("sha256(app_compose) = measured compose-hash = {measured}; RTMR3 replay matched the quote"));
     let release = inputs
         .accepted_releases
-        .map(|releases| matching_release(releases, evidence, quote_report, &events, &measured))
+        .map(|releases| {
+            let keyset = keyset.ok_or("no decoded keyset to match (see the binding check)")?;
+            matching_release(releases, evidence, keyset, &events, &measured)
+        })
         .transpose();
     let release = match release {
         Ok(release) => release.map_or(String::new(), |release| {

@@ -2,21 +2,32 @@
 //!
 //! The compose hash names the code only as far as the system that measured it
 //! can be believed. So a release is matched as a whole: application, key
-//! service, OS image, boot registers and VM shape, all from one entry.
+//! service, OS image, boot registers, VM shape and TLS keys, all from one entry.
+//! `@phala/aci-verifier` compares the same fields.
+
+use std::collections::BTreeMap;
 
 use aci_verify::dstack::{dstack_app_id, VerifiedEventLog};
-use dcap_qvl::quote::{Report, TDReport10};
+use dcap_qvl::quote::Report;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::quote::parse_quote_evidence;
+use crate::aci::types::WorkloadKeyset;
+
 /// One `measurements.json` of a gateway release
-/// (`docs/gateway-measurements.md` of the gateway). Fields that repeat what the
-/// compose hash covers, and labels, are not read.
+/// (`docs/gateway-measurements.md` of the gateway). The other `app` fields are
+/// part of the compose, and no measurement carries `kms.k256_public_key`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GatewayRelease {
     name: String,
     machine: Machine,
+    /// The hash of each hostname's TLS key.
+    tls: BTreeMap<String, Sha256Hex>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+struct Sha256Hex(#[serde(with = "hex::serde")] [u8; 32]);
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayReleaseError {
@@ -38,7 +49,7 @@ struct App {
     #[serde(with = "hex::serde")]
     compose_hash: [u8; 32],
     #[serde(with = "hex::serde")]
-    app_id: Vec<u8>,
+    app_id: [u8; 20],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -50,6 +61,7 @@ struct Kms {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct Os {
+    image: String,
     #[serde(with = "hex::serde")]
     image_hash: [u8; 32],
     #[serde(with = "hex::serde")]
@@ -76,6 +88,7 @@ impl GatewayRelease {
             app: App,
             kms: Kms,
             os: Os,
+            tls: BTreeMap<String, Sha256Hex>,
         }
         let Schema { schema } = serde_json::from_slice(measurements)?;
         if !["gateway-measurements/v1", "gateway-measurements/v2"].contains(&schema.as_str()) {
@@ -86,29 +99,49 @@ impl GatewayRelease {
             app,
             kms,
             os,
+            tls,
         } = serde_json::from_slice(measurements)?;
         Ok(Self {
             name: release,
             machine: Machine { app, kms, os },
+            tls,
         })
     }
 
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// Whether the keyset holds this release's TLS key for each of its
+    /// hostnames, and no other.
+    fn serves(&self, keyset: &WorkloadKeyset) -> bool {
+        !self.tls.is_empty()
+            && self.tls.iter().all(|(host, listed)| {
+                let keys = keyset.tls_keys_for_host(host);
+                let listed = hex::encode(listed.0);
+                !keys.is_empty()
+                    && keys
+                        .iter()
+                        .all(|key| key.spki_sha256_hex.eq_ignore_ascii_case(&listed))
+            })
+    }
 }
 
 /// The one of `releases` that this quoted machine is, whole. `events` was
-/// replayed to the quote, and `compose_hash` was read from it.
+/// replayed to the quote, `compose_hash` was read from it, and the quote binds
+/// `keyset`.
 pub(super) fn matching_release<'a>(
     releases: &'a [GatewayRelease],
     evidence: &Value,
-    quote: &Report,
+    keyset: &WorkloadKeyset,
     events: &VerifiedEventLog,
     compose_hash: &str,
 ) -> Result<&'a GatewayRelease, String> {
-    let machine = Machine::measured(evidence, quote, events, compose_hash)?;
-    if let Some(release) = releases.iter().find(|release| release.machine == machine) {
+    let machine = Machine::measured(evidence, events, compose_hash)?;
+    if let Some(release) = releases
+        .iter()
+        .find(|release| release.machine == machine && release.serves(keyset))
+    {
         return Ok(release);
     }
     let same_app = releases
@@ -127,11 +160,16 @@ pub(super) fn matching_release<'a>(
 impl Machine {
     fn measured(
         evidence: &Value,
-        quote: &Report,
         events: &VerifiedEventLog,
         compose_hash: &str,
     ) -> Result<Self, String> {
-        let quoted = td_report(quote).ok_or("a gateway release is a TDX machine")?;
+        let (_, quote) = parse_quote_evidence(evidence).map_err(|e| e.to_string())?;
+        let Report::TD10(quoted) = &quote.report else {
+            return Err("boot measurements need a TDX v4 quote".into());
+        };
+        if quote.header.version != 4 {
+            return Err("boot measurements need a TDX v4 quote".into());
+        }
         let mut compose = [0; 32];
         hex::decode_to_slice(compose_hash, &mut compose)
             .map_err(|_| "the compose hash is not 32 bytes of hex")?;
@@ -141,24 +179,32 @@ impl Machine {
             }
             _ => return Err("missing dstack vm_config evidence".into()),
         };
-        // The quote holds the shape in RTMR0; these say it in plain numbers.
+        // The host states these. The image hash and RTMR0 are the proof.
         let shape = |field: &str| {
             vm[field]
                 .as_u64()
                 .ok_or_else(|| format!("vm_config has no {field}"))
         };
+        let image_hash: [u8; 32] = boot_event(events, "os-image-hash")?
+            .try_into()
+            .map_err(|_| "the os-image-hash event must contain 32 bytes")?;
+        let stated = vm["os_image_hash"].as_str().unwrap_or_default();
+        if !stated.eq_ignore_ascii_case(&hex::encode(image_hash)) {
+            return Err("vm_config names another OS image than was measured".into());
+        }
         Ok(Self {
             app: App {
                 compose_hash: compose,
-                app_id: dstack_app_id(events)?,
+                app_id: dstack_app_id(events)?
+                    .try_into()
+                    .map_err(|_| "the app-id event must contain 20 bytes")?,
             },
             kms: Kms {
                 ca_public_key: key_service(boot_event(events, "key-provider")?)?,
             },
             os: Os {
-                image_hash: boot_event(events, "os-image-hash")?
-                    .try_into()
-                    .map_err(|_| "the os-image-hash event must contain 32 bytes")?,
+                image: vm["image"].as_str().unwrap_or_default().into(),
+                image_hash,
                 mrtd: quoted.mr_td,
                 rtmr0: quoted.rt_mr0,
                 rtmr1: quoted.rt_mr1,
@@ -175,16 +221,18 @@ impl Machine {
         [
             ("app.app_id", self.app == other.app),
             ("kms.ca_public_key", self.kms == other.kms),
+            ("os.image", os.image == listed.image),
             ("os.image_hash", os.image_hash == listed.image_hash),
             ("os.mrtd", os.mrtd == listed.mrtd),
             ("os.rtmr0", os.rtmr0 == listed.rtmr0),
             ("os.rtmr1", os.rtmr1 == listed.rtmr1),
             ("os.rtmr2", os.rtmr2 == listed.rtmr2),
             ("os.vcpus", os.vcpus == listed.vcpus),
+            ("os.memory_bytes", os.memory_bytes == listed.memory_bytes),
         ]
         .into_iter()
         .find_map(|(field, same)| (!same).then_some(field))
-        .unwrap_or("os.memory_bytes")
+        .unwrap_or("tls")
     }
 }
 
@@ -214,15 +262,6 @@ fn key_service(event: &[u8]) -> Result<Vec<u8>, String> {
         ));
     }
     hex::decode(provider.id).map_err(|_| "the KMS CA key is not hex".into())
-}
-
-fn td_report(report: &Report) -> Option<&TDReport10> {
-    match report {
-        Report::SgxEnclave(_) => None,
-        Report::TD10(report) => Some(report),
-        Report::TD15(report) => Some(&report.base),
-        Report::TD15Ex(report) => Some(&report.base.base),
-    }
 }
 
 #[cfg(test)]
@@ -311,8 +350,13 @@ mod tests {
     #[tokio::test]
     async fn a_genuine_quote_with_one_other_measurement_is_refused() {
         let good: Value = serde_json::from_str(STABLE_RELEASE).unwrap();
-        let mut fields = vec![("app", "app_id"), ("kms", "ca_public_key")];
+        let mut fields = vec![
+            ("app", "app_id"),
+            ("kms", "ca_public_key"),
+            ("tls", "tee.redpill.ai"),
+        ];
         for field in [
+            "image",
             "image_hash",
             "mrtd",
             "rtmr0",
@@ -334,8 +378,12 @@ mod tests {
             // An entry with the right OS does not make up for it.
             let listed = [release(&other.to_string()), release(NEXT_STABLE)];
             let refused = provenance(STABLE, STABLE_NONCE, Some(&listed)).await;
-            let expected =
-                format!("is that of gateway-stable-2026-12-24, but {part}.{field} is not");
+            let named = if part == "tls" {
+                "tls"
+            } else {
+                &format!("{part}.{field}")
+            };
+            let expected = format!("is that of gateway-stable-2026-12-24, but {named} is not");
             assert!(refused.unwrap_err().ends_with(&expected), "{field}");
         }
     }

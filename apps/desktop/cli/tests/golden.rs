@@ -193,7 +193,7 @@ Options:
           Compose hash to accept (spec 1.3 verifier policy); repeatable. Without it the compose measurement is verified and reported, and you appraise the provenance yourself
 
       --accept-measurements <FILE>
-          measurements.json of a gateway release to accept; repeatable. The compose hash, KMS, OS image, boot registers and VM shape must all match one of them
+          measurements.json of a gateway release to accept; repeatable. The compose hash, KMS, OS image, boot registers, VM shape and TLS keys must all match one of them
 
       --accept-subject <app-id:0xHEX>
           Measured dstack app-id to accept for key custody (spec 9.1(5)); repeatable. Custody is checked when this and --accept-dstack-kms-root-public-key are given; with neither, id-5 is skipped

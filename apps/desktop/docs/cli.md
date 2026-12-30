@@ -165,7 +165,7 @@ policy flags:
 | Flag | Meaning |
 | --- | --- |
 | `--accept-compose <hex>` | Compose hash to accept; repeatable. Without it the compose measurement is verified and reported, and you appraise its provenance yourself. |
-| `--accept-measurements <file>` | `measurements.json` of a [gateway release](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md) to accept; repeatable. Compose hash, app-id, KMS, OS image, boot registers and VM shape must all match one file (check id-4). |
+| `--accept-measurements <file>` | `measurements.json` of a [gateway release](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md) to accept; repeatable. Compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys must all match one file (check id-4). |
 | `--accept-subject app-id:0x<hex>` | Measured dstack app-id to accept for key custody; repeatable. |
 | `--accept-dstack-kms-root-public-key <hex>` | dstack KMS secp256k1 (k256) root public key the key-custody chain must end at, compressed hex; repeatable. This is not the KMS CA public key. |
 

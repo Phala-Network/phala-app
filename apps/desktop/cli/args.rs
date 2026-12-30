@@ -70,7 +70,7 @@ pub struct PolicyArgs {
         value_parser = gateway_release,
         value_name = "FILE",
         help = "measurements.json of a gateway release to accept; repeatable. The compose \
-                hash, KMS, OS image, boot registers and VM shape must all match one of \
+                hash, KMS, OS image, boot registers, VM shape and TLS keys must all match one of \
                 them"
     )]
     pub accepted_releases: Vec<GatewayRelease>,

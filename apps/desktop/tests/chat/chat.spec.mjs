@@ -33,6 +33,13 @@ async function newDevice(browser) {
   context.on("weberror", (event) => errors.push(event.error().message));
   return context.newPage();
 }
+/** Answers in place of a server until the function it returns is called. The route itself stays: Firefox can fail to take one off. */
+async function standIn(page, address, answer) {
+  let on = true;
+  await page.route(address, (route) => on ? answer(route) : route.continue());
+  return () => { on = false; };
+}
+
 
 test("a chat is there again after a reload, and on a second device with the recovery code", async ({ page, browser }) => {
   const user = newUser();
@@ -497,7 +504,7 @@ test("a long chat is summarised, and the next question carries the summary", asy
 });
 
 /** The page gets the list on which another release has taken the place of the running one. */
-const withdraw = (page) => page.route("**/list/**", async (route) =>
+const withdraw = (page) => standIn(page, "**/list/**", async (route) =>
   route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/list/", "/list/withdrawn/") }) }));
 const notReleased = "This is not a version that Phala has released, so nothing was sent.";
 
@@ -516,7 +523,7 @@ test("a withdrawn release stays refused when an older list comes again", async (
   await setUp(page, user);
   await send(page, "Before");
   await expect(reply(page, "Encrypted")).toBeVisible();
-  await withdraw(page);
+  const publishOlder = await withdraw(page);
   for (const list of ["the newer one", "the older one"]) {
     const read = page.waitForResponse("**/list/metadata/timestamp.json");
     await page.reload();
@@ -526,15 +533,15 @@ test("a withdrawn release stays refused when an older list comes again", async (
     await expect(page.getByText("You said: Before")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Not verified/ }), list).toBeVisible();
     await expect(encrypted(page)).toHaveCount(0);
-    await page.unrouteAll({ behavior: "wait" });
+    publishOlder();
   }
 });
 
 test("without a list of releases the service is not reached, and with it again it is", async ({ page }) => {
-  await page.route("**/list/**", (route) => route.abort());
+  const publish = await standIn(page, "**/list/**", (route) => route.abort());
   await signIn(page, newUser());
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
-  await page.unrouteAll({ behavior: "wait" });
+  publish();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(withCode(page)).toBeVisible();
 });
@@ -617,8 +624,8 @@ test("an expired sign-in takes nothing from the device, and the same account goe
     await page.getByRole("button", { name: "Agree" }).click();
   };
   // The service knows a key for five minutes, so the page gets one that it never took.
-  await page.route("**/redpill/key", (route) => route.request().method() === "POST" ? route.fulfill({ json: { api_key: "sk-expired" }, headers: { "access-control-allow-origin": "*" } }) : route.continue());
-  await page.route("**/redpill/key/activate", (route) => route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
+  const signInWorks = await standIn(page, "**/redpill/key", (route) => route.request().method() === "POST" ? route.fulfill({ json: { api_key: "sk-expired" }, headers: { "access-control-allow-origin": "*" } }) : route.continue());
+  const activates = await standIn(page, "**/redpill/key/activate", (route) => route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
   // Drafts are written after a short pause.
   await page.waitForTimeout(1_000);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
@@ -628,7 +635,8 @@ test("an expired sign-in takes nothing from the device, and the same account goe
   await expect(page.getByText("You said: Before")).toBeVisible();
   await expect(composer(page)).toHaveValue("Half a thought");
 
-  await page.unrouteAll({ behavior: "wait" });
+  signInWorks();
+  activates();
   await page.getByRole("button", { name: "Sign in again" }).click();
   await again();
   await expect(page.getByText("You said: Before")).toBeVisible();

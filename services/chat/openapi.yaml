@@ -1,0 +1,803 @@
+openapi: 3.1.1
+info:
+  title: Phala chat service
+  version: 0.1.0-draft
+  license: {name: Apache-2.0, identifier: Apache-2.0}
+  description: |
+    Every operation tagged `sealed` is served only inside OHTTP E2EE v3
+    (`POST /.well-known/ohttp-gateway`). The outer request shows a network
+    observer no path, credential or body.
+
+    The client first verifies the instance's attestation report with its own
+    nonce, checks the measured release against the signed release list, and
+    checks that the report lists the sealing key. Each instance has its own key.
+
+    Compatibility: changes are additive. Clients ignore members, events and
+    message parts they do not know.
+
+    Ciphertext is base64 of `version (1 byte) || nonce (24) || XChaCha20-Poly1305
+    output`. Its associated data is the JCS form (RFC 8785) of
+    `{"v":1,"account":…,"chat":…,"record":…,"revision":…}`; a blob uses `"blob"`
+    in place of `record` and `revision`.
+servers:
+  - url: https://{instance}
+    description: One instance. `GET /v1/instances` lists them.
+    variables:
+      instance: {default: chat-1.example.com}
+security:
+  - account: []
+tags:
+  - {name: outer, description: Reachable without a seal. Carries nothing private.}
+  - {name: sealed, description: Served only inside the sealed channel.}
+
+paths:
+  /.well-known/ohttp-gateway:
+    get:
+      operationId: sealingKey
+      tags: [outer]
+      security: []
+      summary: The instance's OHTTP key configuration
+      responses:
+        "200":
+          description: Untrusted until an attestation report lists the same key.
+          content: {application/ohttp-keys: {}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: sealedRequest
+      tags: [outer]
+      security: []
+      summary: One sealed request
+      requestBody:
+        required: true
+        content: {message/ohttp-chunked-req: {}}
+      responses:
+        "200":
+          description: The sealed response, streamed as it is produced.
+          content: {message/ohttp-chunked-res: {}}
+        "400": {description: The key is not this instance's current key. The client verifies again and does not resend.}
+        "413": {description: The sealed request is too large.}
+  /v1/aci/attestation:
+    get:
+      operationId: attestation
+      tags: [outer]
+      security: []
+      summary: The ACI attestation report for a nonce
+      parameters:
+        - {name: nonce, in: query, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: An `aci/1` report.
+          content: {application/json: {schema: {type: object}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/instances:
+    get:
+      operationId: instances
+      tags: [outer]
+      security: []
+      summary: The instances and whether they take new runs
+      description: Untrusted routing data. The client verifies any instance before use.
+      responses:
+        "200":
+          description: The instances.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [instances]
+                properties:
+                  instances:
+                    type: array
+                    items:
+                      type: object
+                      required: [url, accepting]
+                      properties:
+                        url: {type: string, format: uri}
+                        accepting: {type: boolean, description: False while it drains before an update.}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/session:
+    get:
+      operationId: session
+      tags: [sealed]
+      summary: The account, its key state and limits
+      description: Creates the account on first use.
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account_id, issuer, key_version, stored_bytes, limits]
+                properties:
+                  account_id: {$ref: "#/components/schemas/Id"}
+                  issuer: {type: string, enum: [phala, redpill]}
+                  key_version: {type: integer, minimum: 0, description: 0 before the account has a key.}
+                  stored_bytes: {type: integer}
+                  limits:
+                    type: object
+                    additionalProperties: {type: integer}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/account:
+    delete:
+      operationId: deleteAccount
+      tags: [sealed]
+      summary: Cancel all runs and delete all stored data
+      responses:
+        "204": {description: Gone from the live database. Backups expire on their own schedule.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/models:
+    get:
+      operationId: models
+      tags: [sealed]
+      summary: The models this account can use
+      description: The gateway's catalog from its TEE-only hostname.
+      responses:
+        "200":
+          description: The gateway's model list, unchanged.
+          content: {application/json: {schema: {type: object}}}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/keys:
+    get:
+      operationId: keys
+      tags: [sealed]
+      summary: The wrapped copies of the current account key
+      responses:
+        "200":
+          description: The wraps.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, wraps]
+                properties:
+                  version: {type: integer, minimum: 0}
+                  wraps: {type: array, items: {$ref: "#/components/schemas/KeyWrap"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/keys/{version}:
+    parameters:
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+    put:
+      operationId: setKey
+      tags: [sealed]
+      summary: Set the first account key, or rotate to the next
+      description: >-
+        `version` must be one more than the current version. A rotation
+        carries the new wrapped key of every chat and applies as a whole. It is
+        refused with `conflict` when a chat is missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wraps, chat_keys]
+              properties:
+                wraps:
+                  type: array
+                  minItems: 1
+                  description: At least one is a recovery wrap.
+                  items: {$ref: "#/components/schemas/KeyWrap"}
+                chat_keys:
+                  type: object
+                  description: The wrapped chat key by chat id.
+                  additionalProperties: {$ref: "#/components/schemas/Bytes"}
+      responses:
+        "204": {description: Set.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/keys/{version}/wraps/{wrap}:
+    parameters:
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: wrap, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: addWrap
+      tags: [sealed]
+      summary: Add a passkey, or a new recovery code
+      description: An existing wrap is never replaced.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/KeyWrap"}}}
+      responses:
+        "204": {description: Stored.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: removeWrap
+      tags: [sealed]
+      summary: Remove a wrap
+      description: The last recovery wrap cannot be removed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [removal_secret]
+              properties:
+                removal_secret: {$ref: "#/components/schemas/Bytes"}
+      responses:
+        "204": {description: Removed.}
+        "403": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/changes:
+    get:
+      operationId: changes
+      tags: [sealed]
+      summary: What changed after a cursor
+      parameters:
+        - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: chat, in: query, description: Only this chat., schema: {$ref: "#/components/schemas/Id"}}
+        - {name: summaries, in: query, description: Of the records only chat summaries and settings., schema: {type: boolean, default: false}}
+        - {name: wait, in: query, description: Seconds to wait for a change when there is none., schema: {type: integer, minimum: 0, maximum: 50, default: 0}}
+      responses:
+        "200":
+          description: Changes in order. The client repeats the call while `more` is true.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cursor, more, chats, records]
+                properties:
+                  cursor: {type: integer}
+                  more: {type: boolean}
+                  chats: {type: array, items: {$ref: "#/components/schemas/Chat"}}
+                  records: {type: array, items: {$ref: "#/components/schemas/Record"}}
+        "410":
+          description: The cursor is older than the deletion markers. The client reads everything again from 0.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}:
+    parameters: [{$ref: "#/components/parameters/Chat"}]
+    put:
+      operationId: createChat
+      tags: [sealed]
+      summary: Create a chat with its wrapped key
+      description: >-
+        Repeating it with the same key changes nothing. The settings live in the
+        chat whose id is the account id.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/ChatKey"}}}
+      responses:
+        "204": {description: Created.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteChat
+      tags: [sealed]
+      summary: Cancel the chat's run and delete its key, records and blobs
+      responses:
+        "204": {description: Deleted. An id-only marker tells other devices.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/records/{record}:
+    parameters:
+      - {$ref: "#/components/parameters/Chat"}
+      - {name: record, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: writeRecord
+      tags: [sealed]
+      summary: Write the next revision of a record
+      description: >-
+        While a run writes a reply, only the service writes that record: a client's
+        write is refused with `busy`.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/RecordWrite"}}}
+      responses:
+        "204": {description: Written.}
+        "409":
+          description: The stored revision is not `revision - 1`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Error"}
+                  - type: object
+                    properties: {current: {$ref: "#/components/schemas/Record"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/blobs/{blob}:
+    parameters:
+      - {$ref: "#/components/parameters/Chat"}
+      - {name: blob, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: writeBlob
+      tags: [sealed]
+      summary: Store a sealed image
+      requestBody:
+        required: true
+        content: {application/octet-stream: {}}
+      responses:
+        "204": {description: Stored. A blob is never replaced.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: readBlob
+      tags: [sealed]
+      summary: Read a sealed image
+      responses:
+        "200":
+          description: The ciphertext.
+          content: {application/octet-stream: {}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteBlob
+      tags: [sealed]
+      summary: Delete a sealed image
+      responses:
+        "204": {description: Deleted.}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/runs:
+    get:
+      operationId: activeRuns
+      tags: [sealed]
+      summary: The account's active runs on every instance
+      description: What a returning client reads to follow replies in progress.
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs: {type: array, items: {$ref: "#/components/schemas/Run"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    put:
+      operationId: startRun
+      tags: [sealed]
+      summary: Start a run once
+      description: >-
+        The run and the sealed records commit together before the model is called.
+        A known id returns the existing run whatever the body holds, and
+        never calls the model again. That includes an id cancelled before it
+        started. The run goes on when the client leaves.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/RunStart"}}}
+      responses:
+        "201":
+          description: Started here.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        "200":
+          description: This id was already started, perhaps on another instance.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        "409": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: run
+      tags: [sealed]
+      summary: The state of a run
+      responses:
+        "200":
+          description: The run.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/events:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    get:
+      operationId: followRun
+      tags: [sealed]
+      summary: Follow a run from a cursor
+      description: |
+        Closing the stream does not affect the run. A comment line is sent after
+        every 15 seconds of silence.
+
+        A **snapshot** is sent at most once, as the first event, and only when text or
+        reasoning events lie after `after`: any at all when `after` is 0, two or more
+        otherwise. It stands for all of them and carries the cursor of the last.
+        Every other event is sent as it was.
+
+        The events stay for 10 minutes after `end`. Later, and on every other
+        instance, a run that is over is answered with `end` alone, numbered
+        `after + 1`: the client reads the stored reply. While a run is active, another
+        instance answers 421 with `run.instance`. A run nobody knows is `notFound`.
+      parameters:
+        - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        "200":
+          description: The events, ending with `end`.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Each event's `data` is one JSON `RunEvent`, and its `id` the cursor.
+        "421":
+          description: Another instance holds this run; `run.instance` names it.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/cancel:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    post:
+      operationId: cancelRun
+      tags: [sealed]
+      summary: Stop a run and keep what arrived
+      description: >-
+        Asked of the run's own instance. A run that is over is returned as it is.
+        An unknown id is recorded as `stopped` for as long as any run is kept
+        (48 hours; a start needs an id under 24 hours old), so a start that
+        arrives later calls no model and costs nothing.
+      responses:
+        "200":
+          description: The run, ended and saved.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/gateway-reports/{digest}:
+    get:
+      operationId: gatewayReport
+      tags: [sealed]
+      summary: The gateway report behind a receipt
+      description: The report and nonce with which this instance verified the gateway keyset a receipt names.
+      parameters:
+        - {name: digest, in: path, required: true, schema: {type: string, pattern: "^sha256:[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nonce, report]
+                properties:
+                  nonce: {type: string}
+                  report: {type: object}
+        default: {$ref: "#/components/responses/Error"}
+
+components:
+  securitySchemes:
+    account:
+      type: http
+      scheme: bearer
+      description: >-
+        The inference key issued by Phala or RedPill sign-in, always inside the
+        seal. `X-Issuer` names the issuer. The key is never stored.
+  parameters:
+    Chat: {name: chat, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    Run:
+      name: run
+      in: path
+      required: true
+      description: A UUIDv7 made by the client, at most 24 hours old when it starts.
+      schema: {$ref: "#/components/schemas/Id"}
+  responses:
+    Error:
+      description: A refusal.
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Id: {type: string, format: uuid}
+    Bytes: {type: string, contentEncoding: base64}
+    KeyWrap:
+      type: object
+      required: [id, kind, wrapped, removal_verifier]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        kind: {type: string, enum: [passkey, recovery]}
+        wrapped:
+          type: string
+          description: The passkey kit's wrapped-key record, or the recovery wrap. It holds no secret.
+        removal_verifier: {type: string, description: SHA-256 of the secret that removes this wrap.}
+    ChatKey:
+      type: object
+      required: [wrapped_key, key_version]
+      properties:
+        wrapped_key: {$ref: "#/components/schemas/Bytes"}
+        key_version: {type: integer, minimum: 1}
+    Chat:
+      type: object
+      required: [id, seq, deleted]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        seq: {type: integer}
+        deleted: {type: boolean}
+        wrapped_key: {$ref: "#/components/schemas/Bytes"}
+        key_version: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    RecordWrite:
+      type: object
+      required: [revision, ciphertext]
+      properties:
+        revision: {type: integer, minimum: 1}
+        ciphertext: {$ref: "#/components/schemas/Bytes"}
+    Record:
+      allOf:
+        - {$ref: "#/components/schemas/RecordWrite"}
+        - type: object
+          required: [id, chat_id, seq, updated_at]
+          properties:
+            id: {$ref: "#/components/schemas/Id"}
+            chat_id: {$ref: "#/components/schemas/Id"}
+            seq: {type: integer}
+            updated_at: {type: string, format: date-time}
+    RunStart:
+      type: object
+      required: [model, messages]
+      properties:
+        model: {type: string}
+        messages:
+          type: array
+          minItems: 1
+          description: The whole context in Chat Completions form, instructions included.
+          items: {type: object}
+        title: {type: boolean, default: false, description: Also write a title into the reply record.}
+        parts:
+          type: array
+          description: "Temporary chats only: the reply so far, when this run continues it."
+          items: {$ref: "#/components/schemas/Part"}
+        store:
+          type: object
+          description: Absent for a temporary chat, of which no content is written.
+          required: [chat_id, chat_key, reply, records]
+          properties:
+            chat_id: {$ref: "#/components/schemas/Id"}
+            chat_key: {$ref: "#/components/schemas/Bytes", description: "The 32-byte chat key. Held in memory until the reply is saved."}
+            new_chat: {$ref: "#/components/schemas/ChatKey", description: Creates the chat in the same transaction.}
+            reply:
+              type: object
+              required: [record_id, parent_id, created_at]
+              properties:
+                record_id: {$ref: "#/components/schemas/Id"}
+                parent_id: {$ref: "#/components/schemas/Id"}
+                created_at: {type: integer, description: The reply's `createdAt`.}
+                base_revision:
+                  type: integer
+                  minimum: 0
+                  default: 0
+                  description: The stored revision this run builds on, 0 for a new reply. Anything else stored is a `conflict`.
+                append:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Continue the reply: the service opens the base revision and adds
+                    to its parts and responses. Otherwise the run replaces them.
+            records:
+              type: array
+              description: Records the client sealed, such as the user's message.
+              items:
+                allOf:
+                  - {$ref: "#/components/schemas/RecordWrite"}
+                  - type: object
+                    required: [id]
+                    properties: {id: {$ref: "#/components/schemas/Id"}}
+    Run:
+      type: object
+      required: [id, instance, state, started_at]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        started_at: {type: integer, description: Service time in Unix milliseconds.}
+        instance: {type: string, format: uri}
+        state:
+          type: string
+          enum: [running, done, stopped, failed, interrupted]
+          description: "`interrupted`: its instance stopped. It is never resumed or sent again."
+        error: {$ref: "#/components/schemas/ErrorKind"}
+        chat_id: {$ref: "#/components/schemas/Id"}
+        record_id: {$ref: "#/components/schemas/Id"}
+    RunEvent:
+      type: object
+      required: [cursor, at, event]
+      properties:
+        cursor: {type: integer, minimum: 1, description: Counts up by 1 within a run.}
+        at:
+          type: integer
+          description: >-
+            Service time in Unix milliseconds. A reasoning part's `ms` grows by the time
+            since the event before it, or since `started_at` for the first.
+        event: {$ref: "#/components/schemas/ReplyEvent"}
+    ReplyEvent:
+      description: Clients skip kinds they do not know, such as later tool events.
+      oneOf:
+        - type: object
+          description: The whole reply so far, a continued one's earlier parts included. Replaces what the client has.
+          required: [type, parts]
+          properties:
+            type: {const: snapshot}
+            parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        - type: object
+          description: Appends to the last part if that is text, else starts one.
+          required: [type, text]
+          properties: {type: {const: text}, text: {type: string}}
+        - type: object
+          description: Appends to the last part if that is reasoning, else starts one.
+          required: [type, text]
+          properties: {type: {const: reasoning}, text: {type: string}}
+        - type: object
+          description: The model finished. No text follows, and a cancel changes nothing any more.
+          required: [type, truncated]
+          properties: {type: {const: finish}, truncated: {type: boolean}}
+        - type: object
+          description: The model's receipt. The client checks it and shows the result; without one a reply is not proven.
+          required: [type, receipt]
+          properties: {type: {const: receipt}, receipt: {$ref: "#/components/schemas/Receipt"}}
+        - type: object
+          required: [type, title]
+          properties: {type: {const: title}, title: {type: string}}
+        - type: object
+          description: The last event of every run. The reply is saved.
+          required: [type, state]
+          properties:
+            type: {const: end}
+            state: {type: string, enum: [done, stopped, failed, interrupted]}
+            error: {$ref: "#/components/schemas/ReplyError", description: Only with `failed`.}
+            revision: {type: integer, description: The stored reply's revision. Absent for a temporary chat or when nothing is stored.}
+    Receipt:
+      type: object
+      description: The gateway's signed receipt, unchanged. Its `workload_keyset_digest` names the report to fetch.
+    ReplyError:
+      type: object
+      required: [kind, message]
+      properties:
+        kind: {$ref: "#/components/schemas/ErrorKind"}
+        message: {type: string}
+
+    # What clients and the service write inside `ciphertext`. The API never shows these.
+    StoredRecord:
+      description: |
+        The content of every record: UTF-8 JSON of `{"version": 1, "value": …}`. What
+        `value` is follows from the record's place:
+
+        | Chat id | Record id | Value |
+        | --- | --- | --- |
+        | a chat | the same id | `StoredSummary` |
+        | a chat | any other | `StoredUserMessage` or `StoredReply`, by `role`; `value.id` is the record id |
+        | the account id | the account id | `StoredSettings` |
+
+        Members and parts are only ever added. Whoever rewrites a record keeps every
+        member and part it does not know, unchanged and in its place. A form that an
+        older client would misread raises `version`; nobody writes over a version
+        it does not know. Times are Unix milliseconds.
+      type: object
+      required: [version, value]
+      properties:
+        version: {const: 1}
+        value:
+          anyOf:
+            - {$ref: "#/components/schemas/StoredUserMessage"}
+            - {$ref: "#/components/schemas/StoredReply"}
+            - {$ref: "#/components/schemas/StoredSummary"}
+            - {$ref: "#/components/schemas/StoredSettings"}
+    StoredUserMessage:
+      type: object
+      required: [role, id, parentId, createdAt, parts]
+      properties:
+        role: {const: user}
+        id: {$ref: "#/components/schemas/Id"}
+        parentId: {type: [string, "null"], format: uuid, description: The message this one follows. Messages with one parent are versions of each other.}
+        createdAt: {type: integer}
+        parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+    StoredReply:
+      description: Written by the service while `run.state` is `open`; afterwards by clients, to add `verification`.
+      type: object
+      required: [role, id, parentId, createdAt, model, status, parts, responses, run]
+      properties:
+        role: {const: assistant}
+        id: {$ref: "#/components/schemas/Id"}
+        parentId: {$ref: "#/components/schemas/Id"}
+        createdAt: {type: integer}
+        model: {type: string}
+        status:
+          type: string
+          enum: [streaming, done, stopped, interrupted, error]
+          description: The service writes `streaming` until the end. If the run is `interrupted`, only the run says so, and a client may write it.
+        truncated: {type: boolean, description: The model reached its output limit. Absent when false.}
+        error: {$ref: "#/components/schemas/ReplyError"}
+        parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        title: {type: string, description: A suggestion for the chat. The summary's own title wins when `renamed`.}
+        responses:
+          type: array
+          description: One per run that wrote into this reply, oldest first.
+          items:
+            type: object
+            required: [runId, model]
+            properties:
+              runId: {$ref: "#/components/schemas/Id"}
+              model: {type: string}
+              receipt: {$ref: "#/components/schemas/Receipt"}
+              usage:
+                type: object
+                required: [inputTokens, outputTokens]
+                properties: {inputTokens: {type: integer}, outputTokens: {type: integer}}
+        verification:
+          type: object
+          description: What a client found when it checked the receipts. Never written by the service.
+          required: [state]
+          properties:
+            state: {type: string, enum: [verifying, verified, failed, unreachable]}
+            detail: {type: string}
+        run:
+          type: object
+          description: The last run. `parts` holds its events up to `cursor`, so a client follows after it.
+          required: [id, cursor, at, state]
+          properties:
+            id: {$ref: "#/components/schemas/Id"}
+            cursor: {type: integer, minimum: 0}
+            at: {type: integer, description: The time of that event.}
+            state: {type: string, enum: [open, cancelling, over], description: The service writes `open` and `over`.}
+    StoredSummary:
+      description: What a list shows of a chat, so its messages can stay unread.
+      type: object
+      required: [title, createdAt, updatedAt, chosen]
+      properties:
+        title: {type: string}
+        renamed: {type: boolean, description: The user wrote the title.}
+        pinned: {type: boolean}
+        unread: {type: boolean}
+        unfinished: {type: boolean, description: A reply was still being written.}
+        createdAt: {type: integer}
+        updatedAt: {type: integer}
+        chosen:
+          type: object
+          description: The version shown under each parent message, by parent id (`""` for the first message). The newest when unset.
+          additionalProperties: {$ref: "#/components/schemas/Id"}
+    StoredSettings:
+      type: object
+      properties:
+        instructions: {type: string}
+    Part:
+      description: One piece of a message, in the order it was written. Replies have `text` and `reasoning`.
+      anyOf:
+        - type: object
+          required: [type, text]
+          properties: {type: {const: text}, text: {type: string}}
+        - type: object
+          required: [type, text, ms]
+          properties: {type: {const: reasoning}, text: {type: string}, ms: {type: integer}}
+        - type: object
+          description: "The sealed blob `id` of this chat holds the image as a `data:` URL in UTF-8. `dataUrl` is empty here."
+          required: [type, id, name, dataUrl]
+          properties: {type: {const: image}, id: {$ref: "#/components/schemas/Id"}, name: {type: string}, dataUrl: {const: ""}}
+        - type: object
+          description: A document, of which only the extracted text is kept.
+          required: [type, id, name, mediaType, size, text]
+          properties:
+            type: {const: file}
+            id: {$ref: "#/components/schemas/Id"}
+            name: {type: string}
+            mediaType: {type: string}
+            size: {type: integer}
+            text: {type: string}
+        - type: object
+          description: A kind this version does not know. It is kept as it is and not shown.
+          required: [type]
+          properties: {type: {type: string}}
+    ErrorKind:
+      type: string
+      description: Clients treat a kind they do not know as `service`.
+      enum:
+        - unauthorized
+        - forbidden
+        - notFound
+        - invalidRequest
+        - conflict
+        - tooLarge
+        - storageFull
+        - quota
+        - rateLimit
+        - busy
+        - wrongInstance
+        - resync
+        - contextTooLong
+        - modelUnavailable
+        - verification
+        - timeout
+        - service
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [kind, message]
+          properties:
+            kind: {$ref: "#/components/schemas/ErrorKind"}
+            message: {type: string, description: Fixed text that never repeats request content.}
+            retry_after: {type: integer, description: Seconds.}
+        run: {$ref: "#/components/schemas/Run"}

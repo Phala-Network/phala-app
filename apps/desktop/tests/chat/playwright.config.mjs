@@ -8,6 +8,7 @@ export default defineConfig({
   workers: 4,
   timeout: 45_000,
   expect: { timeout: 10_000 },
+  projects: ["chromium", "firefox", "webkit"].map((browserName) => ({ name: browserName, use: { browserName } })),
   outputDir: "../../.nsh/run/results",
   // What `nsh package` made. Passkeys need a name: an address is no site for them.
   webServer: { command: "node tests/chat/serve.mjs .nsh/run/web/Phala 8123", cwd: "../..", url: "http://localhost:8123" },

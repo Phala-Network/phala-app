@@ -26,13 +26,20 @@ async function signIn(page, user, provider = "RedPill") {
   await page.getByRole("button", { name: "Agree" }).click();
 }
 
+/** Playwright's WebKit has no passkeys, so there the app must not offer one. */
+async function declinePasskey(page) {
+  if (page.context().browser().browserType().name() !== "webkit") return page.getByRole("button", { name: "Not now" }).click();
+  await expect(encrypted(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Not now" })).toHaveCount(0);
+}
+
 /** Makes the user's first chats, and returns the recovery code. */
 async function setUp(page, user, provider) {
   await signIn(page, user, provider);
   await page.getByRole("button", { name: "Create recovery code" }).click();
   const code = await page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
   await page.getByRole("button", { name: "I have saved it" }).click();
-  await page.getByRole("button", { name: "Not now" }).click();
+  await declinePasskey(page);
   await expect(encrypted(page)).toBeVisible();
   return code;
 }
@@ -40,7 +47,7 @@ async function setUp(page, user, provider) {
 async function unlock(page, code) {
   await page.getByRole("textbox", { name: "Recovery code" }).fill(code);
   await page.getByRole("button", { name: "Unlock" }).click();
-  await page.getByRole("button", { name: "Not now" }).click();
+  await declinePasskey(page);
 }
 
 async function useModel(page, name) {
@@ -184,7 +191,7 @@ test("without the code there are only new chats, and the old ones stay", async (
   await other.getByRole("button", { name: "I cannot open these chats" }).click();
   await other.getByRole("button", { name: "Start new chats" }).click();
   await other.getByRole("button", { name: "I have saved it" }).click();
-  await other.getByRole("button", { name: "Not now" }).click();
+  await declinePasskey(other);
   await expect(encrypted(other)).toBeVisible();
   await expect(other.getByText("The old chat")).toHaveCount(0);
 
@@ -192,7 +199,8 @@ test("without the code there are only new chats, and the old ones stay", async (
   await expect(page.getByText("You said: The old chat")).toBeVisible();
 });
 
-test("a passkey opens the chats on a device without the key", async ({ page }) => {
+test("a passkey opens the chats on a device without the key", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
   const user = newUser();
   const devtools = await page.context().newCDPSession(page);
   await devtools.send("WebAuthn.enable");

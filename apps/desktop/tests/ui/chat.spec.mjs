@@ -40,6 +40,8 @@ async function expectAccessible(page, screen) {
 
 for (const colorScheme of ["light", "dark"]) {
   test(`the screens of the chat meet WCAG 2.2 AA in ${colorScheme}`, async ({ page }) => {
+    // It reads nine screens, each for seconds.
+    test.slow();
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.emulateMedia({ colorScheme });
     await open(page);

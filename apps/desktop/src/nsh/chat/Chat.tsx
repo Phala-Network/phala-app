@@ -26,6 +26,7 @@ interface Shown {
   setup: ChatSetup;
   appearance: AppearanceSetting;
   active?: () => boolean;
+  show?: () => void;
 }
 
 function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vaultStore: VaultStore; session: ChatSession; model: string }) {
@@ -35,7 +36,7 @@ function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vau
     model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
   });
   rememberSelected(store);
-  return <ChatPage store={store} accounts={props.accounts} account={props.account} vault={props.vaultStore} appearance={props.appearance} active={props.active} />;
+  return <ChatPage store={store} accounts={props.accounts} account={props.account} vault={props.vaultStore} appearance={props.appearance} active={props.active} show={props.show} />;
 }
 
 function Unlocked(props: Shown & { accounts: AccountStore; account: Account; model: string }) {

@@ -65,6 +65,7 @@ function Chat(props: {
   onModel: (id: string) => void;
   appearance: AppearanceSetting;
   active?: () => boolean;
+  show?: () => void;
   host: ChatHost;
 }) {
   const storage = sampleStorage(props.account, props.state, Storage, Date.now());
@@ -122,8 +123,9 @@ function Chat(props: {
         vault={vault}
         appearance={props.appearance}
         active={props.active}
+        show={props.show}
         sample={t("demo.sample")}
-        suggestions={suggestions}
+        suggestions={suggestions()}
         corner={corner()}
       />
     </If>
@@ -133,7 +135,7 @@ function Chat(props: {
 /** What this device remembers of the demo. */
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
-export function ChatDemo(props: { model: string; appearance: AppearanceSetting; active?: () => boolean; host: ChatHost }) {
+export function ChatDemo(props: { model: string; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost }) {
   const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral")));
   const state = signal<DemoState>("normal");
   const model = signal(props.model);
@@ -151,7 +153,7 @@ export function ChatDemo(props: { model: string; appearance: AppearanceSetting; 
             }}
             onRestart={() => { state.set("normal"); round.set(round() + 1); }}
             model={model()} onModel={(id) => { model.set(id); void Storage.setItem(MODEL, id); }}
-            appearance={props.appearance} active={props.active} host={props.host} />
+            appearance={props.appearance} active={props.active} show={props.show} host={props.host} />
         )}
       </Each>
     </If>

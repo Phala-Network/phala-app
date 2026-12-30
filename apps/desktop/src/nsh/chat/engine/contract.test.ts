@@ -9,7 +9,7 @@ import { accessSecret, holdKey } from "../service/keys";
 import { createChatEngine } from "./engine";
 import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
-import { decode, encode } from "./stored";
+import { decode, decodeMessage, encode } from "./stored";
 import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type Message, type RunEvent } from "./types";
 import { contextOf } from "./wire";
 
@@ -59,6 +59,12 @@ for (const run of runs) {
     const stored = (await storage.record(chat, record.id))!;
     expect([stored.revision, decode(stored.data)]).toEqual([proven ? 3 : 2, plain(shown.messages[1])]);
     engine.dispose();
+  });
+}
+
+for (const { name, instructions, summary, after, messages } of summaries) {
+  test(`contract, ${name}: a request holds the summary and what follows it`, () => {
+    expect(contextOf({ messages: after.map((value) => decodeMessage(encode(value))), summary, instructions: instructions ?? undefined })).toEqual(messages);
   });
 }
 

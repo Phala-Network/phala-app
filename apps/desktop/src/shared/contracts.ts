@@ -78,20 +78,6 @@ export interface DesktopApi {
   saveFile: ((name: string, content: string) => Promise<void>) | undefined;
   /** The pages of a PDF as JSON, for `documents/pdf-native.ts`; desktop only. */
   readPdf: ((file: Uint8Array, room: number) => Promise<string>) | undefined;
-  /** Records the microphone, for `chat/speech-native.ts`; Windows and Linux only. */
-  microphone: {
-    start(): Promise<void>;
-    level(): number | null;
-    stop(): Promise<Uint8Array>;
-    cancel(): Promise<void>;
-  } | undefined;
-  /** Files sealed with a key in the system's key store, for `chat/device-native.ts`; desktop only. */
-  sealedValues: {
-    open(account: string): Promise<{ state: string; items?: [string, string][] }>;
-    set(account: string, key: string, data: string): Promise<void>;
-    remove(account: string, key: string): Promise<void>;
-    clear(account: string): Promise<void>;
-  } | undefined;
   /** The chat's own key, which stays on the native side; desktop only. */
   chatSignIn: {
     /** Takes the key of an account login that was authorized. */

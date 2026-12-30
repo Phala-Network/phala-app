@@ -1,0 +1,160 @@
+# The phone apps' own module, checked on Linux and on an Android emulator.
+name: Phone host
+
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/phone-host.yml
+      - apps/desktop/chat-channel/**
+      - apps/desktop/chat-recorder/**
+      - apps/desktop/chat-records/**
+      - apps/desktop/ext/chat-host/**
+      - apps/desktop/ext/pdf-reader/**
+      - apps/desktop/ext/phone-host/**
+      - apps/desktop/phone/**
+      - apps/desktop/scripts/stage-*.mjs
+      - services/chat/fixtures/sealed.json
+  push:
+    branches: [feat/chat-phone]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/desktop/ext/phone-host
+
+env:
+  # These builds are only tested: with little optimization they take a fraction of the time.
+  CARGO_PROFILE_RUNNER_LTO: "off"
+  CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RUNNER_OPT_LEVEL: 1
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/ext/phone-host/target
+          key: phone-host-test-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --features mock-service -- -D warnings
+      - run: cargo test --locked --features mock-service
+      - name: No proxy crate and no test hardware
+        run: |
+          for crate in . ../chat-host; do
+            for target in aarch64-linux-android aarch64-apple-ios; do
+              cargo tree --locked --manifest-path "$crate/Cargo.toml" -e normal --prefix none --target "$target" > tree.txt
+              if grep -E '^(private-ai-proxy|pap-|desktop-core|test-hardware)' tree.txt; then exit 1; fi
+            done
+          done
+
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [probe, phone]
+    name: android (${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env: { APP: "${{ matrix.app }}" }
+    steps:
+      - *checkout
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &android-cache |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.nsh/builds
+            apps/desktop/ext/phone-host/target
+          key: &android-key phone-host-${{ matrix.app }}-${{ github.sha }}
+          restore-keys: phone-host-${{ matrix.app }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.10.0, components: android }
+      - name: Android SDK and Rust target
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" < <(yes) > /dev/null
+          rustup target add x86_64-linux-android
+      - name: Build the mock service
+        if: matrix.app == 'probe'
+        run: cargo build --locked --example mock-service --features mock-service
+      - name: Stage the app
+        working-directory: apps/desktop
+        run: |
+          # The check builds the modules for this computer, where the recorder needs ALSA.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libasound2-dev > /dev/null
+          npm ci --ignore-scripts
+          node scripts/stage-phone.mjs
+          nsh check ".nsh/$APP"
+      - name: Package
+        run: |
+          rm -f ~/.android/debug.keystore
+          (cd "../../.nsh/$APP" && nsh package . --target android --abi x86_64 --out "$RUNNER_TEMP/out")
+          cp "$(find "$RUNNER_TEMP/out" -name '*.apk')" "$RUNNER_TEMP/app.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/app.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
+      # Before the emulator, so that a failing test does not lose a long build.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: *android-cache, key: *android-key }
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          working-directory: apps/desktop/ext/phone-host
+          script: >-
+            ${{ matrix.app == 'probe'
+            && 'node probe/drive.mjs android "$RUNNER_TEMP/app.apk" target/debug/examples/mock-service "$RUNNER_TEMP/shots"'
+            || 'node ../../phone/drive.mjs android "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/shots"' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: "android-pictures-${{ matrix.app }}", path: "${{ runner.temp }}/shots", if-no-files-found: ignore }
+
+  # What real phones run. The emulator above has the machine's own processor type.
+  android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.nsh/builds
+          key: phone-host-arm64-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock') }}
+          restore-keys: phone-host-arm64-
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.10.0, components: android }
+      - name: Android SDK and Rust target
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" < <(yes) > /dev/null
+          rustup target add aarch64-linux-android
+      - name: Package the probe app
+        run: |
+          npm ci --ignore-scripts --prefix ../..
+          node ../../scripts/stage-phone.mjs
+          (cd ../../.nsh/probe && nsh package . --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk")
+          unzip -lv "$(find "$RUNNER_TEMP/apk" -name '*.apk')" | grep -E 'lib/|files$'

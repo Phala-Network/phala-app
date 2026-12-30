@@ -1,0 +1,37 @@
+# Speech to text by the Mac itself. An iPhone simulator has no such speech.
+name: Apple speech
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/chat-phone]
+    paths:
+      - .github/workflows/apple-speech.yml
+      - apps/desktop/apple-speech/**
+
+permissions:
+  contents: read
+
+# One Mac at a time, together with the phone's tests.
+concurrency:
+  group: phone-ios
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 15
+    defaults: { run: { working-directory: apps/desktop } }
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo clippy --locked -p apple-speech --all-targets -- -D warnings
+      - name: Write down what the Mac says
+        run: |
+          say -v Samantha -o "$RUNNER_TEMP/spoken.wav" --file-format=WAVE --data-format=LEI16@16000 "The weather is nice today."
+          SPOKEN="$RUNNER_TEMP/spoken.wav" cargo test --locked -p apple-speech -- --include-ignored --nocapture
+      - name: Build for the iPhone and its simulator
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do cargo test --locked -p apple-speech --no-run --target "$target"; done

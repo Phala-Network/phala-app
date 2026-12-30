@@ -3,7 +3,7 @@ import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
-import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
+import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
@@ -65,8 +65,8 @@ export async function addAttachments(store: ChatStore, choose: (limit: number) =
         else store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
       }).catch(() => {});
     }
-  } catch {
-    add(t("attach.unread"));
+  } catch (error) {
+    add(t((error as { code?: string }).code === "EACCES" ? "attach.noCamera" : "attach.unread"));
   }
 }
 
@@ -206,6 +206,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
           <If when={!props.editing}>
             <ActionMenu placement="top" label={t("composer.attach")} class="size-9 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
               sections={[{ actions: [
+                ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addAttachments(store, () => takeOne(store.takePhoto!)) }] : []),
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
                 { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, pickFiles) },
               ] }, ...(store.features().search ? [{ actions: [

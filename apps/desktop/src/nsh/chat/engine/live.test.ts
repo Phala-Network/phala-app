@@ -109,3 +109,13 @@ test("new, renamed, binned and deleted chats, and the settings, show on another 
   await until(() => !there!.now());
   for (const { engine } of [here!, there!]) engine.dispose();
 });
+
+test("an import shows each chat once, here and on another device", async () => {
+  const [here, there] = await devices(2);
+  const chats = Array.from({ length: 8 }, (_, at): Conversation => ({ ...chat, id: `c${at}`, title: `Imported ${at}` }));
+  await here!.engine.importChats(chats, [], new AbortController().signal, () => {});
+  const listed = ({ engine }: NonNullable<typeof here>) => engine.state().conversations.filter(({ title }) => title.startsWith("Imported")).map(({ id }) => id).sort();
+  await until(() => listed(there!).length >= chats.length);
+  for (const device of [here!, there!]) expect(listed(device)).toEqual(chats.map(({ id }) => id));
+  for (const { engine } of [here!, there!]) engine.dispose();
+});

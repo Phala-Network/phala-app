@@ -2,6 +2,9 @@
 //! writes app state and settings: credentials, local state, locks, tokens and
 //! agent configs.
 
+#[cfg(windows)]
+pub mod windows_acl;
+
 use std::{fs, io, path::Path};
 
 /// Owner-only (0700) directory on Unix; on Windows the per-user app data

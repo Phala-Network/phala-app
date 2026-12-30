@@ -89,13 +89,18 @@ fn give_up_rights() -> Result<(), Box<dyn std::error::Error>> {
 fn give_up_rights() -> Result<(), Box<dyn std::error::Error>> {
     use std::ffi::{c_char, c_int};
     extern "C" {
-        static kSBXProfilePureComputation: *const c_char;
+        /// An array in C, so its address is the name.
+        static kSBXProfilePureComputation: c_char;
         fn sandbox_init(profile: *const c_char, flags: u64, error: *mut *mut c_char) -> c_int;
     }
     const SANDBOX_NAMED: u64 = 1;
     let mut error = std::ptr::null_mut();
     // SAFETY: both are declared so in <sandbox.h>, and `error` outlives the call.
-    match unsafe { sandbox_init(kSBXProfilePureComputation, SANDBOX_NAMED, &mut error) } {
+    let done = unsafe {
+        let profile = &raw const kSBXProfilePureComputation;
+        sandbox_init(profile, SANDBOX_NAMED, &mut error)
+    };
+    match done {
         0 => Ok(()),
         _ => Err("no sandbox".into()),
     }

@@ -1,0 +1,22 @@
+//! What Phala Chat needs of iPhone and Android beyond its shared UI and
+//! `chat-host`, as a Native Shell module.
+
+use nsh_core::prelude::*;
+
+mod files;
+#[cfg(target_os = "ios")]
+mod ios;
+mod key_store;
+mod lock;
+#[cfg(feature = "mock-service")]
+mod probe;
+
+#[native_module("phone-host")]
+fn module(registry: &mut Registry) {
+    chat_host::keep_values_with(key_store::values);
+    registry
+        .module::<files::PhoneFiles>()
+        .module::<lock::PhoneLock>();
+    #[cfg(feature = "mock-service")]
+    registry.module::<probe::PhoneProbe>();
+}

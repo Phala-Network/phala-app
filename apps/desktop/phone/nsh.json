@@ -1,0 +1,45 @@
+{
+  "name": "Phala",
+  "id": "com.phala.app",
+  "version": "0.0.1",
+  "locales": ["zh"],
+  "entry": "App.tsx",
+  "icon": {
+    "ios": "icon/iphone.png",
+    "android": { "foreground": "icon/android.png", "background": "#CDFA50", "monochrome": "icon/android.png" }
+  },
+  "theme": "src/nsh/theme.json",
+  "dependencies": {
+    "phone-host": { "path": "../../ext/phone-host" },
+    "pdf-reader": { "path": "../../ext/pdf-reader" },
+    "chat-host": { "path": "../../ext/chat-host", "features": ["microphone"] },
+    "nsh-extra": { "version": "0.10.0", "features": ["camera"] }
+  },
+  "capabilities": {
+    "clipboard": true,
+    "picker": true,
+    "share": true,
+    "notifications": true,
+    "openUrl": { "schemes": ["https"] }
+  },
+  "fileTypes": [{
+    "name": "Text, images and documents",
+    "mimeTypes": [
+      "text/plain", "text/*", "image/*", "application/json", "application/pdf",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ],
+    "contentTypes": [
+      "public.text", "public.image", "public.json", "com.adobe.pdf",
+      "org.openxmlformats.wordprocessingml.document",
+      "org.openxmlformats.presentationml.presentation",
+      "org.openxmlformats.spreadsheetml.sheet"
+    ]
+  }],
+  "ios": {
+    "infoPlist": { "NSCameraUsageDescription": "Phala adds the photo you take to your message." },
+    "infoPlistStrings": { "zh-Hans": { "NSCameraUsageDescription": "Phala 会把你拍的照片添加到消息中。" } }
+  },
+  "android": { "allowBackup": false }
+}

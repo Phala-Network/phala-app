@@ -1,16 +1,23 @@
 //! The chat service from an app, for desktop and phones: what a web page does
-//! with the TypeScript verifier and WebAssembly. The app's own host gives the
-//! sign-in with [`sign_in_with`]; TypeScript never sees it.
+//! with the TypeScript verifier and WebAssembly. The app's own host says
+//! where secrets are kept with [`keep_values_with`]; TypeScript never sees the sign-in.
 
 mod channel;
 mod copy;
+#[cfg(feature = "microphone")]
+mod microphone;
 mod records;
+mod sealed_values;
+mod sign_in;
+mod values;
 
 use nsh_core::prelude::*;
 
-pub use channel::{sign_in_with, SignIn};
 pub use chat_channel::Credential;
 pub use copy::copies;
+pub use sealed_values::{Opened, SealedValues, KEY_SERVICE};
+pub use sign_in::{forget_sign_in, keep_sign_in, SignIn};
+pub use values::keep_values_with;
 
 #[native_module("chat-host")]
 fn module(registry: &mut Registry) {
@@ -19,7 +26,12 @@ fn module(registry: &mut Registry) {
         .class::<channel::ChatRequest>()
         .class::<copy::ChatCopy>()
         .module::<channel::ChatReceipts>()
+        .module::<values::ChatValues>()
         .module::<records::ChatRecords>();
+    #[cfg(feature = "microphone")]
+    registry
+        .module::<microphone::Microphone>()
+        .module::<microphone::LocalSpeech>();
 }
 
 fn failure(code: &'static str, message: impl ToString) -> JsError {

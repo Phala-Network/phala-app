@@ -1,0 +1,10 @@
+{
+  "name": "Phala Probe",
+  "version": "0.0.1",
+  "entry": "App.tsx",
+  "theme": "src/nsh/theme.json",
+  "dependencies": {
+    "chat-host": { "path": "../../ext/chat-host" },
+    "phone-host": { "path": "../../ext/phone-host", "features": ["mock-service"] }
+  }
+}

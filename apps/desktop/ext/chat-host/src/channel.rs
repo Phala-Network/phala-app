@@ -1,32 +1,15 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
-};
+use std::{collections::HashMap, sync::Arc};
 
-use chat_channel::{
-    on_network, Channel, ChannelError, Credential, GatewayRelease, Reply, Request, Verifier,
-};
+use chat_channel::{on_network, Channel, ChannelError, GatewayRelease, Reply, Request, Verifier};
 use nsh_core::prelude::*;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::failure;
-
-/// The sign-in of this app now.
-pub enum SignIn {
-    In(Credential),
-    Out,
-    /// The system's key store does not give it now. Trying again may help.
-    Locked,
-}
-
-static SIGN_IN: OnceLock<fn() -> SignIn> = OnceLock::new();
-
-/// Tells where the sign-in is. `source` may wait for the key store. The first call counts.
-pub fn sign_in_with(source: fn() -> SignIn) {
-    let _ = SIGN_IN.set(source);
-}
+use crate::{
+    failure,
+    sign_in::{sign_in, SignIn},
+};
 
 /// Accepts these releases alone, each a `measurements.json`.
 fn verifier(releases: &[String]) -> Result<Verifier, JsError> {
@@ -136,8 +119,7 @@ impl ChatRequest {
         });
         let request =
             request.ok_or_else(|| js_error(ChannelError::UnsupportedRequest("it was sent")))?;
-        let source = SIGN_IN.get().copied().unwrap_or(nobody);
-        let signed_in = on_network(async move { tokio::task::spawn_blocking(source).await })
+        let signed_in = on_network(async move { tokio::task::spawn_blocking(sign_in).await })
             .await
             .map_err(js_error)?;
         let credential = match signed_in {
@@ -174,20 +156,6 @@ impl ChatRequest {
             reply.take();
         }
     }
-}
-
-#[cfg(not(feature = "test-root"))]
-fn nobody() -> SignIn {
-    SignIn::Out
-}
-
-/// A test without the app's own host has the sign-in in CHAT_TEST_SIGN_IN.
-#[cfg(feature = "test-root")]
-fn nobody() -> SignIn {
-    let credential = std::env::var("CHAT_TEST_SIGN_IN").ok();
-    credential
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .map_or(SignIn::Out, SignIn::In)
 }
 
 async fn until_cancelled<T: Send + 'static>(

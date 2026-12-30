@@ -1,5 +1,6 @@
 // Encryption for what stays on this device. Chats at the service have their own
 // format, which services/chat/SPEC.md describes.
+import { fromBase64, toBase64, utf8 } from "../service/bytes";
 import type { ChatStorage } from "./storage";
 
 const NONCE = 12;
@@ -21,17 +22,17 @@ export class KeyLost extends Error {
  */
 export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage {
   const algorithm = (nonce: Uint8Array<ArrayBuffer>, place: readonly (string | number)[]) =>
-    ({ name: "AES-GCM", iv: nonce, additionalData: new TextEncoder().encode(JSON.stringify(place)) });
+    ({ name: "AES-GCM", iv: nonce, additionalData: utf8(JSON.stringify(place)) });
   const seal = async (text: string, ...place: (string | number)[]) => {
     const nonce = crypto.getRandomValues(new Uint8Array(NONCE));
-    const sealed = new Uint8Array(await crypto.subtle.encrypt(algorithm(nonce, place), key, new TextEncoder().encode(text)));
+    const sealed = new Uint8Array(await crypto.subtle.encrypt(algorithm(nonce, place), key, utf8(text)));
     const whole = new Uint8Array(NONCE + sealed.length);
     whole.set(nonce);
     whole.set(sealed, NONCE);
     return toBase64(whole);
   };
   const open = async (data: string, ...place: (string | number)[]) => {
-    const whole = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
+    const whole = fromBase64(data);
     return new TextDecoder().decode(await crypto.subtle.decrypt(algorithm(whole.slice(0, NONCE), place), key, whole.slice(NONCE)));
   };
   return {
@@ -66,11 +67,4 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
     }));
     return opened.flat();
   }
-}
-
-export function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  // Spreading a whole photo would exceed the engine's argument limit.
-  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return btoa(binary);
 }

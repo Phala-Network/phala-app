@@ -1,7 +1,6 @@
-import { announce, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
-import { notify } from "../ui/Notifications";
-import { Choices } from "../ui/Choices";
+import { noticeAbove, notify } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
@@ -19,8 +18,10 @@ import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
 import { MoveSheet, projectAbout, ProjectSheet } from "./Projects";
 import { ProtectionSheet } from "./Protection";
+import { followNotices } from "./reply-notice";
 import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
+import { ImportSheet } from "./ImportSheet";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
@@ -47,6 +48,8 @@ export function ChatPage(props: {
   corner?: JSX.Element;
   /** Whether the page is the one shown, where there are others. */
   active?: () => boolean;
+  /** Brings it to the front there. */
+  show?: () => void;
 }) {
   const { store } = props;
   const wide = () => !isPhone && windowSize().width >= WIDE;
@@ -63,6 +66,7 @@ export function ChatPage(props: {
   const project = signal<{ project?: Project } | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
+  const importing = signal(false);
   const bin = signal(false);
   const archive = signal(false);
   const memory = signal(false);
@@ -85,8 +89,17 @@ export function ChatPage(props: {
 
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
+  const fieldHeight = signal(0);
+  effect(() => noticeAbove.set(props.active?.() !== false ? fieldHeight() : 0));
+  cleanup(() => noticeAbove.set(0));
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
+  cleanup(store.incoming?.(({ text, files }) => {
+    endEditing();
+    navigation.openChat();
+    if (text) store.unsent.writeDraft((draft) => ({ ...draft, text: draft.text ? `${draft.text}\n\n${text}` : text }));
+    void receive(store, { files: [...files], uris: [] });
+  }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
   takeQuestions((question) => {
     const { sent, ends, show } = store.ask(question);
@@ -94,6 +107,7 @@ export function ChatPage(props: {
     if (!ends) open();
     else notify(t(sent ? "ask.sent" : "ask.waiting"), sent ? "success" : "neutral", { label: t("common.open"), onPress: open });
   });
+  followNotices(store, () => { endEditing(); navigation.openChat(); props.show?.(); });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },
     search: () => searching.set(true),
@@ -194,7 +208,7 @@ export function ChatPage(props: {
       </Each>
       {/* A draft belongs to its conversation, or to the message being edited. */}
       <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-        {() => <Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
+        {() => <View onLayout={({ bounds }) => fieldHeight.set(bounds.size.height)}><Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
       </Each>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -219,6 +233,7 @@ export function ChatPage(props: {
       </If>
       <If when={memory()}><MemorySheet store={store} onClose={() => memory.set(false)} /></If>
       <If when={archive()}><ArchiveSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => archive.set(false)} /></If>
+      <If when={importing()}><ImportSheet store={store} onClose={() => importing.set(false)} /></If>
       <If when={bin()}><BinSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => bin.set(false)} /></If>
       <If when={choosing()}>
         {(reply) => (
@@ -228,11 +243,10 @@ export function ChatPage(props: {
           </SheetFrame>
         )}
       </If>
-      <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

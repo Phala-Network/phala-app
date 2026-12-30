@@ -251,6 +251,30 @@ test("a project's file reaches the model, and is there again after a reload", as
   await expect(page.getByText("You said: Second I know the word lantern")).toBeVisible();
 });
 
+test("imported chats are saved, each once, and open on another device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const chats = Array.from({ length: 12 }, (_, at) => ({
+    uuid: randomUUID(), name: `Old chat ${at + 1}`, created_at: "2026-01-02T03:04:05Z", updated_at: "2026-01-02T03:04:05Z",
+    chat_messages: [["human", `Question ${at + 1}`], ["assistant", `Answer ${at + 1}`]].map(([sender, text]) =>
+      ({ uuid: randomUUID(), sender, text, content: [{ type: "text", text }], created_at: "2026-01-02T03:04:05Z", attachments: [], files: [] })),
+  }));
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Import chats" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Choose file" }).click();
+  await (await chooser).setFiles({ name: "conversations.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(chats)) });
+  await page.getByRole("button", { name: "Import (12)" }).click();
+  await expect(page.getByRole("status", { name: "Imported chats: 12" })).toBeVisible();
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  for (const device of [page, other]) await expect(device.getByRole("navigation").getByRole("button", { name: /^Old chat \d+$/ })).toHaveCount(12);
+  await other.getByRole("navigation").getByRole("button", { name: "Old chat 7", exact: true }).click();
+  await expect(other.getByText("Answer 7")).toBeVisible();
+});
+
 test("a message deleted on one device is gone on the other at once", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);

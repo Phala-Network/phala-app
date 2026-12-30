@@ -39,8 +39,9 @@ const DEPTH: usize = 64;
 /// What a run needs besides its request and the reply it continues: the text,
 /// its last events, and the copies made to save it.
 const RUN_BYTES: usize = 4 * 1024 * 1024;
-/// The request as it came, the one made of it, and what it holds decoded.
-const REQUEST_COPIES: usize = 3;
+/// The request made of what came, and what that holds decoded. What came is
+/// counted since it arrived.
+const REQUEST_COPIES: usize = 2;
 /// What the reply a run continues may hold in memory. A save copies it.
 const BASE_BYTES: usize = 16 * 1024 * 1024;
 const TITLE_TIME: Duration = Duration::from_secs(60);

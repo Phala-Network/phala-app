@@ -193,13 +193,7 @@ pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartErro
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
     tokio::spawn(purge(app.clone()));
-    Ok(ohttp::router(
-        key,
-        proof,
-        instances,
-        routes::router(app),
-        origins,
-    ))
+    Ok(ohttp::router(key, proof, instances, app, origins))
 }
 
 /// Service time in Unix milliseconds.

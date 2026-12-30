@@ -57,6 +57,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 bhttp = "0.8"
 # The client half of the same OHTTP library, at the revision aci-ohttp pins.
 ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "a5c6e6248339be8513479dc81b36d609d65fcc94", default-features = false, features = ["client", "rust-hpke", "stream"] }
+tokio = { version = "1", features = ["test-util"] }
 tracing-subscriber = "0.3"
 uuid = { version = "1", features = ["v7"] }
 

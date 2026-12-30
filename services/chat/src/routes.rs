@@ -40,6 +40,8 @@ use crate::{App, now_ms};
 
 /// The largest request: a run with images.
 pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
+/// Everything but a run and a blob.
+const SMALL_REQUEST_LIMIT: usize = 4 * 1024 * 1024;
 const WAIT_LIMIT: u64 = 50;
 
 pub fn router(app: App) -> Router {
@@ -58,15 +60,23 @@ pub fn router(app: App) -> Router {
         .route("/v1/chats/{chat}/records/{record}", put(write_record))
         .route(
             "/v1/chats/{chat}/blobs/{blob}",
-            put(write_blob).get(read_blob).delete(delete_blob),
+            put(write_blob)
+                .layer(DefaultBodyLimit::max(BLOB_LIMIT + OVERHEAD))
+                .get(read_blob)
+                .delete(delete_blob),
         )
         .route("/v1/runs", get(active_runs))
-        .route("/v1/runs/{run}", put(start_run).get(run))
+        .route(
+            "/v1/runs/{run}",
+            put(start_run)
+                .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
+                .get(run),
+        )
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
         .route("/v1/gateway-reports/{digest}", get(gateway_report))
         .fallback(async || Error::from(ErrorKind::NotFound))
-        .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
+        .layer(DefaultBodyLimit::max(SMALL_REQUEST_LIMIT))
         .layer(middleware::from_fn(log))
         .with_state(app)
 }

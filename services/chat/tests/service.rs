@@ -661,6 +661,12 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
     assert_eq!(start_run(&temporary).await, (413, json!("tooLarge")));
     let named = json!({ "model": "m".repeat(257), "messages": temporary["messages"] });
     assert_eq!(start_run(&named).await, (400, json!("invalidRequest")));
+    // Only runs and blobs may be large.
+    let large = vec![b' '; 5 * 1024 * 1024];
+    let record = format!("/v1/chats/{}/records/{}", Uuid::now_v7(), Uuid::now_v7());
+    assert_eq!(device.send("PUT", &record, &large).await.status, 413);
+    let run = format!("/v1/runs/{}", Uuid::now_v7());
+    assert_eq!(device.send("PUT", &run, &large).await.status, 400);
     // A wrapped key of any size.
     let chat = ChatOnDevice::new(&device);
     let (_, _, mut start) = chat.first_run("quick", "Hello");

@@ -106,7 +106,7 @@ export function ConversationList(props: {
         <If when={history().state === "ready" && !groups().length && !store.projects().length}>
           <View class="px-3 py-2"><Muted text={t("list.empty")} /></View>
         </If>
-        <View accessibilityLabel={t("list.chats")} class="gap-3">
+        <View class="gap-3">
           <If when={store.projects().length}>
             <View class="gap-0.5">
               <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t("project.title")}</Text>

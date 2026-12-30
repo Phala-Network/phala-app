@@ -1,108 +1,163 @@
-// Recorded replies for the mock transport. Nothing here came from a real account.
-
-const tableAndCode = `## Where each part of a message is readable
-
-| Place | Sees the text? | Why |
-| --- | :---: | --- |
-| Your device | Yes | It encrypts the message |
-| The network | No | It carries ciphertext |
-| The secure hardware | Yes | It holds the key and runs the model service |
-
-The device checks a **fresh nonce** before it encrypts anything:
-
-\`\`\`ts
-const nonce = crypto.getRandomValues(new Uint8Array(32));
-const report = await attest(nonce);
-if (!report.verified) throw new Error("Nothing was sent");
-\`\`\`
-
-1. Ask for a report bound to the nonce.
-2. Check the hardware signature.
-3. Encrypt to the key *inside* that report.
-
-> A failed check stops here. There is no unencrypted fallback.
-`;
-
-const chinese = `## 端到端加密是怎么工作的？
-
-消息在**你的设备上**就已经加密，只有经过验证的安全硬件才能打开它。
-
-- 设备先发送一个随机数，要求硬件证明自己的身份；
-- 验证通过后，才用报告里的公钥加密消息；
-- 验证失败时，**不会发送任何内容**。
-
-混排测试：在 iPhone 17 上输入“你好，world！”时，标点（包括「引号」和——破折号）应该正确换行，不会出现在行首。
-
-| 步骤 | 说明 | 耗时 |
-| --- | --- | ---: |
-| 验证 | 检查硬件签名 | 约 1 秒 |
-| 加密 | 在设备上完成 | 不到 1 毫秒 |
-`;
-
-const math = `The quadratic formula solves $ax^2 + bx + c = 0$:
-
-$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$
-
-The **discriminant** $\\Delta = b^2 - 4ac$ tells how many real roots there are:
-
-- $\\Delta > 0$: two roots
-- $\\Delta = 0$: one root
-- $\\Delta < 0$: none
-
-As a sum, Euler's number is
-
-$$e = \\sum_{n=0}^{\\infty} \\frac{1}{n!} \\approx 2.71828$$
-`;
-
-const section = (n: number) => `### ${n}. A section of the long reply
-
-This paragraph is here to show how a long reply reads while it arrives. The newest line stays in view, and scrolling up stops the page from moving under you. Inline \`code\`, **strong text** and [a link](https://phala.com) keep their look while the text around them is still incomplete.
-
-- First point of section ${n}
-- Second point, with *emphasis*
-
-`;
-
-const imageLink = `Here is the diagram I would draw:
-
-![Request path](https://example.com/diagram.png)
-
-The picture above is on another website, so it was not loaded.
-`;
+// Recorded chats for the preview. Nothing here came from a real account.
 
 export interface Sample {
   prompt: string;
+  title: string;
   reasoning?: string;
   text: string;
-  /** How the reply ends instead of finishing. */
-  failure?: "quota" | "interrupted" | "reply";
 }
 
-export const samples: readonly Sample[] = [
-  {
-    prompt: "Who can read my messages? Show a table and code.",
-    reasoning: "The user wants to know who can read the text. I should list each place it passes through, then show the check in code and say what happens when it fails.",
-    text: tableAndCode,
+const sql = `The query is slow because \`WHERE date(created_at) = …\` calls a function on every row, so the index on \`created_at\` cannot be used.
+
+Compare the range instead:
+
+\`\`\`sql
+SELECT id, total
+FROM orders
+WHERE created_at >= '2026-12-01'
+  AND created_at <  '2026-12-02'
+ORDER BY created_at DESC
+LIMIT 50;
+\`\`\`
+
+| | Before | After |
+| --- | ---: | ---: |
+| Rows read | 4,812,903 | 50 |
+| Plan | Seq Scan | Index Scan |
+| Time | 2.3 s | 0.8 ms |
+
+Two more things to check:
+
+1. Run \`EXPLAIN (ANALYZE, BUFFERS)\` on both, to confirm the numbers on your data.
+2. If you also filter by customer, an index on \`(customer_id, created_at)\` serves both conditions.
+`;
+
+const kyoto = `四天比较从容，建议按区域走，少换车。
+
+| 日期 | 上午 | 下午 | 晚上 |
+| --- | --- | --- | --- |
+| 第 1 天 | 抵达，寄存行李 | 锦市场、鸭川散步 | 先斗町晚餐 |
+| 第 2 天 | 伏见稻荷大社（8 点前到） | 清水寺、二年坂 | 祇园 |
+| 第 3 天 | 岚山竹林、天龙寺 | 渡月桥、嵯峨野小火车 | 回市区休息 |
+| 第 4 天 | 金阁寺 | 二条城 | 离开 |
+
+**几点提醒**
+
+- 冬天日落早，下午 5 点左右天就黑了，户外景点尽量排在上午；
+- 公交车常常很挤，去伏见稻荷坐 JR 奈良线更快；
+- 嵯峨野小火车冬季有停运日，出发前请查官网。
+
+需要的话，我可以按“带老人”或“带孩子”再调整一版。
+`;
+
+const quadratic = `The quadratic formula solves $ax^2 + bx + c = 0$:
+
+$$
+x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
+$$
+
+**Example.** For $x^2 - 5x + 6 = 0$ we have $a = 1$, $b = -5$ and $c = 6$:
+
+$$
+x = \\frac{5 \\pm \\sqrt{25 - 24}}{2} = \\frac{5 \\pm 1}{2}
+$$
+
+So $x = 3$ or $x = 2$. Check: $3 \\cdot 2 = 6$ and $3 + 2 = 5$.
+
+The part under the root, $b^2 - 4ac$, tells how many solutions there are:
+
+- positive: two
+- zero: exactly one
+- negative: no real ones
+`;
+
+const FOCUS = ["easy running", "short hills", "steady pace", "recovery"];
+const week = (n: number) => `### Week ${n}
+
+The focus this week is **${FOCUS[(n - 1) % 4]}**. Keep the easy days easy: you should be able to talk in full sentences the whole way.
+
+- Tuesday: ${5 + Math.floor(n / 3)} km easy
+- Thursday: ${4 + Math.floor(n / 4)} km with ${3 + (n % 4)} faster stretches of 3 minutes
+- Sunday: long run, ${n % 4 === 0 ? 10 + Math.floor(n / 2) : 12 + n} km
+
+`;
+
+export const marathon: Sample = {
+  prompt: "Plan 24 weeks of marathon training for a beginner",
+  title: "24-week marathon plan",
+  text: Array.from({ length: 24 }, (_, at) => week(at + 1)).join(""),
+};
+
+export const samples = {
+  sql: {
+    prompt: "Why is this query slow?\n\nSELECT id, total FROM orders WHERE date(created_at) = '2026-12-01' ORDER BY created_at DESC LIMIT 50;",
+    title: "Why the orders query is slow",
+    reasoning: "The filter wraps the column in date(). A plain B-tree index on created_at stores the raw timestamps, so the planner cannot use it and reads the whole table. The fix is a half-open range on the raw column. I should show the rewritten query and what changes in the plan.",
+    text: sql,
   },
-  { prompt: "用中文解释端到端加密", reasoning: "用户希望用中文得到解释。先说结论，再列出步骤，最后给出一个简单的表格。", text: chinese },
-  { prompt: "Explain the quadratic formula", text: math },
-  { prompt: "Write a long reply", text: Array.from({ length: 24 }, (_, at) => section(at + 1)).join("") },
-  { prompt: "Show a picture from the web", text: imageLink },
-  { prompt: "Sample: credit used up", text: "", failure: "quota" },
-  { prompt: "Sample: connection lost", text: tableAndCode.slice(0, 420), failure: "interrupted" },
-  { prompt: "Sample: reply not verified", text: "This reply arrived, but its proof did not pass.", failure: "reply" },
-];
+  kyoto: {
+    prompt: "帮我规划京都四天行程，一月去，不想太赶",
+    title: "京都四天行程",
+    reasoning: "用户一月去京都，四天，节奏要慢。按区域安排：东山、伏见一天，岚山一天，北边和市中心一天。冬天日落早，要提醒把户外景点放在上午。",
+    text: kyoto,
+  },
+  quadratic: { prompt: "Show me the quadratic formula with an example", title: "The quadratic formula", text: quadratic },
+  announcement: {
+    prompt: "Write a two-sentence announcement for our January product launch. Friendly, no buzzwords.",
+    title: "Launch announcement",
+    text: "On January 20 we are opening the new booking page to everyone, and it takes three taps instead of twelve. Try it with your next appointment, and tell us what still gets in your way.",
+  },
+  announcementShort: {
+    prompt: "Write a one-sentence announcement for our January product launch. Friendly, no buzzwords.",
+    title: "Launch announcement",
+    text: "From January 20, booking your next appointment takes three taps instead of twelve.",
+  },
+  announcementWarm: {
+    prompt: "Write a one-sentence announcement for our January product launch. Friendly, no buzzwords.",
+    title: "Launch announcement",
+    text: "We rebuilt our booking page so that your next appointment is three taps away, starting January 20.",
+  },
+  notes: {
+    prompt: "Turn these notes into action items",
+    title: "Action items from Monday's meeting",
+    text: "1. **Priya** sends the revised budget by Wednesday.\n2. **Tom** books the test room for January 14 and 15.\n3. **Everyone** adds open questions to the shared list before Friday's call.\n\nOne point has no owner yet: who tells the supplier about the new date?",
+  },
+  sourdough: {
+    prompt: "My sourdough comes out flat. What should I change first?",
+    title: "Flat sourdough",
+    text: "Look at the **bulk rise** first: a flat, dense loaf is most often under-fermented.\n\n- Aim for the dough to grow by about half, with bubbles on the side of the bowl.\n- At 21 °C that can take 8 to 10 hours, not the 4 many recipes give.\n- Use the starter when it is at its peak, usually 4 to 6 hours after feeding.\n\nChange only this in the next loaf, so you can tell whether it helped.",
+  },
+  report: {
+    prompt: "帮我把这段周报改得简洁一点：本周主要围绕新版登录页开展了一系列相关工作，目前整体进展较为顺利，预计下周可以上线。",
+    title: "润色周报",
+    text: "**修改后：**\n\n> 新版登录页已完成主要开发，预计下周上线。\n\n删掉了“开展了一系列相关工作”“整体进展较为顺利”这类没有信息量的说法。如果有具体数字（例如修复了几个问题），加上会更有说服力。",
+  },
+  heatPump: {
+    prompt: "Heat pump or gas boiler for a small old house?",
+    title: "Heat pump or gas boiler",
+    reasoning: "It depends on insulation, radiator size and local prices. I do not know those, so I should give the deciding factors rather than one answer.",
+    text: "It depends mostly on **how well the house holds heat**.\n\n| | Heat pump | Gas boiler |\n| --- | --- | --- |\n| Up-front cost | Higher | Lower |\n| Running cost | Lower in an insulated house | Depends on gas prices |\n| Works best with | Large radiators, 35–45 °C water | Any radiators |\n\nBefore asking for quotes, find out your yearly heating use in kWh and whether the loft and walls are insulated. With those two numbers an installer can size either one properly.",
+  },
+  picture: {
+    prompt: "Find me a diagram of the water cycle",
+    title: "Water cycle diagram",
+    text: "This one shows the main steps, from evaporation to rain:\n\n![The water cycle](https://example.com/water-cycle.png)\n\nThe four words to remember are *evaporation*, *condensation*, *precipitation* and *collection*.",
+  },
+} satisfies Record<string, Sample>;
+
+export const suggestions = [samples.quadratic.prompt, samples.kyoto.prompt, marathon.prompt, samples.sourdough.prompt];
+
+const known: readonly Sample[] = [...Object.values(samples), marathon];
 
 const fallback: Sample = {
   prompt: "",
-  text: "This is a recorded sample reply. No model read your message, and nothing left this device.\n\nTry one of the suggestions in a new chat to see tables, code, math, Chinese text and errors.",
+  title: "",
+  text: "This is a sample reply. No model read your message, and nothing left this device.\n\nTry one of the suggestions in a new chat to see tables, code, math and a long reply.",
 };
 
-const imageReply: Sample = {
-  prompt: "",
-  text: "I received your image. This is a recorded sample reply, so nobody looked at it and it did not leave this device.",
-};
-
-export function sampleFor(text: string, hasImage: boolean): Sample {
-  return samples.find(({ prompt }) => prompt === text) ?? (hasImage ? imageReply : fallback);
+export function sampleFor(text: string, attachments: readonly string[]): Sample {
+  if (attachments.length) {
+    return { ...fallback, text: `I received ${attachments.join(", ")}.\n\nThis is a sample reply: nobody read ${attachments.length > 1 ? "them" : "it"}, and nothing left this device.` };
+  }
+  return known.find(({ prompt }) => prompt === text) ?? fallback;
 }

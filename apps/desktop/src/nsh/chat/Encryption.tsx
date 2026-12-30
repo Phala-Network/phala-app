@@ -15,7 +15,7 @@ const STATES: Record<Verification["state"], { label: string; title: string; text
   verified: {
     label: "Encrypted",
     title: "End-to-end encrypted",
-    text: "Encrypted on this device. Opened only inside verified secure hardware that runs the model service.",
+    text: "Encrypted on this device. Opened only inside secure hardware this device has checked.",
     icon: icons.lock,
     tone: "success",
   },
@@ -26,6 +26,13 @@ const STATES: Record<Verification["state"], { label: string; title: string; text
     icon: icons.shieldX,
     tone: "danger",
   },
+  unreachable: {
+    label: "Not connected",
+    title: "The service could not be reached",
+    text: "This device could not check the secure hardware, because the service did not answer. Nothing is sent until the check passes.",
+    icon: icons.shield,
+    tone: "warning",
+  },
 };
 
 const REPLY_FAILED = "This device could not verify the secure hardware for this reply. Do not rely on it being private.";
@@ -35,6 +42,8 @@ export function EncryptionLock(props: {
   scope: "conversation" | "reply";
   /** Says that the state shown is sample data. */
   sample?: string;
+  /** Only the icon, where room is short. */
+  compact?: boolean;
 }) {
   const open = signal(false);
   const state = () => STATES[props.verification.state];
@@ -47,7 +56,9 @@ export function EncryptionLock(props: {
         class="min-h-8 shrink-0 flex-row items-center gap-1.5 rounded-full px-2 hover:bg-muted active:bg-muted"
       >
         <Icon source={state().icon} size={14} color={toneColor(state().tone)} />
-        <Text class={`text-xs font-medium ${TONE_TEXT[state().tone]}`}>{state().label}</Text>
+        <If when={!props.compact || props.verification.state !== "verified"}>
+          <Text class={`text-xs font-medium ${TONE_TEXT[state().tone]}`}>{state().label}</Text>
+        </If>
       </PressTarget>
       <If when={open()}>
         <Sheet open title={state().title} onClose={() => open.set(false)}>

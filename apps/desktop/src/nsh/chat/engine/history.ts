@@ -1,0 +1,83 @@
+// Finding, grouping and exporting conversations. All of it runs on this device.
+import { activePath, attachmentsOf, textOf } from "./tree";
+import type { Conversation } from "./types";
+
+export interface ConversationGroup {
+  title: string;
+  conversations: Conversation[];
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** The list as mainstream chat apps group it: pinned first, then by the day of the last message. */
+export function groupConversations(conversations: readonly Conversation[], now: number): ConversationGroup[] {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  // Noon of the day before is safe from daylight saving changes.
+  const yesterday = new Date(midnight - DAY / 2).setHours(0, 0, 0, 0);
+  const week = new Date(midnight - 6.5 * DAY).setHours(0, 0, 0, 0);
+  const groups: ConversationGroup[] = ["Pinned", "Today", "Yesterday", "Previous 7 days", "Older"]
+    .map((title) => ({ title, conversations: [] }));
+  for (const conversation of [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)) {
+    const at = conversation.updatedAt;
+    const group = conversation.pinned ? 0 : at >= midnight ? 1 : at >= yesterday ? 2 : at >= week ? 3 : 4;
+    groups[group]!.conversations.push(conversation);
+  }
+  return groups.filter(({ conversations: { length } }) => length);
+}
+
+export interface SearchResult {
+  conversation: Conversation;
+  /** The text around the match, when a message matched and not only the title. */
+  snippet?: string;
+}
+
+const LEAD = 30;
+
+/** Every word of the query must appear, in the title or in one message of the path shown. Newest first. */
+export function searchConversations(conversations: readonly Conversation[], query: string): SearchResult[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const matches = (text: string) => {
+    const lower = text.toLowerCase();
+    return words.every((word) => lower.includes(word));
+  };
+  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).flatMap((conversation): SearchResult[] => {
+    for (const message of activePath(conversation)) {
+      const text = textOf(message);
+      if (matches(text)) return [{ conversation, snippet: snippet(text, words[0]!) }];
+    }
+    return matches(conversation.title) ? [{ conversation }] : [];
+  });
+}
+
+function snippet(text: string, word: string): string {
+  // Table rules and Markdown marks only get in the way of the few words shown.
+  const line = text.replace(/[|*#`]+|-{3,}:?/g, " ").replace(/\s+/g, " ").trim();
+  const at = Math.max(0, line.toLowerCase().indexOf(word) - LEAD);
+  return `${at ? "…" : ""}${line.slice(at, at + 160)}`;
+}
+
+/** One conversation as it is shown, for reading elsewhere. */
+export function toMarkdown(conversation: Conversation, modelName: (id: string) => string = (id) => id): string {
+  const sections = activePath(conversation).map((message) => {
+    const files = attachmentsOf(message).map(({ name }) => `> Attached: ${name}`).join("\n");
+    const heading = message.role === "user" ? "You" : modelName(message.model);
+    return [`## ${heading}`, files, textOf(message)].filter(Boolean).join("\n\n");
+  });
+  return `${[`# ${conversation.title}`, ...sections].join("\n\n")}\n`;
+}
+
+/** Every saved conversation with all its versions, for a backup or another app. */
+export function toJson(conversations: readonly Conversation[], now: number): string {
+  return `${JSON.stringify({
+    version: 1,
+    exportedAt: new Date(now).toISOString(),
+    conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length),
+  }, null, 2)}\n`;
+}
+
+/** A file name every desktop system accepts. */
+export function fileName(title: string, extension: string): string {
+  const name = [...title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim()].slice(0, 60).join("");
+  return `${name.replace(/[. ]+$/, "") || "Chat"}.${extension}`;
+}

@@ -1,13 +1,16 @@
 import { computed, List, signal, View, type ListRef } from "nsh";
 import { IconButton, icons } from "../ui";
-import type { AssistantMessage, ChatModel, Message, UserMessage } from "./engine/types";
-import { type MessageActions, Reply, SentMessage } from "./Messages";
+import { versionsOf } from "./engine/tree";
+import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
+import { type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
 
 /** One conversation. Mount a new one for another conversation, so it opens at its end. */
 export function Transcript(props: {
+  conversation: Conversation;
+  /** The path of the conversation that is shown. */
   messages: readonly Message[];
   models: readonly ChatModel[];
   sample?: string;
@@ -17,7 +20,12 @@ export function Transcript(props: {
   const atEnd = signal(true);
   // List cells are reused, so a row's own state is kept here by message.
   const reasoning = signal<Record<string, boolean>>({});
-  const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id;
+  const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
+
+  const version = (message: Message): Version => {
+    const versions = versionsOf(props.conversation, message);
+    return { index: versions.findIndex(({ id }) => id === message.id) + 1, count: versions.length };
+  };
 
   return (
     <View class="min-h-0 flex-1">
@@ -44,6 +52,8 @@ export function Transcript(props: {
                 <If when={role() === "user"} else={
                   <Reply
                     message={message() as AssistantMessage}
+                    version={version(message())}
+                    last={props.messages.at(-1)?.id === message().id}
                     modelName={modelName((message() as AssistantMessage).model)}
                     sample={props.sample}
                     reasoningOpen={Boolean(reasoning()[message().id])}
@@ -51,7 +61,7 @@ export function Transcript(props: {
                     actions={props.actions}
                   />
                 }>
-                  <SentMessage message={message() as UserMessage} actions={props.actions} />
+                  <SentMessage message={message() as UserMessage} version={version(message())} actions={props.actions} />
                 </If>
               </View>
             );

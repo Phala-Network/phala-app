@@ -5,6 +5,7 @@ export { Field } from "./Field";
 export { AgentMark, BrandMark, ModelMark, providerMark } from "./Marks";
 export { Icon } from "./Icon";
 export { icons, type IconSource } from "./icons";
+export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 export { Segmented, Select } from "./Selection";
 export { Sheet, SheetFrame, SheetContent } from "./Sheet";
 export { Switch } from "./Switch";

@@ -1,4 +1,5 @@
 import { sseData } from "./sse";
+import { attachmentsOf, textOf } from "./tree";
 import {
   ChatError, type ChatErrorKind, type ChatModel, type ChatTransport, type CompletionRequest, type Message,
   type ReplyEvent, type Verification,
@@ -82,21 +83,36 @@ export function completionsTransport(options: CompletionsOptions): ChatTransport
   };
 }
 
-function completionBody(request: CompletionRequest) {
-  return { model: request.model, stream: true, messages: request.messages.flatMap(wireMessage) };
+const TITLE = "Write a title of at most six words for this conversation, in the language of the user's message. Reply with the title only.";
+const RESUME = "Your last reply was cut off. Go on exactly where it ended, without repeating anything or commenting on it.";
+
+function completionBody({ model, messages, instructions, resume, purpose }: CompletionRequest) {
+  const ask = purpose === "title" ? TITLE : resume ? RESUME : undefined;
+  return {
+    model, stream: true,
+    messages: [
+      ...(instructions ? [{ role: "system" as const, content: instructions }] : []),
+      ...messages.flatMap(wireMessage),
+      ...(ask ? [{ role: "user" as const, content: ask }] : []),
+    ],
+  };
 }
 
-type WireContent = string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
+type WirePart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
-/** A failed or empty reply is not part of what the model said. */
-function wireMessage(message: Message): { role: Message["role"]; content: WireContent }[] {
-  if (message.role === "assistant") return message.text ? [{ role: "assistant", content: message.text }] : [];
-  if (!message.images.length) return [{ role: "user", content: message.text }];
+/** A failed or empty reply is not part of what the model said, and neither is its reasoning. */
+function wireMessage(message: Message): { role: Message["role"]; content: string | WirePart[] }[] {
+  const text = textOf(message);
+  if (message.role === "assistant") return text ? [{ role: "assistant", content: text }] : [];
+  const attachments = attachmentsOf(message);
+  if (!attachments.length) return [{ role: "user", content: text }];
   return [{
     role: "user",
     content: [
-      ...(message.text ? [{ type: "text" as const, text: message.text }] : []),
-      ...message.images.map((image) => ({ type: "image_url" as const, image_url: { url: image.dataUrl } })),
+      ...attachments.map((part): WirePart => part.type === "image"
+        ? { type: "image_url", image_url: { url: part.dataUrl } }
+        : { type: "text", text: `File: ${part.name}\n\n${part.text}` }),
+      ...(text ? [{ type: "text" as const, text }] : []),
     ],
   }];
 }
@@ -128,6 +144,7 @@ const MESSAGES: Partial<Record<ChatErrorKind, string>> = {
   quota: "Your credit is used up.",
   rateLimit: "Too many requests. Wait a moment, then try again.",
   unauthorized: "Sign in again to continue.",
+  modelUnavailable: "This model is not available. Choose another model.",
 };
 
 export function httpError(status: number, body: string): ChatError {
@@ -141,6 +158,7 @@ export function httpError(status: number, body: string): ChatError {
   const declared = [error.code, error.type].filter((value) => typeof value === "string");
   const kind: ChatErrorKind = status === 402 || declared.some((code) => QUOTA_CODES.has(code)) ? "quota"
     : status === 429 || declared.includes("rate_limit_exceeded") ? "rateLimit"
+    : declared.includes("model_not_found") ? "modelUnavailable"
     : status === 401 || status === 403 ? "unauthorized"
     : status >= 400 && status < 500 ? "invalidRequest"
     : "service";
@@ -160,7 +178,12 @@ function chatModel(value: unknown): ChatModel[] {
   if (Array.isArray(endpoints) && !endpoints.includes("/v1/chat/completions")) return [];
   const inputs = Array.isArray(value.input_modalities) ? value.input_modalities : ["text"];
   if (!inputs.includes("text")) return [];
-  return [{ id: value.id, name: typeof value.name === "string" ? value.name : value.id, acceptsImages: inputs.includes("image") }];
+  return [{
+    id: value.id,
+    name: typeof value.name === "string" ? value.name : value.id,
+    description: typeof value.description === "string" ? value.description : undefined,
+    acceptsImages: inputs.includes("image"),
+  }];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

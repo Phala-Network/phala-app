@@ -13,12 +13,18 @@ import check from "./icons/check.svg";
 import chevronDown from "./icons/chevron-down.svg";
 import chevronLeft from "./icons/chevron-left.svg";
 import chevronRight from "./icons/chevron-right.svg";
+import chevronsUpDown from "./icons/chevrons-up-down.svg";
 import circleStop from "./icons/circle-stop.svg";
 import copy from "./icons/copy.svg";
+import creditCard from "./icons/credit-card.svg";
 import database from "./icons/database.svg";
+import download from "./icons/download.svg";
+import ellipsis from "./icons/ellipsis.svg";
 import externalLink from "./icons/external-link.svg";
 import eyeOff from "./icons/eye-off.svg";
 import eye from "./icons/eye.svg";
+import fileText from "./icons/file-text.svg";
+import flaskConical from "./icons/flask-conical.svg";
 import folderLock from "./icons/folder-lock.svg";
 import image from "./icons/image.svg";
 import info from "./icons/info.svg";
@@ -27,12 +33,17 @@ import listChecks from "./icons/list-checks.svg";
 import loaderCircle from "./icons/loader-circle.svg";
 import lockOpen from "./icons/lock-open.svg";
 import lock from "./icons/lock.svg";
+import logOut from "./icons/log-out.svg";
+import messageCircleDashed from "./icons/message-circle-dashed.svg";
 import mic from "./icons/mic.svg";
 import monitor from "./icons/monitor.svg";
 import moon from "./icons/moon.svg";
 import network from "./icons/network.svg";
 import panelLeft from "./icons/panel-left.svg";
+import paperclip from "./icons/paperclip.svg";
 import pencil from "./icons/pencil.svg";
+import pinOff from "./icons/pin-off.svg";
+import pin from "./icons/pin.svg";
 import plus from "./icons/plus.svg";
 import refreshCw from "./icons/refresh-cw.svg";
 import rotateCw from "./icons/rotate-cw.svg";
@@ -47,6 +58,8 @@ import sun from "./icons/sun.svg";
 import trash from "./icons/trash-2.svg";
 import triangleAlert from "./icons/triangle-alert.svg";
 import type from "./icons/type.svg";
+import users from "./icons/users.svg";
+import wifiOff from "./icons/wifi-off.svg";
 import x from "./icons/x.svg";
 
 export const icons = {
@@ -62,12 +75,18 @@ export const icons = {
   chevronDown,
   chevronLeft,
   chevronRight,
+  chevronsUpDown,
   circleStop,
   copy,
+  creditCard,
   database,
+  download,
+  ellipsis,
   externalLink,
   eye,
   eyeOff,
+  fileText,
+  flaskConical,
   folderLock,
   image,
   info,
@@ -76,12 +95,17 @@ export const icons = {
   loaderCircle,
   lock,
   lockOpen,
+  logOut,
+  messageCircleDashed,
   mic,
   monitor,
   moon,
   network,
   panelLeft,
+  paperclip,
   pencil,
+  pin,
+  pinOff,
   plus,
   refreshCw,
   rotateCw,
@@ -96,6 +120,8 @@ export const icons = {
   trash,
   triangleAlert,
   type,
+  users,
+  wifiOff,
   x,
 };
 

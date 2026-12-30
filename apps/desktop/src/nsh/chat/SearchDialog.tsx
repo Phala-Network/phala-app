@@ -1,0 +1,58 @@
+import { computed, signal, Text, View } from "nsh";
+import { Command, Dialog } from "nsh/base";
+import { Icon, IconButton, icons } from "../ui";
+import { searchConversations, type SearchResult } from "./engine/history";
+import type { ChatStore } from "./store";
+
+const RECENT = 20;
+
+/** Finds a chat by its title or by what was said in it. */
+export function SearchDialog(props: { store: ChatStore; onClose: () => void }) {
+  const query = signal("");
+  const results = computed(() => {
+    const conversations = props.store.conversations();
+    if (query().trim()) return searchConversations(conversations, query());
+    return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, RECENT).map((conversation): SearchResult => ({ conversation }));
+  });
+  return (
+    <Dialog open animation="fade" accessibilityLabel="Search chats" onOpenChange={({ open }) => { if (!open) props.onClose(); }}
+      class="mx-auto mt-12 md:mt-24 w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg"
+      backdropClass="bg-neutral-950/40">
+      <Command
+        autoFocus
+        filterable={false}
+        query={query()}
+        onQueryChange={({ query: next }) => query.set(next)}
+        items={results().map(({ conversation, snippet }) => ({
+          // The row is drawn once per id, so another match in the same chat needs another one.
+          id: `${conversation.id} ${snippet ?? ""}`, label: conversation.title, group: query().trim() ? undefined : "Recent",
+        }))}
+        placeholder="Search titles and messages"
+        accessibilityLabel="Chats"
+        searchAccessibilityLabel="Search chats"
+        onCancel={props.onClose}
+        onSelect={({ id }) => {
+          props.store.engine.select(id.split(" ", 1)[0]!);
+          props.onClose();
+        }}
+        searchPrefix={<Icon source={icons.search} muted />}
+        searchSuffix={<IconButton ghost size="sm" label="Close" icon={icons.x} onPress={props.onClose} />}
+        searchBarClass="flex-row items-center gap-2.5 border-b border-border pl-4 pr-2"
+        searchClass="h-12 min-w-0 flex-1 text-[15px] text-foreground placeholder:text-muted-foreground"
+        listClass="max-h-96 p-2"
+        groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
+        itemClass="min-h-10 justify-center rounded-xl px-3 py-2 hover:bg-accent focus:bg-accent"
+        renderItem={(entry) => {
+          const snippet = entry.id.slice(entry.id.indexOf(" ") + 1);
+          return (
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="truncate text-sm text-foreground">{entry.label}</Text>
+              <If when={snippet}><Text class="truncate text-xs text-muted-foreground">{snippet}</Text></If>
+            </View>
+          );
+        }}
+        empty={<Text class="px-4 py-8 text-center text-sm text-muted-foreground">{query().trim() ? "No chats match your search." : "Your chats will appear here."}</Text>}
+      />
+    </Dialog>
+  );
+}

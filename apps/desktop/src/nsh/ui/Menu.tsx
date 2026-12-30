@@ -1,0 +1,71 @@
+import { Text, View, type JSX } from "nsh";
+import { Menu as BaseMenu, MenuItem as BaseItem, MenuSeparator as BaseSeparator } from "nsh/base";
+import { toneColor } from "./Display";
+import { Icon } from "./Icon";
+import { icons, type IconSource } from "./icons";
+
+/** A list of actions: a popup at its trigger, or a sheet from the bottom on phones. */
+export function Menu(props: {
+  trigger: JSX.Element;
+  placement?: "top" | "bottom";
+  align?: "start" | "end";
+  children?: JSX.Element;
+}): JSX.Element {
+  return (
+    <BaseMenu
+      trigger={props.trigger}
+      placement={props.placement}
+      align={props.align}
+      offset={4}
+      margin={8}
+      popupClass="max-h-[80%] min-w-52 max-w-full gap-0.5 rounded-(--radius-group) border border-border bg-popover p-1 shadow-lg"
+      backdropClass="bg-neutral-950/40"
+    >
+      {props.children}
+    </BaseMenu>
+  );
+}
+
+const ITEM = "group min-h-9 flex-row items-center gap-2.5 rounded-xl px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10";
+
+/** `checked` makes it one choice of a group, with a check at its end. */
+export function MenuItem(props: {
+  label: string;
+  icon?: IconSource;
+  mark?: JSX.Element;
+  checked?: boolean;
+  destructive?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}): JSX.Element {
+  return (
+    <BaseItem
+      class={ITEM}
+      accessibilityLabel={props.label}
+      role={props.checked === undefined ? undefined : "menuitemradio"}
+      checked={props.checked}
+      destructive={props.destructive}
+      disabled={props.disabled}
+      onSelect={() => props.onSelect()}
+    >
+      {props.mark}
+      <If when={props.icon}>{(icon) => <Icon source={icon()} color={props.destructive ? toneColor("danger") : undefined} />}</If>
+      <Text class={`min-w-0 flex-1 truncate text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}>{props.label}</Text>
+      <If when={props.checked}><Icon source={icons.check} /></If>
+    </BaseItem>
+  );
+}
+
+export function MenuSeparator() {
+  return <BaseSeparator class="mx-2 my-1 h-px bg-border" />;
+}
+
+/** Text between items: a heading, or what the menu is about. */
+export function MenuText(props: { title: string; detail?: string }) {
+  return (
+    <View class="gap-0.5 px-3 py-1.5">
+      <Text class="truncate text-xs font-medium text-muted-foreground">{props.title}</Text>
+      <If when={props.detail}><Text class="text-xs text-muted-foreground">{props.detail}</Text></If>
+    </View>
+  );
+}

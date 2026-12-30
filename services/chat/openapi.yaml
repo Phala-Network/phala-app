@@ -30,6 +30,10 @@ info:
     account key can make, and which says which vault is meant. The exceptions are
     marked with `account` alone. Without the secret of one of the user's vaults
     the answer is `locked`.
+
+    A person has three requests at work at a time. More of them wait, and get
+    `rateLimit` after 10 seconds. A request that waits for changes, or follows a
+    run, does not count. An answer with `retry_after` may be asked again.
 servers:
   - url: https://{instance}
     description: One instance. `GET /v1/instances` lists them.
@@ -79,6 +83,7 @@ paths:
       tags: [outer]
       security: []
       summary: The ACI attestation report for a nonce
+      description: Served outside and inside the sealed channel. A client asks inside, before it trusts the key.
       parameters:
         - {name: nonce, in: query, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
       responses:
@@ -119,7 +124,7 @@ paths:
       security: [{account: []}]
       summary: The user's vaults, to unlock one
       description: |
-        The oldest first. The client tries the user's passkey or recovery code on
+        In the order of their ids; the client sorts them. It tries the user's passkey or recovery code on
         the wraps. A key that opens one is right only if the service then accepts
         its access secret for that vault: whoever has the sign-in key can make
         vaults, and can copy into them wraps they have read here.
@@ -492,8 +497,10 @@ paths:
 
         Refused before the model is called: `notFound` when `store` names a chat that
         is deleted or was never made; `storageFull` when less than 1 MiB is free for
-        the reply; `tooLarge` when the reply it continues leaves less than 64 KiB of
-        its record, or `parts` is over 1 MiB; `invalidRequest` when a message is no
+        the reply; `busy` when a reply is being written in this chat, or the person
+        has 4 runs on this instance in any vault; `rateLimit` for more than 20 starts
+        in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
+        its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
         object with a `role`, or JSON is nested more than 64 levels deep.
 
         A reply that fills its record ends with `finish` and `truncated`.
@@ -545,7 +552,7 @@ paths:
         A stream may end without `end`, for example when its reader is far behind.
         The client then follows again after its cursor.
 
-        The events stay for up to 10 minutes after `end`, less when the vault has
+        The events stay for up to 10 minutes after `end`, less when the person has
         many finished runs or the instance needs the memory. Deleting the chat
         removes them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
         instance, a run that is over is answered with `end` alone, numbered
@@ -557,7 +564,7 @@ paths:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
       responses:
         "429":
-          description: The run has 16 followers already.
+          description: The run has 16 followers already, or this person uses all the memory they may.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: The instance has no memory free. `retry_after` says when to ask again.
@@ -751,6 +758,7 @@ components:
                     to its parts and responses. Otherwise the run replaces them.
             records:
               type: array
+              maxItems: 32
               description: Records the client sealed, such as the user's message.
               items:
                 allOf:

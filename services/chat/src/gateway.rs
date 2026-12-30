@@ -23,7 +23,7 @@ const SILENCE: Duration = Duration::from_secs(300);
 /// The receipt is issued once the stream is complete.
 const RECEIPT_TRIES: u32 = 5;
 const REASON_LENGTH: usize = 64;
-const MODELS_LIMIT: usize = 4 * 1024 * 1024;
+const MODELS_LIMIT: usize = 1024 * 1024;
 const ANSWER_LIMIT: usize = 1024 * 1024;
 const RECEIPT_LIMIT: usize = 64 * 1024;
 const ERROR_LIMIT: usize = 64 * 1024;

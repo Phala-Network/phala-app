@@ -8,6 +8,8 @@ use moka::future::Cache;
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
 
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Gateway, read};
@@ -17,6 +19,9 @@ use crate::releases::Releases;
 const CACHE_TIME: Duration = Duration::from_secs(300);
 const ANSWER_LIMIT: usize = 64 * 1024;
 const CACHE_SIZE: u64 = 100_000;
+/// Anybody may show a credential that nobody knows.
+const ASKED_AT_ONCE: usize = 64;
+const ASK_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssuerKind {
@@ -47,6 +52,7 @@ pub struct Issuer {
     pub gateway: Gateway,
     http: reqwest::Client,
     subjects: Cache<[u8; 32], Arc<str>>,
+    asking: Semaphore,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +89,7 @@ impl Issuer {
                 .time_to_live(CACHE_TIME)
                 .max_capacity(CACHE_SIZE)
                 .build(),
+            asking: Semaphore::new(ASKED_AT_ONCE),
         })
     }
 
@@ -100,11 +107,14 @@ impl Issuer {
     }
 
     async fn ask(&self, credential: &str) -> Result<Arc<str>, ErrorKind> {
+        let _place = timeout(ASK_TIME, self.asking.acquire())
+            .await
+            .map_err(|_| ErrorKind::Service)?;
         let response = self
             .http
             .get(self.config.identity.clone())
             .bearer_auth(credential)
-            .timeout(Duration::from_secs(10))
+            .timeout(ASK_TIME)
             .send()
             .await
             .map_err(|_| ErrorKind::Service)?;

@@ -48,7 +48,7 @@ workflows. Nothing was tested on a real phone yet.
 | Notifications sent by the service | Apple's push needs a signed app and a key |
 | Haptics, the camera, speed and memory | There is no such hardware |
 | Reading aloud with silent mode, headphones, a call and a locked screen; how it sounds | The simulator has no such switch, calls or lock |
-| Writing down speech on the iPhone | The simulator has no model for it |
+| Writing down speech on the device itself, also on a Mac | It says that it cannot, in the simulator and on the virtual Macs of the workflows |
 | Face ID with a real face, and what the passcode screen shows | The simulator only pretends a match |
 
 It takes these records at Apple. None was made for this app yet:

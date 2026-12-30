@@ -193,10 +193,12 @@ function ios(app) {
     },
     removeLock: () => simctl("spawn", udid, "notifyutil", "-s", "com.apple.BiometricKit.enrollmentChanged", "0"),
     authenticate: async () => simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.match"),
+    /** The simulator does not tell of the sheet after a wrong face. Leaving the app ends the question too. */
     async refuse() {
-      simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.nomatch");
+      this.background();
+      await sleep(2000);
+      this.launch();
       await sleep(1000);
-      await this.press("Cancel");
     },
     /** The banner shows by itself. */
     notifications() {},

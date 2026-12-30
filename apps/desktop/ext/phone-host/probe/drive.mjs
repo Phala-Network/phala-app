@@ -185,6 +185,8 @@ try {
   console.log(phone.crash());
   throw error;
 } finally {
+  // Whatever it asks would stay in front of the next app.
+  phone.kill();
   log?.kill();
   server.kill();
 }

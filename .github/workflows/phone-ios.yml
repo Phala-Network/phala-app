@@ -1,5 +1,6 @@
-# The phone app and its own module in an iPhone simulator, and Apple's speech. One job on a standard
-# runner, and a newer push takes its place, so that the desktop's checks get Macs.
+# The phone app and its own module in an iPhone simulator, then what only a Mac can
+# test. One standard runner at a time, and a newer push takes its place, so that the
+# desktop's checks get Macs.
 name: Phone iOS
 
 on:
@@ -21,6 +22,7 @@ on:
       - services/chat/fixtures/sealed.json
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -44,25 +46,57 @@ jobs:
   simulator:
     runs-on: macos-26
     timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &cache |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.nsh/builds
-            apps/desktop/ext/phone-host/target
-          key: &key phone-ios-${{ github.sha }}
-          restore-keys: phone-ios-
-      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+      # The builds take over an hour. A run that changes only the tests takes the apps of an earlier one.
+      - name: Look for apps built from the same sources
+        id: built
+        run: |
+          key=$(git ls-files -s . ':!*.md' ':!*.test.ts' ':!phone/*.mjs' ':!phone/mac-pictures.sh' ':!ext/phone-host/probe/*.mjs' ../../services/chat/fixtures | shasum -a 256 | cut -c1-20)
+          echo "name=iphone-apps-$key" >> "$GITHUB_OUTPUT"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=iphone-apps-$key" --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$GITHUB_REF_NAME\")][0].workflow_run.id // empty")
+          if [ -n "$run" ]; then
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "iphone-apps-$key" --dir "$RUNNER_TEMP"
+            tar -xzf "$RUNNER_TEMP/apps.tar.gz" -C "$RUNNER_TEMP"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !steps.built.outputs.found }}
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with: { version: v0.10.0 }
+      - name: Build Chat, the probe app and the mock service
+        if: ${{ !steps.built.outputs.found }}
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          npm ci --ignore-scripts
+          (cd ext/phone-host && cargo build --locked --example mock-service --features mock-service)
+          cp ext/phone-host/target/debug/examples/mock-service "$RUNNER_TEMP/"
+          node scripts/stage-phone.mjs
+          phone/share/build.sh .nsh/phone
+          nsh package .nsh/phone --target ios-simulator --out "$RUNNER_TEMP/chat"
+          (cd .nsh/probe && nsh package . --target ios-simulator --out "$RUNNER_TEMP/probe")
+          tar -czf "$RUNNER_TEMP/apps.tar.gz" -C "$RUNNER_TEMP" chat probe mock-service
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !steps.built.outputs.found }}
+        with: { name: "${{ steps.built.outputs.name }}", path: "${{ runner.temp }}/apps.tar.gz", retention-days: 7, compression-level: 0 }
+      - name: The app has no proxy, and asks for no more than it needs
+        run: |
+          app="$(echo "$RUNNER_TEMP"/chat/*.app)"
+          plutil -p "$app/Info.plist" | tee "$RUNNER_TEMP/info.txt"
+          # A face for the app's lock, the camera for a photo and the microphone for dictation.
+          if grep UsageDescription "$RUNNER_TEMP/info.txt" | grep -vE 'NS(FaceID|Camera|Microphone)UsageDescription'; then exit 1; fi
+          # In the background it reads aloud, and does nothing else.
+          test "$(plutil -extract UIBackgroundModes json -o - "$app/Info.plist")" = '["audio"]'
+          plutil -p "$app/zh-Hans.lproj/InfoPlist.strings"
+          if LC_ALL=C grep -raoE '(private-ai-proxy|Local API|local gateway).{0,40}' "$app"; then exit 1; fi
       # AXe 2 refuses touches when it has not read the screen within a second, which takes
       # longer on these Macs. The older one has no such limit, and cannot turn the phone.
       - name: AXe, which touches and reads the simulator's screen
+        if: ${{ !cancelled() }}
         run: |
           mkdir "$RUNNER_TEMP/bin"
           get() {
@@ -76,75 +110,58 @@ jobs:
           get 1.8.0 7b76340b72e90d0f211bc7c4636f15009076eff07acef2f2b632b175debd8834 axe
           get 2.4.1 8863d3a5dea5d03347dcea593591556b71dec601b307135e659ac1848eb951bb axe-rotate
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # After the builds, which would slow it down.
       - name: Boot the simulator
+        if: ${{ !cancelled() }}
         run: |
-          axe --version
-          rustup target add aarch64-apple-ios-sim
           device=$(xcrun simctl list devices available -j | jq -r '.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-2"][] | select(.name == "iPhone 17") | .udid')
-          xcrun simctl bootstatus "$device" -b
-          # Fails here, and not after the long builds, if the tool does not fit this Xcode.
-          axe describe-ui --udid "$device" > /dev/null
           # Its Mac keyboard would keep the software keyboard away.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl bootstatus "$device" -b
+      - name: Use Chat
+        if: ${{ !cancelled() }}
+        run: node phone/drive.mjs ios "$(echo "$RUNNER_TEMP"/chat/*.app)" "$SHOTS"
+      - name: Test the phone module
+        if: ${{ !cancelled() }}
+        run: node ext/phone-host/probe/drive.mjs ios "$(echo "$RUNNER_TEMP"/probe/*.app)" "$RUNNER_TEMP/mock-service" "$SHOTS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: iphone-pictures, path: shots, if-no-files-found: ignore }
+
+  mac:
+    needs: simulator
+    if: ${{ !cancelled() }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.10.0 }
       - run: npm ci --ignore-scripts
-      - name: Build the mock service
-        working-directory: apps/desktop/ext/phone-host
-        run: cargo build --locked --example mock-service --features mock-service
-      - run: node scripts/stage-phone.mjs
-      - name: Package Chat
-        run: |
-          phone/share/build.sh .nsh/phone
-          nsh package .nsh/phone --target ios-simulator --out "$RUNNER_TEMP/chat"
-          du -sh "$RUNNER_TEMP"/chat/*.app
-      - name: Package the probe app
-        if: ${{ !cancelled() }}
-        run: (cd .nsh/probe && nsh package . --target ios-simulator --out "$RUNNER_TEMP/probe")
-      # Before the tests, so that a failing one does not lose a long build.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() }}
-        with: { path: *cache, key: *key }
-      - name: The app has no proxy, and asks for no more than it needs
-        run: |
-          app="$(echo "$RUNNER_TEMP"/chat/*.app)"
-          plutil -p "$app/Info.plist" | tee "$RUNNER_TEMP/info.txt"
-          # A face for the app's lock, the camera for a photo and the microphone for dictation.
-          if grep UsageDescription "$RUNNER_TEMP/info.txt" | grep -vE 'NS(FaceID|Camera|Microphone)UsageDescription'; then exit 1; fi
-          # In the background it reads aloud, and does nothing else.
-          test "$(plutil -extract UIBackgroundModes json -o - "$app/Info.plist")" = '["audio"]'
-          plutil -p "$app/zh-Hans.lproj/InfoPlist.strings"
-          if grep -raoE '.{0,40}(private-ai-proxy|Local API|local gateway).{0,40}' "$app"; then exit 1; fi
       - name: The Mac's PDF program reads files, and can do nothing else
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml --target-dir ext/phone-host/target
+        run: cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
       # An iPhone simulator writes nothing down, so the Mac stands in for it.
       - name: Write down and read aloud on the Mac, and build that for a real iPhone
         if: ${{ !cancelled() }}
         env:
-          CARGO_TARGET_DIR: ext/phone-host/target
           # As the app. For older systems Swift's own libraries would have to come along.
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
           cargo clippy --locked -p apple-speech --all-targets -- -D warnings
           say -v Samantha -o "$RUNNER_TEMP/spoken.wav" --file-format=WAVE --data-format=LEI16@16000 "The weather is nice today."
-          SPOKEN="$RUNNER_TEMP/spoken.wav" cargo test --locked -p apple-speech -- --include-ignored --nocapture
+          SPOKEN="$RUNNER_TEMP/spoken.wav" cargo test --locked --no-fail-fast -p apple-speech -- --include-ignored --nocapture
           rustup target add aarch64-apple-ios
           cargo test --locked -p apple-speech --no-run --target aarch64-apple-ios
-      - name: Test the phone module
+      - name: Keep a key in the Mac's own Keychain
         if: ${{ !cancelled() }}
-        run: node ext/phone-host/probe/drive.mjs ios "$(echo "$RUNNER_TEMP"/probe/*.app)" ext/phone-host/target/debug/examples/mock-service "$SHOTS"
-      - name: Use Chat
-        if: ${{ !cancelled() }}
-        run: node phone/drive.mjs ios "$(echo "$RUNNER_TEMP"/chat/*.app)" "$SHOTS"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with: { name: iphone-pictures, path: shots, if-no-files-found: ignore }
-      # Last, so that its long build does not hold up the phone's results.
+        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact
       - name: Take pictures of the desktop chat
         if: ${{ !cancelled() }}
         run: phone/mac-pictures.sh "$RUNNER_TEMP/desktop"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: { name: desktop-pictures, path: "${{ runner.temp }}/desktop", if-no-files-found: ignore }
-      - name: Keep a key in the Mac's own Keychain
-        if: ${{ !cancelled() }}
-        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact

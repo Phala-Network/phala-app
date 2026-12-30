@@ -28,12 +28,12 @@ for (const platform of ["ios", "android"] as const) {
 }
 
 test("the safe answer is at the right on Windows, and at the left on Linux", async () => {
-  for (const [platform, buttons] of [["windows", ["Move all", "Cancel"]], ["linux", ["Cancel", "Move all"]]] as const) {
+  for (const [platform, buttons] of [["windows", ["Move to the bin", "Delete for good now", "Cancel"]], ["linux", ["Cancel", "Move to the bin", "Delete for good now"]]] as const) {
     const app = await start(platform);
     await app.press("label:/^Account/");
     await app.press("text:Settings");
-    await app.waitFor("role:button[Move all]");
-    await app.press("role:button[Move all]");
+    await app.waitFor("role:button[Delete]");
+    await app.press("role:button[Delete]");
     expect(app.dialogs().at(-1)?.buttons).toEqual([...buttons]);
   }
 }, 60_000);

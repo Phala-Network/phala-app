@@ -19,7 +19,7 @@ function trayIcon(protectedNow: boolean) {
 }
 
 /** Install the desktop tray and macOS application menus for this workspace. */
-export function DesktopMenus(focus: () => void, request: (target: Destination | Page) => void) {
+export function DesktopMenus(focus: () => void, request: (target: Destination | Page) => void, chatMenu?: (show: () => void) => MenuItem) {
   /** A tray or menu action that failed shows the window, which reports it. */
   function fail(title: string, error: unknown) {
     focus();
@@ -204,6 +204,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
         label: "View",
         submenu: [...pages.map((target, index) => page(target, index + 1)), { type: "separator" }, { role: "toggleFullScreen" }],
       },
+      chatMenu?.(() => show("chat")),
       {
         label: "Protection",
         submenu: [

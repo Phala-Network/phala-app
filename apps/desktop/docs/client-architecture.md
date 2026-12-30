@@ -97,8 +97,12 @@ once per backend version.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the
-  key is not extractable and lives in IndexedDB (`device-web.ts`). A platform
-  without `openDevice` keeps drafts in memory: nothing is written unsealed.
+  key is not extractable and lives in IndexedDB (`device-web.ts`). On the
+  desktop Rust seals each value with a key in the system's key store
+  (`device-native.ts`, `ext/pap-host/src/chat_history.rs`). Where a platform has
+  no such store, or it is locked, drafts stay in memory and the app says so:
+  nothing is written unsealed. When its key is gone while files remain, the
+  settings offer to delete them and start over (`KeyLost`).
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue
@@ -106,6 +110,9 @@ once per backend version.
 - Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can
   undo for 30 days. The service deletes it then, not the client. A chat in the
   bin can be read, and saves nothing until it is restored.
+- Deleting a message (`ChatStorage.erase`) is final. Only its place in the tree
+  stays, for the messages after it. Images that no other message has and every
+  summary that covers it go in the same step.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

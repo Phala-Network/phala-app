@@ -1,10 +1,13 @@
 // Keyboard shortcuts. The keys are those of ChatGPT, so nobody learns new ones.
-import { effect, keymap, platform, Text, View } from "nsh";
+import { cleanup, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
+import type { MenuItem } from "nsh/desktop";
 import { Sheet } from "../ui";
 import { t, type TextKey } from "./i18n";
 
 export interface Commands {
   search: () => void;
+  /** Finds text in the open chat. */
+  find: () => void;
   create: () => void;
   copyReply: () => void;
   focusMessage: () => void;
@@ -13,17 +16,40 @@ export interface Commands {
   settings?: () => void;
 }
 
+/** As in Gmail. It works while text is selected. */
+export const QUOTE_KEYS = "mod+shift+9";
+
 const KEYS = {
-  search: "mod+k", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
+  search: "mod+k", find: "mod+f", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
 } as const satisfies Record<keyof Commands, string>;
+
+/** In the order of the menu. */
+const IN_MENU = ["create", "search", "find", "copyReply", "shortcuts"] as const satisfies readonly (keyof Commands)[];
+/** The commands of the chat page there is, and whether the menu bar offers them. It then has their keys, too. */
+const commandsNow = signal<Commands | undefined>(undefined);
+const menuShown = signal(false);
+
+/** The chat's menu in the menu bar of macOS. `show` brings the page to the front, from where it does the rest. */
+export function chatMenu(show: () => void): MenuItem {
+  menuShown.set(true);
+  const commands = commandsNow();
+  const item = (name: typeof IN_MENU[number]): MenuItem => ({
+    label: t(`menu.${name}`), shortcut: KEYS[name], disabled: !commands,
+    onSelect: () => { show(); requestAnimationFrame(() => commands?.[name]()); },
+  });
+  const [create, search, find, ...others] = IN_MENU;
+  return { label: t("menu.title"), submenu: [item(create), item(search), item(find), { type: "separator" }, ...others.map(item)] };
+}
 
 /** Binds them while `active` says so: a page that is hidden must not take keys from the one shown. */
 export function bindShortcuts(commands: Commands, active: () => boolean) {
+  commandsNow.set(commands);
+  cleanup(() => { if (untracked(commandsNow) === commands) commandsNow.set(undefined); });
   effect(() => {
     if (!active()) return;
     for (const name of Object.keys(KEYS) as (keyof Commands)[]) {
       const run = commands[name];
-      if (run) keymap.bind(KEYS[name], run, { when: "always" });
+      if (run && !(menuShown() && (IN_MENU as readonly string[]).includes(name))) keymap.bind(KEYS[name], run, { when: "always" });
     }
   });
 }
@@ -37,8 +63,10 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: "escape", text: "keys.stop" },
   { keys: KEYS.focusMessage, text: "keys.focus" },
   { keys: KEYS.copyReply, text: "keys.copyReply" },
+  { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },
   { keys: KEYS.search, text: "list.search" },
+  { keys: KEYS.find, text: "find.title" },
   { keys: KEYS.settings, text: "common.settings" },
   { keys: KEYS.shortcuts, text: "keys.title" },
 ];

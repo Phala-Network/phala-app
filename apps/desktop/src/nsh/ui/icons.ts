@@ -36,6 +36,8 @@ import lockOpen from "./icons/lock-open.svg";
 import lock from "./icons/lock.svg";
 import logOut from "./icons/log-out.svg";
 import keyboard from "./icons/keyboard.svg";
+import listMinus from "./icons/list-minus.svg";
+import listPlus from "./icons/list-plus.svg";
 import messageCircle from "./icons/message-circle.svg";
 import messageCircleDashed from "./icons/message-circle-dashed.svg";
 import mic from "./icons/mic.svg";
@@ -56,12 +58,13 @@ import settings from "./icons/settings.svg";
 import shieldCheck from "./icons/shield-check.svg";
 import shieldX from "./icons/shield-x.svg";
 import shield from "./icons/shield.svg";
+import split from "./icons/split.svg";
 import squarePen from "./icons/square-pen.svg";
 import sun from "./icons/sun.svg";
+import textQuote from "./icons/text-quote.svg";
 import trash from "./icons/trash-2.svg";
 import triangleAlert from "./icons/triangle-alert.svg";
 import type from "./icons/type.svg";
-import undo2 from "./icons/undo-2.svg";
 import users from "./icons/users.svg";
 import wifiOff from "./icons/wifi-off.svg";
 import x from "./icons/x.svg";
@@ -98,6 +101,8 @@ export const icons = {
   keyboard,
   layoutGrid,
   listChecks,
+  listMinus,
+  listPlus,
   loaderCircle,
   lock,
   lockOpen,
@@ -122,12 +127,13 @@ export const icons = {
   shield,
   shieldCheck,
   shieldX,
+  split,
   squarePen,
   sun,
+  textQuote,
   trash,
   triangleAlert,
   type,
-  undo2,
   users,
   wifiOff,
   x,

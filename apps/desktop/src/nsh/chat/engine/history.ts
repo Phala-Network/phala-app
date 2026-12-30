@@ -84,7 +84,7 @@ export interface ExportWords {
 
 /** One conversation as it is shown, for reading elsewhere. */
 export function toMarkdown(conversation: Conversation, { modelName, you, attached }: ExportWords): string {
-  const sections = activePath(conversation).map((message) => {
+  const sections = activePath(conversation).filter(({ erased }) => !erased).map((message) => {
     const files = attachmentsOf(message).map(({ name }) => `> ${attached(name)}`).join("\n");
     const heading = message.role === "user" ? you : modelName(message.model);
     return [`## ${heading}`, files, textOf(message)].filter(Boolean).join("\n\n");

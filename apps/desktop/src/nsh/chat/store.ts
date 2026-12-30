@@ -111,7 +111,8 @@ export function createChatStore(options: ChatStoreOptions) {
   const loaded = engine.load().then(() => {
     const { conversations, selectedId } = engine.state();
     const untouched = conversations.some(({ id, messages: { length }, body }) => id === selectedId && !length && !body);
-    if (options.selected && untouched) engine.select(options.selected);
+    // What was written meanwhile stays in view.
+    if (options.selected && untouched && !unsent.written()) engine.select(options.selected);
   });
   // At the start, and when the connection comes back.
   effect(() => {

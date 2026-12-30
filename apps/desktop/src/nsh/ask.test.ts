@@ -67,3 +67,68 @@ test("other keys can be chosen, and Linux says that the desktop decides", async 
   await app.waitFor("label:/^Change the keys: .*J/");
   expect(asked).toEqual(["ctrl+alt+space", "ctrl+alt+j"]);
 }, 90_000);
+
+const inAnswer = (app: App, selector: string) => app.waitFor(`label:Answer >> ${selector}`, { timeout: 20_000 });
+const close = async (app: App) => { await app.keyboard.press("escape"); await app.waitUntil(() => !app.windowIds().includes("ask")); };
+
+test("a reply has the page's marks: proven or not, cut off, failed and stopped", async () => {
+  const { app } = await start();
+  const ask = async (question: string) => { await openWindow(app); await askIn(app, FIELD, question); };
+  await ask("How tall is it?");
+  await inAnswer(app, "label:Encrypted. About this reply's encryption");
+  await close(app);
+  await ask("Heat pump or gas boiler for a small old house?");
+  await app.press("label:Stop the reply");
+  await inAnswer(app, "text:You stopped this reply.");
+  await close(app);
+  for (const [state, mark] of [
+    ["Reply not verified", "label:Not verified. About this reply's encryption"], ["Reply cut off", "text:The reply reached the model's length limit."],
+    ["Out of credit", "text:Your credit or plan allowance is used up."],
+  ] as const) {
+    await app.press("role:button[Demo]");
+    await app.press(`text:${state}`);
+    // The demo connects again and asks on the page.
+    await app.waitFor(`id:transcript >> ${mark}`, { timeout: 20_000 });
+    await ask("How tall is it?");
+    await inAnswer(app, mark);
+    await close(app);
+  }
+}, 180_000);
+
+test("closed while the reply is written, the chat goes on and is in the list with the whole reply", async () => {
+  const { app } = await start();
+  await openWindow(app);
+  await askIn(app, FIELD, "Heat pump or gas boiler for a small old house?");
+  await app.waitFor("label:Stop the reply");
+  await close(app);
+  await app.press("label:/^Heat pump or gas boiler/ >> nth=0");
+  await app.waitFor("id:transcript >> text:/an installer can size either one properly/", { timeout: 60_000 });
+}, 120_000);
+
+test("beside a temporary chat it asks in a kept one, with the model chosen last", async () => {
+  const { app } = await start();
+  await app.press("label:/^Model/");
+  await app.press("text:/Kimi/");
+  await app.press("label:Start a temporary chat");
+  await app.type("id:composer", "between us");
+  await app.submit("id:composer");
+  await app.waitFor("id:transcript >> label:Copy reply", { timeout: 60_000 });
+  await openWindow(app);
+  await askIn(app, FIELD, "How tall is it?");
+  await inAnswer(app, "text:/Kimi/");
+  await inAnswer(app, "label:Copy reply");
+  await close(app);
+  await app.waitFor("id:transcript >> text:between us");
+  await app.waitFor("text:How tall is it?");
+}, 120_000);
+
+test("signing out closes the window and forgets what was typed in it", async () => {
+  const { app } = await start();
+  await openWindow(app);
+  await askIn(app, FIELD, "How tall is it?");
+  await inAnswer(app, "label:Copy reply");
+  await app.type("label:Ask more about it", "for this account only");
+  await app.press("role:button[Demo]");
+  await app.press("text:Signed out");
+  await app.waitUntil(() => !app.windowIds().includes("ask"));
+}, 90_000);

@@ -136,14 +136,15 @@ export function createChatStore(options: ChatStoreOptions) {
     const listed = models();
     return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
   });
-  const model = computed(() => {
-    const own = picked()[selected().id];
+  const modelOf = (chat: Conversation) => {
+    const own = picked()[chat.id];
     if (own) return own;
-    const last = messages().findLast((message) => message.role === "assistant" && !message.erased);
+    const last = activePath(chat).findLast((message) => message.role === "assistant" && !message.erased);
     if (last?.role !== "assistant") return newModel();
     // The model of an imported chat is another service's.
-    return selected().imported && !models().some(({ id }) => id === last.model) ? newModel() : last.model;
-  });
+    return chat.imported && !models().some(({ id }) => id === last.model) ? newModel() : last.model;
+  };
+  const model = computed(() => modelOf(selected()));
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
   const open = () => online() && state().channel.state === "verified";
@@ -214,11 +215,12 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     unsent, dictation, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
-    /** Asks beside the open chat: in `chat`, or a new one. Returns that chat, or nothing when it cannot be sent now. */
-    ask(question: string, chat?: string) {
-      if (!open() || !newModel()) return undefined;
-      const id = chat ?? engine.add();
-      return unsent.sendTo(id, question, newModel()) ? id : undefined;
+    /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
+    ask(question: string, chat?: Conversation) {
+      const asked = chat ? modelOf(chat) : newModel();
+      if (!open() || !models().some(({ id }) => id === asked)) return undefined;
+      const id = chat?.id ?? engine.add();
+      return unsent.sendTo(id, question, asked) ? id : undefined;
     },
     /** Deletes a chat for good, and what was written for it and not sent. */
     remove(id: string) {

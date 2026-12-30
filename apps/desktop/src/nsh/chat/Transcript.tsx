@@ -5,7 +5,7 @@ import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { Remembered } from "./MemorySheet";
-import { DeletedMessage, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
+import { DeletedMessage, makingRoom, type MessageActions, modelName, Reply, SentMessage, type Version } from "./Messages";
 import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import type { SaveFile } from "./save-file";
@@ -169,7 +169,6 @@ export function Transcript(props: {
     return found;
   });
 
-  const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
   /** What the user marked, wherever in the messages. */
   const selection = signal("");
@@ -236,10 +235,10 @@ export function Transcript(props: {
                       message={message() as AssistantMessage}
                       version={version(message())}
                       asked={!props.messages.find(({ id }) => id === message().parentId)?.erased}
-                      makingRoom={Boolean(props.conversation.compactions?.some(({ status }) => status === "streaming"))}
+                      makingRoom={makingRoom(props.conversation)}
                       last={props.messages.at(-1)?.id === message().id}
                       reconnecting={props.reconnecting.includes(message().id)}
-                      modelName={modelName((message() as AssistantMessage).model)}
+                      modelName={modelName(props.models, (message() as AssistantMessage).model)}
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
@@ -261,7 +260,7 @@ export function Transcript(props: {
                 </If>
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
-                    <Summary compaction={compaction()} modelName={modelName(compaction().model)} sample={props.sample} saveFile={props.saveFile}
+                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model)} sample={props.sample} saveFile={props.saveFile}
                       open={Boolean(openParts()[compaction().id])} onToggle={() => openParts.update((open) => ({ ...open, [compaction().id]: !open[compaction().id] }))} />
                   )}
                 </If>

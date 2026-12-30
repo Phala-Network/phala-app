@@ -93,3 +93,13 @@ test("of 2,000 chats only those near the screen are drawn, and a search reads th
   await page.keyboard.type("usually 4 to 6 hours");
   await expect(page.getByRole("option", { name: /^500 messages/ })).toBeVisible();
 });
+
+test("a theme chosen in the settings colours the page at once", async ({ page }) => {
+  await open(page);
+  const title = page.getByText("What can I help with?");
+  const color = () => title.evaluate((element) => getComputedStyle(element).color);
+  const before = await color();
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await expect.poll(color).not.toBe(before);
+});

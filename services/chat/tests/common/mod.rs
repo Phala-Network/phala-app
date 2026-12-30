@@ -26,7 +26,8 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
+    Timing,
 };
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
@@ -86,6 +87,12 @@ impl Shown {
 
 /// TLS keys. The last one is in no accepted release.
 static KEYS: LazyLock<[(TlsAcceptor, String); 3]> = LazyLock::new(|| [(); 3].map(|()| tls_key()));
+
+/// The `measurements.json` of the gateway's release with this one of its keys.
+pub fn measurements(key: usize) -> Vec<u8> {
+    let measured = Machine::running("gateway").measurements(&KEYS[key].1);
+    measured.to_string().into()
+}
 
 /// A TLS key, and the hash of its public half.
 fn tls_key() -> (TlsAcceptor, String) {
@@ -337,10 +344,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             .unwrap()
     };
     let gateway = format!("https://{}/v1", upstream.gateway);
-    let release = |key: &(TlsAcceptor, String)| {
-        let measured = Machine::running("gateway").measurements(&key.1);
-        GatewayRelease::parse(measured.to_string().as_bytes()).unwrap()
-    };
+    let release = |key| GatewayRelease::parse(&measurements(key)).unwrap();
     Config {
         instance: format!("http://{address}"),
         instances: vec![format!("http://{address}")],
@@ -350,7 +354,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             repo_commit: Some("00".into()),
             ..SourceProvenance::default()
         },
-        releases: KEYS[..2].iter().map(release).collect(),
+        releases: ReleaseSource::Fixed((0..2).map(release).collect()),
         quotes: QuoteCheck::Unsigned,
         issuers: vec![
             IssuerConfig {

@@ -103,9 +103,9 @@ pub async fn start(
         .insert_run(NewRun {
             id,
             reply: target,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Running,
-            lease_seconds: app.config.timing.lease.as_secs_f64(),
+            lease_seconds: app.timing.lease.as_secs_f64(),
         })
         .await?;
     let mut log = ReplyLog::new(
@@ -190,7 +190,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
         .insert_run(NewRun {
             id,
             reply: None,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Stopped,
             lease_seconds: 0.0,
         })
@@ -201,7 +201,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
 
 /// Why a running run cannot be followed or stopped here.
 pub fn not_here(app: &App, run: Run) -> Error {
-    if run.instance == app.config.instance {
+    if run.instance == app.instance {
         // Claimed a moment ago, and not in the registry yet.
         Error::from(ErrorKind::Service).retry_after(1)
     } else {
@@ -215,7 +215,7 @@ pub async fn keep_leases(app: &App) -> Result<()> {
     // First, because nothing may keep it waiting.
     let unfinished = app.registry.unfinished();
     if !unfinished.is_empty() {
-        let (leases, lease) = (&app.database.leases, app.config.timing.lease);
+        let (leases, lease) = (&app.database.leases, app.timing.lease);
         let lost = store::renew_leases(leases, &unfinished, lease.as_secs_f64()).await?;
         for run in lost.into_iter().filter_map(|key| app.registry.get(key)) {
             run.stop.cancel();

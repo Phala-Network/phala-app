@@ -2,6 +2,10 @@
 //! and the gateway and the issuers are stand-ins.
 
 mod common;
+#[path = "../../../apps/desktop/aci-client/tests/list_host/mod.rs"]
+#[rustfmt::skip]
+#[allow(dead_code, reason = "aci-client's own tests need the rest")]
+mod list_host;
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -14,8 +18,9 @@ use aci_client::aci::verifier::{
 };
 use aci_ohttp::OHTTP_GATEWAY_PATH;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use chat_service::{GatewayRelease, QuoteCheck, StartError};
+use chat_service::{Config, GatewayRelease, QuoteCheck, ReleaseSource, StartError};
 use common::{machine::Machine, *};
+use list_host::{Edition, Host};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgListener};
@@ -1587,16 +1592,63 @@ async fn a_machine_that_cannot_prove_itself_serves_nobody(pool: PgPool) {
     assert!(matches!(refused, Err(StartError::Guest(_))));
 }
 
+/// What a new instance with these releases answers when asked for its models.
+async fn models_with(upstream: &Upstream, pool: &PgPool, releases: ReleaseSource) -> u16 {
+    let instance = Instance::start_with(upstream, pool, |config| config.releases = releases).await;
+    let device = Device::new(instance.address, "redpill", "sk-alice").await;
+    device.get("/v1/models").await.status
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_gateway_that_no_release_lists_is_not_used(pool: PgPool) {
     let upstream = upstream().await;
-    let mut config = config(upstream.address, &upstream, quick_timing());
-    let mut elsewhere = Machine::running("gateway").measurements(&"ab".repeat(32));
-    elsewhere["tls"] = json!({ "gateway.example.com": "ab".repeat(32) });
+    let mut elsewhere: Value = serde_json::from_slice(&measurements(0)).unwrap();
+    let key = elsewhere["tls"]["127.0.0.1"].take();
+    elsewhere["tls"] = json!({ "gateway.example.com": key });
     let elsewhere = GatewayRelease::parse(elsewhere.to_string().as_bytes()).unwrap();
-    config.releases = vec![elsewhere];
-    let refused = chat_service::start(config, database(&pool)).await;
-    assert!(matches!(refused, Err(StartError::Gateway)));
+    let elsewhere = ReleaseSource::Fixed(vec![elsewhere]);
+    assert_eq!(models_with(&upstream, &pool, elsewhere).await, 502);
+    assert_eq!(upstream.calls.lock().unwrap().heard, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_releases_on_a_list_that_holds_are_accepted(pool: PgPool) {
+    let upstream = upstream().await;
+    let host = Host::new().await;
+    let release = measurements(0);
+    let listed = [("gateway-stable.json", &release[..])];
+    let models =
+        async || models_with(&upstream, &pool, ReleaseSource::List(host.list.clone())).await;
+    // No list at all, one that is out of date, and one by a single holder.
+    assert_eq!(models().await, 502);
+    let editions = [("timestamp", &[1, 2][..]), ("", &[1])];
+    for (expired, by) in editions {
+        host.publish(Edition {
+            entries: &listed,
+            expired,
+            by,
+            ..Edition::default()
+        });
+        assert_eq!(models().await, 502);
+    }
+    assert_eq!(upstream.calls.lock().unwrap().heard, 0);
+    host.publish(Edition {
+        version: 2,
+        entries: &listed,
+        ..Edition::default()
+    });
+    assert_eq!(models().await, 200);
+    // The host is down when an instance starts: the saved list bridges that.
+    let files = std::mem::take(&mut *host.files.lock().unwrap());
+    assert_eq!(models().await, 200);
+    *host.files.lock().unwrap() = files;
+    // Withdrawn.
+    host.publish(Edition {
+        version: 3,
+        entries: &[],
+        ..Edition::default()
+    });
+    assert_eq!(models().await, 502);
 }
 
 #[sqlx::test(migrations = false)]
@@ -1617,7 +1669,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
                 "gateway": "https://127.0.0.1:1/v1",
             }],
             "origins": ["https://chat.example.com"],
-            "releases": [Machine::running("gateway").measurements(&"ab".repeat(32))],
+            "gateway_releases": { "named": [Machine::running("gateway").measurements(&"ab".repeat(32))] },
             "test_machine": true,
         })
     };
@@ -1650,6 +1702,8 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
     // Only a test machine may use a database that does not prove itself.
     let mut real = settings(&Machine::running("chat").guest());
     real["test_machine"] = false.into();
+    real["gateway_releases"] =
+        json!({ "list": { "url": "https://127.0.0.1:1", "root": {}, "state": "/nowhere" } });
     let ended = tokio::time::timeout(Duration::from_secs(10), start(real).wait_with_output());
     let ended = ended.await.expect("it stops").unwrap();
     assert_eq!(ended.status.code(), Some(1));
@@ -1736,13 +1790,9 @@ async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn a_quote_that_no_hardware_signed_is_refused(pool: PgPool) {
     let upstream = upstream().await;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let mut config = config(address, &upstream, quick_timing());
-    config.quotes = QuoteCheck::Vendor;
-    let router = chat_service::start(config, database(&pool)).await.unwrap();
-    tokio::spawn(chat_service::serve(listener, router));
-    let device = Device::new(address, "redpill", "sk-alice").await;
+    let vendor = |config: &mut Config| config.quotes = QuoteCheck::Vendor;
+    let instance = Instance::start_with(&upstream, &pool, vendor).await;
+    let device = Device::new(instance.address, "redpill", "sk-alice").await;
     let models = device.get("/v1/models").await;
     assert_eq!(models.json().await["error"]["kind"], "verification");
     assert_eq!(upstream.calls.lock().unwrap().heard, 0);

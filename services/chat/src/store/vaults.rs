@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::{LOCK_PAUSE, Writer};
+use super::{LOCK_PAUSE, LOCK_TIME, Writer, is_locked};
 use crate::access::AccessSecret;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -419,11 +419,26 @@ pub(super) async fn purge_vaults(pool: &PgPool) -> Result<()> {
 
 /// Counts one more search of this person today, in UTC. False if they have made
 /// as many as they may.
-pub async fn count_search(
+pub async fn count_search(pool: &PgPool, person: (&str, &str), per_day: i32) -> Result<bool> {
+    let until = Instant::now() + LOCK_TIME;
+    loop {
+        let counted = try_count_search(pool, person, per_day).await;
+        if !is_locked(counted.as_ref().err(), until).await {
+            return Ok(counted?);
+        }
+    }
+}
+
+async fn try_count_search(
     pool: &PgPool,
     (issuer, subject): (&str, &str),
     per_day: i32,
-) -> Result<bool> {
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // An insert has no `nowait`. This is the shortest time there is.
+    sqlx::query("set local lock_timeout = '1ms'")
+        .execute(&mut *tx)
+        .await?;
     let counted = sqlx::query(
         "insert into people (issuer, subject, searches, searched_on)
          values ($1, $2, 1, (now() at time zone 'utc')::date)
@@ -434,8 +449,9 @@ pub async fn count_search(
     .bind(issuer)
     .bind(subject)
     .bind(per_day)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(counted.rows_affected() > 0)
 }
 
@@ -614,8 +630,37 @@ pub async fn a_vault(pool: &PgPool) -> Uuid {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::store::{ChangesFilter, changes, purge, read_blob};
+
+    #[sqlx::test]
+    async fn a_search_that_waits_to_be_counted_holds_no_connection(pool: PgPool) {
+        let person = ("redpill", "alice");
+        assert!(count_search(&pool, person, 2).await.unwrap());
+        let mut busy = pool.begin().await.unwrap();
+        sqlx::query("select from people for update")
+            .execute(&mut *busy)
+            .await
+            .unwrap();
+        let options = (*pool.connect_options()).clone();
+        let one = sqlx::postgres::PgPoolOptions::new().max_connections(1);
+        let one = one.connect_with(options).await.unwrap();
+        let count = count_search(&one, person, 2);
+        let other = async {
+            for _ in 0..20 {
+                let began = Instant::now();
+                sqlx::query("select").execute(&one).await.unwrap();
+                assert!(began.elapsed() < Duration::from_millis(500));
+                sleep(LOCK_PAUSE).await;
+            }
+            busy.commit().await.unwrap();
+        };
+        let (counted, ()) = tokio::join!(count, other);
+        assert!(counted.unwrap());
+        assert!(!count_search(&pool, person, 2).await.unwrap());
+    }
 
     #[sqlx::test]
     async fn only_unused_vaults_go(pool: PgPool) {

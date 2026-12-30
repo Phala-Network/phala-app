@@ -80,6 +80,8 @@ pub struct Shown {
     /// The paths whose header it obeys.
     pub obeys_header_at: Vec<&'static str>,
     /// When it confirmed its list of model releases, in Unix seconds.
+    /// How long a report takes.
+    pub report_after: Duration,
     pub list_verified_at: Option<u64>,
 }
 
@@ -93,6 +95,7 @@ impl Shown {
             nonce: None,
             obeys_header_at: vec!["/v1/audio/transcriptions"],
             list_verified_at: Some(now()),
+            report_after: Duration::ZERO,
         }
     }
 
@@ -166,7 +169,8 @@ pub struct Upstream {
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
 /// `curious` (searches as often as it may, for the last message),
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
-/// `poor` (no credit) and `strayed` (its receipt names another model).
+/// `poor` (no credit), `strayed` (its receipt names another model) and `untitled`
+/// (its titles have no receipt).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
     let issuers = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -220,6 +224,8 @@ async fn attestation(
     headers: HeaderMap,
 ) -> Json<Value> {
     assert!(!headers.contains_key(header::AUTHORIZATION));
+    let report_after = upstream.shown.lock().unwrap().report_after;
+    tokio::time::sleep(report_after).await;
     Json(upstream.shown.lock().unwrap().report(&query["nonce"]))
 }
 
@@ -227,7 +233,8 @@ async fn attestation(
 /// not enforce anything for it, and says nothing of `unlisted`.
 async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
     let scripts = [
-        "QUICK", "slow", "endless", "flood", "curious", "noisy", "broken", "poor", "strayed",
+        "QUICK", "slow", "endless", "flood", "curious", "noisy", "broken", "poor", "untitled",
+        "strayed",
     ];
     let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
     let finishing = reasons.map(|reason| format!("finish:{reason}"));
@@ -411,11 +418,18 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
     assert_eq!(request["provider"]["aci_verified"], true);
     let cache_key = request["prompt_cache_key"].as_str().unwrap();
     assert!(cache_key.len() >= 32);
+    let model = request["model"].as_str().unwrap().to_owned();
     if request["stream"] != true {
         let answer = json!({ "choices": [{ "message": { "content": "\nA planted title\n" } }] });
-        return Json(answer).into_response();
+        let answer = answer.to_string();
+        if model == "untitled" {
+            return answer.into_response();
+        }
+        let id = Uuid::new_v4().to_string();
+        let hashes = (Sha256::digest(&body), Sha256::digest(&answer));
+        upstream.issue_receipt(id.clone(), &model, hashes.0, hashes.1);
+        return ([("x-receipt-id", id)], answer).into_response();
     }
-    let model = request["model"].as_str().unwrap().to_owned();
     upstream.calls.lock().unwrap().replies.push(request.clone());
     if model == "poor" {
         let error = json!({ "error": { "message": "PLANTED upstream text", "code": "insufficient_quota" } });

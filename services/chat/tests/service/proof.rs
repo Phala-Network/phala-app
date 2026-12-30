@@ -245,6 +245,29 @@ async fn a_receipt_that_names_another_model_proves_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_receipt_is_kept_when_the_report_behind_it_comes_late(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, mut start) = chat.first_run("slow", "Hello");
+    start["title"] = false.into();
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    until("the model is called", || replies(&upstream) == 1).await;
+    // Another replica signs the receipt, with a keyset of its own.
+    {
+        let mut shown = upstream.shown.lock().unwrap();
+        shown.not_after -= 1;
+        shown.report_after = Duration::from_secs(8);
+    }
+    assert_eq!(device.ended(run).await["state"], "done");
+    let stored = chat.read(&device, reply).await;
+    let digest = &stored["responses"][0]["receipt"]["workload_keyset_digest"];
+    let path = format!("/v1/gateway-reports/{}", digest.as_str().unwrap());
+    assert_eq!(device.get(&path).await.status, 404);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(device.get(&path).await.status, 200);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_quote_that_no_hardware_signed_is_refused(pool: PgPool) {
     let upstream = upstream().await;
     let vendor = |config: &mut Config| config.quotes = QuoteCheck::Vendor;

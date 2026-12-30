@@ -1,6 +1,11 @@
 //! Runs: they go on without their client, are followed, stopped and continued, and
 //! are over when their instance is.
 
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
 use crate::*;
 
 #[sqlx::test(migrations = false)]
@@ -367,6 +372,123 @@ async fn a_start_that_waits_longer_than_a_lease_still_holds_one(pool: PgPool) {
     assert_eq!(started.status, 201);
     assert_eq!(device.ended(run).await["state"], "done");
     assert_eq!(replies(&upstream), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_that_waited_until_the_instance_drains_is_refused(pool: PgPool) {
+    let (upstream, home, device) = setup(&pool).await;
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    let mut busy = pool.begin().await.unwrap();
+    sqlx::query("select from vaults for update")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let path = format!("/v1/runs/{run}");
+    let drain = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        sqlx::query("insert into draining (instance) values ($1)")
+            .bind(format!("http://{}", home.address))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let empty = "select count(*) from draining where unfinished = 0";
+        while sqlx::query_scalar::<_, i64>(empty)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            == 0
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        busy.commit().await.unwrap();
+    };
+    let (refused, ()) = tokio::join!(device.put(&path, &start), drain);
+    assert_eq!(refused.status, 503);
+    assert_eq!(replies(&upstream), 0);
+}
+
+/// Stands before the database. It loses the answers to as many commits as the
+/// counter says.
+async fn forgetful_database(pool: &PgPool) -> (u16, Arc<AtomicUsize>) {
+    let options = database(pool);
+    let server = (options.get_host().to_owned(), options.get_port());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let losses = Arc::new(AtomicUsize::new(0));
+    let left = losses.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let mut server = TcpStream::connect(&server).await.unwrap();
+            let left = left.clone();
+            tokio::spawn(async move {
+                let (mut asked, mut answer) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+                loop {
+                    tokio::select! {
+                        read = client.read(&mut asked) => {
+                            let Ok(length @ 1..) = read else { return };
+                            let asked = &asked[..length];
+                            server.write_all(asked).await.unwrap();
+                            let less = |left: usize| left.checked_sub(1);
+                            if asked.ends_with(b"COMMIT\0")
+                                && left.fetch_update(SeqCst, SeqCst, less).is_ok()
+                            {
+                                assert_ne!(server.read(&mut answer).await.unwrap(), 0);
+                                return;
+                            }
+                        }
+                        read = server.read(&mut answer) => {
+                            let Ok(length @ 1..) = read else { return };
+                            if client.write_all(&answer[..length]).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (port, losses)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_commit_whose_answer_is_lost_costs_no_text(pool: PgPool) {
+    let upstream = upstream().await;
+    let (port, losses) = forgetful_database(&pool).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = config(listener.local_addr().unwrap(), &upstream, quick_timing());
+    let behind = database(&pool).host("127.0.0.1").port(port);
+    let address = serve(listener, config, behind).await;
+    let device = Device::new(address, "redpill", "sk-alice").await;
+    device.make_vault().await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("slow", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+
+    // One while the text arrives, and those of the end.
+    losses.store(1, SeqCst);
+    until("a save is lost", || losses.load(SeqCst) == 0).await;
+    let mut events = device.follow(run, 0).await;
+    while !events.event().await.unwrap().to_string().contains("word99") {}
+    losses.store(2, SeqCst);
+    let last = events.events().await.pop().unwrap();
+    assert!(losses.load(SeqCst) < 2);
+    assert_eq!(last["event"]["state"], "done");
+    let stored = chat.stored(&device, reply).await;
+    assert_eq!(last["event"]["revision"], stored["revision"]);
+    assert_eq!(text_of(&chat.read(&device, reply).await), words(100));
+    assert_eq!(device.ended(run).await["state"], "done");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_title_without_a_receipt_is_not_used(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("untitled", "Hello");
+    device.put_run(run, &start).await;
+    assert_eq!(device.ended(run).await["state"], "done");
+    let stored = chat.read(&device, reply).await;
+    assert_eq!(text_of(&stored), words(5));
+    assert_eq!(stored["title"], Value::Null);
 }
 
 #[sqlx::test(migrations = false)]

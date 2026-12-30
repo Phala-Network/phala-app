@@ -1,0 +1,85 @@
+// Builds what the web app needs beside its own code, into src/nsh/chat/service/web:
+// the ACI verifier with its sealed channel, and the encryption of chats as WebAssembly.
+//
+// The verifier's `acceptedReleases` is not on npm yet, so it is built from a fixed
+// commit with `verifier.patch`. Without a lockfile there, the date fixes what npm installs.
+//
+// --test-root <file>: trusts the stand-in hardware described there ({"root", "pccs"})
+// in place of the vendor's. For tests only; the output says so in its first line.
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+
+const REPOSITORY = "https://github.com/Dstack-TEE/private-ai-gateway";
+const COMMIT = "6a2e0fee6456c8134b7fb2bd7abe64722d97e4e7";
+const INSTALLED_BEFORE = "2026-12-29";
+
+const here = import.meta.dirname;
+const root = path.resolve(here, "..");
+const output = path.join(root, "src/nsh/chat/service/web");
+const { values: { "test-root": testRoot } } = parseArgs({ options: { "test-root": { type: "string" } } });
+const run = (cwd, command, ...args) => execFileSync(command, args, { cwd, stdio: "inherit" });
+
+/** The verifier's source, patched and with its dependencies. Kept in .nsh between builds. */
+async function source() {
+  const patch = await readFile(path.join(here, "verifier.patch"), "utf8");
+  const kept = path.join(root, ".nsh/verifier");
+  const mark = path.join(kept, "built-from");
+  const from = `${COMMIT}\n${INSTALLED_BEFORE}\n${patch}`;
+  if (await readFile(mark, "utf8").catch(() => "") === from) return kept;
+  const clone = await mkdtemp(path.join(tmpdir(), "verifier-"));
+  try {
+    run(clone, "git", "init", "--quiet");
+    run(clone, "git", "fetch", "--quiet", "--depth", "1", REPOSITORY, COMMIT);
+    run(clone, "git", "checkout", "--quiet", COMMIT);
+    run(clone, "git", "apply", "--directory", "clients/verifier-ts", path.join(here, "verifier.patch"));
+    // Out of the repository, whose workspace would take the dependencies.
+    await rm(kept, { recursive: true, force: true });
+    await cp(path.join(clone, "clients/verifier-ts"), kept, { recursive: true });
+    run(kept, "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", `--before=${INSTALLED_BEFORE}`);
+    await writeFile(mark, from);
+  } finally {
+    await rm(clone, { recursive: true, force: true });
+  }
+  return kept;
+}
+
+const { build } = await import(path.join(await source(), "node_modules/esbuild/lib/main.js"));
+
+/** Swaps the vendor's root certificate and the address of its collateral for the stand-in's. */
+const trusting = ({ root: certificate, pccs }) => ({
+  name: "test-root",
+  setup({ onLoad }) {
+    const replaced = async (file, pattern, value) => {
+      const text = await readFile(file, "utf8");
+      if (!pattern.test(text)) throw new Error(`${file} has changed: the test root would not be used.`);
+      return { contents: text.replace(pattern, value), loader: "js" };
+    };
+    onLoad({ filter: /dcap-qvl\/src\/constants\.js$/ }, ({ path: file }) =>
+      replaced(file, /const TRUSTED_ROOT_CA_DER = [^;]+;/, `const TRUSTED_ROOT_CA_DER = Buffer.from(${JSON.stringify(certificate)}, "base64");`));
+    onLoad({ filter: /dcap-qvl\/src\/collateral\.js$/ }, ({ path: file }) =>
+      replaced(file, /const PHALA_PCCS_URL = [^;]+;/, `const PHALA_PCCS_URL = ${JSON.stringify(pccs)};`));
+  },
+});
+
+const verifier = await source();
+await cp(path.join(here, "verifier.ts"), path.join(verifier, "verifier.ts"));
+await rm(output, { recursive: true, force: true });
+await mkdir(output, { recursive: true });
+await build({
+  absWorkingDir: verifier, entryPoints: ["verifier.ts"], outfile: path.join(output, "verifier.js"),
+  bundle: true, format: "esm", minify: true, platform: "browser", target: "es2022", inject: ["./browser-shim.js"],
+  ...(testRoot && {
+    plugins: [trusting(JSON.parse(await readFile(testRoot, "utf8")))],
+    banner: { js: "// FOR TESTS ONLY: trusts stand-in hardware." },
+  }),
+});
+
+// `cargo build -p chat-records --lib --release --target wasm32-unknown-unknown` and
+// `wasm-bindgen --target web` made these.
+const records = path.join(root, ".nsh/records");
+await cp(path.join(records, "chat_records.js"), path.join(output, "records.js"));
+await cp(path.join(records, "chat_records_bg.wasm"), path.join(output, "records.wasm"));
+console.log(output);

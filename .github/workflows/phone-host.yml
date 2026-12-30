@@ -5,6 +5,7 @@ on:
   pull_request:
     paths: &paths
       - .github/workflows/phone-host.yml
+      - apps/desktop/chat-channel/**
       - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**
       - apps/desktop/phone/**

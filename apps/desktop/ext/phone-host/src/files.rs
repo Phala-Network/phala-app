@@ -1,8 +1,10 @@
-//! An export handed to the phone's share sheet.
+//! Files the phone's share sheet takes to other apps and brings from them.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use chat_channel::on_network;
@@ -12,6 +14,12 @@ use uuid::Uuid;
 
 /// In the app's private cache, which no backup includes.
 const EXPORTS: &str = "exports";
+
+/// One byte more than the shared UI takes, so that it says that a file is too large.
+const MAX_SHARED: u64 = 50 * 1024 * 1024 + 1;
+
+/// A shared file that nobody took in this time is left from an earlier run.
+const LEFT: Duration = Duration::from_secs(60);
 
 /// Files the user takes out of the app or brings in.
 #[module]
@@ -44,22 +52,83 @@ impl PhoneFiles {
         shared.map(drop).ok_or_else(not_shared)
     }
 
-    /// Deletes the exports of earlier runs. To be called once at the start.
+    /// Reads a file another app shared to this one, and deletes the copy that
+    /// the system made for it. A file anywhere else is refused.
+    pub async fn take(path: String) -> Result<Vec<u8>, JsError> {
+        let inbox = inbox();
+        on_disk(move || take(&inbox.ok_or(io::ErrorKind::NotFound)?, Path::new(&path)))
+            .await
+            .map_err(|_| JsError::Error("The shared file could not be read.".to_owned()))
+    }
+
+    /// Deletes what earlier runs left. To be called once at the start.
     pub async fn clean() -> Result<(), JsError> {
-        let Some(exports) = exports() else {
-            return Ok(());
-        };
-        match on_disk(move || fs::remove_dir_all(exports)).await {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(JsError::Error(
-                "Earlier exports could not be deleted.".to_owned(),
-            )),
-            _ => Ok(()),
-        }
+        let (exports, inbox) = (exports(), inbox());
+        on_disk(move || {
+            let exports = exports.map_or(Ok(()), fs::remove_dir_all);
+            let inbox = inbox.map_or(Ok(()), |inbox| remove_left(&inbox, LEFT));
+            found(exports).and(found(inbox))
+        })
+        .await
+        .map_err(|_| JsError::Error("Earlier files could not be deleted.".to_owned()))
     }
 }
 
 fn exports() -> Option<PathBuf> {
     cache_dir().map(|cache| cache.join(EXPORTS))
+}
+
+/// Where the system puts its copies of files that are shared to this app.
+#[cfg(target_os = "android")]
+fn inbox() -> Option<PathBuf> {
+    // The app's cache is `nsh/<id>` in the folder where NSH keeps the copies.
+    cache_dir().and_then(|cache| Some(cache.parent()?.parent()?.join("nsh-shared-files")))
+}
+
+#[cfg(not(target_os = "android"))]
+fn inbox() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| home.join("Documents/Inbox"))
+}
+
+fn take(inbox: &Path, path: &Path) -> io::Result<Vec<u8>> {
+    let (inbox, path) = (inbox.canonicalize()?, path.canonicalize()?);
+    if !path.starts_with(&inbox) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut content = Vec::new();
+    let read =
+        fs::File::open(&path).and_then(|file| file.take(MAX_SHARED).read_to_end(&mut content));
+    fs::remove_file(&path)?;
+    // Android's copies each have a folder of their own.
+    if let Some(folder) = path.parent().filter(|folder| *folder != inbox) {
+        fs::remove_dir(folder)?;
+    }
+    read.map(|_| content)
+}
+
+/// Deletes each entry that is older than `age`: a newer one may have started this run.
+fn remove_left(inbox: &Path, age: Duration) -> io::Result<()> {
+    for entry in fs::read_dir(inbox)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        if metadata.modified()?.elapsed().unwrap_or_default() < age {
+            continue;
+        }
+        if metadata.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Nothing there is nothing to delete.
+fn found(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 fn not_shared() -> JsError {
@@ -100,6 +169,28 @@ mod tests {
         for name in ["", "..", "../a.md", "/a.md", "a/b.md", "a.md/"] {
             assert!(write(&folder, name, "").is_err(), "{name:?}");
         }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_shared_file_is_read_once_and_only_from_the_inbox() {
+        let folder = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let inbox = folder.join("inbox");
+        let shared = write(&inbox.join("1"), "计划.txt", "内容").unwrap();
+        let own = write(&folder, "key", "secret").unwrap();
+        assert_eq!(take(&inbox, &shared).unwrap(), "内容".as_bytes());
+        assert!(!inbox.join("1").exists());
+        assert!(take(&inbox, &shared).is_err());
+        for outside in [own.clone(), inbox.join("../key")] {
+            assert!(take(&inbox, &outside).is_err(), "{outside:?}");
+        }
+        assert!(own.exists());
+
+        write(&inbox.join("2"), "a.txt", "").unwrap();
+        remove_left(&inbox, LEFT).unwrap();
+        assert!(inbox.join("2").exists());
+        remove_left(&inbox, Duration::ZERO).unwrap();
+        assert!(!inbox.join("2").exists());
         fs::remove_dir_all(folder).unwrap();
     }
 }

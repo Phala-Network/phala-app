@@ -13,6 +13,8 @@ export interface ChatHost {
   /** Saves a file where the user chooses. */
   saveFile?: SaveFile;
   readPdf?: ReadPdf;
+  /** Hands over what another app shares. What comes before anybody listens waits. Returns how to stop. */
+  incoming?: (receive: (shared: { text?: string; files: readonly File[] }) => void) => () => void;
   /**
    * Opens this device's encrypted storage for an account, for what the service
    * does not get, such as drafts. Called once at each start of the chat.
@@ -138,6 +140,7 @@ export function createChatStore(options: ChatStoreOptions) {
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
+    incoming: options.host?.incoming,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */

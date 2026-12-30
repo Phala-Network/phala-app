@@ -1,4 +1,4 @@
-import { announce, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
@@ -74,6 +74,12 @@ export function ChatPage(props: {
   const focusMessage = () => field?.focus();
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
+  cleanup(store.incoming?.(({ text, files }) => {
+    endEditing();
+    navigation.openChat();
+    if (text) store.unsent.writeDraft((draft) => ({ ...draft, text: draft.text ? `${draft.text}\n\n${text}` : text }));
+    void receive(store, { files: [...files], uris: [] });
+  }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },

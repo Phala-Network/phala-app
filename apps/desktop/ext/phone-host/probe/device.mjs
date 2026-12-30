@@ -88,6 +88,19 @@ function android(app) {
       return frame && Number(frame[2]) > Number(frame[1]) ? Number(frame[1]) : undefined;
     },
     sharing: () => /Chooser|Resolver/.test(focus()),
+    /** Another app shares this text to the app. */
+    shareText: (text) => shell(`am start -a android.intent.action.SEND -t text/plain -p ${app} --es android.intent.extra.TEXT '${text}'`),
+    /** The system's file app shares all it has, `one` among them, to the app called `name`. */
+    async shareFiles(one, name) {
+      shell("am start -a android.intent.action.VIEW_DOWNLOADS");
+      await this.hold(one);
+      await this.press("More options");
+      await this.press("Select all");
+      await this.press("Share");
+      await this.press(name);
+    },
+    /** What the system copied for the app. */
+    shared: () => shell(`cd /data/data/${app}/cache && find . -path '*/nsh-shared-files/*' -type f`).split("\n").filter(Boolean),
     closeShare: () => shell("input keyevent KEYCODE_BACK"),
     /** Shares with the first app of the sheet. */
     async share() {

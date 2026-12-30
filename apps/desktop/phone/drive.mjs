@@ -157,6 +157,39 @@ for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\
   });
 }
 
+// An iPhone gets text and links only through an extension, which the app has not yet.
+if (platform === "android") {
+  await test("text shared from another app opens the app with it, unsent", async () => {
+    phone.kill();
+    phone.shareText("Shared from elsewhere");
+    await until(() => phone.nodes().some(({ value }) => value === "Shared from elsewhere"), "the text did not arrive", 60);
+    await shot("shared-text");
+  });
+
+  await test("text shared while a message is edited goes to the draft", async () => {
+    await toList();
+    await press(CHAT);
+    await press("Edit message");
+    await see("Cancel editing");
+    phone.shareText("Shared while editing");
+    await until(() => !find("Cancel editing") && phone.nodes().some(({ value }) => value.includes("Shared while editing")), "the text did not arrive");
+    await shot("shared-while-editing");
+  });
+
+  await test("more files than a message takes, shared from the system's file app", async () => {
+    for (let note = 1; note <= 8; note++) {
+      writeFileSync(path.join(files, `note-${note}.txt`), `Note ${note}`);
+      phone.addFile(path.join(files, `note-${note}.txt`));
+    }
+    phone.kill();
+    await phone.shareFiles("note-1.txt", "Phala Test");
+    await see("A message takes up to 8 attachments.", 60);
+    await until(() => phone.nodes().filter(({ label }) => label.startsWith("Remove ")).length > 1, "no attachments");
+    await shot("shared-files");
+    await until(() => phone.shared().length === 0, "the system's copies are left");
+  });
+}
+
 await test("large text", async () => {
   phone.largeText(true);
   await see("Message");

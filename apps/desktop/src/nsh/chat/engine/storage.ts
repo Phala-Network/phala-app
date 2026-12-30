@@ -25,6 +25,8 @@ export interface DeleteDate {
 }
 
 export interface Erased {
+  /** `ChatStorage.readTo` from before the chat was read. */
+  readTo: number;
   messages: readonly ChatRecord[];
   images: readonly string[];
   /** Every compaction that covers one of the messages, as it still holds what they said. */
@@ -51,6 +53,11 @@ export interface ChatStorage {
   heads(): Promise<ChatHead[]>;
   /** Every record of one chat. */
   records(chat: string): Promise<ChatRecord[]>;
+  /**
+   * How far this device has read the changes of a chat, by the service's count.
+   * Asked before `records`, it says that whatever was deleted up to there is not among them.
+   */
+  readTo(chat: string): Promise<number>;
   /** One record as it is now. */
   record(chat: string, id: string): Promise<ChatRecord | undefined>;
   /**
@@ -140,6 +147,8 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       return heads.filter((head) => !over.includes(head));
     },
     records: async (chat) => readAll((await list()).filter(([owner]) => owner === chat)),
+    // Here nothing is ever behind.
+    readTo: async () => 0,
     record: read,
     write({ chat, id, revision, data }) {
       const written = last.then(async () => {

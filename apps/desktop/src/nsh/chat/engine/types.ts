@@ -218,6 +218,8 @@ export interface AssistantMessage extends MessageBase {
   verification?: Verification;
   /** The run that writes this reply, or the last one that did. */
   run: RunProgress;
+  /** It is no reply but a summary of the messages down to `parentId`, and stands in `Conversation.compactions`. */
+  compaction?: true;
 }
 
 export type Message = UserMessage | AssistantMessage;
@@ -243,6 +245,8 @@ export interface Conversation {
   updatedAt: number;
   /** Every version of every message, oldest first. `tree.ts` reads the path shown. */
   messages: readonly Message[];
+  /** Summaries that models read in place of earlier messages. Written by a run, like a reply. */
+  compactions?: readonly AssistantMessage[];
   /** Why `messages` is empty: they are read once the chat is opened. */
   body?: "absent" | "failed";
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
@@ -285,8 +289,10 @@ export interface TurnStore {
   };
   /** The user's message and the chat's summary, as far as they are not stored yet. */
   records: readonly ChatRecord[];
-  /** When the service deletes the chat by itself; `null` for never. */
-  deleteAt: number | null;
+  /** When the service deletes the chat by itself; `null` for never. Absent for a compaction, which leaves it as it is. */
+  deleteAt?: number | null;
+  /** For a compaction: `ChatStorage.readTo` from before its messages were read. */
+  readTo?: number;
 }
 
 /** One question to a model. The service answers it in a run of its own. */
@@ -294,7 +300,11 @@ export interface Turn {
   /** The run's id, a UUIDv7 made on this device. */
   id: string;
   model: string;
+  /** Write a summary of all this in place of a reply. */
+  compaction?: boolean;
   messages: readonly Message[];
+  /** The summary of what came before `messages`. */
+  summary?: string;
   instructions?: string;
   /** The last message is a reply that ended early: go on where it ends, and add to its parts. */
   resume?: boolean;

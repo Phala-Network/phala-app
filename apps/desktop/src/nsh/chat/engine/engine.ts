@@ -1,11 +1,12 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { dateFits, deleteDate } from "./auto-delete";
+import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
 import { BIN, type ChatStorage, type KeyValues } from "./storage";
-import { activePath, append, attachmentsOf, choose, reveal, shellOf, textOf, versionsOf, withFollowing } from "./tree";
+import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
   type MessagePart, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
@@ -20,6 +21,8 @@ export interface EngineOptions {
   device: KeyValues;
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
+  /** Tokens a model reads, when the catalog says so. Without it a chat is not summarised. */
+  contextLength?: (model: string) => number | undefined;
   /** Called once a message the user sent is stored in its chat. */
   onStored?: (messageId: string) => void;
   /**
@@ -94,6 +97,8 @@ export function createChatEngine(options: EngineOptions) {
   const stopKey = `chat.stop.${options.account}.`;
   /** How replies were asked for that are written in place of another. */
   const wishes = new Map<string, Again>();
+  /** Replies that a model refused as too long, by the compaction that makes room for them. */
+  const waiting = new Map<string, string>();
   /** Runs whose receipts are being checked. */
   const checking = new Set<string>();
   const lifetime = new AbortController();
@@ -164,10 +169,10 @@ export function createChatEngine(options: EngineOptions) {
   /** Reads a chat's messages, once, and goes on with the runs they still wait for. */
   const read = (id: string): Promise<void> => {
     if (!find(id)?.body) return Promise.resolve();
-    const task = reading.get(id) ?? records.messages(id).then((messages) => {
-      change(id, (conversation) => ({ ...conversation, body: undefined, messages: messages.map((message) =>
+    const task = reading.get(id) ?? records.messages(id).then(({ messages, compactions }) => {
+      change(id, (conversation) => ({ ...conversation, body: undefined, compactions, messages: messages.map((message) =>
         message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) }));
-      for (const message of messages) if (message.role === "assistant" && message.run.state === "open") void follow(id, message.id);
+      for (const message of [...messages, ...compactions]) if (message.role === "assistant" && message.run.state === "open") void follow(id, message.id);
       prove(id);
     }, () => change(id, (conversation) => ({ ...conversation, body: "failed" }))).finally(() => reading.delete(id));
     reading.set(id, task);
@@ -210,7 +215,8 @@ export function createChatEngine(options: EngineOptions) {
   /** Checks the receipts of the replies read so far. A reply that goes on meanwhile is checked again at its end. */
   const prove = (id: string) => {
     if (!open()) return;
-    for (const message of find(id)?.messages ?? []) if (message.role === "assistant") void proveReply(id, message);
+    const { messages = [], compactions = [] } = find(id) ?? {};
+    for (const message of [...messages, ...compactions]) if (message.role === "assistant") void proveReply(id, message);
   };
   const proveReply = async (id: string, { id: replyId, run, responses, verification, ...reply }: AssistantMessage) => {
     const receipts = receiptsToCheck({ ...reply, id: replyId, run, responses, verification });
@@ -289,7 +295,10 @@ export function createChatEngine(options: EngineOptions) {
     const { conversationId, replyId } = run;
     close(run);
     finishReply(conversationId, replyId, update);
+    const reply = replyOf(conversationId, replyId);
+    if (reply?.compaction) return goOn(conversationId, reply);
     noteEnd(conversationId, replyId);
+    if (reply) makeRoom(conversationId, reply);
   };
   const noteEnd = (id: string, replyId: string) => {
     suggestTitle(id, replyId);
@@ -359,7 +368,10 @@ export function createChatEngine(options: EngineOptions) {
             if (stored && stored.run.id !== before.run.id) return settle(run, () => stored);
           }
           start = false;
-          const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : records.start(id, replyId, async (store) => {
+          const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : turn.compaction ? records.compact(id, before, turn.messages, async (store) => {
+            attempt.signal.throwIfAborted();
+            return transport.start({ ...turn, store }, attempt.signal);
+          }) : records.start(id, replyId, async (store) => {
             attempt.signal.throwIfAborted();
             const deleteAt = deleteDate(find(id)!, state.settings.autoDeleteDays, now());
             const result = await transport.start({ ...turn, store: { ...store, deleteAt } }, attempt.signal);
@@ -488,6 +500,7 @@ export function createChatEngine(options: EngineOptions) {
   /** Ends all that goes on in a conversation about to be dropped. */
   const discard = (id: string) => {
     stop(id);
+    for (const { status, run } of find(id)?.compactions ?? []) if (status === "streaming") void cancel(run.id);
     for (const run of followers.values()) if (run.conversationId === id) close(run);
   };
 
@@ -498,11 +511,44 @@ export function createChatEngine(options: EngineOptions) {
     const conversation = find(id)!;
     const path = activePath(conversation);
     const { temporary } = conversation;
+    const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
     void follow(id, before.id, { before, turn: {
       id: begun.run.id, model: before.model, resume, instructions: state.settings.instructions || undefined,
-      messages: resume ? path : again?.messages ?? path.slice(0, -1), wish: again?.wish,
+      messages, summary: compaction && textOf(compaction), wish: again?.wish,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
+  };
+
+  /** Has the earlier messages summarised when the chat gets long, so that the next question does not have to wait, or once a model refused it. */
+  const makeRoom = (id: string, { id: replyId, model, error }: AssistantMessage) => {
+    const conversation = find(id);
+    const refused = error?.kind === "contextTooLong";
+    if (!conversation || conversation.binnedUntil || activePath(conversation).at(-1)?.id !== replyId) return;
+    let compaction = conversation.compactions?.find(({ status }) => status === "streaming");
+    if (!compaction) {
+      const parentId = nextToCover(conversation, options.contextLength?.(model), refused);
+      if (!parentId) return;
+      const path = activePath(conversation);
+      const { messages, compaction: earlier } = shortened(conversation, path.slice(0, path.findIndex((message) => message.id === parentId) + 1));
+      const before: AssistantMessage = {
+        role: "assistant", compaction: true, id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
+        run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
+      };
+      compaction = beginRun(before, { id: before.run.id, startedAt: now() });
+      change(id, (current) => ({ ...current, compactions: [...current.compactions ?? [], compaction!] }));
+      void follow(id, compaction.id, { before: compaction, turn: {
+        id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: state.settings.instructions || undefined,
+      } });
+    }
+    if (refused) waiting.set(compaction.id, replyId);
+  };
+
+  /** Asks again for the reply that waited for this compaction, unless the user went on meanwhile. */
+  const goOn = (id: string, compaction: AssistantMessage) => {
+    const reply = replyOf(id, waiting.get(compaction.id) ?? "");
+    waiting.delete(compaction.id);
+    if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
+    run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
   };
 
   /** Asks for a reply to the message shown last. */
@@ -516,8 +562,12 @@ export function createChatEngine(options: EngineOptions) {
     run(id, reply, { again });
   };
 
-  const replyOf = (id: string, replyId: string) => find(id)?.messages.find(
-    (message): message is AssistantMessage => message.id === replyId && message.role === "assistant");
+  /** A reply, or a compaction. */
+  const replyOf = (id: string, replyId: string) => {
+    const conversation = find(id);
+    return conversation?.messages.find((message): message is AssistantMessage => message.id === replyId && message.role === "assistant")
+      ?? conversation?.compactions?.find((compaction) => compaction.id === replyId);
+  };
   /** The one gate before a request: nothing leaves without a proven channel. */
   const open = () => state.channel.state === "verified";
   const streaming = (id: string) => Boolean(find(id)?.messages.some((message) => message.role === "assistant" && message.status === "streaming"));
@@ -754,9 +804,15 @@ export function createChatEngine(options: EngineOptions) {
         if (!conversation.temporary) records.remove(id);
         return;
       }
+      for (const { id: compactionId, status, run } of find(id)?.compactions ?? []) {
+        if (status !== "streaming") continue;
+        const follower = followers.get(compactionId);
+        if (follower) close(follower);
+        // The service itself stops the one of a chat it stores.
+        if (conversation.temporary) void cancel(run.id);
+      }
       change(id, (current) => {
-        const messages = current.messages.map((message) => gone.has(message.id) ? shellOf(message) : message);
-        const next = { ...current, messages };
+        const next = eraseFrom(current, gone);
         // An automatic title is made from how the chat began.
         const first = (messageId: string | null) => messageId === null || conversation.messages.some((message) => message.id === messageId && message.parentId === null);
         if (current.renamed || !conversation.messages.some((message) => gone.has(message.id) && first(message.parentId))) return next;
@@ -774,14 +830,17 @@ export function createChatEngine(options: EngineOptions) {
       const at = path.findIndex((message) => message.id === replyId);
       if (!conversation || conversation.temporary || at < 0 || streaming(id)) return;
       let parentId: string | null = null;
+      const copies = new Map<string, string>();
       const messages = path.slice(0, at + 1).filter(({ erased }) => !erased).map((message) => {
         // Images are kept by their id, and each chat has its own.
         const parts = message.parts.map((part) => part.type === "image" ? { ...part, id: newId() } : part);
         const copy = { ...message, id: newId(), parentId, parts };
-        parentId = copy.id;
+        copies.set(message.id, (parentId = copy.id));
         return copy;
       });
-      const next = { ...empty(), title, messages };
+      const compactions = (conversation.compactions ?? []).filter((compaction) => isUsable(compaction) && copies.has(compaction.parentId!))
+        .map((compaction) => ({ ...compaction, id: newId(), parentId: copies.get(compaction.parentId!)! }));
+      const next = { ...empty(), title, messages, compactions };
       show([next, ...state.conversations], next.id);
       save(next.id);
       renewDates();

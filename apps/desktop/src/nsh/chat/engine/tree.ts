@@ -64,6 +64,25 @@ export function shellOf({ role, id, parentId, createdAt }: Message): Message {
     : { role, ...place, model: "", status: "done", responses: [], run: { id: "", cursor: 0, at: 0, state: "over" } };
 }
 
+/** Whether one of these messages is among those a compaction summarises. */
+export function covers(messages: readonly Pick<Message, "id" | "parentId">[], { parentId }: Pick<Message, "parentId">, ids: ReadonlySet<string>): boolean {
+  const seen = new Set<string>();
+  for (let at = parentId; at && !seen.has(at); at = messages.find(({ id }) => id === at)?.parentId ?? null) {
+    if (ids.has(at)) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
+/** Leaves of these messages only their places, and nothing of what summarises them. The service ends any summary being written. */
+export function eraseFrom(conversation: Conversation, ids: ReadonlySet<string>): Conversation {
+  return {
+    ...conversation,
+    messages: conversation.messages.map((message) => ids.has(message.id) ? shellOf(message) : message),
+    compactions: conversation.compactions?.filter((compaction) => compaction.status !== "streaming" && !covers(conversation.messages, compaction, ids)),
+  };
+}
+
 /** Adds a message under its parent and shows it. */
 export function append(conversation: Conversation, message: Message): Conversation {
   return choose({ ...conversation, messages: [...conversation.messages, message] }, message);
@@ -87,7 +106,7 @@ export function reveal(conversation: Conversation, messageId: string): Conversat
 }
 
 /** The message's text, without its reasoning and attachments. */
-export function textOf(message: Message): string {
+export function textOf(message: Pick<Message, "parts">): string {
   let text = "";
   let apart = false;
   for (const part of message.parts) {

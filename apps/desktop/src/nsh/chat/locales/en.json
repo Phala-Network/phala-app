@@ -186,7 +186,6 @@
   "composer.unreachable": "The service could not be reached.",
   "composer.modelGone": "This chat's model is not available any more. Choose another model to go on.",
   "composer.filesTooLong": "These files may be longer than this model reads. Choose a model that reads more, or remove a file.",
-  "composer.nearlyFull": "This chat is close to the length this model reads. For a new topic, start a new chat.",
   "queue.title": "Queued messages",
   "queue.add": "Add to the queue",
   "queue.added": "Added to the queue.",
@@ -336,7 +335,7 @@
   "demo.state.unreachable": "Service does not answer",
   "demo.state.offline": "Offline",
   "demo.state.outOfCredit": "Out of credit",
-  "demo.state.nearlyFull": "Chat nearly full",
+  "demo.state.summarised": "Long chat is summarised",
   "demo.state.tooLong": "Chat too long",
   "demo.state.modelGone": "Model unavailable",
   "demo.state.unverified": "Reply not verified",
@@ -463,5 +462,11 @@
   "demo.vault.locked": "On another device",
   "demo.vault.failed": "Service not verified",
   "demo.vault.tampered": "Service answers for other chats",
-  "demo.vault.stopped": "Deletion was asked for"
+  "demo.vault.stopped": "Deletion was asked for",
+  "compact.running": "Summarising earlier messages…",
+  "compact.done": "Earlier messages summarised",
+  "compact.about": "The model reads this in place of the messages above. You can still read all of them.",
+  "compact.cost": "Tokens used: %{count}",
+  "compact.waiting": "This chat is too long for the model, so earlier messages are being summarised first. Your question is sent after that. Keep this page open.",
+  "demo.longChat": "Questions for the week"
 }

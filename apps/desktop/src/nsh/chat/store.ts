@@ -1,7 +1,6 @@
-import { batch, cleanup, computed, effect, network, signal } from "nsh";
+import { batch, cleanup, computed, effect, network, signal, untracked } from "nsh";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
-import { nearlyFull } from "./engine/history";
 import { activePath } from "./engine/tree";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
@@ -68,6 +67,7 @@ export function createChatStore(options: ChatStoreOptions) {
     storage: options.storage,
     account: options.account,
     device: options.device,
+    contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     onStored: (messageId) => unsent.noteStored(messageId),
     // Text that arrives within one frame renders once.
@@ -192,8 +192,6 @@ export function createChatStore(options: ChatStoreOptions) {
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
     unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),
-    /** Whether the next message may be more than the model reads. */
-    nearlyFull: computed(() => nearlyFull(messages(), selectedModel())),
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
     /** Whether the service has yet to confirm a stop. */
     stopping: computed(() => messages().some((message) => message.role === "assistant" && message.run.state === "cancelling")),

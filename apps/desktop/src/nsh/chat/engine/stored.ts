@@ -4,7 +4,7 @@
 // know stay as they are.
 import type { ChatRecord } from "./storage";
 import { shellOf } from "./tree";
-import type { Conversation, Message } from "./types";
+import type { AssistantMessage, Conversation, Message } from "./types";
 
 const VERSION = 1;
 
@@ -33,7 +33,8 @@ export function headOf({ title, renamed, pinned, archived, unread, createdAt, up
 }
 
 export function decodeMessage(data: string): Message {
-  const message = decode<Message>(data);
+  const message = decode<Message | (Omit<AssistantMessage, "role"> & { role: "compaction" })>(data);
+  if (message.role === "compaction") return { ...message, role: "assistant", compaction: true };
   return message.erased ? shellOf(message) : message;
 }
 
@@ -43,9 +44,9 @@ export function encodeMessage(message: Message): string {
   if (erased) return encode({ role, id, parentId, createdAt, erased });
   const parts = message.parts.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
   if (message.role === "user") return encode({ ...message, parts });
-  const { status, error, verification } = message;
+  const { status, error, verification, compaction, ...reply } = message;
   return encode({
-    ...message, parts,
+    ...reply, status, parts, role: compaction ? "compaction" : role,
     // A refused Continue says so only here.
     error: status === "error" ? error : undefined,
     // A check without a result is made again by whoever reads the reply.

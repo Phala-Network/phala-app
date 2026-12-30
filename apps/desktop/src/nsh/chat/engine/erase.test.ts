@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
-import { decode, encode, recordsOf } from "./stored";
+import { decode, encode, encodeMessage, recordsOf } from "./stored";
 import { activePath, textOf, versionsOf } from "./tree";
 import { ChatError, type ChatTransport, type Conversation, type Message, type MessagePart } from "./types";
 import { contextOf } from "./wire";
@@ -29,7 +29,7 @@ async function saved(wrap: (storage: ChatStorage) => ChatStorage = (storage) => 
   const storage = plainStorage(values);
   for (const record of recordsOf(chat)) await storage.write(record);
   await storage.writeBlob("chat", "picture", "data:image/png;base64,AA==");
-  const summary = (id: string, parentId: string) => storage.write({ chat: "chat", id, revision: 1, data: encode({ role: "compaction", id, parentId, createdAt: 9, summary: "What was said" }) });
+  const summary = (id: string, parentId: string) => storage.write({ chat: "chat", id, revision: 1, data: encodeMessage({ ...reply(id, parentId, 9), compaction: true } as Message) });
   await summary("early", "a1b");
   await summary("late", "a2");
   const open = async () => {

@@ -409,6 +409,8 @@ async fn web_search(
 async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(request["provider"]["aci_verified"], true);
+    let cache_key = request["prompt_cache_key"].as_str().unwrap();
+    assert!(cache_key.len() >= 32);
     if request["stream"] != true {
         let answer = json!({ "choices": [{ "message": { "content": "\nA planted title\n" } }] });
         return Json(answer).into_response();

@@ -8,17 +8,34 @@
 //!
 //! An app deleted and installed again starts without keys on both.
 
-use std::{fs, io, path::Path, sync::Arc};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+};
 
 use chat_host::SealedValues;
 use keyring_core::{CredentialStore, Error};
 use nsh_core::data_dir;
 
+struct Folders {
+    data: PathBuf,
+    copies: PathBuf,
+}
+
+static FOLDERS: OnceLock<Folders> = OnceLock::new();
+
+/// NSH tells them only on its own thread, and keys are read on others.
+pub(crate) fn find_folders() {
+    if let (Some(data), Some(copies)) = (data_dir(), chat_host::copies()) {
+        let _ = FOLDERS.set(Folders { data, copies });
+    }
+}
+
 pub(crate) fn values() -> Result<SealedValues, String> {
-    let data = data_dir().ok_or("There is no place for files.")?;
+    let Folders { data, copies } = FOLDERS.get().ok_or("There is no place for files.")?;
     let folder = data.join("chats");
-    let copies = chat_host::copies().ok_or("There is no place for files.")?;
-    for folder in [&folder, &copies] {
+    for folder in [&folder, copies] {
         keep_out_of_backups(folder).map_err(|error| error.to_string())?;
     }
     Ok(SealedValues::new(folder, || {
@@ -89,8 +106,11 @@ fn open() -> Result<Arc<CredentialStore>, Error> {
 #[cfg(target_os = "ios")]
 fn forget_earlier_install(store: &dyn keyring_core::api::CredentialStoreApi) -> Result<(), Error> {
     let failed = |error: io::Error| Error::NoStorageAccess(Box::new(error));
-    let folder = data_dir().ok_or_else(|| Error::NotSupportedByStore("no folder".into()))?;
-    let installed = folder.join("phala-chat.installed");
+    let Folders { data, .. } = FOLDERS
+        .get()
+        .ok_or_else(|| Error::NotSupportedByStore("no folder".into()))?;
+    fs::create_dir_all(data).map_err(failed)?;
+    let installed = data.join("phala-chat.installed");
     if !installed.try_exists().map_err(failed)? {
         for entry in store.search(&std::collections::HashMap::from([(
             "service",

@@ -17,6 +17,7 @@ mod shared;
 fn module(registry: &mut Registry) {
     chat_host::keep_values_with(key_store::values);
     registry
+        .setup(key_store::find_folders)
         .module::<files::PhoneFiles>()
         .module::<lock::PhoneLock>();
     #[cfg(feature = "mock-service")]

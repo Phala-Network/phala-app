@@ -1,4 +1,4 @@
-//! HTTPS client for Private AI Proxy's ACI commands.
+//! HTTPS client for Phala's ACI commands.
 //!
 //! No WebPKI chain validation: ACI's root of trust is the attested keyset
 //! (§1.1), not a CA. The handshake records the observed leaf SPKI sha256

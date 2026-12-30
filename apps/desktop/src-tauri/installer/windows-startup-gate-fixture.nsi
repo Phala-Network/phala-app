@@ -1,6 +1,6 @@
 Unicode true
 !pragma warning error 6000
-Name "Private AI Proxy startup gate fixture"
+Name "Phala startup gate fixture"
 OutFile "${OUTPUT}"
 SilentInstall silent
 RequestExecutionLevel user
@@ -38,7 +38,7 @@ ${StrCase}
 ; Tauri declares these after loading the hooks.
 Var PassiveMode
 Var UpdateMode
-!define PRODUCTNAME "Private AI Proxy startup gate fixture"
+!define PRODUCTNAME "Phala startup gate fixture"
 !define UNINSTKEY "${MANUPRODUCTKEY}"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"

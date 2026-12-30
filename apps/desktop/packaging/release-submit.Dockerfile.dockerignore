@@ -1,6 +1,7 @@
 **
 !package.json
 !package-lock.json
+!nsh.json
 !scripts/
 !scripts/*.mjs
 !scripts/*.sh

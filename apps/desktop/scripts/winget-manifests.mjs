@@ -13,6 +13,8 @@ export function wingetAssets(version) {
 
 export async function writeWingetManifests(output, { version, repository, revision, releaseDate, releaseNotesUrl }, assets) {
   const { productName, bundle } = JSON.parse(await readFile(new URL("../src-tauri/tauri.conf.json", import.meta.url)));
+  // The Windows installer registers the name people see (installer/windows.nsh).
+  const { name } = JSON.parse(await readFile(new URL("../nsh.json", import.meta.url)));
   const { license } = JSON.parse(await readFile(new URL("../package.json", import.meta.url)));
   const { publisher, homepage, shortDescription, longDescription } = bundle;
   const compact = (value) => value.replace(/[^a-zA-Z0-9]/g, "");
@@ -32,9 +34,9 @@ export async function writeWingetManifests(output, { version, repository, revisi
     await write("version", "", { DefaultLocale: locale });
     await write("defaultLocale", `.locale.${locale}`, {
       PackageLocale: locale, Publisher: publisher, PublisherUrl: homepage,
-      PublisherSupportUrl: `${web}/issues`, PackageName: cli ? `${productName} CLI` : productName,
+      PublisherSupportUrl: `${web}/issues`, PackageName: cli ? `${name} CLI` : name,
       PackageUrl: web, License: license, LicenseUrl: `${web}/blob/${revision}/LICENSE`,
-      ShortDescription: cli ? `${productName} command-line client` : shortDescription,
+      ShortDescription: cli ? `${name} command-line client` : shortDescription,
       Description: longDescription, ReleaseNotesUrl: releaseNotesUrl,
     });
     await write("installer", ".installer", {
@@ -42,7 +44,7 @@ export async function writeWingetManifests(output, { version, repository, revisi
       ...(cli ? { NestedInstallerType: "portable", Commands: [aliases[0]], ArchiveBinariesDependOnPath: true } : {
         Scope: bundle.windows.nsis.installMode === "currentUser" ? "user" : "machine",
         ProductCode: productName,
-        AppsAndFeaturesEntries: [{ DisplayName: productName, Publisher: publisher, ProductCode: productName }],
+        AppsAndFeaturesEntries: [{ DisplayName: name, Publisher: name, ProductCode: productName }],
       }),
       ReleaseDate: releaseDate,
       Installers: assets.filter((asset) => asset.cli === cli).map(({ arch, name, url, sha256 }) => ({

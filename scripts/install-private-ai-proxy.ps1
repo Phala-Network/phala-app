@@ -39,8 +39,8 @@ function Start-InstalledBackend {
     # open. Wait only for the CLI's readiness result.
     $Process = Start-Process -FilePath $Executable -ArgumentList 'service', 'start' -WindowStyle Hidden -PassThru
     try {
-        if (!$Process.WaitForExit(75000)) { throw 'Timed out restarting the Private AI Proxy service' }
-        if ($Process.ExitCode -ne 0) { throw "Cannot restart the Private AI Proxy service (exit code $($Process.ExitCode))" }
+        if (!$Process.WaitForExit(75000)) { throw 'Timed out restarting the Phala service' }
+        if ($Process.ExitCode -ne 0) { throw "Cannot restart the Phala service (exit code $($Process.ExitCode))" }
     } finally {
         $Process.Dispose()
     }
@@ -143,7 +143,7 @@ try {
 
     if (Test-Path -LiteralPath $InstallDir) {
         if (!(Test-Path -LiteralPath $OldExecutable -PathType Leaf)) {
-            throw "$InstallDir is not a Private AI Proxy CLI installation"
+            throw "$InstallDir is not a Phala CLI installation"
         }
         $OldVersion = (& $OldExecutable --version).Trim()
         if ($LASTEXITCODE -ne 0 -or $OldVersion -notmatch '^private-ai-proxy \d+\.\d+\.\d+') {
@@ -160,11 +160,11 @@ try {
             # Windows locks the running backend's directory. Keep the session
             # for the replacement, using the same shutdown mode as NSIS /UPDATE.
             $Restart = & $StagedExecutable --json service installer-restart --install-dir $InstallDir
-            if ($LASTEXITCODE -ne 0) { throw "Cannot prepare the existing Private AI Proxy service for restart" }
+            if ($LASTEXITCODE -ne 0) { throw "Cannot prepare the existing Phala service for restart" }
             $RestartBackend = ($Restart | ConvertFrom-Json).wasRunning
         } else {
             & $OldExecutable --yes service stop | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Cannot stop the existing Private AI Proxy service" }
+            if ($LASTEXITCODE -ne 0) { throw "Cannot stop the existing Phala service" }
         }
         & $OldExecutable --yes cli uninstall | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Cannot remove the existing CLI registration" }
@@ -177,7 +177,7 @@ try {
     $MovedStage = $true
     $NewExecutable = Join-Path $InstallDir "private-ai-proxy.exe"
     & $NewExecutable cli install | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Cannot register the Private AI Proxy CLI in the user PATH" }
+    if ($LASTEXITCODE -ne 0) { throw "Cannot register the Phala CLI in the user PATH" }
     $InstalledVersion = (& (Join-Path $InstallDir "pap.cmd") --version).Trim()
     if ($LASTEXITCODE -ne 0 -or $InstalledVersion -ne "private-ai-proxy $Version") {
         throw "Installed pap command failed its version check"
@@ -194,7 +194,7 @@ try {
         Remove-Item -LiteralPath $BackupDir -Recurse -Force
         $MovedExisting = $false
     }
-    Write-Host "Installed Private AI Proxy $Version"
+    Write-Host "Installed Phala $Version"
     Write-Host "Commands are in $InstallDir. Open a new terminal if this directory was newly added to PATH."
 } catch {
     $InstallError = $_
@@ -216,7 +216,7 @@ try {
         try {
             Start-InstalledBackend $OldExecutable
         } catch {
-            Write-Warning "Cannot restart the previous Private AI Proxy service: $($_.Exception.Message)"
+            Write-Warning "Cannot restart the previous Phala service: $($_.Exception.Message)"
         }
     }
     throw $InstallError

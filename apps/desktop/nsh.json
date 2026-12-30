@@ -1,5 +1,5 @@
 {
-  "name": "Private AI Proxy",
+  "name": "Phala",
   "id": "org.dstack.private-ai-proxy",
   "version": "0.17.0",
   "entry": "src/nsh/App.tsx",
@@ -8,7 +8,7 @@
     "macos": "src-tauri/icons/icon.png",
     "windows": "src-tauri/icons/icon.png",
     "linux": "src-tauri/icons/icon.png",
-    "web": "brand/dstack/icon/default.png"
+    "web": "brand/phala/icon/default.png"
   },
   "schemes": [
     "org.dstack.private-ai-proxy"
@@ -26,7 +26,7 @@
   },
   "singleInstance": true,
   "window": {
-    "title": "Private AI Proxy",
+    "title": "Phala",
     "titleBar": {
       "style": "hidden",
       "height": 48

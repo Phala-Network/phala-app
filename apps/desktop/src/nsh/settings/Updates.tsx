@@ -9,7 +9,7 @@ import { parentDirectory } from "../../shared/lib/format";
 import { afterReset, changeChannel, checkForUpdates, checks, ready, restartable, restartToUpdate, statusLabel, updates } from "./update-state";
 import { Code, confirm, failure, Link, List, Notice, operation, Row, SectionTitle } from "./controls";
 
-const PRODUCT_NAME = "Private AI Proxy";
+const PRODUCT_NAME = "Phala";
 const confirmingRestart = signal(false);
 /** The app restarts into a release it already downloaded; the web UI has the service install one. */
 const UPDATE_LABEL = isWeb ? "Install Update" : "Restart to Update";

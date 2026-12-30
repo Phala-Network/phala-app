@@ -385,7 +385,7 @@ jobs:
         run: |
           prerelease=true latest=false
           if [[ "$CHANNEL" == stable ]]; then prerelease=false latest=true; fi
-          gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$latest" --title "Private AI Proxy v$VERSION"
+          gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$latest" --title "Phala v$VERSION"
 
   publish-linux-repos:
     needs: release

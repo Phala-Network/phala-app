@@ -1,6 +1,6 @@
-# Install Private AI Proxy
+# Install Phala
 
-Private AI Proxy ships as the `pap` CLI and a desktop app. Install the CLI with
+Phala ships as the `pap` CLI and a desktop app. Install the CLI with
 the native script, Homebrew, npm, GitHub Releases, or the signed APT, RPM, and pacman
 repositories. Install the desktop app from the [Mac App Store](https://apps.apple.com/app/private-ai-proxy/id6814051406),
 the Homebrew cask, GitHub Releases, or the signed APT, RPM, and pacman repositories.
@@ -30,7 +30,7 @@ instructions apply to 0.12.0 and later. If you are upgrading from 0.1 or an
 early 0.2 prerelease,
 see [configuration upgrade steps](../apps/desktop/docs/configuration.md#upgrading-from-01-or-a-02-prerelease).
 
-For help with Private AI Proxy, email [support@redpill.ai](mailto:support@redpill.ai).
+For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 
 ## Native install (recommended)
 
@@ -370,7 +370,7 @@ For the standalone CLI, run this command.
 sudo pacman -Syu private-ai-proxy-cli
 ```
 
-Future `sudo pacman -Syu` runs upgrade Private AI Proxy with the rest of the
+Future `sudo pacman -Syu` runs upgrade Phala with the rest of the
 system. To switch to beta, download
 `https://pkg.redpill.ai/arch/private-ai-proxy-beta.conf`, replace the entire
 `[private-ai-proxy]` section with its contents, and run `sudo pacman -Syu`.
@@ -390,6 +390,9 @@ On macOS, install the desktop app from the
 [Mac App Store](https://apps.apple.com/app/private-ai-proxy/id6814051406) or
 download the signed DMG from
 [GitHub Releases](https://github.com/Dstack-TEE/private-ai-gateway/releases).
+If the app is already installed as Private AI Proxy, update it from
+**Settings > About** instead: the update renames it to Phala and keeps your
+settings, command and login item.
 GitHub Releases also provides signed Windows NSIS installers, Linux DEB, RPM,
 and Arch packages for the desktop app and CLI, and portable CLI archives.
 
@@ -479,7 +482,7 @@ backend to the new version.
 
 Switching between the desktop and CLI packages with APT or DNF runs the
 outgoing package's uninstall cleanup. This stops protection and restores the
-agent settings managed by Private AI Proxy, including removing provider entries
+agent settings managed by Phala, including removing provider entries
 it created. After installing the other package, run `pap start` as your usual
 user, or open the desktop app and choose **Start Protection** if protection
 is off. Reconnect any agents you want to use with protection.
@@ -505,7 +508,7 @@ remove the configuration for the channels you enabled.
   repository section and its key.
 
 Before removing a CLI installation without a removal hook, quit the desktop
-app if open and run the following as the user who ran Private AI Proxy. If
+app if open and run the following as the user who ran Phala. If
 login supervision is unavailable, continue with the stop and offline restore.
 
 ```sh

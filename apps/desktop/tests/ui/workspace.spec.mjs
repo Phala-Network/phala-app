@@ -40,7 +40,7 @@ test("workspace dialogs retain the originating page and its filters", async ({ p
   const button = (name) => page.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog");
   await page.goto("https://pap.test/");
-  await expect(page).toHaveTitle("Overview · Private AI Proxy");
+  await expect(page).toHaveTitle("Overview · Phala");
   await button("Privacy verification").click();
   await expect(dialog).toHaveAccessibleName("Privacy verification");
   await expect(page).toHaveURL("https://pap.test/?section=privacy");
@@ -65,10 +65,10 @@ test("workspace dialogs retain the originating page and its filters", async ({ p
   await page.goBack();
   await expect(page).toHaveURL("https://pap.test/settings");
   await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveTitle("Settings · Private AI Proxy");
+  await expect(page).toHaveTitle("Settings · Phala");
   await page.goForward();
   await expect(page).toHaveURL("https://pap.test/usage");
-  await expect(page).toHaveTitle("Usage · Private AI Proxy");
+  await expect(page).toHaveTitle("Usage · Phala");
 
   const usage = "https://pap.test/usage?range=30d&rows=50";
   await page.goto(usage);
@@ -232,7 +232,7 @@ test("a page open across an upgrade reloads once, and not after a restart of the
   await reconnected();
   expect(documents).toBe(2);
   await expect(page).toHaveURL("https://pap.test/settings");
-  await expect(page).toHaveTitle("Settings · Private AI Proxy");
+  await expect(page).toHaveTitle("Settings · Phala");
 });
 
 test("a failed version check is retried while the reconnected stream stays open", async ({ page }) => {
@@ -284,7 +284,7 @@ test("signing in on a page left open across an upgrade reloads it", async ({ pag
   await page.goto("https://pap.test/");
   await page.getByRole("textbox", { name: "Password" }).fill("test");
   await page.getByRole("button", { name: "Sign In" }).click();
-  await expect(page).toHaveTitle("Overview · Private AI Proxy");
+  await expect(page).toHaveTitle("Overview · Phala");
   expect(documents).toBe(2);
 });
 

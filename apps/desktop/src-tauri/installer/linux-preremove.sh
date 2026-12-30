@@ -49,7 +49,7 @@ elif [ "$cleanup" -eq 1 ] && [ -x "$pap" ]; then
       /*) [ -d "$home" ] || continue ;;
       *) continue ;;
     esac
-    # Avoid creating state for users who never used Private AI Proxy. The
+    # Avoid creating state for users who never used Phala. The
     # default Linux data and settings paths cover the supported layout.
     [ -d "$home/.local/share/org.dstack.private-ai-proxy" ] \
       || [ -d "$home/.config/private-ai-proxy" ] || continue

@@ -11,13 +11,14 @@ const [dmg] = process.argv.slice(2);
 assert.ok(dmg, "Supply the built DMG path");
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const config = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.conf.json"), "utf8"));
+const { productName } = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.macos.conf.json"), "utf8"));
 const layout = config.bundle.macOS.dmg;
 const mount = await mkdtemp(path.join(tmpdir(), "pap-dmg-layout-"));
 let mounted = false;
 try {
   execFileSync("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount, path.resolve(dmg)], { timeout: 30_000, stdio: "pipe" });
   mounted = true;
-  const output = execFileSync("osascript", ["-", mount, `${config.productName}.app`], {
+  const output = execFileSync("osascript", ["-", mount, `${productName}.app`], {
     encoding: "utf8",
     timeout: 20_000,
     input: `on run argv

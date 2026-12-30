@@ -10,7 +10,7 @@ runs it by hand, before tagging any beta or stable release
 fresh `ubuntu:24.04` container. There it installs the package, Node.js and
 each agent with the agent's official installer as an unprivileged user. It
 checks that every agent reports its resolved version, and runs each agent once
-so that it creates the configuration folder Private AI Proxy detects. Once no
+so that it creates the configuration folder Phala detects. Once no
 process of that user is left running, `agents.test.mjs` (`node:test`) starts
 protection with a RedPill profile and checks, for each agent:
 
@@ -148,7 +148,7 @@ before the relogin check. The npm row installs the exact target version into
 the same nvm prefix. The default `NODE_VERSION=latest` for this installation
 resolves to the latest Node 24 release. All rows check the CLI version, that
 the enabled login service starts the upgraded backend, and that a saved
-Private AI Proxy preference survives. Live runs connect OpenCode and make a
+Phala preference survives. Live runs connect OpenCode and make a
 request before the upgrade, then check the connection and make a request after
 relogin. Where the upgrade itself restarts the backend, they also make one
 before anything else restarts it.

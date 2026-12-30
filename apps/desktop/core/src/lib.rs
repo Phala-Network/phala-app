@@ -1,4 +1,4 @@
-//! The client side of Private AI Proxy, shared by the desktop shell, the CLI
+//! The client side of Phala, shared by the desktop shell, the CLI
 //! and the backend: renderer contracts, the management API and its client,
 //! the local endpoint, backend launch, the settings file, app paths and
 //! owner-only file primitives. It links no database; its HTTP clients are the

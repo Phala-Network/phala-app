@@ -1,10 +1,10 @@
-# Private AI Proxy npm distribution
+# Phala npm distribution
 
-For help with Private AI Proxy, email [support@redpill.ai](mailto:support@redpill.ai).
+For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 
 The npm release uses a single package name, `private-ai-proxy`, the way
 [`@openai/codex`](https://www.npmjs.com/package/@openai/codex) does. Every
-Private AI Proxy release publishes seven versions of it:
+Phala release publishes seven versions of it:
 
 - the wrapper `private-ai-proxy@<version>`, which provides the `pap`,
   `private-ai-proxy` and `aci` commands; its [package README](private-ai-proxy/README.md)
@@ -114,7 +114,7 @@ on `PATH`, with pnpm and bun, and upgrades a global install across releases.
 ## Release
 
 After a versioned `desktop-v*` release is published, the Direct release worker
-dispatches the `Private AI Proxy npm packages` workflow at that release tag and
+dispatches the `Phala npm packages` workflow at that release tag and
 waits for it. The publish job lives in its own top-level workflow so that its
 GitHub OIDC identity matches the npm trusted publisher. A manual workflow
 dispatch remains available for a package-only review, or to finish an

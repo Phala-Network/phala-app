@@ -1,4 +1,4 @@
-//! Console credential helper bundled next to Private AI Proxy. Codex
+//! Console credential helper bundled next to Phala. Codex
 //! (`auth.command`) and Claude Code (`apiKeyHelper`) run it as
 //! `private-ai-proxy-helper --agent-token <agent>`; it prints that agent's
 //! machine-local token and exits. It reads only the private token files the
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
         .and_then(|token| {
             token.ok_or_else(|| {
                 format!(
-                    "No active Private AI Proxy credential. Open {}, enable protection, and reconnect this agent if it needs attention. After disconnecting, restart the agent to reload its restored configuration.",
+                    "No active Phala credential. Open {}, enable protection, and reconnect this agent if it needs attention. After disconnecting, restart the agent to reload its restored configuration.",
                     PRODUCT_NAME
                 )
             })

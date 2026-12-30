@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs as root in a fresh ubuntu:24.04 container: system packages, Node.js,
-# the Private AI Proxy package under test, and the unprivileged test user.
+# the Phala package under test, and the unprivileged test user.
 set -euo pipefail
 
 # Retries a refused connection, a failed one, or a download that stalls below

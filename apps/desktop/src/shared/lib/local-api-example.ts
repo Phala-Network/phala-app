@@ -21,7 +21,7 @@ export function exampleModels(kind: ExampleKind, models: ModelSummary[]): ModelS
 }
 
 const imagePrompt = "A watercolor lighthouse at dawn";
-const embeddingInput = "Private AI Proxy keeps requests verified";
+const embeddingInput = "Phala keeps requests verified";
 const audioFile = "audio.wav";
 // cURL saves the base64 response instead of printing it. The SDK examples name
 // the image by its bytes, since a provider may return JPEG whatever was asked.

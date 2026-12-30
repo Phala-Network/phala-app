@@ -1,7 +1,7 @@
 [package]
 name = "private-ai-proxy-desktop"
 version.workspace = true
-description = "Private AI Proxy desktop installer metadata"
+description = "Phala desktop installer metadata"
 authors = ["Dstack-TEE"]
 license = "Apache-2.0"
 edition = "2021"

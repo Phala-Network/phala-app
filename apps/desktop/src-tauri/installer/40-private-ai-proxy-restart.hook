@@ -4,6 +4,6 @@ Operation = Upgrade
 Target = usr/lib/systemd/user/private-ai-proxy.service
 
 [Action]
-Description = Restarting running Private AI Proxy user services...
+Description = Restarting running Phala user services...
 When = PostTransaction
 Exec = /usr/libexec/private-ai-proxy/restart-user-service pacman

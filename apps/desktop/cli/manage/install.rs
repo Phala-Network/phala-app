@@ -177,6 +177,8 @@ mod platform {
     enum CommandState {
         Missing,
         ManagedLink,
+        /// Names the path this app had before an update renamed it.
+        RenamedLink,
         Executable,
     }
 
@@ -236,7 +238,7 @@ mod platform {
             }
         }
         for (path, state) in commands {
-            if matches!(state, CommandState::ManagedLink) {
+            if matches!(state, CommandState::ManagedLink | CommandState::RenamedLink) {
                 fs::remove_file(&path).map_err(|_| format!("Cannot remove {}", path.display()))?;
             }
         }
@@ -290,8 +292,11 @@ mod platform {
         let commands = command_states(executable, directory)?;
         let mut created: Vec<PathBuf> = Vec::new();
         for (path, state) in commands {
-            if !matches!(state, CommandState::Missing) {
-                continue;
+            match state {
+                CommandState::Missing => {}
+                CommandState::RenamedLink => fs::remove_file(&path)
+                    .map_err(|_| format!("Cannot replace {}", path.display()))?,
+                CommandState::ManagedLink | CommandState::Executable => continue,
             }
             if symlink(executable, &path).is_err() {
                 for path in created {
@@ -314,6 +319,10 @@ mod platform {
         };
 
         if metadata.file_type().is_symlink() {
+            let previous = desktop_core::launch::path_before_rename(executable);
+            if previous.is_some() && fs::read_link(command_path).ok() == previous {
+                return Ok(CommandState::RenamedLink);
+            }
             let target = command_path.canonicalize().map_err(|_| {
                 format!(
                     "Refusing to replace broken or inaccessible link {}",
@@ -445,7 +454,7 @@ mod platform {
         let directory = PathBuf::from("/usr/local/bin");
         match command_state(executable, &directory.join("private-ai-proxy")) {
             Ok(CommandState::ManagedLink | CommandState::Executable) => Some(directory),
-            Ok(CommandState::Missing) | Err(_) => None,
+            Ok(CommandState::Missing | CommandState::RenamedLink) | Err(_) => None,
         }
     }
 
@@ -454,7 +463,7 @@ mod platform {
         let directory = PathBuf::from("/usr/bin");
         match command_state(executable, &directory.join("private-ai-proxy")) {
             Ok(CommandState::ManagedLink | CommandState::Executable) => Some(directory),
-            Ok(CommandState::Missing) | Err(_) => None,
+            Ok(CommandState::Missing | CommandState::RenamedLink) | Err(_) => None,
         }
     }
 
@@ -520,6 +529,36 @@ mod platform {
                 command_state(&executable, &directory.join("private-ai-proxy")).unwrap(),
                 CommandState::ManagedLink
             ));
+        }
+
+        #[test]
+        fn links_follow_an_app_that_an_update_renamed() {
+            let root = tempdir().unwrap();
+            let root = root.path().canonicalize().unwrap();
+            let app = |name: &str| root.join(name).join("Contents/MacOS/private-ai-proxy");
+            let (previous, current) = (app("Private AI Proxy.app"), app("Phala.app"));
+            let directory = root.join("bin");
+            fs::create_dir(&directory).unwrap();
+            for path in [&previous, &current] {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, b"private-ai-proxy").unwrap();
+            }
+            register_commands(&previous, &directory).unwrap();
+
+            // Two installed copies: the links stay with the one that owns them.
+            assert!(register_commands(&current, &directory).is_err());
+            assert_eq!(directory.join("pap").canonicalize().unwrap(), previous);
+
+            fs::remove_dir_all(root.join("Private AI Proxy.app")).unwrap();
+            assert!(
+                !inspect(&current, &directory, None, false)
+                    .unwrap()
+                    .installed
+            );
+            register_commands(&current, &directory).unwrap();
+            for name in desktop_core::distribution::commands() {
+                assert_eq!(directory.join(name).canonicalize().unwrap(), current);
+            }
         }
 
         #[test]

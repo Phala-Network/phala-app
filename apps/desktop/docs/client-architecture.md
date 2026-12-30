@@ -1,4 +1,4 @@
-# Private AI Proxy architecture
+# Phala architecture
 
 Status: implemented.
 
@@ -7,7 +7,7 @@ Status: implemented.
 | Component | Responsibility | Implementation |
 | --- | --- | --- |
 | Private AI Gateway | Remote attested inference service and signed receipts | `src/aggregator`, `src/middleware` |
-| Private AI Proxy | Desktop app, `pap` CLI and backend service: profiles, agent connections, verification and usage | `apps/desktop` |
+| Phala | Desktop app, `pap` CLI and backend service: profiles, agent connections, verification and usage | `apps/desktop` |
 | Local backend | Sessions, configuration transactions, local API and verifier task ownership | `apps/desktop/runtime`, `apps/desktop/agent-bridge` |
 | `private-ai-proxy` | The `pap` CLI: management and ACI protocol commands | `apps/desktop/cli` |
 | `private-ai-proxy-service` | Per-user backend entry point | `apps/desktop/cli/service.rs` |
@@ -24,14 +24,14 @@ argument parsing or terminal prompting.
 There is one user-facing executable, whose commands and aliases are in
 [CLI](cli.md), and one relying-party verifier. Managed mode adds lifecycle
 events for process integration and post-delivery receipt auditing.
-The Private AI Proxy package owns the user-facing CLI, its managed service binary,
+The Phala package owns the user-facing CLI, its managed service binary,
 and its relying-party ACI modules under `apps/desktop/cli/aci`; shared protocol
 encoding lives in `aci-protocol` and shared policy-neutral verification
 mechanisms in `aci-verify`, both used from
 [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at a pinned commit. The CLI always includes its managed
 runtime because every supported build and package ships both executable targets.
 
-Private AI Gateway and Private AI Proxy are independent projects. Gateway owns
+Private AI Gateway and Phala are independent projects. Gateway owns
 its service-side ACI implementation; PAP owns its relying-party verification,
 audit, and local-proxy implementation. Neither Rust package imports the other;
 both depend on the neutral `aci-protocol` crate for wire types and deterministic
@@ -291,14 +291,21 @@ on an unattended machine needs no unlocked OS keychain.
 
 ## Application identity
 
-The display name is Private AI Proxy, with by dstack TEE attribution.
+The app is shown as Phala, with the tagline Private AI. Installers and
+packages still identify the installation as Private AI Proxy (see "Branding" in
+the [README](../README.md#branding)).
 The application identifier is `org.dstack.private-ai-proxy`; storage and
 credential services use the new identity. The local client key is `sk-pap-`
 followed by 64 lowercase hexadecimal characters; it authenticates local
 inference, not backend administration. Old beta configuration is not migrated.
 
-Windows uses the official Tauri NSIS template with branded artwork and
-no legacy-installation branches. Linux packages use the Private AI Proxy name.
+Updating a macOS app installed as `Private AI Proxy.app` renames it to
+`Phala.app` in place. The new version then moves its command links and login
+item to the new path.
+
+Windows uses the official Tauri NSIS template with branded artwork. Its hooks
+rename the shortcuts and the Installed apps entry of earlier versions. Linux
+packages keep the `private-ai-proxy` name.
 
 ## Sources
 

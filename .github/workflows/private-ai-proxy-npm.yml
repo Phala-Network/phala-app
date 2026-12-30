@@ -1,4 +1,4 @@
-name: Private AI Proxy npm packages
+name: Phala npm packages
 
 on:
   workflow_dispatch:

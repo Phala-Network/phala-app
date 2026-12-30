@@ -15,7 +15,7 @@ pub(super) enum Recovery {
 }
 
 const CLAUDE_SWITCH_DRIFT: &str =
-    "Claude Code's provider switch changed outside the app. Access is paused. Reconnect to restore Private AI Proxy routing.";
+    "Claude Code's provider switch changed outside the app. Access is paused. Reconnect to restore Phala routing.";
 
 impl Projector {
     fn active_helper(&self) -> &Path {
@@ -295,7 +295,7 @@ impl Projector {
                         directory.parent().and_then(Path::parent).ok_or(AgentError::InvalidState)?.to_path_buf()
                     } else { directory.to_path_buf() };
                 // Hermes falls back to the root auth store for named profiles.
-                let name = doc.get_str(&provider("name")).unwrap_or_else(|| PRODUCT_NAME.to_string());
+                let name = doc.get_str(&provider("name")).unwrap_or_else(|| INSTALL_NAME.to_string());
                 for path in [directory.join("auth.json"), root.join("auth.json")] {
                     let auth = read_auth_document(&path)?;
                     if let Some(pool) = auth.get("credential_pool") {
@@ -688,7 +688,7 @@ impl Projector {
             {
                 status.connected = false;
                 status.attention = Some(
-                    "An OpenClaw agent entry selects another provider, so that agent is not routed through Private AI Proxy. Choose a private-ai-proxy model for the entry.".to_string(),
+                    "An OpenClaw agent entry selects another provider, so that agent is not routed through Phala. Choose a private-ai-proxy model for the entry.".to_string(),
                 );
             } else if let (Some(catalog), Some(model)) =
                 (catalog, selected_model(agent, doc.as_ref()))
@@ -714,7 +714,7 @@ impl Projector {
                         status.connected = false;
                         status.attention = Some(
                             "OpenCode's selected model uses another provider, so this agent is not \
-                             routed through Private AI Proxy. Choose a private-ai-proxy model to \
+                             routed through Phala. Choose a private-ai-proxy model to \
                              use the connection.".to_string(),
                         );
                     }

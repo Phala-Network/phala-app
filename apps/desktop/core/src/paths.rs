@@ -1,4 +1,4 @@
-//! Where Private AI Proxy keeps per-user settings and state, resolved
+//! Where Phala keeps per-user settings and state, resolved
 //! identically by the desktop shell, the CLI, the backend and the credential
 //! helper.
 

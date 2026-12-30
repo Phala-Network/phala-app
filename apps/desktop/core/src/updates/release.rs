@@ -143,7 +143,7 @@ impl<'a> VerifiedChecksums<'a> {
                 && signature.verify(subkey, checksums).is_ok()
         });
         if !signed {
-            return Err("SHA256SUMS was not signed by the Private AI Proxy release key".into());
+            return Err("SHA256SUMS was not signed by the Phala release key".into());
         }
         Ok(Self(
             std::str::from_utf8(checksums).map_err(|_| "SHA256SUMS is not UTF-8")?,

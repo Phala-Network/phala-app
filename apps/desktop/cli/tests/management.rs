@@ -954,7 +954,7 @@ fn an_app_left_open_across_an_update_keeps_the_newer_backend() {
     wait("connected");
     backend.run(&["service", "stop", "--yes"]);
     let newer = NewerBackend::start(&backend, &endpoint);
-    let updated = "Private AI Proxy was updated. Restart it to use the new version.";
+    let updated = "Phala was updated. Restart it to use the new version.";
     let refused: Value = serde_json::from_str(&wait("\"refused\"")).unwrap();
     assert_eq!(
         refused,
@@ -1769,7 +1769,7 @@ fn service_log_keeps_diagnostics_but_never_secrets() {
     for entry in fs::read_dir(&logs).unwrap() {
         log.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
     }
-    assert!(log.contains("Private AI Proxy backend"), "{log}");
+    assert!(log.contains("Phala backend"), "{log}");
     assert!(log.contains("Protection error"), "{log}");
     for secret in [API_KEY, WEB_PASSWORD, "$argon2"] {
         assert!(!log.contains(secret), "the service log contains {secret}");
@@ -2053,7 +2053,7 @@ fn reset_settings_preserves_user_data_and_requires_explicit_consent() {
     assert!(!refused.status.success());
     assert_eq!(backend.run(&["settings", "show"]), before);
     let occupied = TcpListener::bind("127.0.0.1:4180")
-        .expect("127.0.0.1:4180 is in use outside the tests; stop the local Private AI Proxy");
+        .expect("127.0.0.1:4180 is in use outside the tests; stop the local Phala");
     let failed = backend
         .command(&["settings", "reset", "--yes", "--json"])
         .output()

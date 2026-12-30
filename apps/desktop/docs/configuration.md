@@ -1,6 +1,6 @@
 # Settings files
 
-Private AI Proxy keeps every user setting in two TOML files in one settings
+Phala keeps every user setting in two TOML files in one settings
 directory, which holds nothing else:
 
 | File | Holds | Permissions |
@@ -259,7 +259,7 @@ helper's DACL may grant modification rights only to those principals.
   `deepseek/deepseek-flash-latest` when it recommends none. Changing an agent's model
   keeps its connection authorized. An unavailable model or one from another provider
   can show a notice. Changing routing or credential settings inside the
-  Private AI Proxy provider pauses that agent without restoring its file
+  Phala provider pauses that agent without restoring its file
   while protection is running. Reconnect projects the recorded settings again,
   and Disconnect or stopping protection restores the saved configuration
   while keeping a default model you selected from another provider.
@@ -284,11 +284,11 @@ helper's DACL may grant modification rights only to those principals.
   other providers.
   Oh My Pi keeps its model and settings files in its native configuration tree after [`omp config init-xdg`](https://github.com/can1357/oh-my-pi/blob/49dc75e819b075b9dccdb6bce5e2100195f85a00/packages/coding-agent/src/cli/commands/init-xdg.ts).
   In Oh My Pi's companion `config.yml` or `config.yaml`, a global
-  `disabledProviders` entry for Private AI Proxy pauses access. Path-scoped
+  `disabledProviders` entry for Phala pauses access. Path-scoped
   provider filters and `enabledModels` restrictions can show a notice while
   the connection stays authorized.
   Adding a Claude Code provider switch pauses access. Reconnect to restore
-  Private AI Proxy routing.
+  Phala routing.
 - **Model settings follow the model list.** Each agent gets the facts the
   service lists for every model, in the agent's own fields: context and output
   limits, input modalities, tool support, prices and reasoning.

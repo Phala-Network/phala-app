@@ -1,4 +1,4 @@
-//! ACI command arguments for Private AI Proxy, built on clap's derive API.
+//! ACI command arguments for Phala, built on clap's derive API.
 
 use std::ffi::OsString;
 

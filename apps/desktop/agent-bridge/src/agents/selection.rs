@@ -173,7 +173,7 @@ fn read(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// The Private AI Proxy model a connected Pi or Oh My Pi has selected, which
+/// The Phala model a connected Pi or Oh My Pi has selected, which
 /// people change in the agent.
 pub(super) fn selected_model(agent: Agent, record: &Connection) -> Option<String> {
     let journal = record.selection.as_ref()?;

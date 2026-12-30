@@ -5,6 +5,7 @@ import lightIcon from "./assets/app-icon-light.png";
 import darkIcon from "./assets/app-icon-dark.png";
 import { api, backendConnected, backendUnavailable, startBackend, startingBackend, initialize, isWeb, navigate, notify, page, pages, report, retryConnection, signIn, state, status, titles, type Page } from "./session";
 import { Button, Card, Field, Icon, IconButton, icons, Muted, PressTarget } from "./ui";
+import { TAGLINE } from "../shared/contracts";
 import { errorMessage } from "../shared/lib/error-message";
 import { Notifications } from "./ui/Notifications";
 import { PageSheets } from "./ui/Sheet";
@@ -46,8 +47,8 @@ function Brand() {
       <Image src={appIcon()} class="size-9" />
       <If when={!compact()}>
         <View class="flex-1 gap-0.5">
-          <Text class="text-sm font-semibold text-foreground max-[780px]:text-xs">Private AI Proxy</Text>
-          <Text class="text-xs text-muted-foreground">by dstack TEE</Text>
+          <Text class="text-sm font-semibold text-foreground max-[780px]:text-xs">Phala</Text>
+          <Text class="text-xs text-muted-foreground">{TAGLINE}</Text>
         </View>
       </If>
     </View>
@@ -77,7 +78,7 @@ function Login() {
       <View class="w-full max-w-sm gap-5 rounded-(--radius-card) border border-border bg-card p-6 shadow-sm">
         <View class="gap-3">
           <Image src={appIcon()} class="size-10" />
-          <Text class="text-lg font-medium text-foreground">Sign in to Private AI Proxy</Text>
+          <Text class="text-lg font-medium text-foreground">Sign in to Phala</Text>
           <Muted text="Enter the web UI password." />
         </View>
         <View class="gap-2">
@@ -150,7 +151,7 @@ function Workspace(props: { focus?: () => void }) {
   if (props.focus) DesktopMenus(props.focus, request);
   return (
     <View class="flex-1 flex-row">
-      <Head title={`${titles[page()]} · Private AI Proxy`} />
+      <Head title={`${titles[page()]} · Phala`} />
       <Navigation usageCache={usageCache} />
       <View class="flex-1 bg-background">
         <View desktop={{ windowDrag: true }} class="justify-center pt-2" style={{

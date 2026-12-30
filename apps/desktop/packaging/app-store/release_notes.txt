@@ -1,5 +1,5 @@
 0.17.0
-Private AI Proxy now requires a Mac with Apple silicon.
+Phala now requires a Mac with Apple silicon.
 New agent connections start on a model your service recommends, or on DeepSeek Flash Latest, which follows the newest DeepSeek Flash version.
 Recommended models appear first in the model list and in your agents' model pickers.
 The model you pick in Pi or Oh My Pi stays selected when the model catalog changes or protection restarts.

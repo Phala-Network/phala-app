@@ -1,4 +1,4 @@
-//! Unified Private AI Proxy CLI, including the ACI protocol commands.
+//! Unified Phala CLI, including the ACI protocol commands.
 mod manage;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -10,7 +10,7 @@ use std::{ffi::OsStr, io::IsTerminal, path::Path};
 #[command(
     name = "private-ai-proxy",
     version = desktop_core::protocol::BUILD_VERSION,
-    about = "Private AI Proxy: manage local protection and verify confidential AI services",
+    about = "Phala: manage local protection and verify confidential AI services",
     long_about = "Manage profiles, coding agents and local protection, or verify and audit ACI services without starting the background service."
 )]
 struct Cli {

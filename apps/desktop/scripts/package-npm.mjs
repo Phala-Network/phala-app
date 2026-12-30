@@ -86,7 +86,7 @@ export function platformManifest({ platform, arch, version }) {
   return {
     name: npmPackageName,
     version: platformPackageVersion(version, platform, arch),
-    description: `Native Private AI Proxy binaries for ${target}`,
+    description: `Native Phala binaries for ${target}`,
     license: "Apache-2.0",
     repository: {
       type: "git",

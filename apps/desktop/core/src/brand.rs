@@ -8,22 +8,22 @@ use crate::contracts::ServiceProvider;
 #[macro_export]
 macro_rules! product_name {
     () => {
-        "Private AI Proxy"
+        "Phala"
     };
 }
-/// `productName` in src-tauri/tauri.conf.json.
+/// The name people see. `name` and `window.title` in nsh.json, `productName` in
+/// src-tauri/tauri.macos.conf.json and `PAP_DISPLAY_NAME` in
+/// src-tauri/installer/windows.nsh.
 pub const PRODUCT_NAME: &str = product_name!();
+/// `productName` in src-tauri/tauri.conf.json. It keys the installed app: the
+/// Windows install directory, uninstall and startup entries, the Linux packages
+/// and the WinGet identifier. It also named the macOS app before `Phala.app`. Changing it would install a second copy. Connected
+/// agents also store it as the provider name.
+pub const INSTALL_NAME: &str = "Private AI Proxy";
 /// `bundle.publisher` in src-tauri/tauri.conf.json.
 pub const ORGANIZATION_NAME: &str = "Dstack TEE";
-/// [`BYLINE`] as a literal, for `concat!`.
-#[macro_export]
-macro_rules! byline {
-    () => {
-        "by dstack TEE"
-    };
-}
-/// The renderer receives it as a generated constant.
-pub const BYLINE: &str = byline!();
+/// Shown under the name. The renderer receives it as a generated constant.
+pub const TAGLINE: &str = "Private AI";
 pub const SERVICE_NAME: &str = ServiceProvider::DEFAULT.label();
 pub const SERVICE_DEFAULT_URL: &str = match ServiceProvider::DEFAULT.preset_url() {
     Some(url) => url,
@@ -80,7 +80,7 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../../src-tauri/tauri.conf.json"))
                 .expect("tauri.conf.json is valid JSON");
-        assert_eq!(config["productName"], PRODUCT_NAME);
+        assert_eq!(config["productName"], INSTALL_NAME);
         assert_eq!(config["identifier"], APP_IDENTIFIER);
         assert_eq!(
             config["plugins"]["deep-link"]["desktop"]["schemes"],

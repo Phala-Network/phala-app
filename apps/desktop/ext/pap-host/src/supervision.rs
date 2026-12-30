@@ -14,7 +14,7 @@ pub(crate) fn at_startup(client: &Client) -> Option<String> {
     match supervisor::enable().and_then(|enabled| client.handoff_to_supervisor().map(|_| enabled)) {
         Ok(true) => notice_once(
             "login-service-auto-enable-notice-shown",
-            "Private AI Proxy now runs in the background so protection survives restarts; turn off in Settings.",
+            "Phala now runs in the background so protection survives restarts; turn off in Settings.",
         ),
         Ok(false) => None,
         Err(error) => {

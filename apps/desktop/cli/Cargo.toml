@@ -1,7 +1,7 @@
 [package]
 name = "private-ai-proxy"
 version.workspace = true
-description = "Private AI Proxy command-line client and user backend"
+description = "Phala command-line client and user backend"
 license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.98"

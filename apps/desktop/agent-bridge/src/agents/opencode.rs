@@ -319,7 +319,7 @@ pub(super) fn opencode_provider(
         .collect();
     Ok(json!({
         "npm": "@ai-sdk/openai-compatible",
-        "name": PRODUCT_NAME,
+        "name": INSTALL_NAME,
         "options": {
             "baseURL": api,
             "apiKey": opencode_file_reference(token_path)?,

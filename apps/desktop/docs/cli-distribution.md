@@ -1,6 +1,6 @@
-# Private AI Proxy CLI distribution
+# Phala CLI distribution
 
-Private AI Proxy has one CLI, `pap`; [CLI](cli.md) lists its commands and
+Phala has one CLI, `pap`; [CLI](cli.md) lists its commands and
 aliases. The desktop app packages and the standalone CLI packages contain the
 same three executables, and none ships a separate `aci` executable:
 
@@ -19,7 +19,7 @@ lookup.
 | Platform | Desktop app package | Executable location | CLI registration |
 | --- | --- | --- | --- |
 | Windows | NSIS | The three executables are siblings in the selected app directory | The installer calls `private-ai-proxy cli install`. It records ownership only when it inserts a current-user PATH entry. |
-| macOS | arm64 DMG app | `Private AI Proxy.app/Contents/MacOS` | The app registers the bundled CLI automatically on startup without elevation. |
+| macOS | arm64 DMG app | `Phala.app/Contents/MacOS` | The app registers the bundled CLI automatically on startup without elevation. |
 | Linux | DEB, RPM, or Arch package | `/usr/bin` | The package manager owns all three paths; no registration command is required. |
 
 When updating a Windows desktop installation in place and the installed CLI supports upgrade resume,
@@ -61,7 +61,7 @@ The registration is idempotent and never replaces an unrelated command. To
 register manually without opening the app:
 
 ```bash
-"/Applications/Private AI Proxy.app/Contents/MacOS/private-ai-proxy" cli install
+"/Applications/Phala.app/Contents/MacOS/private-ai-proxy" cli install
 ```
 
 The preferred command path is `~/.local/bin/pap`; `private-ai-proxy` and `aci`
@@ -166,7 +166,7 @@ bundle while enrolled leaves the LaunchAgent pointing at the old location,
 which the moved app reports as foreign. Move the app back and disable the
 service before moving it again. If the old location is unavailable, inspect
 `~/Library/LaunchAgents/org.dstack.private-ai-proxy.backend.plist` and confirm
-it points to your old Private AI Proxy app. Unload the job with
+it points to your old Phala app. Unload the job with
 `launchctl bootout "gui/$(id -u)/org.dstack.private-ai-proxy.backend"` if it
 is loaded, delete that plist, and turn the setting on from the new location.
 
@@ -234,7 +234,7 @@ how it is updated.
 builds unsigned test packages of the committed version and never creates a
 release; `package_only` skips the full verification.
 
-- Tags are `desktop-v<semver>` and titles are `Private AI Proxy v<semver>`.
+- Tags are `desktop-v<semver>` and titles are `Phala v<semver>`.
 - Beta versions use `x.y.z-beta.n`; stable versions use `x.y.z`.
 - Release notes are the release's `CHANGELOG.md` section, which the release
   job places with `scripts/release-notes.mjs` between the download links
@@ -248,7 +248,7 @@ release; `package_only` skips the full verification.
   checks a package's CycloneDX SBOM attestations instead.
 - Public assets use `private-ai-proxy-<version>-<platform>-<arch>.<format>` or
   `private-ai-proxy-cli-<version>-<platform>-<arch>.<format>`.
-- Stable Private AI Proxy releases become the repository's Latest release. Beta releases
+- Stable Phala releases become the repository's Latest release. Beta releases
   and updater-feed releases never replace Latest. Stable releases also advance
   the beta updater feed when they are newer than its latest beta.
 

@@ -66,7 +66,7 @@ const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_LIMIT: usize = 4;
 const SUPERVISION_RECHECK: Duration = Duration::from_secs(10);
 const STARTUP_IN_PROGRESS: &str = "Background service startup or an update is already in progress.";
-const OTHER_BUILD: &str = "A background service of another Private AI Proxy version is running. Run pap service start to replace it.";
+const OTHER_BUILD: &str = "A background service of another Phala version is running. Run pap service start to replace it.";
 const OTHER_INSTALLATION: &str = "The running background service belongs to another installation. Update it through its owning package manager.";
 /// A package manager updated this installation while an older client was
 /// open: the newer backend stays, and only restarting the client catches up.
@@ -1120,7 +1120,7 @@ async fn open_at(endpoint: &Path, timeout: Duration) -> io::Result<Connection> {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "Incompatible Private AI Proxy background service; update the client and background service together",
+                    "Incompatible Phala background service; update the client and background service together",
                 )
             })?;
         Ok(Connection { sender, version })

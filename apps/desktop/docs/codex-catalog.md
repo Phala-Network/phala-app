@@ -1,6 +1,6 @@
 # Codex catalog
 
-Private AI Proxy bundles the **Codex 0.157.1 catalog baseline**. Replacement
+Phala bundles the **Codex 0.157.1 catalog baseline**. Replacement
 also passes the live E2E with Codex 0.163.0; its model schema and configuration
 loader accept this catalog without a refresh. Other client versions may reject
 its schema; PAP does not detect versions or provide legacy compatibility.

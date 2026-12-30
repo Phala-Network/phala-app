@@ -1,30 +1,30 @@
-# Private AI Proxy
+# Phala
 
 <a href="https://apps.apple.com/app/private-ai-proxy/id6814051406"><img alt="Download on the Mac App Store" src="https://toolbox.marketingtools.apple.com/api/badges/download-on-the-mac-app-store/black/en-us?size=250x83" height="40"></a>
 
 [![npm](https://img.shields.io/npm/v/private-ai-proxy?label=npm)](https://www.npmjs.com/package/private-ai-proxy)
 
-Private AI Proxy is the local client for confidential AI services. It
+Phala is the local client for confidential AI services. It
 verifies an ACI service, exposes a machine-local API, and projects that API into
 supported coding agents without giving those agents the provider credential.
 It ships as a desktop app and the `pap` CLI, which both manage one per-user
 background service. This directory holds all of them and their packaging.
 
-On macOS, closing the main window with the red button or ⌘W keeps Private AI
-Proxy in the menu bar and removes it from the app switcher and Dock. Pinned
-Dock shortcuts stay in place. Choose **Open Private AI Proxy** in the menu
+On macOS, closing the main window with the red button or ⌘W keeps Phala
+ in the menu bar and removes it from the app switcher and Dock. Pinned
+Dock shortcuts stay in place. Choose **Open Phala** in the menu
 bar to restore the window and Dock icon. Minimize (⌘M) and Hide (⌘H) keep
 the Dock icon.
 
-For help with Private AI Proxy, email [support@redpill.ai](mailto:support@redpill.ai).
+For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 
-Private AI Proxy and the remote Private AI Gateway are independent projects that
+Phala and the remote Private AI Gateway are independent projects that
 share only neutral protocol crates; [Architecture](docs/client-architecture.md#project-boundary)
 describes the boundary.
 
 ## Documentation
 
-Using Private AI Proxy:
+Using Phala:
 
 - [Install](../../docs/private-ai-proxy-install.md): the CLI and the desktop app
 - [CLI reference](docs/cli.md): every `pap` command, including connecting agents
@@ -60,7 +60,7 @@ Working on it:
 | `agent-bridge` | Coding-agent bridge: Local API proxy, agent tokens, catalog, reversible agent configuration, and the `private-ai-proxy-helper` binary |
 | [`aci-protocol`](https://github.com/Dstack-TEE/private-ai-gateway/tree/main/crates/aci-protocol) | Shared ACI wire types and deterministic encoding rules |
 | [`aci-verify`](https://github.com/Dstack-TEE/private-ai-gateway/tree/main/crates/aci-verify) | Shared policy-neutral ACI verification mechanisms: report binding, dstack event-log replay and KMS custody chain, declared TLS selection |
-| [`brand`](brand/dstack/README.md) | Source branding and icon assets |
+| [`brand`](brand/phala/README.md) | Source branding and icon assets |
 | [`npm`](npm/README.md) | npm packaging of the CLI |
 | `scripts` | Reproducible build, packaging, and release tooling |
 
@@ -163,7 +163,7 @@ pointing at the Local API until `pap stop --offline` restores them without a
 background service. The Windows uninstaller and Linux package removal hooks attempt
 cleanup automatically. Before moving the macOS app to the Trash, choose
 **Stop Background Service and Quit** and turn off login supervision if enabled, or run these
-commands as the user who ran Private AI Proxy. If login supervision is
+commands as the user who ran Phala. If login supervision is
 unavailable, continue with the last two commands.
 
 ```sh
@@ -320,15 +320,20 @@ Product identity is committed where each consumer reads it:
 - `nsh.json` names the app, window title, identifier and URL scheme. Keep
   `src-tauri/tauri.conf.json` in sync for the installer metadata, publisher,
   artwork and DMG layout. `core/src/brand.rs` defines the product name,
-  identifier and publisher for Rust, and its unit test fails when
-  they differ from the config. The identifier names the data directory and
+  install name, identifier and publisher for Rust, and its unit test fails when
+  they differ from the manifests. The app is shown as "Phala"
+  (`PRODUCT_NAME`). `productName` in the installer config stays "Private AI
+  Proxy" (`INSTALL_NAME`): it keys the Windows installation and the Linux and
+  WinGet package names, so changing it would install a second copy beside the
+  first. People still see "Phala" everywhere: `tauri.macos.conf.json` names the
+  app `Phala.app`, and `installer/windows.nsh` names the shortcuts and the
+  Installed apps entry. The identifier names the data directory and
   credential namespace, so a mismatch would split user data.
-- `core/src/brand.rs` also holds the byline and the support link, and derives
+- `core/src/brand.rs` also holds the tagline and the support link, and derives
   the default service from `ServiceProvider::DEFAULT`; the renderer receives
-  the byline and the providers as generated contracts. Prose and the byline
-  write the brand as upstream does, lowercase `dstack` ("by dstack TEE", as in
-  the installer wordmark); "Dstack TEE" appears only as the publisher and
-  copyright holder, the organization's registered name.
+  the tagline and the providers as generated contracts. The tagline is "Private
+  AI", as in the installer wordmark; "Dstack TEE" appears only as the publisher
+  and copyright holder.
 - `package.json` `bugs.email`: the support contact, used as the Linux package
   maintainer address.
 - Images: `src-tauri/icons/` (from `tauri icon`, plus the Icon Composer project
@@ -343,12 +348,12 @@ Product identity is committed where each consumer reads it:
   (164×314, the NSIS sizes) and `brand-dmg-background.png` (660×440, matching
   `bundle.macOS.dmg`).
 
-Source artwork and its provenance are in [`brand/dstack`](brand/dstack/README.md).
+Source artwork and its provenance are in [`brand/phala`](brand/phala/README.md).
 Regenerate the desktop icons with Tauri's icon command, then commit the files
 that `bundle.icon` lists:
 
 ```bash
-npm exec tauri icon brand/dstack/icon/app-icon.png -- -o /tmp/icons
+npm exec tauri icon brand/phala/icon/app-icon.png -- -o /tmp/icons
 ```
 
 A second brand updates the manifest, installer config, `brand.rs`, app assets

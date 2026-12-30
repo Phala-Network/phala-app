@@ -88,8 +88,7 @@ fn stable_location() -> Result<(), String> {
         .map_err(|_| "Cannot locate the installed application".to_string())?;
     if desktop_core::paths::transient_macos_app_path(&executable) {
         return Err(
-            "Move Private AI Proxy to a stable location before installing the pap command"
-                .to_string(),
+            "Move Phala to a stable location before installing the pap command".to_string(),
         );
     }
     Ok(())

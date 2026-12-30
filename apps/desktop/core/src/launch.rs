@@ -57,6 +57,22 @@ pub fn service_executable() -> Result<PathBuf, String> {
     sibling_executable(SERVICE_BINARY)
 }
 
+/// Where `executable` was before a macOS update renamed the app: the NSH
+/// updater moves `Private AI Proxy.app` to `Phala.app` beside it. The command
+/// links and the login item still name that path. None while an app is there.
+#[cfg(unix)]
+pub fn path_before_rename(executable: &std::path::Path) -> Option<PathBuf> {
+    // <name>.app/Contents/MacOS/<executable>
+    let bundle = executable.ancestors().nth(3)?;
+    if bundle.file_name()? != format!("{}.app", crate::brand::PRODUCT_NAME).as_str() {
+        return None;
+    }
+    let previous = bundle.with_file_name(format!("{}.app", crate::brand::INSTALL_NAME));
+    std::fs::symlink_metadata(&previous)
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        .then(|| previous.join(executable.strip_prefix(bundle).unwrap_or(executable)))
+}
+
 pub(crate) fn sibling_executable(name: &str) -> Result<PathBuf, String> {
     let current = std::env::current_exe()
         .map_err(|error| format!("Cannot locate the application executable: {error}"))?;

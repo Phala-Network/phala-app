@@ -1,6 +1,6 @@
-# Private AI Proxy CLI
+# Phala CLI
 
-`pap` is the command-line interface of Private AI Proxy. It manages the same
+`pap` is the command-line interface of Phala. It manages the same
 per-user background service as the desktop app, without an open window, and
 includes the ACI verification commands. Every installation keeps the
 `private-ai-proxy` executable, `private-ai-proxy-service` and the credential
@@ -12,7 +12,7 @@ run the same executable with the same commands. On an interactive terminal
 outside `--json` and `--json-events`, `aci` prints a one-line note pointing to
 `pap`. Use `pap` or `private-ai-proxy` in new scripts and documentation.
 
-For help with Private AI Proxy, email [support@redpill.ai](mailto:support@redpill.ai).
+For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 
 ## First Run
 
@@ -887,7 +887,7 @@ Start protection with `pap start`, then add the Local API as a custom provider
 in [Magpie](https://github.com/yetone/magpie).
 
 ```sh
-magpie provider add "Private AI Proxy" url=http://127.0.0.1:4180/v1 key="$(pap token show)"
+magpie provider add "Phala" url=http://127.0.0.1:4180/v1 key="$(pap token show)"
 ```
 
 Magpie [skips automatic balance probes on loopback hosts](https://github.com/yetone/magpie/blob/main/internal/provider/balance_probe.go).

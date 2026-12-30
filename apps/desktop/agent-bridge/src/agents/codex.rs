@@ -8,7 +8,7 @@ const CODEX_BASE_INSTRUCTIONS: &str = include_str!("../../resources/codex/prompt
 pub(super) fn codex_catalog(catalog: &Catalog) -> Result<serde_json::Value, String> {
     let mut bundled: serde_json::Value =
         serde_json::from_str(include_str!("../../resources/codex/models.json")).map_err(|_| {
-            "The app-owned Codex model catalog is invalid. Reinstall Private AI Proxy.".to_string()
+            "The app-owned Codex model catalog is invalid. Reinstall Phala.".to_string()
         })?;
     let bundled_models = bundled
         .get("models")

@@ -1,6 +1,6 @@
 # The `private-ai-proxy` crate
 
-This crate builds the `pap` CLI of Private AI Proxy: every command-line
+This crate builds the `pap` CLI of Phala: every command-line
 surface, the ACI relying-party verifier, the local verifying proxy, and the
 `private-ai-proxy-service` entry point. [The CLI reference](../docs/cli.md)
 documents the commands, flags and exit codes, and

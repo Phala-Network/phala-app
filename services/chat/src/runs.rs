@@ -166,7 +166,7 @@ pub async fn drop_deleted(app: &App, held: &[RunKey]) -> Result<()> {
     if held.is_empty() {
         return Ok(());
     }
-    for key in store::deleted_runs(&app.database.runs, held).await? {
+    for key in store::deleted_runs(&app.database.requests, held).await? {
         if let Some(run) = app.registry.remove(key) {
             run.stop.cancel();
             run.log.send_modify(ReplyLog::wipe);

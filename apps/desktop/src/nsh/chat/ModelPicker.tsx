@@ -1,6 +1,5 @@
 import { cleanup, computed, signal, Text, View, windowSize } from "nsh";
 import { Command, Popover } from "nsh/base";
-import { currency, formatCompact } from "../../shared/lib/format";
 import { Icon, IconButton, icons, isPhone, ModelMark, SheetFrame } from "../ui";
 import { t } from "./i18n";
 import { type ListedModel, listModels, modelName } from "./models";
@@ -130,14 +129,17 @@ export function ModelList(props: {
   );
 }
 
+const count = (tokens: number) => new Intl.NumberFormat(t("language.tag"), { notation: "compact", maximumSignificantDigits: 2 }).format(tokens);
+const dollars = (price: number) => new Intl.NumberFormat(t("language.tag"), { style: "currency", currency: "USD", maximumFractionDigits: 6 }).format(price);
+
 function Facts(props: { of: ListedModel }) {
   const { model, about } = props.of;
   const facts = () => [
     { term: t("models.fullName"), value: model.fullName !== model.name && model.fullName },
     { term: t("models.maker"), value: model.maker },
     { term: t("models.reads"), value: t(model.acceptsImages ? "models.textAndImages" : "models.textOnly") },
-    { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: formatCompact(model.contextLength) }) },
-    { term: t("models.price"), value: model.price && t("models.priceValue", { input: currency(model.price.input), output: currency(model.price.output) }) },
+    { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: count(model.contextLength) }) },
+    { term: t("models.price"), value: model.price && t("models.priceValue", { input: dollars(model.price.input), output: dollars(model.price.output) }) },
   ];
   return (
     <View class="gap-3">

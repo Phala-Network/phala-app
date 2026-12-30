@@ -26,7 +26,7 @@ It can add, change or sign no release: that takes two holders. It can decide whi
 - **To a client that has seen the list before:** nothing older than that, as each client keeps the highest version of targets that it accepted. The key can hold back news, such as a withdrawal, until the list the client has expires: at most 30 days after the holders signed it.
 - **To a client that has seen none** (a new device, or the service after each start of its machine): any earlier list that the holders signed and that has not expired. A release withdrawn in the last 30 days can so be accepted again.
 
-The key signs snapshot and timestamp, because tuf-on-ci has one key for both. Without the key, whoever controls the network can only keep a client on what it has, for at most 3 days.
+The key signs snapshot and timestamp, because tuf-on-ci has one key for both. Without the key, whoever controls the network can only keep a client on what it has, for at most 3 days. The service has nothing after each start of its machine: whoever blocks the list then stops chat, and whoever controls the list's host can show it an earlier list as long as that one's timestamp is in date, up to 3 days.
 
 Expiry is judged by the client's clock. The host cannot set the clock of the service back, as long as its compose keeps `secure_time` on (SPEC §6).
 

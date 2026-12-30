@@ -56,8 +56,11 @@ pub(crate) enum Opened {
         /// written by a newer version. They stay as they are.
         unreadable: usize,
     },
-    /// The credential store cannot be used, so nothing may be saved.
+    /// There is no credential store that keeps a key, so nothing may be saved.
     StoreUnavailable,
+    /// The credential store does not give the key now, as when it is locked or
+    /// the user refused. Trying again may help; a new key is never made.
+    Locked,
     /// There are saved chats, but their key is gone from the credential store.
     KeyMissing,
 }
@@ -65,6 +68,7 @@ pub(crate) enum Opened {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum KeyError {
     Unavailable,
+    Locked,
     Missing,
 }
 
@@ -92,6 +96,7 @@ impl ChatHistory {
         let cipher = match self.cipher(account, files.is_empty()) {
             Ok(cipher) => cipher,
             Err(KeyError::Unavailable) => return Ok(Opened::StoreUnavailable),
+            Err(KeyError::Locked) => return Ok(Opened::Locked),
             Err(KeyError::Missing) => return Ok(Opened::KeyMissing),
         };
         let mut items = Vec::new();
@@ -176,8 +181,18 @@ impl ChatHistory {
                 }
                 secret
             }
-            Err(KeyringError::NoEntry) => return Err(KeyError::Missing),
-            Err(error) => return Err(unavailable(error)),
+            // Something is there, but it is no key of ours. It stays as it is.
+            Err(
+                KeyringError::NoEntry
+                | KeyringError::BadEncoding(_)
+                | KeyringError::BadDataFormat(..),
+            ) => return Err(KeyError::Missing),
+            // Not only `NoStorageAccess`: a locked macOS keychain is reported
+            // as a failure of the platform.
+            Err(error) => {
+                tracing::warn!("Cannot read the chat history key: {error}");
+                return Err(KeyError::Locked);
+            }
         };
         let mut key = Key::default();
         hex::decode_to_slice(secret, &mut key).map_err(|_| KeyError::Missing)?;
@@ -425,14 +440,36 @@ mod tests {
         assert_eq!(none.open("alice").unwrap(), Opened::StoreUnavailable);
         assert!(none.set("alice", "one", "text").is_err());
 
-        let locked = store();
-        let history = history(temp.path(), &locked);
-        let entry = history.entry("alice").unwrap();
-        let credential: &mock::Cred = entry.as_any().downcast_ref().unwrap();
-        credential.set_error(KeyringError::NoStorageAccess("locked".into()));
-        assert_eq!(history.open("alice").unwrap(), Opened::StoreUnavailable);
-        assert!(history.set("alice", "one", "text").is_err());
         assert!(!temp.path().join("chats").exists());
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_read_now_is_never_replaced() {
+        let temp = tempfile::tempdir().unwrap();
+        let keys = store();
+        let refuse = |error| {
+            let entry = keys.build(SERVICE, &digest("alice"), None).unwrap();
+            let credential: &mock::Cred = entry.as_any().downcast_ref().unwrap();
+            credential.set_error(error);
+        };
+        // Before the first chat is saved, when a new key would lose nothing yet.
+        let first = history(temp.path(), &keys);
+        assert_eq!(first.open("alice").unwrap(), ready(&[], 0));
+        for error in [
+            KeyringError::NoStorageAccess("locked".into()),
+            KeyringError::PlatformFailure("interaction not allowed".into()),
+        ] {
+            refuse(error);
+            let locked = history(temp.path(), &keys);
+            assert_eq!(locked.open("alice").unwrap(), Opened::Locked);
+            assert!(locked.set("alice", "one", "text").is_err());
+        }
+        // The key is still the one made first.
+        first.set("alice", "one", "text").unwrap();
+        assert_eq!(
+            history(temp.path(), &keys).open("alice").unwrap(),
+            ready(&[("one", "text")], 0)
+        );
     }
 
     #[test]

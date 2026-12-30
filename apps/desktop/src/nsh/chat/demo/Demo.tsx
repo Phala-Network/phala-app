@@ -125,7 +125,7 @@ function Chat(props: {
         active={props.active}
         show={props.show}
         sample={t("demo.sample")}
-        suggestions={suggestions}
+        suggestions={suggestions()}
         corner={corner()}
       />
     </If>

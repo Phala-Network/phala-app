@@ -8,7 +8,7 @@ import { noticeReply } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createUnsent } from "./unsent";
-import type { ChatModel, ChatState, ChatTransport, Conversation, Features } from "./engine/types";
+import type { ChatModel, ChatState, ChatTransport, Conversation, Features, WholeProject } from "./engine/types";
 import { t } from "./i18n";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
@@ -198,15 +198,15 @@ export function createChatStore(options: ChatStoreOptions) {
     readPdf: options.host?.readPdf,
     /** The import under way: it goes on when its sheet is closed. */
     importing,
-    /** Saves chats from another app, and tells how many it could. */
-    async importChats(chats: readonly Conversation[]) {
+    /** Saves chats from a file, and tells how many it could and which it could not. */
+    async importChats(chats: readonly Conversation[], wholeProjects: readonly WholeProject[]) {
       const stopped = new AbortController();
       const all = chats.length;
       const progress = (count: number) => importing.set({ count, all, stop: () => stopped.abort() });
       progress(0);
-      const count = await engine.importChats(chats, stopped.signal, progress);
+      const result = await engine.importChats(chats, wholeProjects, stopped.signal, progress);
       importing.set(undefined);
-      return count;
+      return result;
     },
     unsent, dictation, features, searches,
     sendDraft: () => unsent.sendDraft(model()),

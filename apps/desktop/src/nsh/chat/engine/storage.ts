@@ -1,4 +1,8 @@
+import { utf8 } from "../service/bytes";
 import { ChatError } from "./types";
+
+/** What the service takes for one record. */
+const MAX_RECORD = 1024 * 1024;
 
 /** One encrypted entry at the service, and one entry here: a message, or what the list shows of a chat. */
 export interface ChatRecord {
@@ -156,6 +160,7 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
         const current = await read(chat, id);
         if (current && current.revision !== revision - 1) throw new RevisionConflict(current);
         if (!current) await takesNew(chat);
+        if (utf8(data).length > MAX_RECORD) throw new ChatError("tooLarge", "The record is too large.");
         await values.setItem(place(chat, id), `${revision} ${data}`);
       });
       last = written.catch(() => {});

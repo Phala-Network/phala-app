@@ -1,7 +1,6 @@
 import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
 import { noticeAbove, notify } from "../ui/Notifications";
-import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
@@ -234,7 +233,6 @@ export function ChatPage(props: {
           </SheetFrame>
         )}
       </If>
-      <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onImport={() => { settings.set(false); importing.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />

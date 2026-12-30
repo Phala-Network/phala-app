@@ -2,7 +2,7 @@
 import { Picker, platform, signal, Text, View } from "nsh";
 import { Button, Muted, Sheet } from "../ui";
 import { notify } from "../ui/Notifications";
-import type { ImportedChats } from "./engine/import";
+import { type ImportedChats, originOf } from "./engine/import";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
 import { readExportFile } from "./import-file";
@@ -34,18 +34,18 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
     });
     reading.set(false);
     if (typeof read === "string") return trouble.set(t(`import.${read}`));
-    const here = new Set(store.engine.state().conversations.flatMap(({ imported }) => imported ? `${imported.from} ${imported.id}` : []));
-    const fresh = read.chats.filter(({ imported }) => {
-      const place = `${imported!.from} ${imported!.id}`;
-      return !here.has(place) && here.add(place);
-    });
+    // One that was brought here is known by both names, as it may come back from either side.
+    const here = new Set(store.engine.state().conversations.flatMap(({ id, imported }) => [originOf({ id }), originOf({ id, imported })]));
+    const fresh = read.chats.filter((chat) => !here.has(originOf(chat)) && here.add(originOf(chat)));
     found.set({ ...read, fresh: fresh.sort((a, b) => b.updatedAt - a.updatedAt) });
   };
 
-  const save = async ({ fresh }: Found) => {
-    const count = await store.importChats(fresh);
-    const all = count === fresh.length;
-    notify(all ? t("import.done", { count }) : t("import.part", { count, all: fresh.length }), all ? "success" : "neutral");
+  const save = async ({ fresh, projects }: Found) => {
+    const { imported, refused, whole } = await store.importChats(fresh, projects);
+    notify([
+      whole ? t("import.done", { count: imported }) : t("import.part", { count: imported, all: fresh.length }),
+      ...refused.map(({ title, kind }) => t(kind === "tooLarge" ? "import.leftOutLarge" : "import.leftOut", { title })),
+    ].join("\n"), whole && !refused.length ? "success" : "neutral");
     props.onClose();
   };
 
@@ -70,6 +70,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
             <View class="gap-1">
               <Text class="text-sm leading-5 text-foreground">{t("import.fromChatGpt")}</Text>
               <Text class="text-sm leading-5 text-foreground">{t("import.fromClaude")}</Text>
+              <Text class="text-sm leading-5 text-foreground">{t("import.fromPhala")}</Text>
             </View>
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
           </View>

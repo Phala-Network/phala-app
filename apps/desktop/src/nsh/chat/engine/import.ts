@@ -1,15 +1,17 @@
-// Chats from the exports of ChatGPT and Claude. What an export leaves unsaid was
+// Chats from the exports of ChatGPT and Claude, and from our own. What the first two leave unsaid was
 // learned from LibreChat (MIT, https://github.com/danny-avila/LibreChat, packages/api/src/conversations
 // and packages/api/src/import): which nodes ChatGPT never showed, and how the messages follow each other.
 import { cleanTitle } from "./reply";
 import { reveal, textOf } from "./tree";
-import type { Conversation, ImportSource, Message, MessagePart } from "./types";
+import type { AssistantMessage, Conversation, ImportSource, Message, MessagePart, WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
 
 export interface ImportedChats {
   source: ImportSource;
   chats: Conversation[];
+  /** Those that the chats name as theirs. */
+  projects: WholeProject[];
   /** Images, recordings and files whose content does not come along. */
   files: number;
   /** Documents written beside a chat: canvases and artifacts. */
@@ -58,14 +60,18 @@ const timeOf = (value: unknown): number | undefined => {
   return time > 0 && time < 8.64e15 ? Math.round(time) : undefined;
 };
 
-/** The chats of one `conversations.json`, or nothing when it is no such file. */
+/** Where a chat came from first. Two chats with one origin are the same chat. */
+export const originOf = ({ id, imported }: Pick<Conversation, "id" | "imported">) => `${imported?.from ?? "Phala"} ${imported?.id ?? id}`;
+
+/** The chats of one `conversations.json`, or of a file of ours. Nothing when it is neither. */
 export function readExport(content: unknown, options: ImportOptions): ImportedChats | undefined {
+  if (isRow(content)) return ownExport(content, options);
   if (!Array.isArray(content)) return undefined;
   const first = rows(content).find((chat) => isRow(chat.mapping) || Array.isArray(chat.chat_messages));
   if (!first) return undefined;
   const source: ImportSource = isRow(first.mapping) ? "ChatGPT" : "Claude";
   const read = source === "ChatGPT" ? chatGpt : claude;
-  const result: ImportedChats = { source, chats: [], files: 0, documents: 0, unreadable: 0 };
+  const result: ImportedChats = { source, chats: [], projects: [], files: 0, documents: 0, unreadable: 0 };
   for (const item of content) {
     const exported = isRow(item) ? read(item, options) : undefined;
     if (!exported) {
@@ -81,6 +87,62 @@ export function readExport(content: unknown, options: ImportOptions): ImportedCh
   }
   return result;
 }
+
+/** The file is checked like any other: someone may have changed it. */
+function ownExport({ version, conversations, projects }: Row, options: ImportOptions): ImportedChats | undefined {
+  if (version !== 1 || !Array.isArray(conversations)) return undefined;
+  const result: ImportedChats = { source: "Phala", chats: [], projects: rows(projects).flatMap(ownProject), files: 0, documents: 0, unreadable: 0 };
+  for (const item of conversations) {
+    const chat = ownChat(row(item), options);
+    if (chat) result.chats.push(chat);
+    else result.unreadable += 1;
+  }
+  return result;
+}
+
+function ownProject({ id, name, instructions, files, createdAt }: Row): WholeProject[] {
+  if (!words(id) || !words(name)) return [];
+  return [{
+    id: id as string, name: name as string, instructions: words(instructions) ?? "", createdAt: Number(createdAt) || 0,
+    files: rows(files).flatMap((file) => words(file.id) && words(file.name) && words(file.text) ? file as unknown as WholeProject["files"][number] : []),
+  }];
+}
+
+/** With new ids, as nothing may be stored twice under one. What a check of its receipts found is found again here. */
+function ownChat(chat: Row, { newId, now }: ImportOptions): Conversation | undefined {
+  const id = words(chat.id);
+  const found = rows(chat.messages).filter((message) => words(message.id) && (message.role === "user" || message.role === "assistant"));
+  if (!id || !found.length) return undefined;
+  const ids = new Map(found.map((message) => [message.id, newId()]));
+  const messages = found.map((message): Message => {
+    const base = {
+      id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, createdAt: Number(message.createdAt) || now, erased: message.erased === true || undefined,
+      parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" || part.type === "file" ? { ...part, id: newId() } : part),
+    };
+    if (message.role === "user") return { role: "user", ...base };
+    const { model, status, truncated, finishReason, error, responses } = message as unknown as AssistantMessage;
+    return {
+      role: "assistant", ...base, model: words(model) ?? "", status: status === "streaming" ? "interrupted" : status, truncated, finishReason, error,
+      responses: rows(responses) as unknown as AssistantMessage["responses"], run: { id: newId(), cursor: 0, at: base.createdAt, state: "over" },
+    };
+  });
+  const { title, renamed, pinned, archived, search, project } = chat as Partial<Conversation>;
+  const createdAt = Number(chat.createdAt) || now;
+  const origin = row(chat.imported);
+  return {
+    id: newId(), title: words(title) ?? "", renamed, pinned, archived, search, project, createdAt, updatedAt: Number(chat.updatedAt) || createdAt, messages,
+    imported: { ...(words(origin.from) && words(origin.id) ? { from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },
+    chosen: Object.fromEntries(Object.entries(row(chat.chosen)).flatMap(([parent, child]) => ids.has(child) && (!parent || ids.has(parent)) ? [[ids.get(parent) ?? "", ids.get(child)!]] : [])),
+  };
+}
+
+/** Whether a part can be shown. One of a kind that this version does not know may stay. */
+const isPart = (part: Row): part is Row & MessagePart => {
+  if (part.type === "text" || part.type === "reasoning") return typeof part.text === "string";
+  if (part.type === "image") return typeof part.dataUrl === "string" && part.dataUrl.startsWith("data:image/") && typeof part.name === "string";
+  if (part.type === "file") return typeof part.text === "string" && typeof part.name === "string";
+  return typeof part.type === "string";
+};
 
 function chatGpt(chat: Row, { now, missing }: ImportOptions): Exported | undefined {
   const id = words(chat.conversation_id) ?? words(chat.id);

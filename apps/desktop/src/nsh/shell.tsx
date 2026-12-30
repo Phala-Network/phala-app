@@ -8,6 +8,7 @@ import { addChat, api, backendConnected, backendUnavailable, startBackend, start
 import { Button, Card, Field, Icon, IconButton, icons, Muted, PressTarget } from "./ui";
 import { TAGLINE } from "../shared/contracts";
 import { errorMessage } from "../shared/lib/error-message";
+import { Choices } from "./ui/Choices";
 import { Notifications } from "./ui/Notifications";
 import { PageSheets } from "./ui/Sheet";
 import { ProtectionStatus } from "./pages/protection";
@@ -228,6 +229,7 @@ function App(props: { chat?: Chat }) {
       <If when={status() === "signIn"}><Login /></If>
       <If when={status() === "ready"}><Workspace focus={focus} chat={props.chat} /></If>
       <Notifications />
+      <Choices />
     </View>
   );
 }

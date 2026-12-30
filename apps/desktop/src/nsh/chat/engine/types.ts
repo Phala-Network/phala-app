@@ -245,7 +245,8 @@ export interface AssistantMessage extends MessageBase {
 
 export type Message = UserMessage | AssistantMessage;
 
-export type ImportSource = "ChatGPT" | "Claude";
+/** `Phala`: the file that "Export all chats" saves. */
+export type ImportSource = "ChatGPT" | "Claude" | "Phala";
 
 export interface Conversation {
   id: string;
@@ -296,6 +297,9 @@ export interface Project {
   files: readonly ProjectFile[];
   createdAt: number;
 }
+
+/** A project with the texts of its files, as an export has it. */
+export type WholeProject = Omit<Project, "files"> & { files: readonly (ProjectFile & { text: string })[] };
 
 export interface ChatSettings {
   /** What the user wants every reply to know or follow. */

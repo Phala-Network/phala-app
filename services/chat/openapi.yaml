@@ -1339,7 +1339,7 @@ components:
           description: The chat was taken over from another app. The same one is not taken over again, and automatic deletion counts from `at` when that is later than the last message.
           required: [from, id, at]
           properties:
-            from: {type: string, description: "`ChatGPT` or `Claude`. Clients accept others."}
+            from: {type: string, description: "`ChatGPT`, `Claude` or `Phala`. Clients accept others."}
             id: {type: string, description: The chat's id in that app.}
             at: {type: integer}
         unread: {type: boolean}

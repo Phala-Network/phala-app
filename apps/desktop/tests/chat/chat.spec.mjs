@@ -366,6 +366,33 @@ test("a message deleted on one device is gone on the other at once", async ({ pa
   await expect(other.getByLabel("You: Better forgotten")).toHaveCount(0);
 });
 
+test("a search finds what was written on another device, and what it found can be deleted", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  for (const words of ["The heron waits", "The otter sleeps"]) {
+    await page.getByRole("button", { name: "New chat" }).click();
+    await send(page, words);
+    await expect(reply(page, "Encrypted")).toBeVisible();
+  }
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: "Search chats" }).click();
+  await other.getByPlaceholder("Search titles and messages").fill("heron");
+  const message = /, The heron waits$/;
+  await other.getByRole("option", { name: message }).click();
+  await expect(other.getByLabel("You: The heron waits")).toBeVisible();
+  await other.getByRole("button", { name: "More actions" }).first().click();
+  await other.getByRole("menuitem", { name: "Delete…" }).click();
+  await other.getByRole("button", { name: "Delete only this message" }).click();
+  await expect(other.getByText("Message deleted")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Search chats" }).click();
+  await page.getByPlaceholder("Search titles and messages").fill("heron");
+  await expect(page.getByRole("option", { name: /, You said: The heron waits$/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: message })).toHaveCount(0);
+});
+
 test("a passkey opens the chats on a device without the key", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
   const user = newUser();

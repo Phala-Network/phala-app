@@ -55,8 +55,7 @@ export function listedReleases(read: () => Promise<ListedReleases>, clock = Date
 export async function refuted(accepted: AcceptedReleases, check: (gateway: Releases["gateway"]) => Promise<string | undefined>): Promise<string | undefined> {
   const found = async () => {
     const { gateway } = await accepted.now();
-    if (!gateway.length) throw new NotVerified("No version of the gateway is on the signed list.");
-    return check(gateway);
+    return gateway.length ? check(gateway) : "No version of the gateway is on the signed list.";
   };
   const reason = await found();
   return reason && await accepted.renew() ? found() : reason;

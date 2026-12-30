@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { ChatError } from "../engine/types";
 import { type ListedReleases, NotVerified, type Releases, type SealedChannel } from "./channel";
-import { listedChannel, listedReleases } from "./releases";
+import { fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 
 const HOUR = 60 * 60 * 1000;
 const request = { method: "GET", path: "/v1/models" } as const;
@@ -86,4 +86,14 @@ test("the last list holds until it expires, then the reason is told", async () =
   world.fault = undefined;
   publish("a");
   expect(await send()).toBe("200");
+});
+
+test("a receipt is checked again with a newer list, and proves nothing without a listed gateway", async () => {
+  let listed = ["a"];
+  const accepted = listedReleases(async () => ({ service: [], gateway: listed.map((release) => ({ release })), expires: Infinity }), () => 0);
+  const check = async (gateway: Releases["gateway"]) => JSON.stringify(gateway).includes('"b"') ? undefined : "unlisted";
+  expect(await refuted(accepted, check)).toBe("unlisted");
+  listed = ["a", "b"];
+  expect(await refuted(accepted, check)).toBe(undefined);
+  expect(await refuted(fixedReleases({ service: [], gateway: [] }), check)).toMatch(/signed list/);
 });

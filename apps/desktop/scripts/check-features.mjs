@@ -37,7 +37,7 @@ for (const [target, { entry, features }] of Object.entries(targets)) {
       const word = PROXY_WORDS.exec(await readFile(path.join(out, "bundle.js"), "utf8"));
       if (word) failures.push(`${target}: the bundle says "${word[0]}"`);
       const manifest = JSON.parse(await readFile(path.join(root, path.dirname(entry), "nsh.json"), "utf8"));
-      if (Object.keys(manifest.dependencies ?? {}).some((name) => !["pdf-reader", "phone-host"].includes(name))) failures.push(`${target}: other native modules are linked`);
+      if (Object.keys(manifest.dependencies ?? {}).some((name) => !["chat-host", "nsh-extra", "pdf-reader", "phone-host"].includes(name))) failures.push(`${target}: other native modules are linked`);
     }
     console.log(`${target}: ${features.join(", ")} (${modules.length} modules)`);
   } finally {

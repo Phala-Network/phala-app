@@ -47,9 +47,20 @@ export async function sourceOfUri(uri: string): Promise<Source> {
   return { name, type: "", size, read: () => readFile(path) };
 }
 
-/** Opens the platform's photo picker. Images are scaled on the device. */
+/** How pictures are scaled on the device. */
+const PICTURE = { maxDimension: 2048, quality: 0.85 };
+
+/** Shows the system's camera. Nothing when the user gives up. */
+export type TakePhoto = (options: typeof PICTURE) => Promise<File | undefined>;
+
+export async function takeOne(take: TakePhoto): Promise<Source[]> {
+  const photo = await take(PICTURE);
+  return photo ? [sourceOf(photo)] : [];
+}
+
+/** Opens the platform's photo picker. */
 export async function pickImages(limit: number): Promise<Source[]> {
-  const picked = await Picker.pickImages({ multiple: true, limit, maxDimension: 2048, quality: 0.85 });
+  const picked = await Picker.pickImages({ multiple: true, limit, ...PICTURE });
   return picked.map(({ file }) => sourceOf(file));
 }
 

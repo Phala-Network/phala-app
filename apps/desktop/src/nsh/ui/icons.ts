@@ -10,6 +10,7 @@ import ban from "./icons/ban.svg";
 import bot from "./icons/bot.svg";
 import boxes from "./icons/boxes.svg";
 import calendarRange from "./icons/calendar-range.svg";
+import camera from "./icons/camera.svg";
 import chartNoAxesColumn from "./icons/chart-no-axes-column.svg";
 import check from "./icons/check.svg";
 import chevronDown from "./icons/chevron-down.svg";
@@ -82,6 +83,7 @@ export const icons = {
   bot,
   boxes,
   calendarRange,
+  camera,
   chartNoAxesColumn,
   check,
   chevronDown,

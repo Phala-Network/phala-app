@@ -4,6 +4,7 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
+import type { TakePhoto } from "./attachments";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createUnsent } from "./unsent";
@@ -15,6 +16,8 @@ export interface ChatHost {
   /** Saves a file where the user chooses. */
   saveFile?: SaveFile;
   readPdf?: ReadPdf;
+  /** Without it there is no camera to use. An error with the code `EACCES` says that the user does not allow it. */
+  takePhoto?: TakePhoto;
   /** Lets the user lock the app. */
   lock?: PhoneUser;
   /** Hands over what another app shares. What comes before anybody listens waits. Returns how to stop. */
@@ -185,6 +188,7 @@ export function createChatStore(options: ChatStoreOptions) {
       options.onModelChange?.(id);
     },
     readPdf: options.host?.readPdf,
+    takePhoto: options.host?.takePhoto,
     unsent, dictation, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
     /**

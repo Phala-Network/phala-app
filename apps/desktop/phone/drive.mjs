@@ -145,6 +145,31 @@ await test("a picture is attached from the phone's own picker", async () => {
   await shot("picture-attached");
 });
 
+await test("a photo from the camera goes into the message", async () => {
+  await press("Attach");
+  // A simulator has no camera, so the app does not offer one.
+  if (platform === "ios") return assert.equal(find("Take a photo"), undefined);
+  await press("Take a photo");
+  await phone.takePhoto();
+  await see(/^Remove IMG_/);
+  await shot("photo-taken");
+});
+
+await test("dictation asks for the microphone, and its text goes into the message", async () => {
+  await press("Dictate");
+  await see(phone.allow);
+  await shot("microphone-asked");
+  await press(phone.allow);
+  const heard = await see(/^(Stop and turn into text|No microphone was found\.)$/);
+  await shot("dictation");
+  // The Mac of a simulator may have no microphone.
+  if (heard.label.startsWith("No")) return console.log("  this machine has no microphone");
+  await sleep(2000);
+  await press("Stop and turn into text");
+  await until(() => phone.nodes().some(({ value }) => value.includes("This is sample text")), "no text");
+  await shot("dictated");
+});
+
 for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\d+ B$/]]) {
   await test(`${name} is attached with its text`, async () => {
     await press("Attach");

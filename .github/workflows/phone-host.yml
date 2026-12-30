@@ -7,6 +7,8 @@ on:
       - .github/workflows/phone-host.yml
       - apps/desktop/chat-channel/**
       - apps/desktop/chat-recorder/**
+      - apps/desktop/chat-records/**
+      - apps/desktop/ext/chat-host/**
       - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**
       - apps/desktop/phone/**
@@ -60,9 +62,11 @@ jobs:
           nsh check probe
       - name: No proxy crate and no test hardware
         run: |
-          for target in aarch64-linux-android aarch64-apple-ios; do
-            cargo tree --locked -e normal --prefix none --target "$target" > tree.txt
-            if grep -E '^(private-ai-proxy|pap-|desktop-core|test-hardware)' tree.txt; then exit 1; fi
+          for crate in . ../chat-host; do
+            for target in aarch64-linux-android aarch64-apple-ios; do
+              cargo tree --locked --manifest-path "$crate/Cargo.toml" -e normal --prefix none --target "$target" > tree.txt
+              if grep -E '^(private-ai-proxy|pap-|desktop-core|test-hardware)' tree.txt; then exit 1; fi
+            done
           done
 
   android:
@@ -104,6 +108,8 @@ jobs:
         if: matrix.app == 'chat'
         working-directory: apps/desktop
         run: |
+          # The check builds the modules for this computer, where the recorder needs ALSA.
+          sudo apt-get install -y -qq --no-install-recommends libasound2-dev > /dev/null
           npm ci --ignore-scripts
           node scripts/stage-phone.mjs
           nsh check .nsh/phone
@@ -127,6 +133,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
           working-directory: apps/desktop/ext/phone-host
           script: >-
             ${{ matrix.app == 'probe'

@@ -7,7 +7,9 @@
   "theme": "src/nsh/theme.json",
   "dependencies": {
     "phone-host": { "path": "../../ext/phone-host" },
-    "pdf-reader": { "path": "../../ext/pdf-reader" }
+    "pdf-reader": { "path": "../../ext/pdf-reader" },
+    "chat-host": { "path": "../../ext/chat-host" },
+    "nsh-extra": { "version": "0.10.0", "features": ["camera"] }
   },
   "capabilities": {
     "clipboard": true,
@@ -31,5 +33,9 @@
       "org.openxmlformats.spreadsheetml.sheet"
     ]
   }],
+  "ios": {
+    "infoPlist": { "NSCameraUsageDescription": "Phala adds the photo you take to your message." },
+    "infoPlistStrings": { "zh-Hans": { "NSCameraUsageDescription": "Phala 会把你拍的照片添加到消息中。" } }
+  },
   "android": { "allowBackup": false }
 }

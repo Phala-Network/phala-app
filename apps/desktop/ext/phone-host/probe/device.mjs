@@ -62,6 +62,22 @@ function android(app) {
       adb("push", file, "/sdcard/Download/");
       shell("content call --uri content://media --method scan_volume --arg external_primary");
     },
+    /** The system's answer that lets the app use the microphone. */
+    allow: "While using the app",
+    /** Takes a photo in the system's camera app, and keeps it. */
+    async takePhoto() {
+      const button = (id) => this.nodes().find((node) => node.id.endsWith(`:id/${id}`));
+      const tap = ({ x, y, width, height }) => this.tapAt(x + width / 2, y + height / 2);
+      const shutter = await until(() => {
+        // The camera app has questions of its own when it first starts.
+        const question = this.find(/^(While using the app|Allow|Next|OK|Got it)$/i);
+        if (question) tap(question);
+        return button("shutter_button");
+      }, () => `no camera in ${JSON.stringify(this.nodes().map(({ id, label }) => id || label).filter(Boolean))}`, 60);
+      await sleep(3000);
+      tap(shutter);
+      tap(await until(() => button("done_button"), "no photo"));
+    },
     /** Chooses a file in the system's file picker. */
     chooseFile(name) { return this.press(name); },
     exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean),
@@ -160,6 +176,7 @@ function ios(app) {
     notifications() {},
     addPhoto: (file) => simctl("addmedia", udid, file),
     photo: /^(Photo|Screenshot),/,
+    allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */
     addFile(file) {
       const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");

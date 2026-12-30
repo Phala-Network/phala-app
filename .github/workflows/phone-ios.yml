@@ -10,6 +10,8 @@ on:
       - .github/workflows/phone-ios.yml
       - apps/desktop/chat-channel/**
       - apps/desktop/chat-recorder/**
+      - apps/desktop/chat-records/**
+      - apps/desktop/ext/chat-host/**
       - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**
       - apps/desktop/phone/**
@@ -89,12 +91,13 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() }}
         with: { path: *cache, key: *key }
-      - name: The app has no proxy and asks for nothing
+      - name: The app has no proxy, and asks for no more than it needs
         run: |
           app="$(echo "$RUNNER_TEMP"/chat/*.app)"
           plutil -p "$app/Info.plist" | tee "$RUNNER_TEMP/info.txt"
-          # A face for the app's lock is all it asks for.
-          if grep -E 'UsageDescription|UIBackgroundModes' "$RUNNER_TEMP/info.txt" | grep -v NSFaceIDUsageDescription; then exit 1; fi
+          # A face for the app's lock, the camera for a photo and the microphone for dictation.
+          if grep -E 'UsageDescription|UIBackgroundModes' "$RUNNER_TEMP/info.txt" | grep -vE 'NS(FaceID|Camera|Microphone)UsageDescription'; then exit 1; fi
+          plutil -p "$app/zh-Hans.lproj/InfoPlist.strings"
           if grep -raE 'private-ai-proxy|Local API|local gateway' "$app"; then exit 1; fi
       - name: The Mac's PDF program reads files, and can do nothing else
         run: cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml --target-dir ext/phone-host/target

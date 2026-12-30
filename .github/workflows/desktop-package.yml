@@ -155,7 +155,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev dbus-x11 binutils libarchive-tools rpm xvfb x11-utils musl-tools cmake
+          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev libasound2-dev dbus-x11 binutils libarchive-tools rpm xvfb x11-utils musl-tools cmake
       - name: Install nfpm
         if: runner.os == 'Linux'
         run: bash apps/desktop/scripts/install-nfpm.sh

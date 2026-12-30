@@ -146,14 +146,14 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const setDates = async (days: number | undefined, now: number) => {
     const dates = (await storage.heads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
       if (chat === account) return [];
-      let updatedAt: number;
+      let head: Head;
       try {
-        ({ updatedAt } = decode<Head>(data));
+        head = decode<Head>(data);
       } catch {
         // Nobody knows how old it is.
         return !days && deleteAt ? [{ chat, deleteAt: null }] : [];
       }
-      return dateFits({ updatedAt, deleteAt }, days, now) ? [] : [{ chat, deleteAt: deleteDate({ updatedAt }, days, now) }];
+      return dateFits({ ...head, deleteAt }, days, now) ? [] : [{ chat, deleteAt: deleteDate(head, days, now) }];
     });
     if (!dates.length) return;
     for (const { chat, deleteAt } of await storage.setDeleteDates(dates)) update(chat, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));

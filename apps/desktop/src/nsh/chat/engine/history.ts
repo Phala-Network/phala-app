@@ -1,5 +1,5 @@
 // Finding, grouping and exporting conversations. All of it runs on this device.
-import { activePath, attachmentsOf, textOf } from "./tree";
+import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
 import type { ChatModel, Conversation, Message } from "./types";
 
 export interface ConversationGroup {
@@ -87,7 +87,7 @@ export function toMarkdown(conversation: Conversation, { modelName, you, attache
   const sections = activePath(conversation).filter(({ erased }) => !erased).map((message) => {
     const files = attachmentsOf(message).map(({ name }) => `> ${attached(name)}`).join("\n");
     const heading = message.role === "user" ? you : modelName(message.model);
-    return [`## ${heading}`, files, textOf(message)].filter(Boolean).join("\n\n");
+    return [`## ${heading}`, files, textWithSources(message)].filter(Boolean).join("\n\n");
   });
   return `${[`# ${conversation.title}`, ...sections].join("\n\n")}\n`;
 }

@@ -1,4 +1,4 @@
-import { type Bounds, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
+import { type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
 import { Button, IconButton, icons } from "../ui";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
@@ -97,14 +97,23 @@ export function Transcript(props: {
     const index = props.messages.findIndex(({ id }) => id === place?.messageId);
     if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
   });
+  const moving = signal(false);
+  let still: ReturnType<typeof setTimeout> | undefined;
+  const noteMove = () => {
+    moving.set(true);
+    clearTimeout(still);
+    still = setTimeout(() => moving.set(false), 150);
+  };
+  cleanup(() => clearTimeout(still));
   // List cells are reused, so a row's own state is kept here, by message and part.
-  const reasoning = signal<Record<string, boolean>>({});
+  const openParts = signal<Record<string, boolean>>({});
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
   const foldsOf = ({ id, status }: AssistantMessage) => {
     if (status === "streaming") written.add(id);
     return written.has(id) ? undefined : {
+      moving,
       isOpen: (code: string) => openCode().has(`${id} ${code}`),
       found: (code: string) => {
         const here = match();
@@ -203,6 +212,7 @@ export function Transcript(props: {
             // Growing text never moves the page up, so that was the reader.
             if (y < offset() - 1) following.set(false);
             offset.set(y);
+            noteMove();
             void keepPlace();
             marked.set(undefined);
           }}
@@ -229,10 +239,10 @@ export function Transcript(props: {
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
-                      reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
-                      onToggleReasoning={(index) => {
+                      partOpen={(index) => Boolean(openParts()[`${message().id} ${index}`])}
+                      onTogglePart={(index) => {
                         const key = `${message().id} ${index}`;
-                        reasoning.update((open) => ({ ...open, [key]: !open[key] }));
+                        openParts.update((open) => ({ ...open, [key]: !open[key] }));
                       }}
                       folds={foldsOf(message() as AssistantMessage)}
                       found={(index) => foundIn().get(`${message().id} ${index}`)}

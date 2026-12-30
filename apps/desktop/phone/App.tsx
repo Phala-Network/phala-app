@@ -5,6 +5,9 @@ import { PdfReader } from "pdf-reader";
 import { PhoneLock } from "phone-host";
 import { pdfReader } from "./src/nsh/chat/documents/pdf-native";
 import { start } from "./src/nsh/chat/app/start";
+import { ChatDemo, readChoices } from "./src/nsh/chat/demo/Demo";
 import { incoming, shareFile } from "./src/phone/files";
 
-await start({ openDevice, saveFile: shareFile, incoming, lock: PhoneLock, readPdf: pdfReader((file, room) => PdfReader.read(file, room)) });
+const host = { openDevice, saveFile: shareFile, incoming, lock: PhoneLock, readPdf: pdfReader((file, room) => PdfReader.read(file, room)) };
+const { model } = await readChoices();
+await start((appearance) => <ChatDemo host={host} model={model} appearance={appearance} />, PhoneLock);

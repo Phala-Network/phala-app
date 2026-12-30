@@ -1,22 +1,45 @@
-import { Clipboard, effect, openUrl, signal, Text, View, type JSX } from "nsh";
+import { cleanup, Clipboard, effect, openUrl, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, icons } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
-import { displayMath } from "./engine/markdown";
+import { citeSources, displayMath } from "./engine/markdown";
+import type { Source } from "./engine/types";
 import type { Found } from "./find";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
 import type { SaveFile } from "./save-file";
 
-/** Coloring takes about 4 ms for each line, all at once when the block comes into view. */
 const FOLD_OVER = 40;
 const FOLDED = 20;
 const BEFORE = 5;
 const COLORED = 200;
 
+/**
+ * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
+ * lines and more on a slow device, which a moving page shows as a jerk. So a block
+ * that comes into view meanwhile is plain, and gets its colors once the page rests.
+ */
+const uncolored = new Set<() => void>();
+let coloring = 0;
+/** One block in each frame, so that a page that moves again does not wait for all. */
+const colorNext = (resting: () => boolean) => {
+  cancelAnimationFrame(coloring);
+  if (!uncolored.size || !resting()) return;
+  coloring = requestAnimationFrame(() => {
+    const [color] = uncolored;
+    if (color && resting()) {
+      uncolored.delete(color);
+      color();
+    }
+    colorNext(resting);
+  });
+};
+
 /** Which long code blocks of a reply are shown whole. */
 export interface CodeFolds {
+  /** Whether the page moves now. */
+  moving: () => boolean;
   isOpen: (code: string) => boolean;
   /** The line to have in view, of a search. */
   found: (code: string) => number | undefined;
@@ -40,7 +63,7 @@ export function FoundText(props: TextViewProps & { found?: Found }) {
  * tell their host who reads the reply, and a prompt could smuggle text out in
  * the address. The address shows instead, and opens only when the user asks.
  */
-export function Markdown(props: { text: string; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile; found?: Found }): JSX.Element {
+export function Markdown(props: { text: string; /** What its `[n]` may mean. */ sources: readonly Source[]; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile; found?: Found }): JSX.Element {
   return (
     <FoundText
       found={props.found}
@@ -49,7 +72,7 @@ export function Markdown(props: { text: string; streaming: boolean; /** Absent f
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       links="open"
-      markdown={displayMath(props.text)}
+      markdown={citeSources(displayMath(props.text), props.sources)}
       options={{ streaming: props.streaming }}
       streamingCaret={props.streaming ? <Caret /> : undefined}
       codeBlockActions={[{ id: "copy", label: t("message.copyCode") }]}
@@ -73,6 +96,13 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
   const open = () => props.folds.isOpen(code);
   /** A folded block starts at the line looked for, with a few before it. */
   const from = () => Math.max(0, Math.min((props.folds.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
+  const colored = signal(untracked(() => !props.folds.moving()));
+  if (!untracked(colored)) {
+    const color = () => colored.set(true);
+    uncolored.add(color);
+    cleanup(() => uncolored.delete(color));
+    effect(() => { if (!props.folds.moving()) colorNext(() => !untracked(props.folds.moving)); });
+  }
   const copied = signal(false);
   const copy = async () => {
     await Clipboard.writeText(code);
@@ -85,7 +115,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
         selectable
         document={{ blocks: [{
           type: "codeBlock", ...props.block, code: long && !open() ? lines.slice(from(), from() + FOLDED).join("\n") : code,
-          language: lines.length > COLORED && open() ? undefined : props.block.language,
+          language: !colored() || (lines.length > COLORED && open()) ? undefined : props.block.language,
         }] }}
         codeBlockActions={[{ id: "copyAll", label: t("message.copyCode") }]}
         renderCodeBlockAction={() => <Icon source={copied() ? icons.check : icons.copy} size={14} />}

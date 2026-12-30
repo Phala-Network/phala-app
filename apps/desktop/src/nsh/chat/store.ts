@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, effect, network, signal } from "nsh";
+import { createDictation, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { nearlyFull } from "./engine/history";
@@ -7,7 +8,8 @@ import type { PhoneUser } from "./AppLock";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createUnsent } from "./unsent";
-import type { ChatModel, ChatState, ChatTransport } from "./engine/types";
+import type { ChatModel, ChatState, ChatTransport, Features } from "./engine/types";
+import { t } from "./i18n";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
 export interface ChatHost {
@@ -18,6 +20,8 @@ export interface ChatHost {
   lock?: PhoneUser;
   /** Hands over what another app shares. What comes before anybody listens waits. Returns how to stop. */
   incoming?: (receive: (shared: { text?: string; files: readonly File[] }) => void) => () => void;
+  /** Without it there is no dictation. */
+  speech?: Speech;
   /**
    * Opens this device's encrypted storage for an account, for what the service
    * does not get, such as drafts. Called once at each start of the chat.
@@ -74,6 +78,7 @@ export function createChatStore(options: ChatStoreOptions) {
     account: options.account,
     device: options.device,
     onChange: (state) => publish(state),
+    searches: (id) => searches(id),
     onStored: (messageId) => unsent.noteStored(messageId),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
@@ -82,6 +87,7 @@ export function createChatStore(options: ChatStoreOptions) {
   publish = state.set;
 
   const models = signal<readonly ChatModel[]>([]);
+  const features = signal<Features>({});
   const lifetime = new AbortController();
   cleanup(() => {
     lifetime.abort();
@@ -94,7 +100,8 @@ export function createChatStore(options: ChatStoreOptions) {
     await engine.verify();
     if (engine.state().channel.state !== "verified") return;
     try {
-      models.set(await options.transport.listModels(lifetime.signal));
+      const [listed, offered] = await Promise.all([options.transport.listModels(lifetime.signal), options.transport.features(lifetime.signal).catch((): Features => ({}))]);
+      batch(() => { models.set(listed); features.set(offered); });
     } catch {
       // The picker keeps what it had; checking again reads them again.
     }
@@ -117,20 +124,34 @@ export function createChatStore(options: ChatStoreOptions) {
   // A conversation keeps its model. A new one starts with the last choice.
   const preferred = signal(options.model ?? "");
   const picked = signal<Readonly<Record<string, string>>>({});
+  const newModel = computed(() => {
+    const listed = models();
+    return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
+  });
   const model = computed(() => {
     const own = picked()[selected().id];
     if (own) return own;
     const last = messages().findLast((message) => message.role === "assistant" && !message.erased);
-    if (last?.role === "assistant") return last.model;
-    const listed = models();
-    return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
+    return last?.role === "assistant" ? last.model : newModel();
   });
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
+  const open = () => online() && state().channel.state === "verified";
+  /** Whether this model can search the web, and the service does it. */
+  const searches = (id: string) => Boolean(features().search && models().find((listed) => listed.id === id)?.takesTools);
+
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
-    open: () => online() && state().channel.state === "verified",
+    open,
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
+  });
+
+  const dictation = createDictation({
+    speech: options.host?.speech,
+    language: () => t("language.tag"),
+    offered: () => open() && Boolean(features().transcription),
+    transcribe: options.transport.transcribe,
+    check: options.transport.check,
   });
 
   // What was written for a temporary chat goes with it.
@@ -141,7 +162,7 @@ export function createChatStore(options: ChatStoreOptions) {
     temporary = selected().temporary ? id : undefined;
   });
 
-  const ready = computed(() => online() && !selected().body && !selected().binnedUntil && state().channel.state === "verified" && Boolean(selectedModel()));
+  const ready = computed(() => open() && !selected().body && !selected().binnedUntil && Boolean(selectedModel()));
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -164,13 +185,19 @@ export function createChatStore(options: ChatStoreOptions) {
       options.onModelChange?.(id);
     },
     readPdf: options.host?.readPdf,
-    unsent,
+    unsent, dictation, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
-    /** Asks in a new chat. What cannot be sent now waits in its message field. */
+    /**
+     * Asks in a new chat. What cannot be sent now waits in its message field.
+     * `show` opens that chat; `ends`: that would end a temporary one with something in it.
+     */
     ask(question: string) {
-      engine.create();
-      if (ready() && unsent.sendText(question, model())) return;
-      unsent.writeDraft((draft) => ({ ...draft, text: [draft.text, question].filter(Boolean).join("\n\n") }));
+      const { text, attachments, reading } = unsent.draft();
+      const ends = Boolean(selected().temporary && (messages().length || text || attachments.length || reading.length));
+      const chat = open() && newModel() ? engine.add() : undefined;
+      const sent = Boolean(chat && unsent.sendFirst(chat, question, newModel()));
+      if (!sent) unsent.addToNew(question);
+      return { sent, ends, show: () => chat && sent ? engine.select(chat) : engine.create() };
     },
     /** Deletes a chat for good, and what was written for it and not sent. */
     remove(id: string) {

@@ -19,24 +19,23 @@ const QWEN = "qwen/qwen4-35b-a3b";
 export const GONE = QWEN;
 
 export const MODELS: readonly ChatModel[] = [
-  { id: QWEN, contextLength: 262_144, maxOutput: 65_536, name: "Qwen4 35B A3B", description: "Fast answers for everyday questions, in many languages.", acceptsImages: true },
-  { id: KIMI, contextLength: 1_048_576, maxOutput: 1_048_576, name: "Kimi K3.1 Pro", description: "Long documents, writing and careful reasoning.", acceptsImages: true },
-  { id: GLM, contextLength: 202_752, maxOutput: 131_072, name: "GLM 5.3", description: "Code and multi-step problems.", acceptsImages: false },
-  { id: "deepseek/deepseek-v4", name: "DeepSeek V4", description: "Math and analysis with visible reasoning.", acceptsImages: false },
-  { id: "openai/gpt-oss-120b", name: "GPT OSS 120B", description: "General questions and structured output.", acceptsImages: false },
+  { id: QWEN, contextLength: 262_144, maxOutput: 65_536, name: "Qwen4 35B A3B", description: "Fast answers for everyday questions, in many languages.", acceptsImages: true, takesTools: true },
+  { id: KIMI, contextLength: 1_048_576, maxOutput: 1_048_576, name: "Kimi K3.1 Pro", description: "Long documents, writing and careful reasoning.", acceptsImages: true, takesTools: true },
+  { id: GLM, contextLength: 202_752, maxOutput: 131_072, name: "GLM 5.3", description: "Code and multi-step problems.", acceptsImages: false, takesTools: true },
+  { id: "deepseek/deepseek-v4", name: "DeepSeek V4", description: "Math and analysis with visible reasoning.", acceptsImages: false, takesTools: true },
+  { id: "openai/gpt-oss-120b", name: "GPT OSS 120B", description: "General questions and structured output.", acceptsImages: false, takesTools: false },
 ];
 
 /** A made-up person at a reserved domain. Any sign-in succeeds after a moment. */
 export function mockAccounts(onBilling: () => void): AccountService {
   const accounts: Record<AccountProvider, Account> = {
     redpill: {
-      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspaceId: "personal",
-      workspaces: [{ id: "personal", name: "Personal" }, { id: "studio", name: "Harbor Studio" }],
+      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspace: "Personal",
       plan: { name: "Pro", usedPercent: 38, resets: "Monday" }, balanceUsd: 12.4,
     },
     phala: {
-      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspaceId: "alex",
-      workspaces: [{ id: "alex", name: "Alex's workspace" }], balanceUsd: 25,
+      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspace: "Alex's workspace",
+      balanceUsd: 25,
     },
   };
   let current: AccountProvider | undefined = "redpill";
@@ -47,10 +46,6 @@ export function mockAccounts(onBilling: () => void): AccountService {
       return accounts[(current = provider)];
     },
     async signOut() { current = undefined; },
-    async useWorkspace(id) {
-      const provider = current ?? "redpill";
-      return (accounts[provider] = { ...accounts[provider], workspaceId: id });
-    },
     async openBilling() { onBilling(); },
   };
 }

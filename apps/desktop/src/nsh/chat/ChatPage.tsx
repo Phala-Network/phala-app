@@ -1,5 +1,6 @@
 import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { notify } from "../ui/Notifications";
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
@@ -22,6 +23,8 @@ import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { type Places, Transcript } from "./Transcript";
+import type { VaultStore } from "./vault-store";
+import { tellDeletionStopped } from "./VaultSettings";
 
 /** From this width the conversations stay beside the chat. A phone turned on its side is too low for that. */
 const WIDE = 768;
@@ -31,6 +34,8 @@ export function ChatPage(props: {
   accounts: AccountStore;
   account: Account;
   appearance: AppearanceSetting;
+  /** The key to the chats, where the service keeps them. */
+  vault?: VaultStore;
   /** Says that everything shown is sample data, beside each encryption state. */
   sample?: string;
   /** Prompts a new chat offers. */
@@ -82,7 +87,12 @@ export function ChatPage(props: {
     void receive(store, { files: [...files], uris: [] });
   }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
-  takeQuestions((question) => { endEditing(); store.ask(question); navigation.openChat(); });
+  takeQuestions((question) => {
+    const { sent, ends, show } = store.ask(question);
+    const open = () => { endEditing(); show(); navigation.openChat(); };
+    if (!ends) open();
+    else notify(t(sent ? "ask.sent" : "ask.waiting"), sent ? "success" : "neutral", { label: t("common.open"), onPress: open });
+  });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },
     search: () => searching.set(true),
@@ -94,6 +104,8 @@ export function ChatPage(props: {
     // Beside other pages, the app's own settings have this key.
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
+
+  if (props.vault) tellDeletionStopped(props.vault);
 
   // The end of a reply is silent for who does not see it.
   let before = { id: "", streaming: false };
@@ -200,7 +212,7 @@ export function ChatPage(props: {
       <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} chatOnly={Boolean(props.active)} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

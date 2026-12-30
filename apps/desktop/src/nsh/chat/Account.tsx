@@ -3,7 +3,7 @@ import { Scroll, signal, Text, View, type JSX } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
-import { type Account, type AccountProvider, type AccountStore, allowance, workspaceName } from "./account-store";
+import { type Account, type AccountProvider, type AccountStore, allowance } from "./account-store";
 import { t } from "./i18n";
 
 const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
@@ -73,7 +73,6 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
   const switching = signal(false);
   const sections = () => [
     { title: props.account.email ?? labelOf(props.account.provider), detail: allowance(props.account), actions: [] },
-    { title: t("account.workspace"), actions: props.account.workspaces.map(({ id, name }) => ({ label: name, checked: id === props.account.workspaceId, onSelect: () => void store.useWorkspace(id) })) },
     { actions: [
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
@@ -89,7 +88,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
         <AccountAvatar account={props.account} />
         <View class="min-w-0 flex-1">
           <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>
-          <Text class="truncate text-xs text-muted-foreground">{workspaceName(props.account)}</Text>
+          <Text class="truncate text-xs text-muted-foreground">{props.account.workspace}</Text>
         </View>
         <Icon source={icons.chevronsUpDown} muted />
       </ActionMenu>

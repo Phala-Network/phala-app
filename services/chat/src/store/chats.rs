@@ -1,0 +1,424 @@
+//! Chats, their records and blobs, and what of them changed.
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use serde::{Serialize, Serializer};
+use sqlx::{FromRow, PgPool};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::Writer;
+use crate::crypto::OVERHEAD;
+use crate::error::{Error, ErrorKind, Result};
+
+pub const RECORD_LIMIT: usize = 1024 * 1024;
+/// What fits a record before it is sealed.
+pub const RECORD_CONTENT_LIMIT: usize = RECORD_LIMIT - OVERHEAD;
+pub const BLOB_LIMIT: usize = 10 * 1024 * 1024;
+
+const CHANGES_PAGE: usize = 500;
+const CHANGES_BYTES: i64 = 8 * 1024 * 1024;
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct Record {
+    pub id: Uuid,
+    pub chat_id: Uuid,
+    pub revision: i64,
+    pub seq: i64,
+    #[serde(serialize_with = "as_base64")]
+    pub ciphertext: Vec<u8>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct Chat {
+    pub id: Uuid,
+    pub seq: i64,
+    pub deleted: bool,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "as_base64_option"
+    )]
+    pub wrapped_key: Option<Vec<u8>>,
+    pub key_version: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Changes {
+    pub cursor: i64,
+    pub more: bool,
+    pub chats: Vec<Chat>,
+    pub records: Vec<Record>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChangesFilter {
+    pub chat: Option<Uuid>,
+    pub summaries: bool,
+}
+
+fn as_base64<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&BASE64.encode(bytes))
+}
+
+fn as_base64_option<S: Serializer>(
+    bytes: &Option<Vec<u8>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    as_base64(bytes.as_deref().unwrap_or_default(), serializer)
+}
+
+/// One page of what changed after a cursor.
+pub async fn changes(
+    pool: &PgPool,
+    vault: Uuid,
+    after: i64,
+    filter: ChangesFilter,
+) -> Result<Changes> {
+    // Read first: every change up to `seq` is visible to the queries below, and
+    // a later one gets a higher number.
+    let (seq, purged): (i64, i64) =
+        sqlx::query_as("select seq, purged_seq from vaults where id = $1")
+            .bind(vault)
+            .fetch_optional(pool)
+            .await?
+            .ok_or(ErrorKind::NotFound)?;
+    if after > 0 && after < purged {
+        return Err(ErrorKind::Resync.into());
+    }
+    let index: Vec<(i64, i64)> = sqlx::query_as(
+        "select seq, coalesce(octet_length(wrapped_key), 0)::bigint as size from chats
+           where vault_id = $1 and seq > $2 and ($3::uuid is null or id = $3)
+         union all
+         select seq, octet_length(ciphertext)::bigint from records
+           where vault_id = $1 and seq > $2 and ($3::uuid is null or chat_id = $3) and (not $4 or id = chat_id)
+         order by seq limit $5",
+    )
+    .bind(vault)
+    .bind(after)
+    .bind(filter.chat)
+    .bind(filter.summaries)
+    .bind(CHANGES_PAGE as i64 + 1)
+    .fetch_all(pool)
+    .await?;
+    let mut bytes = 0;
+    let taken = index
+        .iter()
+        .take(CHANGES_PAGE)
+        .enumerate()
+        .take_while(|(at, (_, size))| {
+            bytes += size;
+            *at == 0 || bytes <= CHANGES_BYTES
+        })
+        .count();
+    let Some(&(last, _)) = index[..taken].last() else {
+        return Ok(Changes {
+            cursor: seq.max(after),
+            more: false,
+            chats: Vec::new(),
+            records: Vec::new(),
+        });
+    };
+    let more = taken < index.len();
+    let chats = sqlx::query_as(
+        "select id, seq, deleted_at is not null as deleted, wrapped_key, key_version, created_at, updated_at
+         from chats where vault_id = $1 and seq > $2 and seq <= $3 and ($4::uuid is null or id = $4)
+         order by seq",
+    )
+    .bind(vault)
+    .bind(after)
+    .bind(last)
+    .bind(filter.chat)
+    .fetch_all(pool)
+    .await?;
+    let records = sqlx::query_as(
+        "select id, chat_id, revision, seq, ciphertext, updated_at
+         from records where vault_id = $1 and seq > $2 and seq <= $3
+           and ($4::uuid is null or chat_id = $4) and (not $5 or id = chat_id)
+         order by seq",
+    )
+    .bind(vault)
+    .bind(after)
+    .bind(last)
+    .bind(filter.chat)
+    .bind(filter.summaries)
+    .fetch_all(pool)
+    .await?;
+    Ok(Changes {
+        cursor: if more { last } else { last.max(seq) },
+        more,
+        chats,
+        records,
+    })
+}
+
+pub async fn read_blob(pool: &PgPool, vault: Uuid, chat: Uuid, id: Uuid) -> Result<Vec<u8>> {
+    sqlx::query_scalar(
+        "select ciphertext from blobs where vault_id = $1 and chat_id = $2 and id = $3",
+    )
+    .bind(vault)
+    .bind(chat)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| ErrorKind::NotFound.into())
+}
+
+/// Removes old markers of deleted chats. Clients that were away for longer read
+/// everything again.
+pub(super) async fn purge_chats(pool: &PgPool) -> Result<()> {
+    sqlx::query(
+        "with gone as (
+           delete from chats where deleted_at < now() - interval '90 days' returning vault_id, seq
+         ), last as (
+           select vault_id, max(seq) as seq from gone group by vault_id
+         )
+         update vaults set purged_seq = greatest(purged_seq, last.seq) from last where vaults.id = last.vault_id",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+impl Writer {
+    /// Creates a chat. The same chat with the same key again changes nothing.
+    pub async fn create_chat(&mut self, id: Uuid, wrapped_key: &[u8], version: i32) -> Result<()> {
+        if version != self.key_version {
+            return Err(ErrorKind::Conflict.into());
+        }
+        let stored: Option<Option<Vec<u8>>> =
+            sqlx::query_scalar("select wrapped_key from chats where vault_id = $1 and id = $2")
+                .bind(self.vault)
+                .bind(id)
+                .fetch_optional(&mut *self.tx)
+                .await?;
+        match stored {
+            Some(Some(key)) if key == wrapped_key => return Ok(()),
+            // Another key, or a deleted chat.
+            Some(_) => return Err(ErrorKind::Conflict.into()),
+            None => {}
+        }
+        self.store_bytes(wrapped_key.len() as i64)?;
+        let seq = self.next_seq();
+        sqlx::query("insert into chats (vault_id, id, wrapped_key, key_version, seq) values ($1, $2, $3, $4, $5)")
+            .bind(self.vault)
+            .bind(id)
+            .bind(wrapped_key)
+            .bind(version)
+            .bind(seq)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
+    /// Refuses a chat that is deleted or never was.
+    pub async fn require_chat(&mut self, id: Uuid) -> Result<()> {
+        let live: Option<bool> = sqlx::query_scalar(
+            "select deleted_at is null from chats where vault_id = $1 and id = $2",
+        )
+        .bind(self.vault)
+        .bind(id)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        if live == Some(true) {
+            Ok(())
+        } else {
+            Err(ErrorKind::NotFound.into())
+        }
+    }
+
+    /// Deletes a chat and all it holds, and leaves an id-only marker.
+    pub async fn delete_chat(&mut self, id: Uuid) -> Result<()> {
+        // Repeating it changes nothing.
+        if self.require_chat(id).await.is_err() {
+            return Ok(());
+        }
+        sqlx::query("update runs set state = 'stopped', ended_at = now() where vault_id = $1 and chat_id = $2 and state = 'running'")
+            .bind(self.vault)
+            .bind(id)
+            .execute(&mut *self.tx)
+            .await?;
+        for (delete, measure) in [
+            (
+                "delete from records where vault_id = $1 and chat_id = $2",
+                "select coalesce(sum(octet_length(ciphertext)), 0)::bigint from records where vault_id = $1 and chat_id = $2",
+            ),
+            (
+                "delete from blobs where vault_id = $1 and chat_id = $2",
+                "select coalesce(sum(octet_length(ciphertext)), 0)::bigint from blobs where vault_id = $1 and chat_id = $2",
+            ),
+            (
+                "update chats set wrapped_key = null, deleted_at = now() where vault_id = $1 and id = $2",
+                "select octet_length(wrapped_key)::bigint from chats where vault_id = $1 and id = $2",
+            ),
+        ] {
+            let freed: i64 = sqlx::query_scalar(measure)
+                .bind(self.vault)
+                .bind(id)
+                .fetch_one(&mut *self.tx)
+                .await?;
+            self.store_bytes(-freed)?;
+            sqlx::query(delete)
+                .bind(self.vault)
+                .bind(id)
+                .execute(&mut *self.tx)
+                .await?;
+        }
+        let seq = self.next_seq();
+        sqlx::query(
+            "update chats set seq = $3, updated_at = now() where vault_id = $1 and id = $2",
+        )
+        .bind(self.vault)
+        .bind(id)
+        .bind(seq)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn record(&mut self, chat: Uuid, id: Uuid) -> Result<Option<Record>> {
+        Ok(sqlx::query_as(
+            "select id, chat_id, revision, seq, ciphertext, updated_at from records
+             where vault_id = $1 and chat_id = $2 and id = $3",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(id)
+        .fetch_optional(&mut *self.tx)
+        .await?)
+    }
+
+    /// Writes a client's next revision of a record.
+    pub async fn write_record(
+        &mut self,
+        chat: Uuid,
+        id: Uuid,
+        revision: i64,
+        ciphertext: &[u8],
+    ) -> Result<()> {
+        if ciphertext.len() > RECORD_LIMIT {
+            return Err(ErrorKind::TooLarge.into());
+        }
+        self.require_chat(chat).await?;
+        let writing: bool = sqlx::query_scalar(
+            "select exists (select from runs where vault_id = $1 and chat_id = $2 and record_id = $3 and state = 'running')",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(id)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        if writing {
+            return Err(ErrorKind::Busy.into());
+        }
+        let current = self.record(chat, id).await?;
+        let (stored, size) = current
+            .as_ref()
+            .map_or((0, 0), |record| (record.revision, record.ciphertext.len()));
+        if revision != stored + 1 {
+            return Err(conflict(current));
+        }
+        self.store_bytes(ciphertext.len() as i64 - size as i64)?;
+        self.put_record(chat, id, revision, ciphertext).await
+    }
+
+    /// Writes the next revision of a run's reply, if this one is stored now.
+    /// The space was reserved when the run began.
+    pub async fn write_reply(
+        &mut self,
+        chat: Uuid,
+        id: Uuid,
+        stored: i64,
+        ciphertext: &[u8],
+        replaced: usize,
+    ) -> Result<()> {
+        if ciphertext.len() > RECORD_LIMIT {
+            return Err(ErrorKind::TooLarge.into());
+        }
+        self.stored_bytes += ciphertext.len() as i64 - replaced as i64;
+        self.put_record(chat, id, stored + 1, ciphertext).await
+    }
+
+    /// Writes a record over the revision before this one, and no other.
+    async fn put_record(
+        &mut self,
+        chat: Uuid,
+        id: Uuid,
+        revision: i64,
+        ciphertext: &[u8],
+    ) -> Result<()> {
+        let seq = self.next_seq();
+        let statement = if revision == 1 {
+            "insert into records (vault_id, chat_id, id, revision, seq, ciphertext) values ($1, $2, $3, $4, $5, $6)
+             on conflict do nothing"
+        } else {
+            "update records set revision = $4, seq = $5, ciphertext = $6, updated_at = now()
+             where vault_id = $1 and chat_id = $2 and id = $3 and revision = $4 - 1"
+        };
+        let written = sqlx::query(statement)
+            .bind(self.vault)
+            .bind(chat)
+            .bind(id)
+            .bind(revision)
+            .bind(seq)
+            .bind(ciphertext)
+            .execute(&mut *self.tx)
+            .await?;
+        if written.rows_affected() != 1 {
+            return Err(ErrorKind::Conflict.into());
+        }
+        Ok(())
+    }
+
+    /// Stores a blob once. The same bytes again change nothing.
+    pub async fn write_blob(&mut self, chat: Uuid, id: Uuid, ciphertext: &[u8]) -> Result<()> {
+        self.require_chat(chat).await?;
+        let stored: Option<Vec<u8>> = sqlx::query_scalar(
+            "select ciphertext from blobs where vault_id = $1 and chat_id = $2 and id = $3",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(id)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        match stored {
+            Some(stored) if stored == ciphertext => return Ok(()),
+            Some(_) => return Err(ErrorKind::Conflict.into()),
+            None => {}
+        }
+        self.store_bytes(ciphertext.len() as i64)?;
+        sqlx::query(
+            "insert into blobs (vault_id, chat_id, id, ciphertext) values ($1, $2, $3, $4)",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(id)
+        .bind(ciphertext)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete_blob(&mut self, chat: Uuid, id: Uuid) -> Result<()> {
+        let freed: Option<i32> = sqlx::query_scalar(
+            "delete from blobs where vault_id = $1 and chat_id = $2 and id = $3 returning octet_length(ciphertext)",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(id)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        self.store_bytes(-i64::from(freed.unwrap_or(0)))
+    }
+}
+
+pub fn conflict(current: Option<Record>) -> Error {
+    Error {
+        current: current.map(Box::new),
+        ..ErrorKind::Conflict.into()
+    }
+}

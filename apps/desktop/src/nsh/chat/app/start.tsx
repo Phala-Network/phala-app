@@ -1,31 +1,28 @@
 // The app for phones and the web: Chat, the account, settings and verification.
-// Until the service exists it only runs with sample replies.
-import { mount, setColorScheme, View } from "nsh";
+import { type JSX, mount, setColorScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Head } from "nsh/web";
 import { applyPlatform } from "../../ui";
 import { Notifications } from "../../ui/Notifications";
-import { AppLock } from "../AppLock";
+import { AppLock, type PhoneUser } from "../AppLock";
 import { deviceChoice } from "../device-choice";
 import { t } from "../i18n";
 import { restorePreferences } from "../preferences";
-import type { ChatHost } from "../store";
-import { ChatDemo, readChoices } from "../demo/Demo";
+import type { AppearanceSetting } from "../SettingsSheet";
 
 const appearance = deviceChoice("chat.appearance", ["system", "light", "dark"], setColorScheme);
 
-/** `host` is what this platform does for the chat. */
-export async function start(host: ChatHost) {
+/** With `lock` the user can lock the app. */
+export async function start(chat: (appearance: AppearanceSetting) => JSX.Element, lock?: PhoneUser) {
   applyPlatform();
-  const [{ model }] = await Promise.all([readChoices(), appearance.restore(), restorePreferences()]);
-  const chat = () => <ChatDemo host={host} model={model} appearance={appearance} />;
+  await Promise.all([appearance.restore(), restorePreferences()]);
   mount(() => (
     <Window id="main">
       {() => (
         <View class="flex-1">
           {/* A screen reader takes its voice from the page's language. */}
           <Head lang={t("language.tag")} />
-          {host.lock ? <AppLock user={host.lock}>{chat}</AppLock> : chat()}
+          {lock ? <AppLock user={lock}>{() => chat(appearance)}</AppLock> : chat(appearance)}
           <Notifications />
         </View>
       )}

@@ -1,11 +1,17 @@
 // Chat for the web as an app of its own in .nsh/chat: another identifier and
 // no desktop-only native module. NSH ships only files inside an app's directory,
 // so the shared sources and icons are copied there.
+//
+// Alone it is the demo. With --service <file>, the settings of a service, it is the
+// real app: without the demo's folder, so nothing of it can be in the build, and
+// with what chat-web/build.mjs made.
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { parseArgs } from "node:util";
 
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.join(root, ".nsh/chat");
+const { values: { service } } = parseArgs({ options: { service: { type: "string" } } });
 await rm(app, { recursive: true, force: true });
 await mkdir(app, { recursive: true });
 const PDFJS = "node_modules/pdfjs-dist";
@@ -30,5 +36,21 @@ const { compilerOptions } = JSON.parse(await readFile(path.join(root, "src/nsh/t
 await writeFile(path.join(app, "tsconfig.json"), JSON.stringify({
   extends: "./.nsh/tsconfig.json", compilerOptions, include: ["*.tsx", "src/nsh/chat/**/*"],
 }));
-await writeFile(path.join(app, "App.tsx"), 'import "./src/nsh/chat/app/App";\n');
+const chat = path.join(app, "src/nsh/chat");
+if (service) {
+  const settings = JSON.parse(await readFile(service, "utf8"));
+  // The page may reach nothing else: the service, the sign-ins, and the certificates that the verifier checks the hardware with.
+  const reached = [settings.address, ...Object.values(settings.signIn).flatMap(({ token, account, key }) => key ? [token, account, key] : [token, account])];
+  const manifest = path.join(app, "nsh.json");
+  const declared = JSON.parse(await readFile(manifest, "utf8"));
+  declared.capabilities.network = {
+    http: [...new Set([...reached.map((address) => new URL(address).origin), "https://pccs.phala.network"])]
+      .map((origin) => new URL(origin)).map(({ protocol, hostname }) => ({ host: hostname, schemes: [protocol.slice(0, -1)] })),
+  };
+  await writeFile(manifest, JSON.stringify(declared));
+  // Its tests use the demo's samples.
+  await rm(path.join(chat, "demo"), { recursive: true });
+  for (const file of await readdir(chat, { recursive: true })) if (/\.test\.tsx?$/.test(file)) await rm(path.join(chat, file));
+  await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nawait startWeb(${JSON.stringify(settings)});\n`);
+} else await writeFile(path.join(app, "App.tsx"), 'import "./src/nsh/chat/demo/App";\n');
 console.log(app);

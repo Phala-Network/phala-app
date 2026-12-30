@@ -26,7 +26,7 @@ impl AccessSecret {
         self.verifier().ct_eq(verifier).into()
     }
 
-    fn verifier(&self) -> [u8; 32] {
+    pub fn verifier(&self) -> [u8; 32] {
         Sha256::digest(&self.0[..]).into()
     }
 }

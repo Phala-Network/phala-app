@@ -4,11 +4,12 @@ import { Menu, Window } from "nsh/desktop";
 import { askEntry } from "./chat/AskWindow";
 import { deviceChoice } from "./chat/device-choice";
 import { ChatDemo } from "./chat/demo/Demo";
+import { Notifications } from "./ui/Notifications";
 
 const appearance = deviceChoice("chat.appearance", ["system", "light", "dark"]);
 
 mount(() => {
   const entry = askEntry(() => Window.get("main")?.focus());
   Menu.setApplicationMenu([{ label: "Tray", submenu: [{ ...entry(), shortcut: "mod+shift+u" }] }]);
-  return <Window id="main">{() => <ChatDemo host={{}} model="" appearance={appearance} />}</Window>;
+  return <Window id="main">{() => <><ChatDemo host={{}} model="" appearance={appearance} /><Notifications /></>}</Window>;
 });

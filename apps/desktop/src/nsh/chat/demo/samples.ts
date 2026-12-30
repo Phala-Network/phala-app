@@ -1,4 +1,5 @@
 // Recorded chats for the preview. Nothing here came from a real account.
+import type { Source } from "../engine/types";
 
 export interface Sample {
   prompt: string;
@@ -142,6 +143,20 @@ export const samples = {
     text: "This one shows the main steps, from evaporation to rain:\n\n![The water cycle](https://example.com/water-cycle.png)\n\nThe four words to remember are *evaporation*, *condensation*, *precipitation* and *collection*.",
   },
 } satisfies Record<string, Sample>;
+
+/** What a chat with web search answers, whatever the question. */
+export const searchSample: Sample & { search: { query: string; sources: readonly Source[] } } = {
+  prompt: "", title: "",
+  text: "This is a sample reply. Nothing was searched, and nothing left this device. A real one says where each point comes from[1], and may name more than one source for it[2][3].\n\nOpen the line above to see what was sent and all sources.",
+  search: {
+    query: "example of a short search query",
+    sources: [
+      { n: 1, title: "Example Domain", url: "https://example.com/" },
+      { n: 2, title: "An example article with a title that is much longer than the line it is shown on, as many are", url: "https://www.example.org/articles/one" },
+      { n: 3, title: "Example reference", url: "https://example.net/reference" },
+    ],
+  },
+};
 
 export const suggestions = [samples.quadratic.prompt, samples.kyoto.prompt, marathon.prompt, samples.sourdough.prompt];
 

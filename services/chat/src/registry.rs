@@ -17,8 +17,8 @@ const INSTANCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
 /// What requests may hold while they arrive, before anyone knows from whom. It
 /// comes on top.
 const UPLOAD_BYTES: usize = INSTANCE_BYTES / 4;
-/// What the finished runs of one account may hold. The oldest go first.
-const ACCOUNT_BYTES: usize = 16 * 1024 * 1024;
+/// What the finished runs of one vault may hold. The oldest go first.
+const VAULT_BYTES: usize = 16 * 1024 * 1024;
 const FOLLOWERS: usize = 16;
 /// Memory is counted in these units.
 const UNIT: usize = 1024;
@@ -31,6 +31,11 @@ pub struct Room(OwnedSemaphorePermit);
 impl Room {
     pub fn grow(&mut self, more: Room) {
         self.0.merge(more.0);
+    }
+
+    /// What it lacks to hold this much.
+    pub fn missing(&self, bytes: usize) -> usize {
+        bytes.saturating_sub(self.0.num_permits() * UNIT)
     }
 
     /// Keeps this much and gives the rest back.
@@ -160,12 +165,9 @@ impl Registry {
         self.runs().keys().copied().collect()
     }
 
-    pub fn held_by(&self, account: Uuid) -> Vec<RunKey> {
+    pub fn held_by(&self, vault: Uuid) -> Vec<RunKey> {
         let runs = self.runs();
-        runs.keys()
-            .filter(|key| key.0 == account)
-            .copied()
-            .collect()
+        runs.keys().filter(|key| key.0 == vault).copied().collect()
     }
 
     pub fn unfinished(&self) -> Vec<RunKey> {
@@ -216,7 +218,7 @@ impl Registry {
         })
     }
 
-    /// The run is over. Its log stays for a while, if the account has room.
+    /// The run is over. Its log stays for a while, if the vault has room.
     pub fn finish(&self, key: RunKey, run: &ActiveRun) {
         let weight = run.log.borrow().weight();
         run.shrink(weight);
@@ -233,7 +235,7 @@ impl Registry {
         let mut bytes = 0;
         for ((_, weight), held) in finished.into_iter().rev() {
             bytes += weight;
-            if bytes > ACCOUNT_BYTES {
+            if bytes > VAULT_BYTES {
                 held.kept = None;
             }
         }
@@ -246,12 +248,12 @@ mod tests {
 
     const MIB: usize = 1024 * 1024;
 
-    fn hold(registry: &Registry, account: Uuid, text: usize) -> Result<(RunKey, Arc<ActiveRun>)> {
+    fn hold(registry: &Registry, vault: Uuid, text: usize) -> Result<(RunKey, Arc<ActiveRun>)> {
         let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
         log.continue_parts(vec![
             serde_json::json!({ "type": "text", "text": "x".repeat(text) }),
         ]);
-        let key = (account, Uuid::new_v4());
+        let key = (vault, Uuid::new_v4());
         let run = Arc::new(ActiveRun::new(
             Owner::alice(),
             log,
@@ -264,35 +266,35 @@ mod tests {
     #[test]
     fn finished_runs_give_way_and_running_ones_do_not() {
         let registry = Registry::with_memory(8 * MIB, 0);
-        let account = Uuid::new_v4();
-        let (first, run) = hold(&registry, account, MIB).unwrap();
+        let vault = Uuid::new_v4();
+        let (first, run) = hold(&registry, vault, MIB).unwrap();
         registry.finish(first, &run);
         drop(run);
         let running: Vec<_> = (0..3)
-            .map(|_| hold(&registry, account, MIB).unwrap().0)
+            .map(|_| hold(&registry, vault, MIB).unwrap().0)
             .collect();
         assert!(registry.get(first).is_some());
-        let (last, _) = hold(&registry, account, MIB).unwrap();
+        let (last, _) = hold(&registry, vault, MIB).unwrap();
         assert!(registry.get(first).is_none(), "the finished run gave way");
-        let refused = hold(&registry, account, MIB).err().unwrap();
+        let refused = hold(&registry, vault, MIB).err().unwrap();
         assert_eq!(refused.kind, ErrorKind::Service);
         assert!(running.iter().all(|key| registry.get(*key).is_some()));
         // What ends gives its memory back.
         registry.remove(last);
-        assert!(hold(&registry, account, MIB).is_ok());
+        assert!(hold(&registry, vault, MIB).is_ok());
     }
 
     #[test]
-    fn an_account_keeps_its_newest_finished_runs() {
+    fn a_vault_keeps_its_newest_finished_runs() {
         let registry = Registry::default();
-        let (account, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (vault, other) = (Uuid::new_v4(), Uuid::new_v4());
         let mut keys = Vec::new();
-        for account in [other].into_iter().chain([account; 20]) {
-            let (key, run) = hold(&registry, account, MIB).unwrap();
+        for vault in [other].into_iter().chain([vault; 20]) {
+            let (key, run) = hold(&registry, vault, MIB).unwrap();
             registry.finish(key, &run);
             keys.push(key);
         }
-        let kept = registry.held_by(account).len();
+        let kept = registry.held_by(vault).len();
         assert!((10..=16).contains(&kept), "{kept}");
         assert!(registry.get(keys[1]).is_none() && registry.get(keys[20]).is_some());
         assert_eq!(registry.held_by(other).len(), 1);
@@ -325,9 +327,9 @@ mod tests {
     #[test]
     fn the_registry_and_a_log_never_wait_for_each_other() {
         let registry = Arc::new(Registry::with_memory(4 * MIB, 0));
-        let account = Uuid::new_v4();
-        let (_, written) = hold(&registry, account, MIB).unwrap();
-        let (other, run) = hold(&registry, account, MIB).unwrap();
+        let vault = Uuid::new_v4();
+        let (_, written) = hold(&registry, vault, MIB).unwrap();
+        let (other, run) = hold(&registry, vault, MIB).unwrap();
         // Memory is full, so who asks to follow needs the registry. While that is
         // busy, the log is written.
         let runs = registry.runs();

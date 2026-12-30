@@ -11,8 +11,8 @@ export interface Account {
   provider: AccountProvider;
   name: string;
   email?: string;
-  workspaces: readonly { id: string; name: string }[];
-  workspaceId: string;
+  /** The name of the one that pays. A sign-in is for one: another takes another sign-in. */
+  workspace: string;
   plan?: { name: string; usedPercent: number; resets: string };
   balanceUsd?: number;
 }
@@ -23,7 +23,6 @@ export interface AccountService {
   /** Signs in in the browser. */
   signIn(provider: AccountProvider, signal: AbortSignal): Promise<Account>;
   signOut(): Promise<void>;
-  useWorkspace(id: string): Promise<Account>;
   /** Opens the provider's page for adding credit. */
   openBilling(): Promise<void>;
 }
@@ -75,10 +74,6 @@ export function createAccountStore(service: AccountService) {
       account.set(undefined);
     },
 
-    async useWorkspace(id: string) {
-      account.set(await service.useWorkspace(id));
-    },
-
     openBilling: () => service.openBilling(),
   };
 }
@@ -88,6 +83,3 @@ export function allowance(account: Account): string {
   if (account.plan) return t("account.plan", { plan: account.plan.name, percent: account.plan.usedPercent });
   return account.balanceUsd === undefined ? "" : t("account.balance", { amount: `$${account.balanceUsd.toFixed(2)}` });
 }
-
-export const workspaceName = (account: Account) =>
-  account.workspaces.find(({ id }) => id === account.workspaceId)?.name ?? "";

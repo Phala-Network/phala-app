@@ -5,13 +5,35 @@ import { nearlyFull } from "./engine/history";
 import { activePath } from "./engine/tree";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
-import type { Attachment, ChatModel, ChatState, ChatTransport } from "./engine/types";
+import { createUnsent } from "./unsent";
+import type { ChatModel, ChatState, ChatTransport } from "./engine/types";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
 export interface ChatHost {
   /** Saves a file where the user chooses. */
   saveFile?: SaveFile;
   readPdf?: ReadPdf;
+  /**
+   * Opens this device's encrypted storage for an account, for what the service
+   * does not get, such as drafts. Called once at each start of the chat.
+   *
+   * - Return `sealedStorage(plainStorage(values, `${account}.`), key)`. It does
+   *   all the sealing; the platform supplies `key` and `values`.
+   * - `key`: AES-256-GCM, random, one for each account, imported as not
+   *   extractable. Its bytes rest only in the system's key store, bound to this
+   *   device: not synced and in no backup. The first call makes it; calls at the
+   *   same time, from two windows too, get the same one.
+   * - `values`: files private to the app, out of backups, without a small limit,
+   *   as they hold pictures. `setItem` replaces a value whole or not at all, and
+   *   resolves once it would survive the app being killed.
+   * - Make a new key only when the key store says that there is none. When it is
+   *   locked, refuses or fails, reject. Never replace a key that may still be
+   *   there, and never keep one anywhere else.
+   * - After a rejection, or without this function, drafts and queued messages
+   *   last until the app closes and nothing is written. That is safe, not an error.
+   * - Log neither key nor values.
+   */
+  openDevice?: (account: string) => Promise<ChatStorage>;
 }
 
 export interface ChatStoreOptions {
@@ -31,24 +53,6 @@ export interface ChatStoreOptions {
   host?: ChatHost;
 }
 
-/** A file whose text is not read yet. */
-export interface Reading {
-  id: string;
-  name: string;
-  /** Pages so far, when they are counted. */
-  pages?: { read: number; of: number };
-  cancel: () => void;
-}
-
-export interface ComposerDraft {
-  text: string;
-  attachments: readonly Attachment[];
-  /** They do not hold up the message: what is read after it was sent waits for the next one. */
-  reading: readonly Reading[];
-}
-
-const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
-
 export type ChatStore = ReturnType<typeof createChatStore>;
 
 /** The engine as signals, for one mounted page. */
@@ -61,6 +65,7 @@ export function createChatStore(options: ChatStoreOptions) {
     account: options.account,
     device: options.device,
     onChange: (state) => publish(state),
+    onStored: (messageId) => unsent.noteStored(messageId),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
   });
@@ -72,6 +77,7 @@ export function createChatStore(options: ChatStoreOptions) {
   cleanup(() => {
     lifetime.abort();
     engine.dispose();
+    void unsent.flush();
   });
 
   /** Proves the channel, then reads the models over it. */
@@ -84,7 +90,7 @@ export function createChatStore(options: ChatStoreOptions) {
       // The picker keeps what it had; checking again reads them again.
     }
   };
-  void engine.load().then(() => {
+  const loaded = engine.load().then(() => {
     const { conversations, selectedId } = engine.state();
     const untouched = conversations.some(({ id, messages: { length }, body }) => id === selectedId && !length && !body);
     if (options.selected && untouched) engine.select(options.selected);
@@ -112,17 +118,26 @@ export function createChatStore(options: ChatStoreOptions) {
   });
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
-  // Chats not written in share one draft, as only one of them is kept.
-  const drafts = signal<Readonly<Record<string, ComposerDraft>>>({});
-  const draftKey = () => {
-    const { id, messages: { length }, body, temporary } = selected();
-    return length || body || temporary ? id : "new";
-  };
+  const unsent = createUnsent({
+    engine, state, loaded, storage: options.storage, signal: lifetime.signal,
+    open: () => online() && state().channel.state === "verified",
+    device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
+  });
+
+  // What was written for a temporary chat goes with it.
+  let temporary: string | undefined;
+  effect(() => {
+    const { id } = selected();
+    if (temporary && temporary !== id) unsent.forget([temporary]);
+    temporary = selected().temporary ? id : undefined;
+  });
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
     engine, connect, online, models, model, selected, messages, selectedModel,
-    conversations: computed(() => state().conversations.filter(({ temporary, messages: { length }, body }) => !temporary && (body || length))),
+    conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
+    /** The chats in the bin, the last one put there first. */
+    bin: computed(() => state().conversations.filter(({ binnedUntil }) => binnedUntil).sort((a, b) => b.binnedUntil! - a.binnedUntil!)),
     channel: () => state().channel,
     settings: () => state().settings,
     history: () => state().history,
@@ -133,34 +148,32 @@ export function createChatStore(options: ChatStoreOptions) {
       });
       options.onModelChange?.(id);
     },
-    draft: () => drafts()[draftKey()] ?? NO_DRAFT,
     readPdf: options.host?.readPdf,
-    writeDraft(update: (draft: ComposerDraft) => ComposerDraft) {
-      const key = draftKey();
-      drafts.update((all) => ({ ...all, [key]: update(all[key] ?? NO_DRAFT) }));
+    unsent,
+    sendDraft: () => unsent.sendDraft(model()),
+    /** Deletes a chat for good, and what was written for it and not sent. */
+    remove(id: string) {
+      engine.remove(id);
+      unsent.forget([id]);
     },
-    /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */
-    writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft) {
-      const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));
-      if (key !== undefined) drafts.update((all) => ({ ...all, [key]: update(all[key]!) }));
+    /** Deletes the chats in the bin for good. */
+    emptyBin() {
+      const ids = state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id);
+      engine.emptyBin();
+      unsent.forget(ids);
     },
-    /** Sends the draft and empties it. Files still being read stay with the chat. */
-    sendDraft() {
-      const from = draftKey();
-      const { id } = selected();
-      const { reading, ...draft } = drafts()[from] ?? NO_DRAFT;
-      if (!engine.send(draft, model())) return false;
-      drafts.update(({ [from]: _sent, ...others }) => ({ ...others, [id]: { ...NO_DRAFT, reading } }));
-      return true;
+    removeAll() {
+      engine.removeAll();
+      unsent.forgetAll();
     },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
-    unread: computed(() => state().conversations.some(({ unread }) => unread)),
+    unread: computed(() => state().conversations.some(({ unread, binnedUntil }) => unread && !binnedUntil)),
     /** Whether the next message may be more than the model reads. */
     nearlyFull: computed(() => nearlyFull(messages(), selectedModel())),
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
     /** Whether the service has yet to confirm a stop. */
     stopping: computed(() => messages().some((message) => message.role === "assistant" && message.run.state === "cancelling")),
-    ready: computed(() => online() && !selected().body && state().channel.state === "verified" && Boolean(selectedModel())),
+    ready: computed(() => online() && !selected().body && !selected().binnedUntil && state().channel.state === "verified" && Boolean(selectedModel())),
   };
 }

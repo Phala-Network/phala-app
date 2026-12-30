@@ -19,7 +19,7 @@ function Lock(props: { verification: Verification; label: string; compact?: bool
   const state = () => STATES[props.verification.state];
   return (
     <PressTarget accessibilityLabel={props.label} onPress={props.onPress}
-      class="min-h-8 pointer-coarse:min-h-11 shrink-0 flex-row items-center gap-1.5 rounded-full px-2 hover:bg-muted active:bg-muted">
+      class="min-h-8 pointer-coarse:min-h-(--touch) shrink-0 flex-row items-center gap-1.5 rounded-full px-2 hover:bg-muted active:bg-muted">
       <Icon source={state().icon} size={14} color={toneColor(state().tone)} />
       <If when={!props.compact || props.verification.state !== "verified"}>
         <Text class={`text-xs font-medium ${TONE_TEXT[state().tone]}`}>{t(`lock.${props.verification.state}`)}</Text>

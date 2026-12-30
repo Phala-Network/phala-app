@@ -1,0 +1,96 @@
+import { expect, test } from "nsh/test";
+import { createChatEngine } from "./engine";
+import { type ChatStorage, type KeyValues, memoryValues, plainStorage } from "./storage";
+import { recordsOf } from "./stored";
+import { ChatError, type ChatTransport, type Conversation } from "./types";
+
+const DAY = 24 * 60 * 60 * 1000;
+const transport: ChatTransport = {
+  verify: async () => {}, listModels: async () => [], check: async () => ({ state: "verified" }),
+  start: () => Promise.reject(new ChatError("network", "None.")), follow: () => { throw new ChatError("network", "None."); }, cancel: async () => {},
+};
+const chat = (id: string): Conversation => ({
+  id, title: `About ${id}`, createdAt: 1, updatedAt: 1, chosen: {},
+  messages: [{ role: "user", id: `${id}-message`, parentId: null, createdAt: 1, parts: [{ type: "text", text: id }] }],
+});
+
+/** Two saved chats, and the apps that read them. */
+async function saved() {
+  const values = memoryValues();
+  let time = DAY;
+  const storage = plainStorage(values, "", () => time);
+  for (const id of ["one", "two"]) for (const record of recordsOf(chat(id))) await storage.write(record);
+  const start = async (client: ChatStorage = storage) => {
+    const engine = createChatEngine({ transport, storage: client, account: "account", device: memoryValues(), onChange: () => {}, now: () => time });
+    await engine.load();
+    return { engine, find: (id: string) => engine.state().conversations.find((conversation) => conversation.id === id) };
+  };
+  return { values, storage, start, pass: (ms: number) => { time += ms; } };
+}
+const keysOf = async (values: KeyValues, id: string) => (await values.keys()).filter((key) => key.startsWith(`${id}/`));
+
+test("a chat in the bin comes back whole on any device, and is really gone after 30 days", async () => {
+  const { values, start, pass } = await saved();
+  const { engine, find } = await start();
+  engine.select("one");
+  await engine.readAll(["one"]);
+  engine.bin("one");
+  expect(engine.state().selectedId).not.toBe("one");
+  await engine.saved();
+  expect(find("one")!.binnedUntil).toBe(31 * DAY);
+
+  pass(29 * DAY);
+  const other = await start();
+  expect(other.find("one")!.binnedUntil).toBe(31 * DAY);
+  expect(await other.engine.restore("one")).toBe("restored");
+  await other.engine.readAll(["one"]);
+  expect([other.find("one")!.binnedUntil, other.find("one")!.messages.length]).toEqual([undefined, 1]);
+
+  other.engine.bin("one");
+  await other.engine.saved();
+  pass(30 * DAY);
+  expect([(await start()).find("one"), await keysOf(values, "one")]).toEqual([undefined, []]);
+  expect(await other.engine.restore("one")).toBe("gone");
+  expect(other.find("one")).toBe(undefined);
+});
+
+test("emptying the bin deletes only what is in it", async () => {
+  const { values, start } = await saved();
+  const { engine, find } = await start();
+  engine.bin("one");
+  engine.emptyBin();
+  await engine.saved();
+  expect([find("one"), await keysOf(values, "one"), Boolean(find("two")), (await keysOf(values, "two")).length]).toEqual([undefined, [], true, 2]);
+  expect(await engine.restore("one")).toBe("gone");
+});
+
+test("a chat that another device put into the bin takes nothing new, and keeps what could not be saved for its return", async () => {
+  const { storage, start } = await saved();
+  const { engine, find } = await start({ ...storage, write: async (record) => {
+    if ((await storage.heads()).some(({ chat, binnedUntil }) => chat === record.chat && binnedUntil)) throw new ChatError("binned", "In the bin.");
+    return storage.write(record);
+  } });
+  await engine.verify();
+  await storage.bin("one");
+  engine.rename("one", "A better name");
+  await engine.saved();
+  expect([find("one")!.binnedUntil, engine.state().history.unsaved]).toEqual([31 * DAY, undefined]);
+  engine.select("one");
+  expect(engine.send({ text: "more" }, "m")).toBe(false);
+  expect(await engine.restore("one")).toBe("restored");
+  await engine.saved();
+  expect((await start()).find("one")!.title).toBe("A better name");
+});
+
+test("a chat that could not be put into the bin is back in the list, and one that could not be restored stays in it", async () => {
+  const { storage, start } = await saved();
+  const down = () => Promise.reject(new ChatError("network", "None."));
+  const first = await start({ ...storage, bin: down });
+  first.engine.bin("one");
+  await first.engine.saved();
+  expect([first.find("one")!.binnedUntil, first.engine.state().history.unsaved]).toEqual([undefined, true]);
+  await storage.bin("one");
+  const second = await start({ ...storage, restore: down });
+  expect(await second.engine.restore("one")).toBe("failed");
+  expect(second.find("one")!.binnedUntil).toBe(31 * DAY);
+});

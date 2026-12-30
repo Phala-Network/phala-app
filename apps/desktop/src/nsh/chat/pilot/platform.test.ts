@@ -59,14 +59,18 @@ test("opens and scrolls 200 messages", async () => {
   await app.waitFor("label:Go to the latest message");
 }, 180_000);
 
-test("streams a long reply and follows it", async () => {
+test("a long reply grows below its question, and is followed only when asked", async () => {
   const app = await start();
   await app.press(`text:${LONG}`);
   await app.waitFor("label:Stop the reply");
   await timed("stream-followed", async () => {
-    await app.wait(4000);
+    await app.wait(2000);
+    const place = app.layout("text:Week 1")?.y;
+    await app.waitFor("label:Go to the latest message", { timeout: 20_000 });
+    expect(app.layout("text:Week 1")?.y).toBe(place);
     await app.screenshot("shots/streaming.png");
-    expect(app.shows("label:Go to the latest message")).toBe(false);
+    await app.press("label:Go to the latest message");
+    await app.waitFor("label:Go to the latest message", { state: "gone" });
     await app.waitFor("label:Stop the reply", { state: "gone", timeout: 120_000 });
   });
   await app.screenshot("shots/streamed.png");
@@ -76,7 +80,9 @@ test("keeps the place of a reader while a reply streams", async () => {
   const app = await start();
   await app.press(`text:${LONG}`);
   await app.waitFor("label:Stop the reply");
-  await app.wait(7000);
+  await app.waitFor("label:Go to the latest message", { timeout: 20_000 });
+  await app.press("label:Go to the latest message");
+  await app.wait(3000);
   await app.scroll("id:transcript", -300);
   await app.waitFor("label:Go to the latest message");
   await app.wait(300);

@@ -83,7 +83,7 @@ function Chat(props: {
     else tab?.removeItem(SELECTED);
   });
   const restart = async () => {
-    store.engine.removeAll();
+    store.removeAll();
     await store.engine.saved();
     await clearDemo(Storage);
     props.onRestart();

@@ -1,0 +1,160 @@
+import { signal } from "nsh";
+import { expect, test } from "nsh/test";
+import { sealedStorage } from "./engine/sealed";
+import { type KeyValues, memoryStorage, memoryValues, plainStorage } from "./engine/storage";
+import { append } from "./engine/tree";
+import type { AssistantMessage, ChatState, Conversation, Message } from "./engine/types";
+import { createUnsent } from "./unsent";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+/** One chat whose replies the test ends as it likes, on a device that can be closed and opened. */
+async function device(before?: { values: KeyValues; secret: CryptoKey; state: () => ChatState }) {
+  const values = before?.values ?? memoryValues();
+  const secret = before?.secret ?? await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const chat = (temporary = false): Conversation => ({ id: "chat", title: "", createdAt: 0, updatedAt: 0, messages: [], chosen: {}, ...(temporary && { temporary }) });
+  const state = signal<ChatState>(before?.state() ?? {
+    conversations: [chat()], selectedId: "chat", reconnecting: [], channel: { state: "verifying" }, history: { state: "ready", unreadable: 0 }, settings: { instructions: "" },
+  });
+  const change = (update: (conversation: Conversation) => Conversation) => state.update((all) => ({ ...all, conversations: all.conversations.map(update) }));
+  const add = (message: Message) => change((conversation) => append(conversation, message));
+  const online = signal(true);
+  const sent: string[] = [];
+  const reply = (status: AssistantMessage["status"], run: AssistantMessage["run"]["state"], more: Partial<AssistantMessage> = {}) => change((conversation) => ({
+    ...conversation, messages: conversation.messages.map((message, index, { length }) => index === length - 1 && message.role === "assistant"
+      ? { ...message, status, run: { ...message.run, state: run }, ...more } : message),
+  }));
+  const engine = {
+    state,
+    send(draft: { text: string; id?: string }, model: string) {
+      const id = draft.id ?? crypto.randomUUID();
+      const parentId = state().conversations[0]!.messages.at(-1)?.id ?? null;
+      sent.push(`${draft.text} (${model})`);
+      add({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text: draft.text }] });
+      add({ role: "assistant", id: `${id}-reply`, parentId: id, createdAt: 0, model, status: "streaming", parts: [], responses: [], run: { id, cursor: 0, at: 0, state: "open" } });
+      return true;
+    },
+    stop: () => reply("stopped", "over"),
+  };
+  const start = async () => {
+    const unsent = createUnsent({
+      engine, state, open: online, storage: memoryStorage(), loaded: Promise.resolve(), signal: new AbortController().signal,
+      device: Promise.resolve(sealedStorage(plainStorage(values), secret)),
+    });
+    await settle();
+    const write = (text: string) => unsent.writeDraft((draft) => ({ ...draft, text }));
+    return {
+      ...unsent, write,
+      queueUp: (...texts: string[]) => texts.forEach((text) => { write(text); unsent.enqueueDraft("m"); }),
+      waiting: () => unsent.queue().map(({ text }) => text),
+    };
+  };
+  return { start, values, secret, state, sent, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
+}
+
+test("each queued message goes when the reply before it is whole and the service is done with it", async () => {
+  const { start, sent, reply, end } = await device();
+  const { write, sendDraft, queueUp, waiting, hold, writing } = await start();
+  write("one");
+  sendDraft("m");
+  queueUp("two", "three");
+  expect([writing(), hold(), waiting()]).toEqual([true, undefined, ["two", "three"]]);
+  reply("done", "open");
+  await settle();
+  expect(sent).toEqual(["one (m)"]);
+  end();
+  await settle();
+  expect([sent, waiting()]).toEqual([["one (m)", "two (m)"], ["three"]]);
+  end();
+  await settle();
+  expect([sent.length, waiting()]).toEqual([3, []]);
+});
+
+test("a reply that was stopped, failed or cut off holds the queue until the reader sends on", async () => {
+  const cases = [["stopped", {}, "stopped"], ["error", {}, "failed"], ["done", { truncated: true }, "failed"]] as const;
+  for (const [status, more, reason] of cases) {
+    const { start, sent, reply } = await device();
+    const { write, sendDraft, queueUp, waiting, hold, sendQueued } = await start();
+    write("one");
+    sendDraft("m");
+    queueUp("two");
+    reply(status, "over", more);
+    await settle();
+    expect([sent.length, waiting(), hold()]).toEqual([1, ["two"], reason]);
+    sendQueued();
+    await settle();
+    expect([sent.length, waiting()]).toEqual([2, []]);
+  }
+});
+
+test("send now stops the reply and goes before the others; the one being edited waits", async () => {
+  const { start, sent, end } = await device();
+  const { write, sendDraft, queueUp, waiting, moveQueued, queue, sendQueued, editing, changeQueued } = await start();
+  write("one");
+  sendDraft("m");
+  queueUp("two", "three", "four");
+  moveQueued(queue()[2]!.id, -1);
+  expect(waiting()).toEqual(["two", "four", "three"]);
+  sendQueued(queue()[2]!.id);
+  await settle();
+  expect([sent.at(-1), waiting()]).toEqual(["three (m)", ["two", "four"]]);
+  const { id } = queue()[0]!;
+  editing.set(id);
+  end();
+  await settle();
+  expect(sent.length).toBe(2);
+  changeQueued(id, "two, better");
+  editing.set(undefined);
+  await settle();
+  expect([sent.at(-1), waiting()]).toEqual(["two, better (m)", ["four"]]);
+});
+
+test("the queue survives closing the app, unreadable on the device, and waits when its reply ended meanwhile", async () => {
+  const closed = await device();
+  const { write, sendDraft, queueUp, flush } = await closed.start();
+  write("one");
+  sendDraft("m");
+  queueUp("private words", "last");
+  await flush();
+  const { values, state } = closed;
+  expect((await Promise.all((await values.keys()).map((key) => values.getItem(key)))).join().includes("private")).toBe(false);
+
+  const running = await device(closed);
+  const again = await running.start();
+  expect([again.waiting(), again.hold()]).toEqual([["private words", "last"], undefined]);
+  running.end();
+  await settle();
+  expect(running.sent).toEqual(["private words (m)"]);
+
+  const other = await device({ ...closed, state: () => ({ ...state(), conversations: state().conversations.map((chat) => ({
+    ...chat, messages: chat.messages.map((message) => message.role === "assistant" ? { ...message, status: "done" as const, run: { ...message.run, state: "over" as const } } : message),
+  })) }) });
+  const later = await other.start();
+  expect([later.waiting().at(-1), later.hold(), other.sent]).toEqual(["last", "closed", []]);
+});
+
+test("a message whose turn came while offline goes once the connection is back", async () => {
+  const { start, sent, end, online } = await device();
+  const { write, sendDraft, queueUp, waiting, hold } = await start();
+  write("one");
+  sendDraft("m");
+  queueUp("two");
+  online.set(false);
+  end();
+  await settle();
+  expect([sent.length, waiting(), hold()]).toEqual([1, ["two"], undefined]);
+  online.set(true);
+  await settle();
+  expect([sent.length, waiting()]).toEqual([2, []]);
+});
+
+test("the queue of a temporary chat is never written", async () => {
+  const { start, values, temporary } = await device();
+  temporary();
+  const { write, sendDraft, queueUp, waiting, flush } = await start();
+  write("one");
+  sendDraft("m");
+  queueUp("two");
+  await flush();
+  expect([waiting(), await values.keys()]).toEqual([["two"], []]);
+});

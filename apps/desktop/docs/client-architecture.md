@@ -86,11 +86,26 @@ once per backend version.
 - Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
   sends only the text. PDFs are parsed apart from the chat, by pdf.js in
   a worker of the browser and by `ext/pdf-reader` elsewhere: on the desktop a
-  program of its own with limits on memory and time that gives up files and
-  network (Linux and macOS; Windows has no such call), on phones a thread that
-  refuses files over 20 MB or 500 pages. `npm run dev:chat` builds the program;
+  program of its own with limits on memory and time, on phones a thread that
+  refuses files over 20 MB or 500 pages. On Linux the program also gives up
+  files and network before it reads the PDF. On macOS it asks the system for the
+  same, which no test has confirmed yet. On Windows nothing keeps it from the
+  user's files or the network. Do not claim a sandbox for macOS or Windows. `npm run dev:chat` builds the program;
   releases do not contain it. Word, PowerPoint and Excel files are zipped XML, read by
-  `office.ts` with limits on their entries and unpacked size.
+  `office.ts` in the app itself, with limits on their entries, unpacked size and
+  time.
+- Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
+  `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
+  A sent message stays a draft until its chat has stored it. In the browser the
+  key is not extractable and lives in IndexedDB (`device-web.ts`). A platform
+  without `openDevice` keeps drafts in memory: nothing is written unsealed.
+- Messages written during a reply wait in a queue (`unsent.ts`), kept like
+  drafts. One goes when the reply before it is whole. After a reply that was
+  stopped, failed or cut off, or that ended while the app was closed, the queue
+  waits for the user.
+- Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can
+  undo for 30 days. The service deletes it then, not the client. A chat in the
+  bin can be read, and saves nothing until it is restored.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

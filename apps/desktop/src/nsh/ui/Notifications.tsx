@@ -1,6 +1,6 @@
 import { cleanup, effect, Overlay, safeArea, Scroll, signal, Text } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
-import { IconButton } from "./Button";
+import { Button, IconButton } from "./Button";
 import { toneColor } from "./Display";
 import { Icon } from "./Icon";
 import { icons } from "./icons";
@@ -8,11 +8,15 @@ import { labels } from "./labels";
 
 const marks = { success: icons.check, danger: icons.triangleAlert, neutral: icons.info };
 type NoticeTone = keyof typeof marks;
-const notice = signal<{ message: string; tone: NoticeTone } | undefined>(undefined);
+interface NoticeAction {
+  label: string;
+  onPress: () => void;
+}
+const notice = signal<{ message: string; tone: NoticeTone; action?: NoticeAction } | undefined>(undefined);
 const sheetOpen = signal(false);
 
-export function notify(message: string, tone: NoticeTone = "success") {
-  notice.set(message ? { message, tone } : undefined);
+export function notify(message: string, tone: NoticeTone = "success", action?: NoticeAction) {
+  notice.set(message ? { message, tone, action } : undefined);
 }
 
 // NSH overlays belong to their window or dialog. Keep one interactive toast
@@ -26,8 +30,10 @@ export function Notifications(props: { inSheet?: boolean }) {
   const dismiss = () => notify("");
   const current = () => sheetOpen() === Boolean(props.inSheet) ? notice() : undefined;
   effect(() => {
-    if (current()?.tone !== "success" || expanded()) return;
-    const timer = setTimeout(dismiss, 4000);
+    const shown = current();
+    if (shown?.tone !== "success" || expanded()) return;
+    // An action takes time to reach.
+    const timer = setTimeout(dismiss, shown.action ? 10_000 : 4000);
     return () => clearTimeout(timer);
   });
   return (
@@ -42,6 +48,7 @@ export function Notifications(props: { inSheet?: boolean }) {
               <Scroll class="min-w-0 flex-1 max-h-40">
                 <Text class="text-sm text-foreground">{item().message}</Text>
               </Scroll>
+              <If when={item().action}>{(action) => <Button size="sm" label={action().label} onPress={() => { dismiss(); action().onPress(); }} />}</If>
               <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={dismiss} />
             </Toast>
           )}

@@ -86,6 +86,79 @@ test("a file that claims or unpacks too much, or is broken, is refused", async (
   expect(Date.now() - started < 5000).toBe(true);
 });
 
+const SAMPLES: [OfficeKind, Record<string, string>][] = [
+  ["docx", { "word/document.xml": '<w:document xmlns:w="w"><w:p><w:r><w:t>Hello &amp; you</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:t>a</w:t></w:p></w:tc><w:tc><w:p><w:t>b</w:t></w:p></w:tc></w:tr></w:tbl></w:document>', "word/footnotes.xml": "<w:p><w:t>note</w:t></w:p>" }],
+  ["pptx", {
+    "ppt/presentation.xml": '<p:sldIdLst><p:sldId id="256" r:id="r0"/></p:sldIdLst>', "ppt/_rels/presentation.xml.rels": relationships(["slide", "slides/slide1.xml"]),
+    "ppt/slides/slide1.xml": "<a:p><a:t>Title</a:t></a:p>", "ppt/slides/_rels/slide1.xml.rels": relationships(["notesSlide", "../notesSlides/n.xml"]), "ppt/notesSlides/n.xml": "<a:p><a:t>Smile</a:t></a:p>",
+  }],
+  ["xlsx", {
+    "xl/workbook.xml": '<sheets><sheet name="Costs" r:id="r0"/></sheets>', "xl/_rels/workbook.xml.rels": relationships(["worksheet", "worksheets/sheet1.xml"], ["sharedStrings", "sharedStrings.xml"], ["styles", "styles.xml"]),
+    "xl/sharedStrings.xml": "<sst><si><t>Server</t></si></sst>", "xl/styles.xml": '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs>',
+    "xl/worksheets/sheet1.xml": '<row><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46386.5</v></c></row>',
+  }],
+];
+const REFUSALS = ["read", "damaged", "unpacked", "noText", "password", "tooSlow"];
+
+test("cut and altered files are read or refused, and never hold up the app", async () => {
+  // The same numbers on every run, so that a failure can be repeated.
+  let seed = 1;
+  const upTo = (limit: number) => (seed = seed * 48271 % 2147483647) % limit;
+  const odd = ["<", ">", '"', "&", "/", "=", ":", "&#x110000;", "http://[", "\u0000", "-1", "99999999999", "<!--", "<w:t>", "</w:tc>"];
+  const alter = (text: string) => {
+    const at = upTo(text.length + 1);
+    return text.slice(0, at) + [() => "", () => text.slice(at + 1 + upTo(20)), () => odd[upTo(odd.length)] + text.slice(at), () => text.slice(upTo(text.length + 1))][upTo(4)]!();
+  };
+  const seen = new Set<string>();
+  let slowest = 0;
+  for (const [kind, parts] of SAMPLES) {
+    const whole = zip(parts);
+    for (let round = 0; round < 400; round++) {
+      let file: Uint8Array;
+      if (round % 2) {
+        const path = Object.keys(parts)[upTo(Object.keys(parts).length)]!;
+        file = zip({ ...parts, [path]: alter(alter(parts[path]!)) });
+      } else {
+        file = whole.slice(0, round % 4 ? whole.length : upTo(whole.length));
+        for (let change = upTo(4); change-- && file.length;) file[upTo(file.length)] = upTo(256);
+      }
+      const started = Date.now();
+      const result = await trouble(file, kind) ?? "another error";
+      slowest = Math.max(slowest, Date.now() - started);
+      seen.add(result);
+    }
+  }
+  expect([...seen].filter((result) => !REFUSALS.includes(result))).toEqual([]);
+  expect(seen.has("read") && seen.has("damaged")).toBe(true);
+  expect(slowest < 1000).toBe(true);
+});
+
+test("a file made to be slow takes no longer than its size asks for", async () => {
+  const many = 400_000;
+  const word = (xml: string) => zip({ "word/document.xml": xml });
+  const slow: Record<string, Uint8Array> = {
+    "a tag whose name does not end": word(`<${"a".repeat(many)}`),
+    "a tag of many prefixes": word(`<${"a:".repeat(many)}`),
+    "attributes that do not end": word(`<w:p ${'a="b" '.repeat(many)}`),
+    "one row of many cells": word(`<w:tr>${"<w:tc><w:p><w:t>a</w:t></w:p></w:tc>".repeat(many / 4)}</w:tr>`),
+    "spaces": word(`<w:t>${" ".repeat(many * 5)}a</w:t>`),
+    "blank lines": word("<w:p/>".repeat(many)),
+    "entities": word(`<w:t>${"&".repeat(many * 5)}</w:t>`),
+  };
+  for (const [name, file] of Object.entries(slow)) {
+    const started = Date.now();
+    const result = await trouble(file, "docx") ?? "another error";
+    expect([name, REFUSALS.includes(result), Date.now() - started < 5000]).toEqual([name, true, true]);
+  }
+});
+
+test("reading stops when the file is removed, also inside a long part", async () => {
+  const abort = new AbortController();
+  const reading = readOffice(zip({ "word/document.xml": "<w:p><w:t>a</w:t></w:p>".repeat(300_000) }), "docx", abort.signal).then(() => "read", () => "stopped");
+  setTimeout(() => abort.abort(), 20);
+  expect(await reading).toBe("stopped");
+});
+
 test("a long document ends after a whole page, and the model is told", () => {
   const pages = ["one", "two", "three"].map((word) => word.repeat(100));
   const document = { unit: "page" as const, pieces: pages, of: 9 };

@@ -3,6 +3,7 @@ import { Picker, type PickedFile } from "nsh";
 import { readFile, stat } from "fs/promises";
 import { DocumentError, type DocumentText, fit, numbered, type PdfOptions, type ReadPdf, sizeOf, tidy } from "./documents/document";
 import { readOffice } from "./documents/office";
+import { toBase64 } from "./engine/sealed";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
 
@@ -84,7 +85,7 @@ async function read(source: Source, { readPdf, ...options }: ReadOptions): Promi
   // Less than a page or two fits beside what the message already holds.
   if (!imageType && options.room < MIN_ROOM) return t("attach.noRoom", { name });
   const bytes = await source.read();
-  if (imageType) return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${imageType};base64,${base64(bytes)}` } satisfies ImagePart;
+  if (imageType) return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${imageType};base64,${toBase64(bytes)}` } satisfies ImagePart;
 
   let document: DocumentText;
   if (pdf) {
@@ -111,13 +112,6 @@ function decodeText(bytes: Uint8Array): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function base64(bytes: Uint8Array): string {
-  let binary = "";
-  // Spreading a whole photo would exceed the engine's argument limit.
-  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return btoa(binary);
 }
 
 export function formatBytes(bytes: number): string {

@@ -3,7 +3,7 @@ import { Icon, IconButton, icons } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
 import { t } from "./i18n";
-import type { Reading } from "./store";
+import type { Reading } from "./unsent";
 
 const incomplete = ({ extent }: FilePart) => Boolean(extent && extent.read < extent.of);
 

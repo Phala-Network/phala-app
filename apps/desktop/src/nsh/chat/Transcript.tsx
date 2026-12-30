@@ -1,4 +1,4 @@
-import { computed, List, signal, View, type ListRef } from "nsh";
+import { computed, effect, List, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
 import { IconButton, icons } from "../ui";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
@@ -8,8 +8,22 @@ import type { SaveFile } from "./save-file";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
+/** The room above and below the messages, `py-3`. */
+const PADDING = 12;
+/** A question taller than this rests with only its last lines in view, so that its reply has room: the measures of assistant-ui (MIT). */
+const TALL = 160;
+const TALL_SHOWN = 96;
 
-/** One conversation. Mount a new one for another conversation, so it opens at its end. */
+/** The message at the top of each conversation the reader left before its end, and how far into it. Kept while the app runs. */
+export type Places = Map<string, { messageId: string; offset: number }>;
+
+/**
+ * One conversation. Mount a new one for another conversation, so it opens at its end.
+ *
+ * A new reply starts with its question at the top and grows below it, and the
+ * page stays where it is. It follows the text only after "go to the latest
+ * message", until the reader scrolls back.
+ */
 export function Transcript(props: {
   conversation: Conversation;
   /** The path of the conversation that is shown. */
@@ -19,12 +33,77 @@ export function Transcript(props: {
   models: readonly ChatModel[];
   sample?: string;
   saveFile?: SaveFile;
+  places: Places;
   actions: MessageActions;
 }) {
   let list: ListRef | undefined;
-  const atEnd = signal(true);
+  const { places, conversation: { id: conversationId } } = props;
+  // Read now, as opening at the end already counts as scrolling.
+  const place = places.get(conversationId);
+  const offset = signal(0);
+  const contentHeight = signal(0);
+  const atEnd = () => offset() + height() >= contentHeight() - FOLLOW;
+  const following = signal(false);
+  const height = signal(0);
+  /** The heights of the questions laid out so far. */
+  const heights = signal<Readonly<Record<string, number>>>({});
+  /** The question that rests at the top while it and its reply are the last messages. */
+  const resting = signal<string | undefined>(undefined);
+  /** How much of it is in view, above its reply. */
+  const shown = () => {
+    const question = heights()[resting() ?? ""] ?? 0;
+    return question > TALL ? TALL_SHOWN : question;
+  };
+  let last: string | undefined;
+  effect(() => {
+    const reply = props.messages.at(-1);
+    if (reply?.id === last) return;
+    last = reply?.id;
+    const asked = reply?.role === "assistant" && reply.status === "streaming" && reply.parentId;
+    if (!asked) return;
+    const opening = untracked(height) === 0;
+    resting.set(asked);
+    following.set(false);
+    if (opening && place) return;
+    // Two frames later the new rows have their room.
+    requestAnimationFrame(() => requestAnimationFrame(() => rest(!opening)));
+  });
+  const rest = (animated = true) => untracked(() => list?.scrollToIndex({
+    index: props.messages.length - 1 - (heights()[resting()!] ? 0 : 1), viewOffset: shown(), animated: animated && !reduceMotion(),
+  }));
+  const measure = (id: string, size: number) => {
+    const first = !heights()[id];
+    heights.update((all) => ({ ...all, [id]: size }));
+    // It was out of view until now, so the way there did not count with its size.
+    if (first && id === resting() && size > TALL) rest();
+  };
+  // Who had scrolled away from the end finds the same lines again.
+  const keepPlace = async () => {
+    const at = await list?.measureScrollPosition();
+    const message = at && props.messages[at.index];
+    if (!message || untracked(atEnd)) places.delete(conversationId);
+    else places.set(conversationId, { messageId: message.id, offset: at.offset });
+  };
+  requestAnimationFrame(() => {
+    const index = props.messages.findIndex(({ id }) => id === place?.messageId);
+    if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
+  });
   // List cells are reused, so a row's own state is kept here, by message and part.
   const reasoning = signal<Record<string, boolean>>({});
+  const openCode = signal<ReadonlySet<string>>(new Set());
+  /** Replies seen while they were written. */
+  const written = new Set<string>();
+  const foldsOf = ({ id, status }: AssistantMessage) => {
+    if (status === "streaming") written.add(id);
+    return written.has(id) ? undefined : {
+      isOpen: (code: string) => openCode().has(`${id} ${code}`),
+      toggle: (code: string) => openCode.update((open) => {
+        const next = new Set(open);
+        if (!next.delete(`${id} ${code}`)) next.add(`${id} ${code}`);
+        return next;
+      }),
+    };
+  };
   const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
   const version = (message: Message): Version => {
@@ -40,11 +119,18 @@ export function Transcript(props: {
           each={props.messages}
           keyExtractor={(message) => message.id}
           estimatedItemSize={160}
-          alignment="bottom"
-          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: FOLLOW }}
+          initialScrollAtEnd
+          maintainVisibleContentPosition={following() ? { autoscrollToBottomThreshold: FOLLOW } : undefined}
           keyboardDismissMode="interactive"
           scrollEventThrottle={100}
-          onScroll={({ offset, size, contentSize }) => atEnd.set(offset.y + size.height >= contentSize.height - FOLLOW)}
+          onLayout={({ bounds }) => height.set(bounds.size.height)}
+          onContentSizeChange={({ size }) => contentHeight.set(size.height)}
+          onScroll={({ offset: { y } }) => {
+            // Growing text never moves the page up, so that was the reader.
+            if (y < offset() - 1) following.set(false);
+            offset.set(y);
+            void keepPlace();
+          }}
           accessibilityLabel={t("message.list")}
           testID="transcript"
           class="flex-1"
@@ -53,7 +139,9 @@ export function Transcript(props: {
           {(message) => {
             const role = computed(() => message().role);
             return (
-              <View class="w-full max-w-3xl self-center px-4">
+              <View class="w-full max-w-3xl self-center px-4"
+                style={{ minHeight: resting() && message().parentId === resting() && props.messages.at(-1)?.id === message().id ? Math.max(0, height() - shown() - PADDING) : undefined }}
+                onLayout={({ bounds }) => { if (role() === "user") measure(message().id, bounds.size.height); }}>
                 <If when={role() === "user"} else={
                   <Reply
                     message={message() as AssistantMessage}
@@ -69,6 +157,7 @@ export function Transcript(props: {
                       const key = `${message().id} ${index}`;
                       reasoning.update((open) => ({ ...open, [key]: !open[key] }));
                     }}
+                    folds={foldsOf(message() as AssistantMessage)}
                     actions={props.actions}
                   />
                 }>
@@ -81,7 +170,7 @@ export function Transcript(props: {
       </View>
       <If when={!atEnd()}>
         <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
-          <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => list?.scrollToEnd({ animated: true })} />
+          <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => { following.set(true); list?.scrollToEnd({ animated: !reduceMotion() }); }} />
         </View>
       </If>
     </View>

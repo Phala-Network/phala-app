@@ -179,7 +179,7 @@ function Experts(props: { evidence: object; name: string; saveFile?: SaveFile; c
   return (
     <View class="gap-3">
       <PressTarget accessibilityLabel={t("protect.experts")} accessibilityState={{ expanded: open() }} onPress={() => open.set(!open())}
-        class="min-h-8 pointer-coarse:min-h-11 flex-row items-center gap-1 self-start rounded-full">
+        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-full">
         <Text class="text-sm font-semibold text-foreground">{t("protect.experts")}</Text>
         <Icon source={open() ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>

@@ -4,7 +4,7 @@ import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Section, Segmented, Select, Sheet } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
-import { deleteAll, exportAll } from "./dialogs";
+import { binAll, exportAll } from "./dialogs";
 import { chooseLanguage, language, LANGUAGES, t } from "./i18n";
 import type { ChatStore } from "./store";
 
@@ -23,6 +23,9 @@ export function SettingsSheet(props: {
   accounts: AccountStore;
   account: Account;
   appearance: AppearanceSetting;
+  onBin: () => void;
+  /** The app has other pages, which these settings do not reach. */
+  chatOnly?: boolean;
   onClose: () => void;
 }) {
   const { store } = props;
@@ -61,7 +64,7 @@ export function SettingsSheet(props: {
           </View>
         </Section>
         <Section title={t("settings.general")}>
-          <Row title={t("settings.language")}>
+          <Row title={t("settings.language")} description={props.chatOnly ? t("settings.languageChat") : undefined}>
             <View class="max-w-48 items-end">
               <Select compact label={t("settings.language")} value={language()} options={LANGUAGES.map(({ value, name }) => ({ value, label: name ?? t("settings.system") }))} onChange={chooseLanguage} />
             </View>
@@ -80,8 +83,11 @@ export function SettingsSheet(props: {
               <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
             </Row>
           </If>
+          <Row title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
+            <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />
+          </Row>
           <Row title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
-            <Button variant="danger" label={t("delete.allConfirm")} disabled={empty()} onPress={() => void deleteAll(store)} />
+            <Button variant="danger" label={t("delete.allConfirm")} disabled={empty()} onPress={() => void binAll(store)} />
           </Row>
         </Section>
       </View>

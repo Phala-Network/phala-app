@@ -101,6 +101,8 @@ export type ChatErrorKind =
   | "busy"
   /** Another device changed what the request builds on. */
   | "conflict"
+  /** The chat is in the bin, and takes nothing new. */
+  | "binned"
   | "tooLarge"
   | "storageFull"
   | "timeout"
@@ -226,6 +228,8 @@ export interface Conversation {
   pinned?: boolean;
   /** Kept in memory only, and gone once the user leaves it. */
   temporary?: boolean;
+  /** It is in the bin, and deleted for good at this time. */
+  binnedUntil?: number;
   /** A reply ended here while another conversation was open. */
   unread?: boolean;
   createdAt: number;

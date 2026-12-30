@@ -1,6 +1,6 @@
 import { computed, keymap, Scroll, Text, View } from "nsh";
-import { Button, Icon, icons, Muted, PressTarget, type IconSource } from "../ui";
-import { ConversationMenu } from "./ConversationMenu";
+import { ActionArea, Button, Icon, icons, Muted, PressTarget, type IconSource } from "../ui";
+import { conversationActions, ConversationMenu } from "./ConversationMenu";
 import { groupConversations } from "./engine/history";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
@@ -21,6 +21,8 @@ export function ConversationList(props: {
     <View class="min-h-0 flex-1">
       <View class="gap-0.5 px-2 pb-2 pt-3">
         <Entry label={t("page.newChat")} icon={icons.squarePen} onPress={() => { store.engine.create(); props.onChosen?.(); }} />
+        {/* It is in no list, so the way back to it is here. */}
+        <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
         <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
       </View>
       <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3">
@@ -60,7 +62,7 @@ export function ConversationList(props: {
 function Entry(props: { label: string; icon: IconSource; hint?: string; onPress: () => void }) {
   return (
     <PressTarget accessibilityLabel={props.label} onPress={props.onPress}
-      class="h-(--height-nav) pointer-coarse:h-11 flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted active:bg-muted">
+      class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted active:bg-muted">
       <Icon source={props.icon} />
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.label}</Text>
       <If when={props.hint}><Text class="text-xs text-muted-foreground">{props.hint}</Text></If>
@@ -69,9 +71,10 @@ function Entry(props: { label: string; icon: IconSource; hint?: string; onPress:
 }
 
 function Row(props: { store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onChosen?: () => void }) {
-  const selected = () => props.store.selected().id === props.conversation.id;
+  // On a page of its own the list shows where to go, not where the user is.
+  const selected = () => props.wide && props.store.selected().id === props.conversation.id;
   return (
-    <View class="group h-(--height-nav) pointer-coarse:h-11 flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
+    <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename)}><View class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
       <PressTarget accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
         class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">
@@ -80,7 +83,7 @@ function Row(props: { store: ChatStore; conversation: Conversation; wide: boolea
       </PressTarget>
       <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename}
         class={props.wide && !selected() ? "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100" : ""} />
-    </View>
+    </View></ActionArea>
   );
 }
 

@@ -3,7 +3,7 @@
 Tests a Linux x64 desktop package against the live RedPill service
 with every supported coding agent: Claude Code, Codex, DeepSeek Harness,
 OpenCode, Pi, Oh My Pi, OpenClaw and Hermes. `Desktop live E2E` (`.github/workflows/desktop-e2e.yml`)
-runs it by hand, before tagging any beta or stable release
+runs it nightly and before tagging any beta or stable release
 ([Live end-to-end test](../docs/distribution.md#live-end-to-end-test)).
 
 `run.sh` verifies the package against the release's `SHA256SUMS` and starts a
@@ -174,7 +174,9 @@ release. The shell installer receives the exact version and its channel,
 and the npm row installs
 `private-ai-proxy@<version>` from the registry. A manual dispatch on a branch
 other than `main` or with `skip_request: true` runs the install rows without
-the live key.
+the live key. Runs on `main` do the same with a warning while the
+`PAP_E2E_API_KEY` secret is not set; the live agent jobs and the release gate
+are then skipped, so such a run is not release evidence.
 
 ## Release gate
 

@@ -1,8 +1,25 @@
 name: Desktop live E2E
 
 # Exercises live agent connections and native installs (apps/desktop/e2e).
-# Only runs on main receive the API key.
+# Only runs on main receive the API key. Without it, the installation rows run
+# without live requests and the live agent jobs and the release gate are skipped.
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-e2e*.yml'
+      - '.github/workflows/desktop-package.yml'
+      - 'apps/desktop/e2e/**'
+      - 'apps/desktop/packaging/linux-*.txt'
+      - 'apps/desktop/packaging/linux-signing-key.asc'
+      - 'apps/desktop/scripts/check-installed-linux.sh'
+      - 'apps/desktop/scripts/check-installed-windows.ps1'
+      - 'apps/desktop/scripts/package-linux.mjs'
+      - 'apps/desktop/scripts/stage-and-inspect-macos.sh'
+      - 'apps/desktop/src-tauri/installer/*.hook'
+      - 'apps/desktop/src-tauri/installer/linux-*.sh'
+      - 'apps/desktop/src-tauri/installer/linux-deb-templates'
+  schedule:
+    - cron: "17 11 * * *" # nightly, 4:17 AM PDT
   workflow_dispatch:
     inputs:
       tag:
@@ -31,6 +48,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  live:
+    name: Resolve live requests
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.live.outputs.enabled }}
+    steps:
+      - id: live
+        env:
+          ALLOWED: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.skip_request }}
+          HAS_KEY: ${{ secrets.PAP_E2E_API_KEY != '' }}
+        run: |
+          enabled=false
+          if [[ "$ALLOWED" == true ]]; then
+            enabled="$HAS_KEY"
+            if [[ "$HAS_KEY" != true ]]; then
+              echo '::warning::PAP_E2E_API_KEY is not set: skipping the live requests and the release gate'
+            fi
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+
   package:
     name: Build current Linux packages
     if: >-
@@ -117,13 +154,12 @@ jobs:
 
   agents:
     name: ${{ matrix.name }}
-    needs: [package, published-tag]
+    needs: [live, package, published-tag]
     if: >-
       !cancelled()
       && ((inputs.tag == '' && needs.package.result == 'success')
           || (inputs.tag != '' && needs.published-tag.result == 'success'))
-      && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-      && !inputs.skip_request
+      && needs.live.outputs.enabled == 'true'
       && inputs.matrix != 'native' && !startsWith(inputs.matrix, 'macos-') && !startsWith(inputs.matrix, 'windows-')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -172,7 +208,7 @@ jobs:
 
   systemd:
     name: Systemd ${{ matrix.row }}
-    needs: [package, published-tag]
+    needs: [live, package, published-tag]
     if: >-
       !cancelled() && github.event_name != 'pull_request' && inputs.matrix != 'native'
       && !startsWith(inputs.matrix, 'macos-') && !startsWith(inputs.matrix, 'windows-')
@@ -208,9 +244,9 @@ jobs:
         id: systemd
         env:
           GH_TOKEN: ${{ github.token }}
-          PAP_E2E_API_KEY: ${{ github.ref == 'refs/heads/main' && !inputs.skip_request && secrets.PAP_E2E_API_KEY || '' }}
+          PAP_E2E_API_KEY: ${{ needs.live.outputs.enabled == 'true' && secrets.PAP_E2E_API_KEY || '' }}
           FROM_TAG: ${{ inputs.from_tag }}
-          SKIP_REQUEST: ${{ github.ref != 'refs/heads/main' || inputs.skip_request }}
+          SKIP_REQUEST: ${{ needs.live.outputs.enabled != 'true' }}
           MATRIX: ${{ matrix.row }}
         run: |
           args=(--systemd --matrix "$MATRIX")
@@ -235,7 +271,7 @@ jobs:
     name: >-
       Systemd ${{ matrix.row }}
       (${{ inputs.tag == '' && format('published stable {0} channel check', needs.published-stable.outputs.version) || format('published {0}', needs.published-tag.outputs.version) }})
-    needs: [published-tag, published-stable]
+    needs: [live, published-tag, published-stable]
     if: >-
       !cancelled() && github.event_name != 'pull_request'
       && (needs.published-tag.outputs.tag != '' || needs.published-stable.outputs.tag != '')
@@ -288,8 +324,8 @@ jobs:
       platforms: ${{ needs.native-rows.outputs.platforms }}
 
   native-artifacts:
-    name: ${{ matrix.row.name }} (${{ matrix.row.method != 'winget' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.skip_request && 'live request' || 'no request' }})
-    needs: [native-rows, native-package]
+    name: ${{ matrix.row.name }} (${{ matrix.row.method != 'winget' && needs.live.outputs.enabled == 'true' && 'live request' || 'no request' }})
+    needs: [live, native-rows, native-package]
     if: ${{ !cancelled() && needs.native-package.result == 'success' }}
     strategy:
       fail-fast: false
@@ -301,9 +337,9 @@ jobs:
       platform: ${{ matrix.row.platform }}
       method: ${{ matrix.row.method }}
       from_tag: ${{ inputs.from_tag }}
-      live: ${{ matrix.row.method != 'winget' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.skip_request }}
+      live: ${{ matrix.row.method != 'winget' && needs.live.outputs.enabled == 'true' }}
     secrets:
-      PAP_E2E_API_KEY: ${{ matrix.row.method != 'winget' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.skip_request && secrets.PAP_E2E_API_KEY || '' }}
+      PAP_E2E_API_KEY: ${{ matrix.row.method != 'winget' && needs.live.outputs.enabled == 'true' && secrets.PAP_E2E_API_KEY || '' }}
 
   native-published-rows:
     name: Resolve published macOS and Windows install rows
@@ -332,8 +368,8 @@ jobs:
     name: >-
       ${{ matrix.row.name }}
       (${{ inputs.tag == '' && format('published stable {0} channel check', needs.native-published-rows.outputs.version) || format('published {0}', needs.native-published-rows.outputs.version) }},
-      ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.skip_request && 'live request' || 'no request' }})
-    needs: native-published-rows
+      ${{ needs.live.outputs.enabled == 'true' && 'live request' || 'no request' }})
+    needs: [live, native-published-rows]
     if: >-
       !cancelled() && needs.native-published-rows.result == 'success'
       && needs.native-published-rows.outputs.published != '[]'
@@ -348,16 +384,16 @@ jobs:
       method: ${{ matrix.row.method }}
       tag: ${{ needs.native-published-rows.outputs.tag }}
       from_tag: ${{ inputs.from_tag }}
-      live: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.skip_request }}
+      live: ${{ needs.live.outputs.enabled == 'true' }}
     secrets:
-      PAP_E2E_API_KEY: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.skip_request && secrets.PAP_E2E_API_KEY || '' }}
+      PAP_E2E_API_KEY: ${{ needs.live.outputs.enabled == 'true' && secrets.PAP_E2E_API_KEY || '' }}
 
   release-gate:
     name: Release gate
-    needs: [package, agents, systemd, native-package, native-artifacts]
+    needs: [live, package, agents, systemd, native-package, native-artifacts]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-      && inputs.tag == '' && inputs.matrix == '' && !inputs.skip_request
+      !cancelled() && needs.live.outputs.enabled == 'true'
+      && inputs.tag == '' && inputs.matrix == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

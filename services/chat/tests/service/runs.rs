@@ -408,3 +408,29 @@ async fn a_run_needs_a_chat_that_exists(pool: PgPool) {
             .unwrap();
     assert_eq!((rows, replies(&upstream)), (0, 0));
 }
+
+#[sqlx::test(migrations = false)]
+async fn only_the_turns_of_a_chat_share_a_cache_key(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let (chat, other) = (ChatOnDevice::new(&device), ChatOnDevice::new(&device));
+    let mut last = Value::Null;
+    for chat in [&chat, &chat, &other] {
+        let (run, _, start) = chat.first_run("quick", "Hello");
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        device.ended(run).await;
+        last = start;
+    }
+    // A chat that is not stored has no key to derive one from.
+    last["store"] = Value::Null;
+    for _ in 0..2 {
+        let run = Uuid::now_v7();
+        assert_eq!(device.put_run(run, &last).await.status, 201);
+        device.ended(run).await;
+    }
+    let calls = upstream.calls.lock().unwrap();
+    let keys = calls.replies.iter();
+    let keys: Vec<_> = keys.map(|call| &call["prompt_cache_key"]).collect();
+    assert_eq!(keys[0], keys[1]);
+    let different: std::collections::HashSet<_> = keys.iter().collect();
+    assert_eq!((keys.len(), different.len()), (5, 4));
+}

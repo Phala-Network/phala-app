@@ -158,6 +158,11 @@ impl Job {
     /// Calls the model, and again after each search it asked for.
     async fn generate(&mut self, deadline: Instant, held: usize) -> Outcome {
         let mut added = Vec::new();
+        // Only the turns of a stored chat share one.
+        let cache_key = match &self.store {
+            Some(store) if store.kind == RunKind::Reply => store.key.cache_key(),
+            _ => Uuid::new_v4().to_string(),
+        };
         for searches in 0.. {
             // The start or a search may have taken long, or the run was ended since.
             match self.renew_lease().await {
@@ -167,7 +172,8 @@ impl Job {
             }
             let has_room = |job: &Self| job.active.log.borrow().has_search_room();
             let may_search = self.search && searches < SEARCHES && has_room(self);
-            let body = self.request.body(&added, may_search.then(search::tool));
+            let tool = may_search.then(search::tool);
+            let body = self.request.body(&added, tool, &cache_key);
             if !may_search {
                 // It is not sent again.
                 self.request = ReplyRequest::default();

@@ -43,6 +43,9 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
           <Button wide size="md" variant="primary" label={t("account.again")} onPress={() => signingIn.set(true)} />
         </Step>
       </If>
+      <If when={is("unsupported")}>
+        <Step icon={icons.lock} title={t("error.accountUnsupported")} text={t("vault.unsupportedText")}>{retry(t("common.tryAgain"))}</Step>
+      </If>
       <If when={is("failed")}>
         {(state) => (
           <Step icon={icons.shieldX} title={t("reply.failed.title")} text={t(`vault.failed.${state().check ?? "other"}`)}>

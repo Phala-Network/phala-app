@@ -8,7 +8,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     failure,
-    sign_in::{sign_in, SignIn},
+    sign_in::{sign_in_of, SignIn},
 };
 
 /// Accepts these releases alone, each a `measurements.json`.
@@ -35,18 +35,21 @@ fn with_test_root(verifier: Verifier) -> Verifier {
     verifier.with_test_root(of("pccs"), STANDARD.decode(of("root")).expect("base64"))
 }
 
-/// The sealed channel to one instance of the chat service.
+/// The sealed channel of one account to one instance of the chat service.
 #[class]
 pub struct ChatChannel {
+    account: String,
     channel: Arc<Channel>,
 }
 
 #[class]
 impl ChatChannel {
     /// Nothing is sent yet. `releases` are the accepted ones, each a `measurements.json`.
-    pub fn new(origin: String, releases: Vec<String>) -> Result<Self, JsError> {
+    /// `account` is the one that `keep_sign_in` got.
+    pub fn new(origin: String, account: String, releases: Vec<String>) -> Result<Self, JsError> {
         let channel = Channel::new(&origin, verifier(&releases)?).map_err(js_error)?;
         Ok(Self {
+            account,
             channel: Arc::new(channel),
         })
     }
@@ -71,7 +74,7 @@ impl ChatChannel {
     }
 
     /// A request. `respond` sends it once the service is verified, with the
-    /// sign-in inside the seal.
+    /// account's sign-in inside the seal, and not with another's.
     pub fn request(
         &self,
         method: String,
@@ -81,6 +84,7 @@ impl ChatChannel {
     ) -> ChatRequest {
         let cancel = CancellationToken::new();
         ChatRequest {
+            account: self.account.clone(),
             channel: self.channel.clone(),
             request: Some(Request {
                 method,
@@ -98,6 +102,7 @@ impl ChatChannel {
 /// One request and its answer, read piece by piece.
 #[class]
 pub struct ChatRequest {
+    account: String,
     channel: Arc<Channel>,
     request: Option<Request>,
     reply: Arc<Mutex<Option<Reply>>>,
@@ -109,8 +114,9 @@ pub struct ChatRequest {
 impl ChatRequest {
     /// Sends the request, once; resolves with the status of the answer.
     pub async fn respond(this: Instance<Self>) -> Result<u32, JsError> {
-        let (channel, request, slot, cancel) = this.with_mut(|this| {
+        let (account, channel, request, slot, cancel) = this.with_mut(|this| {
             (
+                this.account.clone(),
                 this.channel.clone(),
                 this.request.take(),
                 this.reply.clone(),
@@ -119,12 +125,13 @@ impl ChatRequest {
         });
         let request =
             request.ok_or_else(|| js_error(ChannelError::UnsupportedRequest("it was sent")))?;
-        let signed_in = on_network(async move { tokio::task::spawn_blocking(sign_in).await })
+        let work = move || sign_in_of(&account);
+        let signed_in = on_network(async move { tokio::task::spawn_blocking(work).await })
             .await
             .map_err(js_error)?;
         let credential = match signed_in {
             Ok(SignIn::In(credential)) => credential,
-            Ok(SignIn::Out) => return Err(failure("signed-out", "Nobody is signed in.")),
+            Ok(SignIn::Out) => return Err(failure("signed-out", "This account is not signed in.")),
             _ => return Err(failure("locked", "The sign-in cannot be read now.")),
         };
         until_cancelled(cancel, async move {

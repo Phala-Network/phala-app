@@ -35,6 +35,9 @@ zeroize = { version = "1", features = ["serde"] }
 aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
 async-stream = "0.3"
 ed25519-dalek = "3"
+jiff = { version = "1", default-features = false, features = ["std"] }
+sha2 = "0.11"
+sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
 axum = { version = "0.8", features = ["macros"] }
 chat-channel = { path = ".", features = ["test-root"] }
 test-hardware = { path = "../test-hardware" }

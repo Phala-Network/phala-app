@@ -18,12 +18,14 @@ export async function startWithService({ address, releases }: { address: string;
   const [host] = await Promise.all([import("chat-host"), restorePreferences()]);
   const values = deviceValues(host.ChatValues);
   const platform = nativePlatform(host, nativeReleases(host, releases));
+  // One for as long as the app runs: it knows what is being written, and the keys that no key store takes.
+  const device = nativeVaultDevice(values, host);
   // `api` is there once the window opens.
   const setup = () => {
     const { chatSignIn, readPdf, saveFile } = api;
     if (!chatSignIn) throw new Error("The chat needs the desktop app.");
     return {
-      address, platform, device: nativeVaultDevice(values, host),
+      address, platform, device,
       accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
       host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };

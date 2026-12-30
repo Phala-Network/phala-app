@@ -10,7 +10,7 @@ export const reply = (page, state) => page.getByRole("button", { name: `${state}
 export async function signIn(page, user, provider = "RedPill") {
   await page.goto("/");
   await page.getByRole("button", { name: `Continue with ${provider}` }).click();
-  await page.getByLabel("User").fill(user);
+  await page.getByLabel("User", { exact: true }).fill(user);
   await page.getByRole("button", { name: "Agree" }).click();
 }
 

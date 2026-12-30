@@ -102,18 +102,16 @@ async fn vaults_are_apart_and_need_a_sign_in_key(pool: PgPool) {
         assert_eq!(other.changes("").await["records"], json!([]));
         assert_eq!(other.get(&format!("/v1/runs/{run}")).await.status, 404);
     }
-    for (issuer, credential, status) in [
-        ("phala", "sk-manual", 403),
-        ("phala", "sk-nameless", 403),
-        ("redpill", "wrong", 401),
-        ("elsewhere", "sk-alice", 401),
+    for (issuer, credential, status, kind) in [
+        ("phala", "sk-manual", 403, "forbidden"),
+        ("phala", "sk-nameless", 403, "accountUnsupported"),
+        ("redpill", "wrong", 401, "unauthorized"),
+        ("elsewhere", "sk-alice", 401, "unauthorized"),
     ] {
         let stranger = Device::stranger(&alice.instance, issuer, credential).await;
-        assert_eq!(
-            stranger.get("/v1/vaults").await.status,
-            status,
-            "{credential}"
-        );
+        let answer = stranger.get("/v1/vaults").await;
+        assert_eq!(answer.status, status, "{credential}");
+        assert_eq!(answer.json().await["error"]["kind"], kind, "{credential}");
     }
     assert_eq!(alice.send("DELETE", "/v1/vault", b"").await.status, 204);
     assert_eq!(alice.get("/v1/changes").await.status, 403);

@@ -273,7 +273,7 @@ async fn phala_self(headers: HeaderMap) -> Response {
             Json(json!({ "user": { "id": user }, "client_id": null })).into_response()
         }
         Some(user) if user == "nameless" => {
-            Json(json!({ "user": { "username": user }, "client_id": "chat" })).into_response()
+            Json(json!({ "user": { "username": user } })).into_response()
         }
         Some(user) => Json(json!({ "user": { "id": user }, "client_id": "chat" })).into_response(),
         None => StatusCode::UNAUTHORIZED.into_response(),

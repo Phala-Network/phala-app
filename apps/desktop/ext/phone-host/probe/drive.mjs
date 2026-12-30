@@ -41,7 +41,7 @@ async function shareSheet(file) {
 let log;
 const server = spawn(service, [`127.0.0.1:${PORT}`], { stdio: "inherit" });
 try {
-  phone.prepare(PORT);
+  await phone.prepare(PORT);
   log = phone.log((line) => {
     console.log(`  ${line}`);
     const at = line.indexOf("probe {");
@@ -104,7 +104,6 @@ try {
     await sleep(1000);
     phone.back();
     assert.equal((await step("left")).ok, true);
-    await phone.see("The first page");
 
     await step("setUp");
     phone.setUpLock();

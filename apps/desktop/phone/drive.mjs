@@ -17,7 +17,14 @@ async function shot(name) {
   await sleep(700);
   phone.screenshot(path.join(shots, `${String(++picture).padStart(2, "0")}-${name}.png`));
 }
-const { find, see, press } = phone;
+const { find, see, press, hold } = phone;
+/** A chat of the sample data. */
+const CHAT = "Launch announcement";
+/** The system's way back: a swipe from the edge on iPhone, the back button on Android. */
+async function toList() {
+  phone.back();
+  await see("Search chats");
+}
 const failures = [];
 /** One failure does not hide the others: the app starts again for the next test. */
 async function test(name, work) {
@@ -35,7 +42,7 @@ async function test(name, work) {
   }
 }
 
-phone.prepare();
+await phone.prepare();
 phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
 const files = mkdtempSync(path.join(tmpdir(), "phone-"));
 copyFileSync(path.resolve(import.meta.dirname, "../ext/pdf-reader/tests/files/chrome-zh.pdf"), path.join(files, "report.pdf"));
@@ -66,15 +73,64 @@ await test("the keyboard leaves the message in sight, and a reply arrives", asyn
   await shot("reply");
 });
 
-await test("a chat is exported through the share sheet", async () => {
-  await press(/^Conversations/);
-  await shot("conversations");
-  await press(/^Options for /);
+await test("an unsent message survives closing the app", async () => {
+  await press("Message");
+  phone.type("An unsent thought");
+  await sleep(2000);
+  phone.kill();
+  phone.launch();
+  await until(() => phone.nodes().some(({ value }) => value === "An unsent thought"), "the draft is gone", 60);
+  await shot("draft-kept");
+  await press("Send");
+  await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
+});
+
+await test("the list is one step back, and its menu moves a chat to the bin and back", async () => {
+  await toList();
+  await shot("list-light");
+  phone.dark(true);
+  await shot("list-dark");
+  phone.dark(false);
+  await sleep(1000);
+  await hold(CHAT);
+  await shot("chat-menu");
+  await press("Move to the bin");
+  const undo = await see("Undo");
+  await shot("undo");
+  const { height } = phone.nodes()[0];
+  console.log(`  Undo ends ${Math.round(height - undo.y - undo.height)} above the bottom of ${height}`);
+  await press("Undo");
+  await see(CHAT);
+});
+
+await test("a chat opens from the list, and is exported through the share sheet", async () => {
+  await toList();
+  await press(CHAT);
+  await see(`Options for ${CHAT}`);
+  await shot("chat");
+  await press(`Options for ${CHAT}`);
+  await shot("options");
   await press("Export");
   await until(() => phone.sharing(), "no share sheet");
   await shot("share-sheet");
   await phone.closeShare();
   await until(() => phone.exports().length === 0, "the export is left");
+});
+
+await test("the sheets for protection and settings", async () => {
+  await press("See how your chat is protected");
+  await shot("protection");
+  phone.dark(true);
+  await shot("protection-dark");
+  phone.dark(false);
+  phone.kill();
+  phone.launch();
+  await see("Demo", 60);
+  await toList();
+  await press(/^Account: /);
+  await shot("account-menu");
+  await press("Settings");
+  await shot("settings");
 });
 
 await test("a picture is attached from the phone's own picker", async () => {
@@ -105,8 +161,8 @@ await test("large text", async () => {
   phone.largeText(true);
   await see("Message");
   await shot("large-text");
-  await press(/^Conversations/);
-  await shot("large-text-conversations");
+  await toList();
+  await shot("large-text-list");
 });
 phone.largeText(false);
 

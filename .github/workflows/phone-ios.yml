@@ -104,3 +104,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: { name: desktop-pictures, path: "${{ runner.temp }}/desktop", if-no-files-found: ignore }
+      - name: Keep a key in the Mac's own Keychain
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat_history::tests::the_system_credential_store_keeps_a_key -- --ignored --exact

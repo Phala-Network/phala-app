@@ -27,9 +27,10 @@ function android(app) {
   const focus = () => shell("dumpsys window | grep mCurrentFocus || true");
   return {
     name: "android", app, shell,
-    prepare(port) {
-      // Restarts adb on the device, which ends whatever used it.
-      adb("root");
+    async prepare(port) {
+      // Restarts adb on the device, which ends whatever used it. A device that
+      // has just started may refuse it.
+      await until(() => { try { return adb("root") || "done"; } catch { return undefined; } }, "adb has no root");
       adb("wait-for-device");
       if (port) adb("reverse", `tcp:${port}`, `tcp:${port}`);
     },
@@ -70,10 +71,11 @@ function android(app) {
       const value = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
       return [...tree.matchAll(/<node [^>]*>/g)].map(([node]) => {
         const [left, top, right, bottom] = value(node, "bounds").match(/-?\d+/g).map(Number);
-        return { label: value(node, "content-desc") || value(node, "text"), id: value(node, "resource-id"), x: left, y: top, width: right - left, height: bottom - top };
+        return { label: value(node, "content-desc") || value(node, "text"), value: value(node, "text"), id: value(node, "resource-id"), x: left, y: top, width: right - left, height: bottom - top };
       });
     },
     tapAt: (x, y) => shell(`input tap ${Math.round(x)} ${Math.round(y)}`),
+    holdAt: (x, y) => shell(`input swipe ${Math.round(x)} ${Math.round(y)} ${Math.round(x)} ${Math.round(y)} 1200`),
     type: (text) => shell(`input text '${text.replaceAll(" ", "%s")}'`),
     back: () => shell("input keyevent KEYCODE_BACK"),
     screenshot: (file) => run("sh", ["-c", 'adb exec-out screencap -p > "$1"', "sh", file]),
@@ -106,7 +108,7 @@ function ios(app) {
   const started = new Date();
   return {
     name: "ios", app,
-    prepare() {},
+    async prepare() {},
     log: (onLine) => follow("xcrun", logs("stream", "--level", "info", "--predicate", `subsystem == "${app}"`), (line) => {
       const text = message(line);
       if (text) onLine(text);
@@ -175,13 +177,14 @@ function ios(app) {
       const nodes = [];
       const visit = (node) => {
         const { x, y, width, height } = node.frame ?? { x: 0, y: 0, width: 0, height: 0 };
-        nodes.push({ label: node.AXLabel || node.AXValue || "", id: node.AXUniqueId ?? "", x, y, width, height });
+        nodes.push({ label: node.AXLabel || node.AXValue || "", value: String(node.AXValue ?? ""), id: node.AXUniqueId ?? "", x, y, width, height });
         node.children?.forEach(visit);
       };
       [JSON.parse(axe("describe-ui"))].flat().forEach(visit);
       return nodes;
     },
     tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
+    holdAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--hold", "1.2"),
     type: (text) => axe("type", text),
     back: () => axe("gesture", "swipe-from-left-edge"),
     screenshot: (file) => simctl("io", udid, "screenshot", file),
@@ -226,6 +229,11 @@ export function device(platform, build) {
       const { x, y, width, height } = await phone.see(label, seconds);
       phone.tapAt(x + width / 2, y + height / 2);
       await sleep(400);
+    },
+    async hold(label) {
+      const { x, y, width, height } = await phone.see(label);
+      phone.holdAt(x + width / 2, y + height / 2);
+      await sleep(800);
     },
   });
 }

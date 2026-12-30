@@ -1,4 +1,4 @@
-// Questions in the platform's own alert.
+// Questions in the system's own alert, or in ours where it has none.
 import { platform } from "nsh";
 import { AlertDialog, type AlertDialogAction } from "nsh/base";
 import { askChoice } from "./Choices";
@@ -9,32 +9,22 @@ export interface Answer<Id extends string> {
   destructive?: boolean;
 }
 
+/** Whether the system has an alert, with a field for `ask`. Elsewhere NSH only draws one, in colours of its own, so there it is ours. */
+export const canAsk = platform.os === "ios" || platform.os === "android" || platform.os === "macos";
+
 /** Asks for one of the answers. `undefined` when the user wants none. Return never chooses a destructive one, nor does Escape. */
 export async function choose<Id extends string>(question: { title: string; description: string; cancel: string; answers: readonly Answer<Id>[] }): Promise<Id | undefined> {
-  const cancel: AlertDialogAction = { label: question.cancel, role: "cancel", id: "cancel" };
-  const answers = question.answers.map(({ id, label, destructive }): AlertDialogAction => ({ id, label, role: destructive ? "destructive" : "default" }));
-  const destructive = question.answers.some((answer) => answer.destructive);
-  // The one a browser gets from NSH takes no colours of the app, and is narrow for several answers.
-  if (platform.os === "web") {
-    const chosen = await askChoice({ ...question, actions: answers });
-    return question.answers.find(({ id }) => id === chosen)?.id;
-  }
-  const { action } = await AlertDialog.show({
-    title: question.title, description: question.description,
-    // Windows has the way out at the right. As a plain action it is the one Return presses, and Escape closes the alert.
-    ...(platform.os === "windows"
-      ? { actions: [...answers, destructive ? { ...cancel, role: "default" } : cancel], closeOnEscape: true }
-      : { actions: [cancel, ...answers] }),
-  });
-  return question.answers.find(({ id }) => id === action)?.id;
+  const { title, description, cancel } = question;
+  const actions = question.answers.map(({ id, label, destructive }): AlertDialogAction => ({ id, label, role: destructive ? "destructive" : "default" }));
+  const chosen = canAsk
+    ? (await AlertDialog.show({ title, description, actions: [{ label: cancel, role: "cancel", id: "cancel" }, ...actions] })).action
+    : await askChoice({ title, description, cancel, actions });
+  return question.answers.find(({ id }) => id === chosen)?.id;
 }
 
 /** Asks before something that cannot be undone. */
 export const confirmed = async ({ confirm, ...question }: { title: string; description: string; confirm: string; cancel: string }) =>
   await choose({ ...question, answers: [{ id: "confirm", label: confirm, destructive: true }] }) === "confirm";
-
-/** Whether the platform's alert has a field, for `ask`. Windows and Linux have none. */
-export const canAsk = platform.os === "ios" || platform.os === "android" || platform.os === "macos";
 
 /** Asks for a short text. `undefined` when the user changed their mind. */
 export async function ask(question: { title: string; label: string; value: string; confirm: string; cancel: string }): Promise<string | undefined> {

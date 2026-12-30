@@ -90,8 +90,8 @@ export function ChatPage(props: {
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
   const fieldHeight = signal(0);
-  effect(() => noticeAbove.set(props.active?.() !== false ? fieldHeight() : 0));
-  cleanup(() => noticeAbove.set(0));
+  noticeAbove.set({ height: () => props.active?.() !== false ? fieldHeight() : 0 });
+  cleanup(() => noticeAbove.set(undefined));
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   cleanup(store.incoming?.(({ text, files }) => {

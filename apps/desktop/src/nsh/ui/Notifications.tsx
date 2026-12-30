@@ -14,8 +14,8 @@ interface NoticeAction {
 }
 const notice = signal<{ message: string; tone: NoticeTone; action?: NoticeAction } | undefined>(undefined);
 const sheetOpen = signal(false);
-/** The height at the bottom of the page that a notice must not cover, such as a message field. */
-export const noticeAbove = signal(0);
+/** What a notice must not cover at the bottom of the page, such as a message field. */
+export const noticeAbove = signal<{ height: () => number } | undefined>(undefined);
 
 export function notify(message: string, tone: NoticeTone = "success", action?: NoticeAction) {
   notice.set(message ? { message, tone, action } : undefined);
@@ -39,7 +39,7 @@ export function Notifications(props: { inSheet?: boolean }) {
     return () => clearTimeout(timer);
   });
   return (
-    <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.inSheet ? 0 : noticeAbove()) }}>
+    <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.inSheet ? 0 : noticeAbove()?.height() ?? 0) }}>
       <ToastStack class="w-80 max-w-full" placement="bottomRight" closeOnEscape={false} onExpandedChange={({ expanded: open }) => expanded.set(open)}>
         <If when={current()}>
           {(item) => (

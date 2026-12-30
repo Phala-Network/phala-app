@@ -3,7 +3,7 @@
 import { type App, expect, open, test } from "nsh/test";
 
 const ENTRY = "../../../../App.tsx";
-const LONG = "Write a long reply";
+const LONG = "Plan 24 weeks of marathon training";
 
 const mark = (name: string, value: unknown) => console.log(`measure ${name} ${JSON.stringify(value)}`);
 
@@ -18,6 +18,12 @@ async function start(): Promise<App> {
   const app = await open(ENTRY);
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   return app;
+}
+
+async function demo(app: App, state: string) {
+  await app.press("role:button[Demo]");
+  await app.waitFor(`text:${state}`);
+  await app.press(`text:${state}`);
 }
 
 async function choose(app: App, title: string) {
@@ -39,6 +45,8 @@ test("shows a new chat, light and dark", async () => {
 
 test("opens and scrolls 200 messages", async () => {
   const app = await start();
+  await demo(app, "200 messages");
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   await timed("open-200", async () => {
     await choose(app, "200 messages");
     await app.waitFor("id:transcript");
@@ -72,7 +80,7 @@ test("keeps the place of a reader while a reply streams", async () => {
   await app.scroll("id:transcript", -300);
   await app.waitFor("label:Go to the latest message");
   await app.wait(300);
-  const heading = "text:/^1\\. A section/";
+  const heading = "text:Week 1";
   const before = app.layout(heading);
   await app.wait(3000);
   mark("reader-place", { before, after: app.layout(heading) });
@@ -96,9 +104,7 @@ test("types and sends with the platform's keyboard", async () => {
 
 test("blocks sending when the check fails", async () => {
   const app = await start();
-  if (app.shows("role:button[Conversations]")) await app.press("role:button[Conversations]");
-  await app.waitFor("role:radio[Fails]");
-  await app.press("role:radio[Fails]");
+  await demo(app, "Hardware check fails");
   await app.waitFor("text:/Sending is blocked until/");
   await app.screenshot("shots/failed.png");
 }, 60_000);

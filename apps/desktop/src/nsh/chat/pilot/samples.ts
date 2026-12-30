@@ -83,7 +83,7 @@ The focus this week is **${FOCUS[(n - 1) % 4]}**. Keep the easy days easy: you s
 `;
 
 export const marathon: Sample = {
-  prompt: "Plan 24 weeks of marathon training for a beginner",
+  prompt: "Plan 24 weeks of marathon training",
   title: "24-week marathon plan",
   text: Array.from({ length: 24 }, (_, at) => week(at + 1)).join(""),
 };
@@ -123,7 +123,7 @@ export const samples = {
     text: "1. **Priya** sends the revised budget by Wednesday.\n2. **Tom** books the test room for January 14 and 15.\n3. **Everyone** adds open questions to the shared list before Friday's call.\n\nOne point has no owner yet: who tells the supplier about the new date?",
   },
   sourdough: {
-    prompt: "My sourdough comes out flat. What should I change first?",
+    prompt: "Why does my sourdough come out flat?",
     title: "Flat sourdough",
     text: "Look at the **bulk rise** first: a flat, dense loaf is most often under-fermented.\n\n- Aim for the dough to grow by about half, with bubbles on the side of the bowl.\n- At 21 °C that can take 8 to 10 hours, not the 4 many recipes give.\n- Use the starter when it is at its peak, usually 4 to 6 hours after feeding.\n\nChange only this in the next loaf, so you can tell whether it helped.",
   },

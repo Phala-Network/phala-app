@@ -74,7 +74,7 @@ export function About(): JSX.Element {
         {(url) => <Row title={t("updates.aur")} description={url()} />}
       </If>
       <If when={instructions()}>
-        {(text) => <Row title={manual()?.upgradeCommands.length ? (isWeb ? ready() ? t("updates.orRun") : t("updates.run") : t("updates.quitRun", { app: PRODUCT_NAME })) : t("updates.extract")}>
+        {(text) => <Row title={manual()?.upgradeCommands.length ? (isWeb ? t("updates.run") : t("updates.quitRun", { app: PRODUCT_NAME })) : t("updates.extract")}>
           <Code text={text()} />
           <Button label={t("common.copy")} onPress={() => void api.copyText(text()).then(() => notify(t("common.copied")), (error: unknown) => ops.error.set(failure(t("common.couldNotCopy"), error)))} />
         </Row>}

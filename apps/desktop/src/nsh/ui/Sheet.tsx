@@ -1,5 +1,5 @@
-import { cleanup, context, Scroll, Text, View, type JSX } from "nsh";
-import { Dialog } from "nsh/base";
+import { cleanup, context, platform, Scroll, Text, View, type JSX } from "nsh";
+import { Dialog, Sheet as BottomSheet } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { icons } from "./icons";
 import { labels } from "./labels";
@@ -17,19 +17,46 @@ interface FrameProps {
   children?: JSX.Element;
 }
 
-/** Keep the same native dialog mounted when a sheet switches between list and editor. */
-export function SheetFrame(props: FrameProps): JSX.Element {
-  const register = PageSheets();
-  if (register) cleanup(register());
+/** The sheet itself: the system's on iPhone, from the bottom on Android, and a panel in the middle elsewhere. */
+function Panel(props: { open: boolean; title: string; onClose: () => void; children?: JSX.Element }): JSX.Element {
+  const onOpenChange = ({ open }: { open: boolean }) => { if (!open) props.onClose(); };
+  if (platform.os === "ios") {
+    return (
+      <Dialog open={props.open} presentation="pageSheet" detents={["medium", "large"]} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
+        class="flex-1 bg-card pt-3 pb-[env(safe-area-inset-bottom)]">
+        {props.children}
+      </Dialog>
+    );
+  }
+  if (platform.os === "android") {
+    return (
+      <BottomSheet open={props.open} closeOnSwipe grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
+        grabberClass="mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"
+        popupClass="max-h-[92%] rounded-t-[28px] bg-card pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
+        {props.children}
+      </BottomSheet>
+    );
+  }
   return (
     <Dialog
       open={props.open}
       presentation="formSheet"
       accessibilityLabel={props.title}
-      onOpenChange={({ open }) => { if (!open) props.onClose(); }}
+      onOpenChange={onOpenChange}
       class="m-auto max-h-[88%] w-[94%] max-w-xl shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-card shadow-md"
       backdropClass="bg-neutral-950/40"
     >
+      {props.children}
+    </Dialog>
+  );
+}
+
+/** Keep the same native dialog mounted when a sheet switches between list and editor. */
+export function SheetFrame(props: FrameProps): JSX.Element {
+  const register = PageSheets();
+  if (register) cleanup(register());
+  return (
+    <Panel open={props.open} title={props.title} onClose={props.onClose}>
       <View class="gap-1 border-b border-border px-4 py-3 md:px-5">
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
@@ -42,7 +69,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
       </View>
       {props.children}
       <If when={props.open}><Notifications inSheet /></If>
-    </Dialog>
+    </Panel>
   );
 }
 

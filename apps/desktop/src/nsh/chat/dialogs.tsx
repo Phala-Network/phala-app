@@ -1,6 +1,6 @@
 import { announce, signal } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { Button, Field, Sheet } from "../ui";
+import { ask, canAsk, choice, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
@@ -8,17 +8,6 @@ import { withFollowing } from "./engine/tree";
 import type { Conversation, Message } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
-
-async function confirmed(title: string, description: string, confirmLabel: string): Promise<boolean> {
-  const { action } = await AlertDialog.show({
-    title, description,
-    actions: [
-      { label: t("common.cancel"), role: "cancel", id: "cancel" },
-      { label: confirmLabel, role: "destructive", id: "confirm" },
-    ],
-  });
-  return action === "confirm";
-}
 
 /** The day a chat in the bin is deleted for good. */
 export const binDate = (until: number) => new Date(until).toLocaleDateString(t("language.tag"), { month: "long", day: "numeric" });
@@ -37,7 +26,7 @@ export function binConversation(store: ChatStore, { id, title }: Conversation) {
 }
 
 export async function deleteForGood(store: ChatStore, { id, title }: Conversation) {
-  if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("bin.deleteNow"))) store.remove(id);
+  if (await confirmed({ title: t("delete.oneTitle"), description: t("delete.one", { title }), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) store.remove(id);
 }
 
 /** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */
@@ -46,15 +35,14 @@ export async function deleteMessage(store: ChatStore, message: Message) {
   const following = withFollowing(messages, message.id).some(({ id, erased }) => id !== message.id && !erased);
   const only = messages.every(({ id, erased }) => erased || id === message.id);
   const about = temporary ? t("erase.temporary") : t("erase.about");
-  const { action } = await AlertDialog.show({
-    title: t("erase.title"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about,
+  const action = await choice({
+    title: t("erase.title"), cancel: t("common.cancel"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about,
     actions: [
-      { label: t("common.cancel"), role: "cancel", id: "cancel" },
       { label: following ? t("erase.one") : t("common.delete"), role: "destructive", id: "one" },
-      ...following ? [{ label: t("erase.following"), role: "destructive" as const, id: "following" }] : [],
+      ...(following ? [{ label: t("erase.following"), role: "destructive" as const, id: "following" as const }] : []),
     ],
   });
-  if (action !== "one" && action !== "following") return false;
+  if (!action) return false;
   try {
     await store.engine.erase(message.id, action === "following");
     announce(t("erase.done"));
@@ -66,7 +54,7 @@ export async function deleteMessage(store: ChatStore, message: Message) {
 }
 
 export async function keepDraftsAgain(store: ChatStore) {
-  if (!await confirmed(t("drafts.again"), t("drafts.againAbout"), t("drafts.againConfirm"))) return;
+  if (!await confirmed({ title: t("drafts.again"), description: t("drafts.againAbout"), confirm: t("drafts.againConfirm"), cancel: t("common.cancel") })) return;
   try {
     await store.unsent.keepAgain();
     notify(t("drafts.kept"));
@@ -76,15 +64,14 @@ export async function keepDraftsAgain(store: ChatStore) {
 }
 
 export async function emptyBin(store: ChatStore) {
-  if (await confirmed(t("bin.emptyTitle"), t("bin.emptyAbout"), t("bin.empty"))) store.emptyBin();
+  if (await confirmed({ title: t("bin.emptyTitle"), description: t("bin.emptyAbout"), confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
-  const { action } = await AlertDialog.show({
-    title: t("delete.allTitle"), description: t("delete.all", { date: binDate(Date.now() + BIN) }),
+  const action = await choice({
+    title: t("delete.allTitle"), cancel: t("common.cancel"), description: t("delete.all", { date: binDate(Date.now() + BIN) }),
     actions: [
-      { label: t("common.cancel"), role: "cancel", id: "cancel" },
       { label: t("delete.allConfirm"), id: "bin" },
       { label: t("delete.allNow"), role: "destructive", id: "now" },
     ],
@@ -116,6 +103,13 @@ export async function exportAll(store: ChatStore) {
   if (store.conversations().some(({ body }) => body)) return notify(t("export.someUnread"), "danger");
   const now = Date.now();
   await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), now));
+}
+
+/** Asks for the new name in the system's alert. Where that has no field, `sheet` opens ours. */
+export async function renameConversation(store: ChatStore, conversation: Conversation, sheet: () => void) {
+  if (!canAsk) return sheet();
+  const title = await ask({ title: t("rename.title"), label: t("rename.name"), value: conversation.title, confirm: t("common.rename"), cancel: t("common.cancel") });
+  if (title?.trim()) store.engine.rename(conversation.id, title);
 }
 
 export function RenameSheet(props: { store: ChatStore; conversation: Conversation; onClose: () => void }) {

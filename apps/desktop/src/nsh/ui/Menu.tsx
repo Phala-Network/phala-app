@@ -29,7 +29,7 @@ export function Menu(props: {
   );
 }
 
-const ITEM = "group min-h-9 pointer-coarse:min-h-11 flex-row items-center gap-2.5 rounded-xl px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10";
+const ITEM = "group min-h-9 pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-xl px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10";
 
 /** `checked` makes it one choice of a group, with a check at its end. */
 export function MenuItem(props: {

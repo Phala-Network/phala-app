@@ -1,6 +1,6 @@
 import { announce, Clipboard, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
-import { Button, Icon, IconButton, icons, Menu, MenuItem, MenuSeparator, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
@@ -38,12 +38,14 @@ function Action(props: { label: string; icon: IconSource; disabled?: boolean; on
   return <IconButton ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
 }
 
-function MenuButton(props: { label: string; icon: IconSource }) {
+function MessageMenu(props: { label: string; icon: IconSource; disabled: boolean; sections: readonly ActionSection[] }) {
   return (
-    <View role="button" focusable accessibilityLabel={props.label}
-      class="size-8 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-      <Icon source={props.icon} />
-    </View>
+    <If when={!props.disabled} else={<Action label={props.label} icon={props.icon} disabled onPress={() => {}} />}>
+      <ActionMenu label={props.label} sections={props.sections}
+        class="size-8 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        <Icon source={props.icon} />
+      </ActionMenu>
+    </If>
   );
 }
 
@@ -74,17 +76,15 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
 
 /** Actions that are rarely needed. */
 function More(props: { message: Message; actions: MessageActions }) {
-  return (
-    <If when={!props.actions.busy()} else={<Action label={t("message.more")} icon={icons.ellipsis} disabled onPress={() => {}} />}>
-      <Menu trigger={<MenuButton label={t("message.more")} icon={icons.ellipsis} />}>
-        <If when={props.message.role === "assistant" && textOf(props.message) && props.actions.branch}>
-          <MenuItem label={t("message.branch")} icon={icons.split} onSelect={() => props.actions.branch?.(props.message as AssistantMessage)} />
-          <MenuSeparator />
-        </If>
-        <MenuItem label={t("message.delete")} icon={icons.trash} destructive onSelect={() => props.actions.remove(props.message)} />
-      </Menu>
-    </If>
-  );
+  const sections = (): ActionSection[] => {
+    const { message, actions: { branch, remove } } = props;
+    return [
+      ...(branch && message.role === "assistant" && textOf(message)
+        ? [{ actions: [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) }] }] : []),
+      { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => remove(message) }] },
+    ];
+  };
+  return <MessageMenu label={t("message.more")} icon={icons.ellipsis} disabled={props.actions.busy()} sections={sections()} />;
 }
 
 /** Where a deleted message was, while others still follow it. */
@@ -221,24 +221,24 @@ export function Reply(props: {
 
 /** Asks for another version of a reply. The earlier ones stay. */
 function Again(props: { message: AssistantMessage; actions: MessageActions }) {
-  const { actions } = props;
-  const disabled = () => actions.busy() || !actions.ready();
-  return (
-    <If when={!disabled()} else={<Action label={t("message.regenerate")} icon={icons.refreshCw} disabled onPress={() => {}} />}>
-      <Menu trigger={<MenuButton label={t("message.regenerate")} icon={icons.refreshCw} />}>
-        <MenuItem label={t("common.tryAgain")} icon={icons.refreshCw} onSelect={() => actions.retry(props.message)} />
-        <If when={textOf(props.message)}>
-          <MenuItem label={t("again.shorter")} icon={icons.listMinus} onSelect={() => actions.retry(props.message, WISHES.shorter)} />
-          <MenuItem label={t("again.longer")} icon={icons.listPlus} onSelect={() => actions.retry(props.message, WISHES.longer)} />
-        </If>
-        <MenuSeparator />
-        <MenuItem label={t("again.model")} icon={icons.bot} onSelect={() => actions.chooseModel(props.message)} />
-        <If when={textOf(props.message)}>
-          <MenuItem label={t("again.say")} icon={icons.pencil} onSelect={() => actions.sayWish(props.message)} />
-        </If>
-      </Menu>
-    </If>
-  );
+  const sections = (): ActionSection[] => {
+    const { message, actions: { retry, chooseModel, sayWish } } = props;
+    const written = Boolean(textOf(message));
+    return [
+      { actions: [
+        { label: t("common.tryAgain"), icon: icons.refreshCw, symbol: "arrow.clockwise", onSelect: () => retry(message) },
+        ...(written ? [
+          { label: t("again.shorter"), icon: icons.listMinus, symbol: "text.badge.minus", onSelect: () => retry(message, WISHES.shorter) },
+          { label: t("again.longer"), icon: icons.listPlus, symbol: "text.badge.plus", onSelect: () => retry(message, WISHES.longer) },
+        ] : []),
+      ] },
+      { actions: [
+        { label: t("again.model"), icon: icons.bot, symbol: "cpu", onSelect: () => chooseModel(message) },
+        ...(written ? [{ label: t("again.say"), icon: icons.pencil, symbol: "pencil", onSelect: () => sayWish(message) }] : []),
+      ] },
+    ];
+  };
+  return <MessageMenu label={t("message.regenerate")} icon={icons.refreshCw} disabled={props.actions.busy() || !props.actions.ready()} sections={sections()} />;
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
@@ -264,7 +264,7 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 pointer-coarse:min-h-11 flex-row items-center gap-1 self-start rounded-full">
+        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-full">
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>

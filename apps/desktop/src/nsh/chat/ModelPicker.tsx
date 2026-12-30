@@ -20,7 +20,7 @@ export function ModelPicker(props: { store: ChatStore }) {
       popupClass="w-90 max-w-full overflow-hidden rounded-(--radius-group) border border-border bg-popover shadow-lg"
       trigger={
         <View role="button" focusable accessibilityLabel={t("models.label", { name: label() })}
-          class="h-(--height-input) pointer-coarse:h-11 max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+          class="h-(--height-input) pointer-coarse:h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
           <If when={store.model()}>{(id) => <ModelMark id={id()} />}</If>
           <Text class="min-w-0 shrink truncate text-sm text-foreground">{label()}</Text>
           <Icon source={icons.chevronDown} size={14} muted />

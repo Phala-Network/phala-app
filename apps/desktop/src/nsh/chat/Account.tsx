@@ -2,7 +2,7 @@
 import { Scroll, signal, Text, View, type JSX } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { BrandMark, Button, Icon, icons, Menu, MenuItem, MenuSeparator, MenuText, providerMark, Sheet } from "../ui";
+import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
 import { type Account, type AccountProvider, type AccountStore, allowance, workspaceName } from "./account-store";
 import { t } from "./i18n";
 
@@ -71,32 +71,28 @@ export function AccountAvatar(props: { account: Account }) {
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onShortcuts?: () => void }) {
   const { store } = props;
   const switching = signal(false);
+  const sections = () => [
+    { title: props.account.email ?? labelOf(props.account.provider), detail: allowance(props.account), actions: [] },
+    { title: t("account.workspace"), actions: props.account.workspaces.map(({ id, name }) => ({ label: name, checked: id === props.account.workspaceId, onSelect: () => void store.useWorkspace(id) })) },
+    { actions: [
+      { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
+      ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
+      { label: t("common.billing"), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
+      { label: t("account.switch"), icon: icons.users, symbol: "person.2", onSelect: () => switching.set(true) },
+      { label: t("common.signOut"), icon: icons.logOut, symbol: "rectangle.portrait.and.arrow.right", onSelect: () => void store.signOut() },
+    ] },
+  ];
   return (
     <View class="border-t border-border p-2">
-      <Menu placement="top" trigger={
-        <View role="button" focusable accessibilityLabel={t("account.label", { name: props.account.name })}
-          class="h-12 flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-          <AccountAvatar account={props.account} />
-          <View class="min-w-0 flex-1">
-            <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>
-            <Text class="truncate text-xs text-muted-foreground">{workspaceName(props.account)}</Text>
-          </View>
-          <Icon source={icons.chevronsUpDown} muted />
+      <ActionMenu placement="top" label={t("account.label", { name: props.account.name })} sections={sections()}
+        class="h-12 flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        <AccountAvatar account={props.account} />
+        <View class="min-w-0 flex-1">
+          <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>
+          <Text class="truncate text-xs text-muted-foreground">{workspaceName(props.account)}</Text>
         </View>
-      }>
-        <MenuText title={props.account.email ?? labelOf(props.account.provider)} detail={allowance(props.account)} />
-        <MenuSeparator />
-        <MenuText title={t("account.workspace")} />
-        <Each of={props.account.workspaces} key={({ id }) => id}>
-          {(workspace) => <MenuItem label={workspace().name} checked={workspace().id === props.account.workspaceId} onSelect={() => void store.useWorkspace(workspace().id)} />}
-        </Each>
-        <MenuSeparator />
-        <MenuItem label={t("common.settings")} icon={icons.settings} onSelect={props.onSettings} />
-        <If when={props.onShortcuts}>{(show) => <MenuItem label={t("keys.title")} icon={icons.keyboard} onSelect={() => show()()} />}</If>
-        <MenuItem label={t("common.billing")} icon={icons.creditCard} onSelect={() => void store.openBilling()} />
-        <MenuItem label={t("account.switch")} icon={icons.users} onSelect={() => switching.set(true)} />
-        <MenuItem label={t("common.signOut")} icon={icons.logOut} onSelect={() => void store.signOut()} />
-      </Menu>
+        <Icon source={icons.chevronsUpDown} muted />
+      </ActionMenu>
       <If when={switching()}><SwitchAccountSheet account={store} onClose={() => switching.set(false)} /></If>
     </View>
   );

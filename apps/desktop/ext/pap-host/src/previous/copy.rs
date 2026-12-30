@@ -33,14 +33,33 @@ pub fn find() -> Option<PathBuf> {
     .then_some(previous)
 }
 
+fn service(previous: &Path) -> PathBuf {
+    previous.join("Contents/MacOS/private-ai-proxy-service")
+}
+
+/// Whether there is a previous copy, and whether the running background service
+/// is its own. The copy can be replaced even if that service gives no answer.
+pub fn status(client: &Client) -> &'static str {
+    let Some(previous) = find() else {
+        return "absent";
+    };
+    match client.runs(&service(&previous)) {
+        Ok(true) => "running",
+        Ok(false) => "idle",
+        Err(error) => {
+            tracing::warn!("Cannot identify the running background service: {error}");
+            "idle"
+        }
+    }
+}
+
 /// Quits the previous copy, moves it to the Trash and stops its background
 /// service as an update does. This app takes over once it restarts.
 pub fn replace(client: &Client) -> Result<(), String> {
     let previous = find().ok_or("The earlier version is no longer there.")?;
     retire(&previous)?;
     // Without its app, the login service is replaced at the next start anyway.
-    let service = previous.join("Contents/MacOS/private-ai-proxy-service");
-    if let Err(error) = client.stop_replaced(&service) {
+    if let Err(error) = client.stop_replaced(&service(&previous)) {
         tracing::warn!("Cannot stop the earlier version's background service: {error}");
     }
     Ok(())

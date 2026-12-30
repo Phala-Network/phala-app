@@ -521,9 +521,10 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
             return Ok(json!(cli::registration(client, installed).await?));
         }
         #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
-        "has_previous_app" => {
+        "previous_app_status" => {
+            let client = host().await.0;
             return Ok(json!(
-                blocking(|| Ok(previous::copy::find().is_some())).await?
+                blocking(move || Ok(previous::copy::status(&client))).await?
             ));
         }
         #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]

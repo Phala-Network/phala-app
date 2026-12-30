@@ -48,7 +48,8 @@ export interface DesktopApi {
   takeSupervisionNotice(): Promise<string | null>;
   /** The copy of the macOS app from before its bundle identifier changed; absent elsewhere. */
   previousApp: {
-    exists(): Promise<boolean>;
+    /** "running" when the background service that runs is its own. */
+    status(): Promise<"absent" | "idle" | "running">;
     /** Quits it, moves it to the Trash and restarts this app. */
     replace(): Promise<void>;
     /** Whether to ask about Open at Login, which macOS turned off with the change; true once. */

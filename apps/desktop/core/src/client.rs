@@ -788,6 +788,15 @@ impl Client {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::UpdateRestart)
     }
 
+    /// Whether the running backend was started from `service`.
+    pub fn runs(&self, service: &Path) -> Result<bool, String> {
+        match block_on(open())? {
+            Ok(connection) => executable_matches(&connection.version.executable, service),
+            Err(error) if absent(&error) => Ok(false),
+            Err(error) => Err(connection_error(error)),
+        }
+    }
+
     /// Stops the backend of a copy of this app that this one replaces, as
     /// [`Self::stop_for_restart`] does. `service` is the executable it started from.
     pub fn stop_replaced(&self, service: &Path) -> Result<(), String> {

@@ -686,8 +686,9 @@ and opens itself there.
 Remove the following together, once 0.17.0 and earlier no longer need to update:
 
 - macOS app: `ext/pap-host/src/previous/` and its tests `update_reopen.rs` and
-  `previous_app.rs`, `src/nsh/previous-app.ts`, `Client::stop_replaced`, and
-  `path_before_rename` in `core/src/launch.rs` with its callers
+  `previous_app.rs`, `src/nsh/previous-app.ts` with its test and callers,
+  `Client::runs` and `Client::stop_replaced`, and `path_before_rename` in
+  `core/src/launch.rs` with its callers
 - macOS update package: `scripts/macos-update.mjs`, its test, and the
   `darwin-aarch64` package in `scripts/release-artifacts.mjs` and
   `scripts/stage-and-inspect-macos.sh`

@@ -79,7 +79,7 @@ export async function createBackend(): Promise<Backend> {
     setCliRegistration: (installed) => invoke("set_cli_registration", { installed }),
     takeSupervisionNotice: () => invoke("take_supervision_notice"),
     previousApp: device.os === "macos" && capabilities.nativeUpdates ? {
-      exists: () => invoke("has_previous_app"),
+      status: () => invoke("previous_app_status"),
       replace: () => invoke("replace_previous_app"),
       takeLoginQuestion: () => invoke("take_login_question"),
     } : undefined,

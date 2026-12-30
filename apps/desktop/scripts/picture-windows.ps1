@@ -8,7 +8,7 @@ Set-Location (Join-Path $PSScriptRoot '..')
 New-Item -ItemType Directory -Force $Shots | Out-Null
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 
-npm run build:sidecars:debug -- --with-chat
+node scripts/bundle-sidecars.mjs --debug --with-chat
 $app = Start-Process nsh -ArgumentList 'run', 'AppWithChat.tsx' -NoNewWindow -PassThru
 
 function Find([string]$name, [int]$seconds = 20) {

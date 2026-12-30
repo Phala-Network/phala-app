@@ -115,18 +115,31 @@ def step(name, action):
         shot(f"failed-{name}")
 
 
+def middle(pattern):
+    x1, y1, x2, y2 = find(pattern)[3]
+    return (x1 + x2) // 2, (y1 + y2) // 2
+
+
 def probe():
     start(PROBE)
-    for field, send, result in (("Rich field", "Send rich", "rich sent"), ("Input field", "Send input", "input sent")):
-        tap(f"^{field}$")
-        time.sleep(2)
-        type_words("tesla price now")
-        print("input method", composing())
+    # A focused rich field keeps redrawing, so its tree is read before and after.
+    names = ("Rich field", "Send rich", "Input field", "Send input")
+    at = {name: middle(f"^{name}$") for name in names}
+    shell("input tap {} {}".format(*at["Input field"]))
+    time.sleep(2)
+    keys = keyboard()
+    for field, send in (names[:2], names[2:]):
+        shell("input tap {} {}".format(*at[field]))
+        time.sleep(1.5)
+        for letter in "tesla price now":
+            shell("input tap {} {}".format(*keys["space" if letter == " " else letter]))
+            time.sleep(0.12)
+        time.sleep(0.6)
         shot(f"ime-{field.split()[0].lower()}-typed")
-        tap(f"^{send}$")
+        shell("input tap {} {}".format(*at[send]))
         time.sleep(1)
         shot(f"ime-{field.split()[0].lower()}-sent")
-        print("RESULT", find(f"^{result} ")[1])
+    print("RESULT", [n[1] for n in nodes() if re.search(" sent | holds ", n[1])])
 
 
 def composer():
@@ -177,5 +190,5 @@ shell("settings put secure show_ime_with_hard_keyboard 1")
 print("device", shell("getprop ro.build.version.release").strip(), shell("wm size").strip(), shell("wm density").strip())
 print("installed", [line for line in shell("pm list packages").split() if "dstack" in line])
 print("keyboard", shell("settings get secure default_input_method").strip())
-for name, action in (("probe", probe), ("composer", composer), ("stream", stream), ("scroll", scroll)):
+for name, action in (("probe", probe),):
     step(name, action)

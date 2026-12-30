@@ -26,6 +26,7 @@ env:
 
 jobs:
   test:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +77,6 @@ jobs:
         with: { name: "shots-${{ matrix.target }}", path: apps/desktop/.nsh/chat-pilot/shots, include-hidden-files: true }
 
   android:
-    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

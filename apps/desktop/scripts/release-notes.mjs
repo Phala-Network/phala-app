@@ -6,9 +6,9 @@ import { artifactName, desktopPackages } from "./release-artifacts.mjs";
 import { releaseChannel } from "./release-channel.mjs";
 
 // release-please writes the changelog as the notes of its draft in the source
-// repository. The public release repeats it without links to that private
-// repository, with the download links above it and the integrity details below
-// it. The markers let a rerun replace both instead of adding more.
+// repository. The public release repeats it, with the download links above it
+// and the integrity details below it. The markers let a rerun replace both
+// instead of adding more.
 const downloadsBlock = "desktop-downloads";
 const integrityBlock = "desktop-integrity";
 const macAppStore = "https://apps.apple.com/app/private-ai-proxy/id6814051406";
@@ -36,11 +36,13 @@ const archiveSuffixes = { macos: [".tar.gz"], windows: [".zip"], linux: [".tar.g
 /**
  * The download and integrity sections for the release in `directory`, whose
  * latest.json names the version. Only files present in `directory` are linked.
+ * `repository` holds the release, and `source` the `commit` it was built from.
  */
-export async function releaseSections(directory, repository) {
-  if (!directory || !/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) {
-    throw new Error("Supply artifact directory and repository");
+export async function releaseSections(directory, repository, source, commit) {
+  if (!directory || ![repository, source].every((name) => /^[\w.-]+\/[\w.-]+$/.test(name ?? ""))) {
+    throw new Error("Supply artifact directory, release repository and source repository");
   }
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "")) throw new Error("Supply the 40-character build commit");
 
   const manifest = JSON.parse(await readFile(path.join(directory, "latest.json"), "utf8"));
   const release = releaseChannel(manifest.version, manifest.channel);
@@ -82,22 +84,17 @@ export async function releaseSections(directory, repository) {
   } else {
     integrity.push(`- Run \`sha256sum --ignore-missing -c SHA256SUMS\` in the download directory to verify files against the ${checksums}.`);
   }
-  integrity.push("- Automatic updates verify Tauri signatures before installation.");
+  integrity.push(
+    `- Build provenance and SBOMs: \`gh attestation verify <file> --repo ${source}\`.`,
+    "- Automatic updates verify Tauri signatures before installation.",
+  );
   if (dmg) integrity.push("- macOS desktop packages are Developer ID signed and notarized.");
-  integrity.push("- This release's tag and GitHub's \"Source code\" archives hold the gateway's source, not the app's.");
+  integrity.push(
+    `- Build commit: [\`${commit.slice(0, 7)}\`](https://github.com/${source}/commit/${commit})`,
+    "- This release's tag and GitHub's \"Source code\" archives hold the gateway's source, not the app's.",
+  );
 
   return { downloads: block(downloadsBlock, downloads), integrity: block(integrityBlock, integrity) };
-}
-
-/**
- * The changelog without links to the private `source` repository: references
- * to its commits, issues and pull requests go, other links keep their text.
- */
-export function publicChangelog(notes, source) {
-  const link = `\\[[^\\]]*\\]\\(https://github\\.com/${source.replaceAll(".", "\\.")}[^)]*\\)`;
-  return notes
-    .replace(new RegExp(` \\(${link}(?:, ${link})*\\)|,? closes ${link}(?:,? ${link})*`, "g"), "")
-    .replace(new RegExp(link, "g"), (match) => match.slice(1, match.indexOf("](")));
 }
 
 /** The download links, then `notes` without any sections an earlier run added, then the integrity details. */
@@ -131,10 +128,10 @@ async function readStdin() {
 }
 
 // Reads the current notes on stdin and prints them with the release sections:
-// node release-notes.mjs <artifact-directory> <owner/repository> <source owner/repository> < notes.md
+// node release-notes.mjs <artifact-directory> <owner/repository> <source owner/repository> <commit> < notes.md
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
-  const [directory, repository, source] = process.argv.slice(2);
-  const sections = await releaseSections(directory, repository);
-  process.stdout.write(withReleaseSections(publicChangelog(await readStdin(), source), sections));
+  const [directory, repository, source, commit] = process.argv.slice(2);
+  const sections = await releaseSections(directory, repository, source, commit);
+  process.stdout.write(withReleaseSections(await readStdin(), sections));
 }

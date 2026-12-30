@@ -50,6 +50,7 @@ concurrency:
 jobs:
   live:
     name: Resolve live requests
+    environment: ${{ github.ref == 'refs/heads/main' && 'desktop-e2e' || 'desktop-build' }}
     runs-on: ubuntu-24.04
     outputs:
       enabled: ${{ steps.live.outputs.enabled }}
@@ -161,6 +162,7 @@ jobs:
           || (inputs.tag != '' && needs.published-tag.result == 'success'))
       && needs.live.outputs.enabled == 'true'
       && inputs.matrix != 'native' && !startsWith(inputs.matrix, 'macos-') && !startsWith(inputs.matrix, 'windows-')
+    environment: desktop-e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -215,6 +217,7 @@ jobs:
       && inputs.matrix != 'ubuntu-npm-nvm' && (inputs.matrix != 'ubuntu-script-npm' || inputs.tag == '')
       && ((inputs.tag == '' && needs.package.result == 'success')
           || (inputs.tag != '' && needs.published-tag.result == 'success'))
+    environment: ${{ github.ref == 'refs/heads/main' && 'desktop-e2e' || 'desktop-build' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -276,6 +279,7 @@ jobs:
       !cancelled() && github.event_name != 'pull_request'
       && (needs.published-tag.outputs.tag != '' || needs.published-stable.outputs.tag != '')
       && (inputs.matrix == '' || inputs.matrix == 'ubuntu-script-npm' || inputs.matrix == 'ubuntu-npm-nvm')
+    environment: ${{ github.ref == 'refs/heads/main' && 'desktop-e2e' || 'desktop-build' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

@@ -24,9 +24,9 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    environment: desktop-release
     defaults:
       run:
         working-directory: apps/desktop

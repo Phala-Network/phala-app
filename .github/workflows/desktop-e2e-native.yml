@@ -31,6 +31,7 @@ jobs:
   install:
     name: Install, restart, upgrade where supported and uninstall
     runs-on: ${{ inputs.runner }}
+    environment: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && inputs.live && 'desktop-e2e' || 'desktop-build' }}
     timeout-minutes: 35
     env:
       PAP_E2E_PLATFORM: ${{ inputs.platform }}

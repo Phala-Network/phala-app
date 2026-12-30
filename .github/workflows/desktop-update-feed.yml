@@ -46,7 +46,7 @@ concurrency:
 jobs:
   publish:
     name: ${{ inputs.mode == 'bridge' && 'Legacy GitHub feed bridge' || 'Publish R2 update feed' }}
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')
+    environment: desktop-release
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ inputs.tag }}

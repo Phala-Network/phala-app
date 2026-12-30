@@ -243,8 +243,10 @@ release; `package_only` skips the full verification.
   assets, including `SHA256SUMS` and its OpenPGP signature `SHA256SUMS.asc`.
   Follow the [Linux verification steps](../../../docs/private-ai-proxy-install.md#verify-linux-packages)
   to verify the checksum list and downloaded assets.
-  Releases up to 0.17.0 also have build provenance and SBOM attestations for
-  `gh attestation verify <file> --repo Dstack-TEE/private-ai-gateway`.
+  `gh attestation verify <file> --repo Phala-Network/phala-app` checks
+  their build provenance. With `--predicate-type https://cyclonedx.org/bom` it
+  checks a package's CycloneDX SBOM attestations instead. Releases up to 0.17.0
+  were built in, and need, `--repo Dstack-TEE/private-ai-gateway`.
 - Public assets use `private-ai-proxy-<version>-<platform>-<arch>.<format>` or
   `private-ai-proxy-cli-<version>-<platform>-<arch>.<format>`.
 - Stable Phala releases become the repository's Latest release. Beta releases

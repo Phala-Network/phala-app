@@ -178,9 +178,10 @@ if ($actual -ne $entries[0].Substring(0, 64)) { throw 'Installer checksum mismat
 powershell -ExecutionPolicy Bypass -File .\install-private-ai-proxy.ps1 -Channel $channel -Version $version -VerifiedChecksums (Join-Path $PWD.Path 'SHA256SUMS')
 ```
 
-For releases up to 0.17.0, you can also verify GitHub build provenance with
-`gh attestation verify`. Pass the local installer path, `--repo Dstack-TEE/private-ai-gateway`, and
-`--source-ref refs/tags/desktop-vX.Y.Z` with your exact release tag.
+You can also verify GitHub build provenance with `gh attestation verify`.
+Pass the local installer path, `--repo Phala-Network/phala-app`, and
+`--source-ref refs/tags/desktop-vX.Y.Z` with your exact release tag. For
+releases up to 0.17.0, use `--repo Dstack-TEE/private-ai-gateway`.
 
 ## Homebrew
 

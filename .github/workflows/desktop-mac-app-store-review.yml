@@ -111,9 +111,10 @@ jobs:
 
   review:
     needs: release-notes
-    # Branch dry runs preview the notes without the review credentials.
+    # Branch dry runs preview the notes without using the protected review environment.
     if: ${{ !inputs.dry_run || github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
+    environment: app-store-review
     timeout-minutes: 60
     permissions:
       contents: read

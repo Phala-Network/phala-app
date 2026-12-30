@@ -11,8 +11,8 @@ confidential AI services.
 The service side and the ACI protocol live in
 [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway). This
 repository uses its `aci-protocol` and `aci-verify` crates at a pinned commit.
-This repository is private; its releases are
-published [there](https://github.com/Dstack-TEE/private-ai-gateway/releases).
+Releases are also published
+[there](https://github.com/Dstack-TEE/private-ai-gateway/releases).
 
 ## Development
 

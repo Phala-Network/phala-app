@@ -174,6 +174,7 @@ jobs:
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment: npm
     permissions:
       contents: read
       id-token: write
@@ -197,7 +198,8 @@ jobs:
       # Like @openai/codex (.github/workflows/rust-release.yml), each platform
       # version of the one package gets its own dist-tag, `<os>-<cpu>` or
       # `beta-<os>-<cpu>`, so `latest` and `beta` only ever name the wrapper.
-      # Every tarball updates the same packument, so publish serially.
+      # Every tarball updates the same packument, so publish serially. Trusted
+      # publishing generates provenance without `--provenance`.
       - name: Publish platform versions
         env:
           DIST_TAG: ${{ needs.package.outputs.dist_tag }}

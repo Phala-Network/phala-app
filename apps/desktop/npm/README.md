@@ -159,14 +159,16 @@ interrupted publish; different contents fail the job.
 ### Trusted publishing
 
 `private-ai-proxy` uses npm trusted publishing for `Phala-Network/phala-app`,
-workflow `private-ai-proxy-npm.yml`, with no environment name. Because every
-version shares the one package name, this single trusted publisher covers the
-whole release. The publish job uses Node 26 and requests `id-token: write`.
+workflow `private-ai-proxy-npm.yml`, and the protected `npm` environment.
+Because every version shares the one package name, this single trusted publisher
+covers the whole release. The publish job uses Node 26 and requests `id-token: write`.
 npm requires `repository.url` in each manifest to name the repository that
 publishes ([troubleshooting](https://docs.npmjs.com/trusted-publishers#troubleshooting)),
-so npm's **Repository** link leads to this private repository; the homepage and
-issue links stay on the public one. npm generates no provenance from a private
-repository, so versions after 0.17.0 have none.
+so npm's **Repository** link leads here; the homepage and issue links stay on
+the release repository. Because it publishes a public package from a public
+repository through trusted publishing, npm generates provenance attestations
+automatically
+([npm trusted publishing](https://docs.npmjs.com/trusted-publishers#automatic-provenance-generation)).
 It uses no npm publish token. OIDC authentication also covers `npm dist-tag`
 when **Allow npm dist-tag** is enabled on the trusted publisher, as it is for
 this package, and npm CLI is at least 11.21.0

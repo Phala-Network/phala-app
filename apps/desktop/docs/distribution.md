@@ -44,11 +44,11 @@ After the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) passes, merging the
 PR tags the merge commit `desktop-v<version>` and creates a draft GitHub
 release with that changelog section as its notes.
 
-This repository is private, so it only builds and signs. Everything people
-download is a public release in the repository named in
-`packaging/release-repository.txt`, which installed apps, install scripts, npm,
-AUR, WinGet and Homebrew already use. The tag and draft here record the source;
-the release job creates a second, public draft there and publishes it.
+This repository builds and signs. The downloads are a release in the repository
+named in `packaging/release-repository.txt`, because installed apps and CLIs,
+install scripts, npm, AUR, WinGet and Homebrew use that address. The tag and
+draft here record the source; the release job creates a second draft there and
+publishes it.
 
 - **Beta** is the default: versions go `x.y.z-beta.1`, `-beta.2`, and so on
   (release-please `versioning: prerelease`). After a stable release, a `fix`
@@ -115,8 +115,17 @@ succeeded, the Direct release proceeds:
    earlier attempt left, and attaches the signed packages, the tagged CLI
    install scripts, `latest.json`, `SHA256SUMS` and `SHA256SUMS.asc`. It
    downloads the attached scripts and compares them byte for byte with the
-   tagged source. The notes are the changelog of the draft here without its
-   links to this private repository;
+   tagged source. Every file in `SHA256SUMS` gets a signed SLSA build provenance
+   attestation (`gh attestation verify <file> --repo Phala-Network/phala-app`).
+   `SHA256SUMS.asc` is the OpenPGP signature on the checksum list and has no
+   provenance attestation of its own.
+   Each package also gets CycloneDX SBOM attestations (add
+   `--predicate-type https://cyclonedx.org/bom`): every package for the CLI
+   crates and the web UI renderer's runtime npm dependencies, which the CLI
+   service embeds, and each desktop package for the desktop shell crate too.
+   The renderer SBOM omits devDependencies, such as the build-time CSS
+   tooling. The verify job generates the SBOMs on every run; they are not
+   release assets. The notes are the changelog of the draft here;
 2. publishes it (stable releases become Latest), then publishes the draft here
    in a separate job. Publishing creates the public `desktop-v<version>` tag on
    the newest commit of that repository's default branch. The app's source is
@@ -216,13 +225,14 @@ expires.
 
 ### Secrets and variables
 
-Environment secrets, variables and deployment rules are not available to a
-private repository on GitHub Free
-([Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)),
-so everything is a repository secret or variable. Workflows pass each secret
-only to the steps that use it, and jobs that publish run only on `main` or a
-`desktop-v*` tag. Anyone who can push a branch here can still write a workflow
-that reads them, so limit write access to release maintainers.
+Everything is a repository secret or variable. Workflows pass each secret only
+to the steps that use it. Jobs that publish run in an
+[environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+(`desktop-release`, `mac-app-store`, `app-store-review` or `npm`) whose
+deployment rules admit only `main` and `desktop-v*` tags, and live tests run in
+`desktop-e2e`, which admits only `main`. Test packages use `desktop-build`,
+which has no rules. Anyone who can push a branch here can still write a workflow
+that reads repository secrets, so limit write access to release maintainers.
 
 | Workflow | Secrets | Variables |
 | --- | --- | --- |
@@ -235,7 +245,7 @@ that reads them, so limit write access to release maintainers.
 | `linux-repos.yml` | `LINUX_SIGNING_KEY`, `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT` |
 | `desktop-aur.yml` | optional: `AUR_SSH_PRIVATE_KEY` | |
 | `desktop-winget.yml` | optional: `WINGET_TOKEN` | optional: `WINGET_FORK_OWNER` |
-| `desktop-e2e.yml` | `PAP_E2E_API_KEY` | |
+| `desktop-e2e.yml` | optional: `PAP_E2E_API_KEY` (without it, no live requests and no release gate) | |
 | `private-ai-proxy-npm.yml` | none ([trusted publishing](../npm/README.md#trusted-publishing)) | |
 
 ### Release runbook
@@ -307,12 +317,15 @@ installing the previous stable version before an upgrade.
 Compare the tag commit with the pre-tag run's head SHA. The release
 PR should add only the expected version and changelog changes. The release
 workflow builds and signs packages from the tagged source. Verify the
-published files against the signed checksum manifest.
+published files against the signed checksum manifest and check the provenance
+of each file in that manifest against the tag.
 [Package verification instructions](../../../docs/private-ai-proxy-install.md#verify-linux-packages)
 
-Set `tag` to the published desktop tag:
+Set `tag` to the published desktop tag and `file` to the local path of a
+downloaded artifact:
 
 ```sh
+gh attestation verify "$file" --repo Phala-Network/phala-app --source-ref "refs/tags/$tag"
 gh workflow run desktop-e2e.yml --ref main -f tag="$tag" -f skip_request=true
 gh run watch --exit-status   # choose the published-artifact confirmation run
 ```
@@ -799,7 +812,7 @@ by tags fail until the armored public certificate is committed as
 `LINUX_SIGNING_KEY` is set to the unprotected armored export of
 just the signing subkey. Keep the primary secret key out of CI. The Linux jobs
 verify the subkey against the public certificate and clean up their temporary
-signing files. Test packages remain unsigned.
+signing files. Test packages from `desktop-build` remain unsigned.
 
 RPM updaters first look for the primary fingerprint in the RPM keyring. On
 older RPM versions, the updater derives the legacy key package name from the
@@ -831,7 +844,7 @@ environment `prod`, at `/linux-package-signing`.
    `latest.json` and removes those signature files.
 3. It hashes the published files, including the Arch signatures and CLI
    install scripts, into `SHA256SUMS`, then signs that file as `SHA256SUMS.asc`
-   before uploading the release.
+   before attesting and uploading the release.
 
 The OpenPGP signatures carry signing timestamps. Signed RPMs are
 not bit-reproducible even when package entry times are fixed.

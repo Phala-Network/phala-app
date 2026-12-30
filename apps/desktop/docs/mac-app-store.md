@@ -126,7 +126,8 @@ A manual run (`gh workflow run desktop-mac-app-store.yml --ref main`) also
 takes the release path up to that validation: build, smoke test,
 signing and `altool --validate-app`, plus the asc checksum, authentication and
 read-only app lookup checks, but no upload. Run it before promoting a
-stable version, and after changing the packaging. App Store versions are
+stable version, and after changing the packaging. The `mac-app-store`
+environment admits only `main` and `desktop-v*` tags. App Store versions are
 `x.y.z`, so the run packages its ref as the stable version it leads to
 (`0.2.0-beta.10` as `0.2.0`). Its build number, `99999.<run number>`, is above
 every release build number, in case App Store Connect validation compares it
@@ -288,11 +289,11 @@ For a manual dispatch, set `whats_new` to override the file. Use literal `\n`,
 ` • `, or actual newlines between changes. Keep the text non-empty and at most
 4000 characters.
 
-Stable release tags submit automatically. GitHub Free has no tag rulesets or
-deployment rules for a private repository, so anyone with write access can
-push a `desktop-v*` tag and start a run with review credentials; limit write
-access to release maintainers. The workflow still checks that the stable tag is
-on `main`.
+Stable release tags submit automatically. GitHub runs a tag's workflow from the
+tagged commit, so a tag ruleset for `refs/tags/desktop-v*` limits who can start
+a run with review credentials, and the `app-store-review` environment admits
+only `main` and `desktop-v*` tags. Keep both, and add no required reviewer to
+the environment. The workflow still checks that the stable tag is on `main`.
 
 The separate App Store Connect App Manager key is stored as the repository
 secrets `ASC_REVIEW_KEY_ID`, `ASC_REVIEW_ISSUER_ID`, and `ASC_REVIEW_PRIVATE_KEY`.

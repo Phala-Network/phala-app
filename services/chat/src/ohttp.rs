@@ -60,6 +60,7 @@ struct Outside {
     uploads: Budget,
     opening: Semaphore,
     instances: Vec<String>,
+    app: App,
     /// Serves what was opened. Nothing else reaches it.
     api: Router,
 }
@@ -81,6 +82,7 @@ pub fn router(
         uploads: Budget::new(UPLOAD_BYTES),
         opening: Semaphore::new(OPENED_AT_ONCE),
         instances,
+        app: app.clone(),
         api: routes::router(app).merge(attested.clone()),
     };
     Router::new()
@@ -121,10 +123,11 @@ async fn attestation(
 }
 
 async fn instance_list(State(outside): State<Arc<Outside>>) -> Response {
+    let accepting = |url: &String| *url != outside.app.instance || outside.app.is_open();
     let instances: Vec<_> = outside
         .instances
         .iter()
-        .map(|url| json!({ "url": url, "accepting": true }))
+        .map(|url| json!({ "url": url, "accepting": accepting(url) }))
         .collect();
     Json(json!({ "instances": instances })).into_response()
 }

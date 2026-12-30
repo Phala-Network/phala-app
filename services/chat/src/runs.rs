@@ -20,7 +20,7 @@ use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{Prepared, StoreIn, prepare, reserve_base};
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
-use crate::{App, now_ms};
+use crate::{App, Stage, now_ms};
 
 const STARTS_PER_MINUTE: i64 = 20;
 /// Ids older than this are refused. Runs are kept twice as long, so an id is
@@ -53,6 +53,9 @@ pub async fn start(
     // A known id is answered whatever else the request holds.
     if let Some(run) = store::find_run(&app.database.requests, vault, id).await? {
         return Ok(Started::Before(run));
+    }
+    if !app.is_open() {
+        return Err(Error::from(ErrorKind::Service).retry_after(1));
     }
     check_id(id)?;
     let place = allowance.run()?;
@@ -214,7 +217,7 @@ pub fn not_here(app: &App, run: Run) -> Error {
 }
 
 /// Keeps the leases of this instance's runs, and stops those that were ended
-/// elsewhere or whose lease ran out.
+/// elsewhere or whose lease ran out. Then looks whether the instance is to drain.
 pub async fn keep_leases(app: &App) -> Result<()> {
     // First, because nothing may keep it waiting.
     let unfinished = app.registry.unfinished();
@@ -225,7 +228,12 @@ pub async fn keep_leases(app: &App) -> Result<()> {
             run.stop.cancel();
         }
     }
-    drop_deleted(app, &app.registry.held()).await
+    drop_deleted(app, &app.registry.held()).await?;
+    // Counted only once nothing new starts, so that 0 means it is empty.
+    let unfinished = (!app.is_open()).then(|| app.registry.unfinished().len() as i32);
+    let drains = store::drains(&app.database.leases, &app.instance, unfinished).await?;
+    app.enter(if drains { Stage::Draining } else { Stage::Open });
+    Ok(())
 }
 
 /// A client-made UUIDv7 from the last 24 hours.

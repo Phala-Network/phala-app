@@ -1,22 +1,31 @@
 //! The signed list of gateway releases: a TUF repository. A release is accepted
 //! while its file is listed, so that taking it off the list withdraws it.
 
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use reqwest::StatusCode;
 use sigstore_tuf::transport::FetchFuture;
-use sigstore_tuf::{
-    Error, FileStore, Metadata, MetadataStore, Repository, Timestamp, Updater, UpdaterConfig,
-};
+use sigstore_tuf::{Error, FileStore, Repository, StoreRepository, Updater, UpdaterConfig};
+use tokio::time::timeout;
 
 use super::tls::{error_chain_message, webpki_client};
 use super::verifier::{GatewayRelease, GatewayReleaseError};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// For the whole list, so that a slow host cannot hold it back for long.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const GATEWAY: &str = "gateway-";
 /// An entry is about 2 KiB.
 const ENTRY_LIMIT: u64 = 64 * 1024;
+/// Holds the highest version of the entries that was ever accepted. A file of our
+/// own, so that this does not depend on what the updater keeps, and when.
+const ACCEPTED: &str = "accepted-version";
 
 /// Where the list is, and what makes it believable.
 #[derive(Clone, Debug)]
@@ -38,14 +47,21 @@ pub struct ListedReleases {
     pub expires: SystemTime,
     /// After this it needs new signatures of the holders. CI alone renews the rest.
     pub signed_until: SystemTime,
+    /// The host forbade to look for newer root metadata, where it should have said
+    /// that there is none. It may hold some back.
+    pub root_forbidden: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReleaseListError {
     #[error("the release list cannot be used: {}", error_chain_message(.0))]
     List(#[from] Error),
-    #[error("the state of the release list cannot be kept in {0}")]
-    State(PathBuf),
+    #[error("the release list did not arrive in time")]
+    Slow,
+    #[error("version {offered} of the release list is older than {accepted}, which was accepted")]
+    Older { offered: u64, accepted: u64 },
+    #[error("the state of the release list cannot be kept in {0}: {1}")]
+    State(PathBuf, io::Error),
     #[error("the release list holds {name}, which is not understood: {error}")]
     Entry {
         name: String,
@@ -57,20 +73,37 @@ impl ReleaseList {
     /// Fetches the list and checks that enough holders signed it, that it has not
     /// expired, and that it is not older than the last one.
     pub async fn fetch(&self) -> Result<ListedReleases, ReleaseListError> {
-        let now = jiff::Timestamp::now();
         let http = webpki_client(CONNECT_TIMEOUT, REQUEST_TIMEOUT).map_err(Error::transport)?;
-        let repository = Https {
+        let root_forbidden = Arc::new(AtomicBool::new(false));
+        let host = Https {
             http,
             url: self.url.trim_end_matches('/').to_owned(),
+            root_forbidden: root_forbidden.clone(),
         };
+        let mut listed = timeout(FETCH_TIMEOUT, self.read(host))
+            .await
+            .map_err(|_| ReleaseListError::Slow)??;
+        listed.root_forbidden = root_forbidden.load(Ordering::Relaxed);
+        Ok(listed)
+    }
+
+    /// The last list, as it was kept, with all the same checks.
+    pub async fn saved(&self) -> Result<ListedReleases, ReleaseListError> {
+        self.read(StoreRepository::new(FileStore::new(&self.state)))
+            .await
+    }
+
+    async fn read(
+        &self,
+        host: impl Repository + 'static,
+    ) -> Result<ListedReleases, ReleaseListError> {
+        let now = jiff::Timestamp::now();
+        let accepted = self.accepted().map_err(|error| self.lost(error))?;
         let mut config = UpdaterConfig::default();
         config.target_max_length = ENTRY_LIMIT;
-        let state = FileStore::new(&self.state);
-        // The updater takes a state it cannot read for an empty one.
-        state.load("timestamp.json")?;
-        let mut list = Updater::new(repository, &self.root)?
+        let mut list = Updater::new(host, &self.root)?
             .with_config(config)
-            .with_store(state.clone());
+            .with_store(FileStore::new(&self.state));
         list.refresh(now).await?;
 
         let trusted = list.trusted();
@@ -81,11 +114,9 @@ impl ReleaseList {
         ) else {
             return Err(Error::NotRefreshed.into());
         };
-        // Nor does it fail when it cannot write it.
-        let kept = state.load("timestamp.json")?;
-        let kept = kept.and_then(|bytes| Metadata::<Timestamp>::from_slice(&bytes).ok());
-        if kept.is_none_or(|kept| kept.signed().version != timestamp.version) {
-            return Err(ReleaseListError::State(self.state.clone()));
+        let offered = targets.version;
+        if offered < accepted {
+            return Err(ReleaseListError::Older { offered, accepted });
         }
 
         let time = |at: jiff::Timestamp| {
@@ -105,11 +136,39 @@ impl ReleaseList {
             let release = GatewayRelease::parse(&entry);
             gateways.push(release.map_err(|error| ReleaseListError::Entry { name, error })?);
         }
+        // Before anybody relies on it.
+        self.accept(offered).map_err(|error| self.lost(error))?;
         Ok(ListedReleases {
             gateways,
             expires,
             signed_until,
+            root_forbidden: false,
         })
+    }
+
+    fn lost(&self, error: io::Error) -> ReleaseListError {
+        ReleaseListError::State(self.state.clone(), error)
+    }
+
+    fn accepted(&self) -> io::Result<u64> {
+        match fs::read_to_string(self.state.join(ACCEPTED)) {
+            Ok(version) => version.parse().map_err(io::Error::other),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Whole or not at all, even if the power fails.
+    fn accept(&self, version: u64) -> io::Result<()> {
+        fs::create_dir_all(&self.state)?;
+        let new = self.state.join(format!("{ACCEPTED}.new"));
+        let mut file = File::create(&new)?;
+        file.write_all(version.to_string().as_bytes())?;
+        file.sync_all()?;
+        fs::rename(new, self.state.join(ACCEPTED))?;
+        #[cfg(unix)]
+        File::open(&self.state)?.sync_all()?;
+        Ok(())
     }
 }
 
@@ -118,6 +177,7 @@ impl ReleaseList {
 struct Https {
     http: reqwest::Client,
     url: String,
+    root_forbidden: Arc<AtomicBool>,
 }
 
 impl Https {
@@ -125,9 +185,16 @@ impl Https {
         let failed = |error| Error::transport_with_source(path.clone(), error);
         let request = self.http.get(format!("{}/{path}", self.url));
         let mut response = request.send().await.map_err(failed)?;
-        // Object stores answer 403 for a file that is not there.
-        if [403, 404].contains(&response.status().as_u16()) {
-            return Ok(None);
+        match response.status() {
+            StatusCode::NOT_FOUND => return Ok(None),
+            // Some object stores say this of a file that is not there.
+            StatusCode::FORBIDDEN => {
+                if path.ends_with(".root.json") {
+                    self.root_forbidden.store(true, Ordering::Relaxed);
+                }
+                return Ok(None);
+            }
+            _ => {}
         }
         response.error_for_status_ref().map_err(failed)?;
         let mut body = Vec::new();

@@ -162,6 +162,19 @@ pub async fn renew_leases(
     .await?)
 }
 
+/// Whether an operator wants this instance to drain. If so, tells them how many
+/// runs it still has.
+pub async fn drains(pool: &PgPool, instance: &str, unfinished: Option<i32>) -> Result<bool> {
+    let marked = sqlx::query(
+        "update draining set unfinished = $2, seen_at = clock_timestamp() where instance = $1",
+    )
+    .bind(instance)
+    .bind(unfinished)
+    .execute(pool)
+    .await?;
+    Ok(marked.rows_affected() > 0)
+}
+
 /// Which of these runs belong to a chat or a vault that was deleted, or wrote a
 /// message that was erased.
 pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(Uuid, Uuid)>> {

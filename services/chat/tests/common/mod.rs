@@ -332,8 +332,8 @@ pub async fn serve(
     database: PgConnectOptions,
 ) -> SocketAddr {
     let address = listener.local_addr().unwrap();
-    let router = chat_service::start(config, database).await.unwrap();
-    tokio::spawn(chat_service::serve(listener, router));
+    let instance = chat_service::start(config, database).await.unwrap();
+    tokio::spawn(chat_service::serve(listener, instance));
     address
 }
 

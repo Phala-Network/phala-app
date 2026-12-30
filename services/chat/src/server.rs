@@ -1,6 +1,9 @@
-//! The connections. Anybody may open one, so each holds little, and none stays
-//! whose other side does not read or does not say what it wants.
+//! The connections, and the end of an instance. Anybody may open a connection, so
+//! each holds little, and none stays whose other side does not read or does not
+//! say what it wants.
 
+use std::io;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,43 +12,116 @@ use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use tokio_io_timeout::TimeoutStream;
+use tokio_util::sync::CancellationToken;
 
-const CONNECTIONS: usize = 4096;
+use crate::{App, Instance, Stage, store};
+
+const CONNECTIONS: u32 = 4096;
 /// What is kept of a connection's bytes, in each direction.
 const BUFFER: usize = 32 * 1024;
 const HEADER_TIME: Duration = Duration::from_secs(60);
 /// How long the other side may take nothing of what is sent to it.
 const SILENCE: Duration = Duration::from_secs(20);
 
-/// Serves everybody who connects, for good.
-pub async fn serve(listener: TcpListener, router: Router) {
-    serve_with(listener, router, CONNECTIONS, SILENCE).await;
+/// Serves everybody who connects, until the process is asked to end (SIGTERM).
+/// Then nothing new starts, and it returns once the runs and whoever follows them
+/// are done, or when their time is up.
+pub async fn serve(listener: TcpListener, instance: Instance) -> io::Result<()> {
+    let mut asked = signal(SignalKind::terminate())?;
+    let Instance { app, router } = instance;
+    let server = Server::new(listener, router, CONNECTIONS, SILENCE);
+    tokio::select! {
+        () = server.accept() => {}
+        _ = asked.recv() => {}
+    }
+    app.enter(Stage::Ending);
+    let end = async {
+        // Whoever comes back to a run still finds it.
+        tokio::select! {
+            () = server.accept() => {}
+            () = runs_end(&app) => {}
+        }
+        server.close().await;
+        // One that a request started before all this.
+        runs_end(&app).await;
+    };
+    if timeout(app.timing.stop_within, end).await.is_err() {
+        let runs = app.registry.unfinished().len();
+        tracing::warn!(runs, "ended before its runs");
+        // A failure is logged where it happens. The leases run out soon.
+        let _ = store::interrupt_instance(&app.database.leases, &app.instance).await;
+    }
+    Ok(())
 }
 
-async fn serve_with(listener: TcpListener, router: Router, connections: usize, silence: Duration) {
-    let places = Arc::new(Semaphore::new(connections));
-    while let Ok(place) = places.clone().acquire_owned().await {
-        let Ok((stream, _)) = listener.accept().await else {
-            // Such as too many open files. That passes.
-            sleep(Duration::from_millis(100)).await;
-            continue;
-        };
-        let mut stream = TimeoutStream::new(stream);
-        stream.set_write_timeout(Some(silence));
-        let service = TowerToHyperService::new(router.clone());
-        tokio::spawn(async move {
-            let _place = place;
-            // It ends in an error when the other side leaves or is too slow.
-            let _ = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEADER_TIME)
-                .max_buf_size(BUFFER)
-                .serve_connection(TokioIo::new(Box::pin(stream)), service)
-                .await;
-        });
+async fn runs_end(app: &App) {
+    while !app.registry.unfinished().is_empty() {
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+struct Server {
+    listener: TcpListener,
+    router: Router,
+    connections: u32,
+    places: Arc<Semaphore>,
+    silence: Duration,
+    closing: CancellationToken,
+}
+
+impl Server {
+    fn new(listener: TcpListener, router: Router, connections: u32, silence: Duration) -> Self {
+        Self {
+            listener,
+            router,
+            connections,
+            places: Arc::new(Semaphore::new(connections as usize)),
+            silence,
+            closing: CancellationToken::new(),
+        }
+    }
+
+    /// Takes connections for as long as it is asked to.
+    async fn accept(&self) {
+        while let Ok(place) = self.places.clone().acquire_owned().await {
+            let Ok((stream, _)) = self.listener.accept().await else {
+                // Such as too many open files. That passes.
+                sleep(Duration::from_millis(100)).await;
+                continue;
+            };
+            let mut stream = TimeoutStream::new(stream);
+            stream.set_write_timeout(Some(self.silence));
+            let service = TowerToHyperService::new(self.router.clone());
+            let closing = self.closing.clone();
+            tokio::spawn(async move {
+                let _place = place;
+                let mut connection = pin!(
+                    http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(HEADER_TIME)
+                        .max_buf_size(BUFFER)
+                        .serve_connection(TokioIo::new(Box::pin(stream)), service)
+                );
+                // It ends in an error when the other side leaves or is too slow.
+                tokio::select! {
+                    _ = connection.as_mut() => {}
+                    () = closing.cancelled() => {
+                        connection.as_mut().graceful_shutdown();
+                        let _ = connection.await;
+                    }
+                }
+            });
+        }
+    }
+
+    /// Lets every connection finish its request, and waits for that.
+    async fn close(&self) {
+        self.closing.cancel();
+        let _ = self.places.acquire_many(self.connections).await;
     }
 }
 
@@ -77,7 +153,8 @@ mod tests {
             .route("/small", get("small"));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(serve_with(listener, router, 1, Duration::from_millis(300)));
+        let server = Server::new(listener, router, 1, Duration::from_millis(300));
+        tokio::spawn(async move { server.accept().await });
 
         let mut idle = TcpStream::connect(address).await.unwrap();
         idle.write_all(b"GET /large HTTP/1.1\r\nhost: here\r\n\r\n")

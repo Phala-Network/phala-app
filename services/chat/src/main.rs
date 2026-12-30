@@ -141,8 +141,7 @@ async fn serve() -> Result<(), Failure> {
             .collect::<Result<_, _>>()?,
         timing: Timing::default(),
     };
-    let router = chat_service::start(config, database).await?;
+    let instance = chat_service::start(config, database).await?;
     let listener = TcpListener::bind(settings.listen).await?;
-    chat_service::serve(listener, router).await;
-    Ok(())
+    Ok(chat_service::serve(listener, instance).await?)
 }

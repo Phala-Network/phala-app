@@ -30,7 +30,7 @@ mod server;
 mod store;
 mod title;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use aci_client::aci::release_list::ReleaseList;
@@ -81,6 +81,8 @@ pub struct Timing {
     pub run_limit: Duration,
     /// How long a run's events stay after its end.
     pub log_kept: Duration,
+    /// How long an instance that is asked to end lets its runs go on.
+    pub stop_within: Duration,
 }
 
 impl Default for Timing {
@@ -91,6 +93,8 @@ impl Default for Timing {
             save_every: Duration::from_secs(5),
             run_limit: Duration::from_secs(30 * 60),
             log_kept: Duration::from_secs(10 * 60),
+            // dstack's machine gives all containers together 90 s.
+            stop_within: Duration::from_secs(75),
         }
     }
 }
@@ -132,6 +136,31 @@ struct State {
     answers: allowances::Budget,
     /// Vaults that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
+    stage: Mutex<Stage>,
+}
+
+/// Where an instance is in its life. It starts runs only while it is open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    Open,
+    /// An operator marked it in the database, and may take that back.
+    Draining,
+    /// The process was asked to end.
+    Ending,
+}
+
+impl State {
+    fn is_open(&self) -> bool {
+        *self.stage.lock().expect("the lock is never poisoned") == Stage::Open
+    }
+
+    fn enter(&self, stage: Stage) {
+        let mut now = self.stage.lock().expect("the lock is never poisoned");
+        if *now != stage && *now != Stage::Ending {
+            tracing::info!(?stage, "this instance");
+            *now = stage;
+        }
+    }
 }
 
 impl std::ops::Deref for App {
@@ -155,13 +184,20 @@ impl App {
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
             changed: broadcast::channel(1).0,
+            stage: Mutex::new(Stage::Open),
         }))
     }
 }
 
-/// Starts an instance and returns its router, for `serve`. The sealing key is
-/// made here, is held in memory only, and is gone with the process.
-pub async fn start(config: Config, database: PgConnectOptions) -> Result<Router, StartError> {
+/// An instance that has proven itself, for `serve`.
+pub struct Instance {
+    app: App,
+    router: Router,
+}
+
+/// Starts an instance. The sealing key is made here, is held in memory only, and
+/// is gone with the process.
+pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instance, StartError> {
     if config.source.is_unknown() {
         return Err(StartError::Incomplete);
     }
@@ -203,6 +239,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Router,
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
         changed: broadcast::channel(1024).0,
+        stage: Mutex::new(Stage::Open),
         database,
     }));
     let mut listener = PgListener::connect_with(&app.database.leases).await?;
@@ -210,13 +247,8 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Router,
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
     tokio::spawn(hourly(app.clone(), releases));
-    Ok(ohttp::router(
-        key,
-        proof,
-        config.instances,
-        app,
-        config.origins,
-    ))
+    let router = ohttp::router(key, proof, config.instances, app.clone(), config.origins);
+    Ok(Instance { app, router })
 }
 
 /// Service time in Unix milliseconds.

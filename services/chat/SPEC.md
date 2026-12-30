@@ -16,11 +16,24 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 | On restart | Result | Choice |
 | --- | --- | --- |
-| Drain | Planned updates lose nothing | Yes: refuse new runs, wait up to 30 min |
+| Drain | A planned update loses nothing | Yes |
 | Sealed partial reply | A crash loses about 5 s of text | Yes |
 | Resume from sealed key and credential | Stores the credential, and bills twice | No |
 
-A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
+A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device.
+
+**Before an update an instance is drained.** A reply may take 30 minutes, and nothing that ends a machine waits that long. So the operator first marks the instance in the database. At its next lease renewal, within 8 s, it says `accepting: false` and refuses new runs, and clients take the other instance. Everything else it still answers. With each renewal it writes down how many runs it has left:
+
+1. `insert into draining (instance) values ('https://<instance>')`
+2. Wait until `select unfinished, seen_at from draining` shows 0 with a new `seen_at`: 30 minutes at most. Ten minutes more, and no finished reply of a temporary chat is lost that somebody might still fetch.
+3. Update the machine and check it. It stays drained.
+4. `delete from draining where instance = 'https://<instance>'`, and then the next instance.
+
+The mark can only turn new runs away, which the database can do anyway. If all instances are marked, by mistake or by whoever controls the database, nobody gets new replies until a mark is removed; clients say that the service is not available. Chats can still be read and written, and runs go on. A false count can make the operator stop an instance too early, and then what follows holds.
+
+**When the process is asked to end (SIGTERM)** without that, it refuses new runs in the same way, lets its runs and their followers finish, and exits. After 75 s it marks the runs that are left as interrupted, with the text of their last save. More time is not to be had: the guest of dstack gives all containers 90 s together (systemd's default, for its `app-compose` service), however long the platform waits for the machine.
+
+After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
 ### Limits
 
@@ -180,7 +193,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 ## 6. Deployment and release list
 
 - One static Rust binary in a digest-pinned image, built in CI with provenance and independently rebuilt to the same digest.
-- Two dstack instances with at least 8 GiB of memory each, updated one at a time after draining. KMS protects only the disk, where the service writes nothing but the newest release list it has seen.
+- Two dstack instances with at least 8 GiB of memory each, updated one at a time after draining. KMS protects only the disk, where the service writes nothing but the last release list that it accepted and that list's version.
 - Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are the credentials for the database, the metrics and the search provider.
 - The compose keeps dstack's `secure_time` on, with dstack OS 0.6.7 or later. The machine then gets no keys before time servers that authenticate themselves (NTS) agree on the time, and the clock runs on a counter that the host cannot move.
 - The compose has no pre-launch script and no SSH access, and runs on the production OS.
@@ -188,10 +201,11 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 
 **Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `sigstore-tuf` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other.
 
-- It covers chat *and gateway* releases. The service reads the gateway entries every hour, and sends nothing to a gateway while it has no list that holds. The last list holds until it expires. The service keeps what it has seen in a directory that outlives it.
+- It covers chat *and gateway* releases. The service reads the gateway entries every hour, and sends nothing to a gateway while it has no list that holds. The last list holds until it expires, after a restart too if the host of the list is down then.
+- Every client keeps the highest version of the entries that it accepted, and refuses a lower one. It uses a list only if timestamp, snapshot and entries belong together and are in date at that moment. It checks this itself, whatever its TUF library does. A client without that state (a new device, a service that lost its disk) accepts any list that has not expired.
 - Clients refresh daily, and once more before they refuse a release that is not listed. They refuse an expired list.
 - Gateway releases, Rapid included, must be listed before rollout or chat stops. So must a new TLS key. During a rollout both releases answer, so both stay listed.
-- Two of three people sign with hardware keys, never the release author alone. CI signs only which list is the newest. What its key could do if stolen, the expiries and the signing ceremony: [release-list/README.md](release-list/README.md).
+- Two of three people sign with hardware keys, never the release author alone. They work the values out themselves where there is an independent source, which is not so for all of them: the README says what each rests on. CI signs only which list is the newest. What its key could do if stolen, the expiries and the signing ceremony: [release-list/README.md](release-list/README.md).
 - A test machine may name its gateway releases in its measured settings instead.
 
 We review `tuf-browser` ourselves before launch.
@@ -224,8 +238,8 @@ Remaining risks:
 - **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
 - **A leaked sign-in key** shows how many vaults a person has, and of each its id, the days it was made and last used, its key version, its wrapped keys with their kinds, and the day of a pending deletion. It can spend the account's credit at the gateway, and once that is used up nobody gets new replies. Alone, it can neither read, change, hide nor delete an existing vault, nor stop its use. What it can do until it is revoked: make vaults, and so keep the person from making a *new* one, for up to a day longer; and leave them with only 64 MiB for it until the others are gone.
 - **A vault unused for 90 days** can be deleted by whoever has the sign-in key: they ask, and nobody uses it. The service cannot tell a lost key from a long absence. Any device that comes back in time cancels it, and tells the user that somebody asked.
-- **An old release list:** a stolen CI key can hide a withdrawal for up to 30 days. It cannot add a release. The host cannot do the same by setting the clock of the service back, as the setting that prevents it and the list of time servers are measured (§6). It rests on those servers: a host that also has the key of one of them could.
-- **Who gives the machines their keys:** where the KMS has a contract on a public chain, anybody can compare the KMS key in a release with the one in the contract and read there which KMS versions and app releases may get keys, though not foresee what the contract's owner allows next. "Phala KMS" has none that we know of, so an outsider can check only that a machine got its keys from the KMS key that the holders signed, and must take the operator's word for what else that KMS admits. The service keeps no chat under such a key (§2).
+- **An old release list:** a stolen CI key can hide a withdrawal for up to 30 days, and bring a release that was withdrawn in that time back to a client that has not seen the withdrawal. It cannot add a release. The host cannot do the same by setting the clock of the service back, as the setting that prevents it and the list of time servers are measured (§6). It rests on those servers: a host that also has the key of one of them could.
+- **Who gives the machines their keys:** where the KMS has a contract on a public chain, anybody can compare the KMS key in a release with the one in the contract and read there which KMS versions and app releases may get keys, though not foresee what the contract's owner allows next. "Phala KMS" has none that we know of, so an outsider can check only that a machine got its keys from the KMS key that the holders signed, and must take the operator's word for what else that KMS admits. The app-id is then a name without a rule behind it, and the holders cannot check more than an outsider can. The service keeps no chat under such a key (§2).
 - **Outdated firmware:** hardware that the vendor calls outdated is accepted, as fixes reach hosts late. A client shows the vendor's status in its expert details.
 - Hardware attacks, bugs in reviewed code, compromised devices, undetected rollback on a new device.
 
@@ -252,7 +266,7 @@ Web and desktop with text, images and everything above; not Web Push, phones or 
 | 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |
 | 5. Release list | Expired, rolled-back and under-signed lists are refused |
 | 6. Client unlock, real transport | Real passkeys on the §2 matrix; recovery on every client |
-| 7. Production | Graceful stop: on SIGTERM an instance says `accepting: false`, starts no run and lets the others finish; an update during an active reply loses nothing; log scan finds no planted text; image rebuild matches |
+| 7. Production | An update after draining loses no reply, however long; on SIGTERM replies of up to 75 s finish; log scan finds no planted text; image rebuild matches |
 
 Needed from outside:
 

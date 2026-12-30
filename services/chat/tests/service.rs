@@ -22,7 +22,7 @@ use aci_client::aci::verifier::{
 };
 use aci_ohttp::OHTTP_GATEWAY_PATH;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use chat_service::{Config, GatewayRelease, QuoteCheck, ReleaseSource, StartError};
+use chat_service::{Config, GatewayRelease, QuoteCheck, ReleaseSource, StartError, Timing};
 use common::{machine::Machine, *};
 use list_host::{Edition, Host};
 use serde_json::{Value, json};
@@ -225,6 +225,157 @@ async fn a_killed_instance_leaves_an_interrupted_reply(pool: PgPool) {
         .put(&format!("/v1/runs/{}", Uuid::now_v7()), &again)
         .await;
     assert_eq!(next.status, 201);
+}
+
+/// Not a test: the process that the tests below ask to end.
+#[tokio::test]
+#[ignore = "started by other tests"]
+async fn an_instance_of_its_own() {
+    let var = |name| std::env::var(name).unwrap();
+    let upstream = upstream().await;
+    let listener = TcpListener::bind(var("LISTEN")).await.unwrap();
+    let timing = Timing {
+        stop_within: Duration::from_secs(var("STOP_WITHIN").parse().unwrap()),
+        ..quick_timing()
+    };
+    let config = config(listener.local_addr().unwrap(), &upstream, timing);
+    let database = var("DATABASE_URL").parse().unwrap();
+    let instance = chat_service::start(config, database).await.unwrap();
+    chat_service::serve(listener, instance).await.unwrap();
+}
+
+async fn free_address() -> SocketAddr {
+    let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    port.local_addr().unwrap()
+}
+
+/// Runs an instance in a process of its own, which lets its runs go on for so many
+/// seconds when it is asked to end.
+async fn process(pool: &PgPool, address: SocketAddr, stop_within: u64) -> tokio::process::Child {
+    let child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "an_instance_of_its_own"])
+        .env("LISTEN", address.to_string())
+        .env("STOP_WITHIN", stop_within.to_string())
+        .env("DATABASE_URL", database_url(pool).await)
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    while tokio::net::TcpStream::connect(address).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    child
+}
+
+/// The same with a device that made a vault there.
+async fn process_with_vault(pool: &PgPool, stop_within: u64) -> (tokio::process::Child, Device) {
+    let address = free_address().await;
+    let child = process(pool, address, stop_within).await;
+    let device = Device::new(address, "redpill", "sk-alice").await;
+    device.make_vault().await;
+    (child, device)
+}
+
+async fn ask_to_end(child: &tokio::process::Child) {
+    let kill = format!("kill -TERM {}", child.id().unwrap());
+    let mut sh = tokio::process::Command::new("sh");
+    let asked = sh.args(["-c", &kill]).status();
+    assert!(asked.await.unwrap().success());
+}
+
+async fn accepts(device: &Device) -> bool {
+    let list = reqwest::get(format!("{}/v1/instances", device.instance));
+    let list: Value = list.await.unwrap().json().await.unwrap();
+    list["instances"][0]["accepting"] == true
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_instance_that_is_asked_to_end_finishes_its_replies(pool: PgPool) {
+    let (mut child, device) = process_with_vault(&pool, 60).await;
+    // One that says nothing keeps nobody waiting.
+    let address = device.instance.trim_start_matches("http://");
+    let _silent = tokio::net::TcpStream::connect(address).await.unwrap();
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("slow", "Hello");
+    let path = format!("/v1/runs/{run}");
+    assert_eq!(device.put(&path, &start).await.status, 201);
+    let mut events = device.follow(run, 0).await;
+    events.event().await.unwrap();
+    assert!(accepts(&device).await);
+    ask_to_end(&child).await;
+    while accepts(&device).await {}
+    // Nothing new starts here. What is known can still be asked for.
+    assert_eq!(self::start(&device, "quick").await.1, 503);
+    assert_eq!(device.put(&path, &start).await.status, 200);
+    let late = device.follow(run, 0).await;
+    ask_to_end(&child).await;
+    let events = events.events().await;
+    assert_eq!(events.last().unwrap()["event"]["state"], "done");
+    assert_eq!(late.events().await.last(), events.last());
+    let ended = tokio::time::timeout(Duration::from_secs(30), child.wait());
+    assert!(ended.await.expect("it ends").unwrap().success());
+
+    let next = Instance::start(&upstream().await, &pool).await;
+    let device = device.at(next.address).await;
+    assert_eq!(text_of(&chat.read(&device, reply).await), words(100));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reply_that_takes_too_long_is_interrupted_at_once(pool: PgPool) {
+    let (mut child, device) = process_with_vault(&pool, 1).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("endless", "Hello");
+    let started = device.put(&format!("/v1/runs/{run}"), &start).await;
+    assert_eq!(started.status, 201);
+    ask_to_end(&child).await;
+    assert!(child.wait().await.unwrap().success());
+    let state: String = sqlx::query_scalar("select state::text from runs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "interrupted");
+    let next = Instance::start(&upstream().await, &pool).await;
+    let device = device.at(next.address).await;
+    assert!(text_of(&chat.read(&device, reply).await).starts_with(&words(5)));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_planned_update_interrupts_no_reply_however_long(pool: PgPool) {
+    // The reply takes 2 s, and the process would give it 1 s.
+    let (mut child, device) = process_with_vault(&pool, 1).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("slow", "Hello");
+    let path = format!("/v1/runs/{run}");
+    assert_eq!(device.put(&path, &start).await.status, 201);
+    let mark = async |statement: &'static str| {
+        let marked = sqlx::query(statement).bind(&device.instance);
+        assert_eq!(marked.execute(&pool).await.unwrap().rows_affected(), 1);
+    };
+    mark("insert into draining (instance) values ($1)").await;
+    while accepts(&device).await {}
+    assert_eq!(self::start(&device, "quick").await.1, 503);
+    let unfinished = async || -> Option<i32> {
+        let left = sqlx::query_scalar("select unfinished from draining");
+        left.fetch_one(&pool).await.unwrap()
+    };
+    let mut told = Vec::new();
+    while told.last() != Some(&0) {
+        told.extend(unfinished().await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(told[0], 1);
+    ask_to_end(&child).await;
+    assert!(child.wait().await.unwrap().success());
+
+    // The updated one stays apart until the operator has looked at it.
+    let address = device.instance.trim_start_matches("http://");
+    let _updated = process(&pool, address.parse().unwrap(), 1).await;
+    let device = device.at(&device.instance).await;
+    assert_eq!(text_of(&chat.read(&device, reply).await), words(100));
+    while accepts(&device).await {}
+    mark("delete from draining where instance = $1").await;
+    while !accepts(&device).await {}
+    assert_eq!(self::start(&device, "quick").await.1, 201);
 }
 
 #[sqlx::test(migrations = false)]
@@ -859,6 +1010,8 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
         blob
     };
     let owned = store_image(&owner).await;
+    let stranger = Device::new(&owner.instance, "redpill", "sk-stranger").await;
+    stranger.make_vault().await;
     // Whoever has the key may make a vault, and then shows a secret like anybody.
     let thief = owner.with_other_vault([3; 32]);
     thief.make_vault().await;
@@ -904,11 +1057,16 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let asked = Instant::now();
-    assert_eq!(owner.get("/v1/vault").await.status, 200);
-    assert_eq!(start(&owner, "quick").await.1, 201);
-    assert_eq!(stop_unknown(&owner).await, 200);
-    assert!(asked.elapsed() < Duration::from_secs(2));
+    let served = async |device: &Device| {
+        let asked = Instant::now();
+        assert_eq!(device.get("/v1/vault").await.status, 200);
+        assert_eq!(start(device, "quick").await.1, 201);
+        assert_eq!(stop_unknown(device).await, 200);
+        asked.elapsed()
+    };
+    // As fast as somebody whose key was not stolen, on this machine and now.
+    let (owned_in, usual) = tokio::join!(served(&owner), served(&stranger));
+    assert!(owned_in < usual + Duration::from_secs(2));
     assert!(owner.get(&owned).await.bytes().await == image);
     for waited in waiting {
         assert!([409, 429, 503].contains(&waited.await.unwrap()));
@@ -1674,6 +1832,10 @@ async fn only_releases_on_a_list_that_holds_are_accepted(pool: PgPool) {
         ..Edition::default()
     });
     assert_eq!(models().await, 200);
+    // The host is down when an instance starts: the saved list bridges that.
+    let files = std::mem::take(&mut *host.files.lock().unwrap());
+    assert_eq!(models().await, 200);
+    *host.files.lock().unwrap() = files;
     // Withdrawn.
     host.publish(Edition {
         version: 3,
@@ -1683,11 +1845,19 @@ async fn only_releases_on_a_list_that_holds_are_accepted(pool: PgPool) {
     assert_eq!(models().await, 502);
 }
 
+async fn database_url(pool: &PgPool) -> String {
+    let database: String = sqlx::query_scalar("select current_database()")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    url.set_path(&database);
+    url.into()
+}
+
 #[sqlx::test(migrations = false)]
 async fn the_program_runs_from_its_settings(pool: PgPool) {
-    let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = port.local_addr().unwrap();
-    drop(port);
+    let address = free_address().await;
     let settings = |guest: &str| {
         json!({
             "listen": address,
@@ -1705,19 +1875,14 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
             "test_machine": true,
         })
     };
-    let database: String = sqlx::query_scalar("select current_database()")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
-    url.set_path(&database);
+    let url = database_url(&pool).await;
     let file = std::env::temp_dir().join(format!("{}.json", Uuid::new_v4()));
     let start = |settings: Value| {
         std::fs::write(&file, settings.to_string()).unwrap();
         tokio::process::Command::new(env!("CARGO_BIN_EXE_phala-chat-service"))
             .arg(&file)
             .env_clear()
-            .env("DATABASE_URL", url.as_str())
+            .env("DATABASE_URL", &url)
             .stderr(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .kill_on_drop(true)

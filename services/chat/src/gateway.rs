@@ -27,6 +27,8 @@ const SILENCE: Duration = Duration::from_secs(300);
 const RECEIPT_TRIES: u32 = 5;
 /// For all of them.
 const RECEIPT_TIME: Duration = Duration::from_secs(15);
+/// For the report behind a receipt.
+const LEARN_TIME: Duration = Duration::from_secs(5);
 const REASON_LENGTH: usize = 64;
 const MODELS_LIMIT: usize = 1024 * 1024;
 const ANSWER_LIMIT: usize = 1024 * 1024;
@@ -91,7 +93,7 @@ impl FrameLimit {
 }
 
 pub struct Gateway {
-    link: Link,
+    link: Arc<Link>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -146,6 +148,7 @@ pub struct Exchange {
 
 impl Gateway {
     pub fn new(link: Link) -> Self {
+        let link = Arc::new(link);
         Self { link }
     }
 
@@ -301,7 +304,15 @@ impl Gateway {
     /// proven.
     pub async fn receipt(&self, credential: &str, exchange: &Exchange) -> Option<Value> {
         let fetched = timeout(RECEIPT_TIME, self.fetch_receipt(credential, exchange));
-        fetched.await.ok()?
+        let receipt = fetched.await.ok()??;
+        if let Some(keyset) = receipt["workload_keyset_digest"].as_str() {
+            let (link, keyset) = (self.link.clone(), keyset.to_owned());
+            // Goes on if it takes longer. Until the report is here, clients count the
+            // reply as not proven.
+            let learning = tokio::spawn(async move { link.learn(&keyset).await });
+            let _ = timeout(LEARN_TIME, learning).await;
+        }
+        Some(receipt)
     }
 
     async fn fetch_receipt(&self, credential: &str, exchange: &Exchange) -> Option<Value> {
@@ -321,9 +332,6 @@ impl Gateway {
                 if !proves(&receipt, exchange) {
                     tracing::warn!("a receipt does not prove its reply");
                     return None;
-                }
-                if let Some(keyset) = receipt["workload_keyset_digest"].as_str() {
-                    self.link.learn(keyset).await;
                 }
                 return Some(receipt);
             }

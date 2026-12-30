@@ -235,12 +235,12 @@ pub async fn keep_leases(app: &App) -> Result<()> {
             run.stop.cancel();
         }
     }
-    drop_deleted(app, &app.registry.held()).await?;
+    let dropped = drop_deleted(app, &app.registry.held()).await;
     // Counted only once nothing new starts, so that 0 means it is empty.
     let unfinished = (!app.is_open()).then(|| app.registry.unfinished().len() as i32);
     let drains = store::drains(&app.database.leases, &app.instance, unfinished).await?;
     app.enter(if drains { Stage::Draining } else { Stage::Open });
-    Ok(())
+    dropped
 }
 
 /// A client-made UUIDv7 from the last 24 hours.

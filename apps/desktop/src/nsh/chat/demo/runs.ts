@@ -84,9 +84,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     if (!run || !record) return;
     const reply = decodeMessage(record.data) as AssistantMessage;
     if (reply.run.id !== id || reply.run.state !== "open") return;
-    const whole = events!.reduce(applyEvent, reply);
-    const responses = whole.responses.map((response) => response.runId === id && response.receipt ? { ...response, usage: run.usage } : response);
-    await write({ ...record, revision: record.revision + 1, data: encodeMessage({ ...whole, responses }) });
+    await write({ ...record, revision: record.revision + 1, data: encodeMessage(events!.reduce(applyEvent, reply)) });
   };
   const write = (record: Parameters<ChatStorage["write"]>[0]) =>
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
@@ -212,7 +210,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ startedAt, pace, title, search, reasoning, text, truncated, verified }: SampleRun): RunEvent[] {
+function timeline({ startedAt, pace, title, search, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
@@ -221,16 +219,16 @@ function timeline({ startedAt, pace, title, search, reasoning, text, truncated, 
   };
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
   if (search) {
-    add({ type: "search", query: search.query }, 5);
-    add({ type: "sources", sources: search.sources }, 60);
+    add({ type: "search", query: search.query, usage: { inputTokens: 300, outputTokens: 20 } }, 5);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
+    add({ type: "sources", sources: search.sources }, 55);
     at += 20 * pace;
   }
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
   add({ type: "finish", truncated }, 0);
   add({ type: "receipt", receipt: { valid: verified } }, 5);
   if (title) add({ type: "title", title }, 10);
-  add({ type: "end", state: "done" }, 0);
+  add({ type: "end", state: "done", usage }, 0);
   return events;
 }
 

@@ -18,7 +18,7 @@ const replyOf = (...events: ReplyEvent[]) =>
   events.map((event, index) => ({ cursor: index + 1, at: index, event })).reduce(applyEvent, beginRun(blank, { id: "r", startedAt: 0 }));
 
 const searched: ReplyEvent[] = [
-  { type: "search", query: "tides" }, { type: "sources", sources: [source] }, { type: "receipt", receipt: { call: 1 } },
+  { type: "search", query: "tides", usage: { inputTokens: 1, outputTokens: 1 } }, { type: "receipt", receipt: { call: 1 } }, { type: "sources", sources: [source] },
 ];
 const written: ReplyEvent[] = [{ type: "text", text: "High at six[1]." }, { type: "finish", truncated: false }];
 

@@ -343,13 +343,13 @@ export interface Turn {
 
 export type ReplyEvent =
   /** The whole reply so far. At most one comes, before every other event. */
-  /** `responses`: the calls of this run so far, whose receipts it also stands for. Needed only after a search. */
-  | { type: "snapshot"; parts: readonly MessagePart[]; responses?: readonly ReplyResponse[] }
+  /** `responses`: the calls of this run so far. The last one is the current call. */
+  | { type: "snapshot"; parts: readonly MessagePart[]; responses: readonly ReplyResponse[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
-  /** A query leaves for the search provider. */
-  | { type: "search"; query: string; shortened?: boolean }
-  /** That search is over. The model goes on with what it found. */
+  /** The current call of the model ended with a query, which leaves for the search provider. `usage` is that call's. */
+  | { type: "search"; query: string; shortened?: boolean; usage?: Usage }
+  /** That search is over. The model is called again. */
   | { type: "sources"; sources?: readonly Source[]; error?: SearchPart["error"] }
   /** The model finished: no text follows, and a stop changes nothing any more. */
   | { type: "finish"; truncated: boolean; reason?: string }

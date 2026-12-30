@@ -605,7 +605,7 @@ test("what the service has written so far replaces what the client holds", async
   engine.send({ text: "one" }, "m");
   await settle();
   requests[0]!.push({ type: "text", text: "On" });
-  requests[0]!.push({ type: "snapshot", parts: [{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once" }] }, { type: "text", text: " upon" });
+  requests[0]!.push({ type: "snapshot", parts: [{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once" }], responses: [{ runId: requests[0]!.turn.id, model: "m" }] }, { type: "text", text: " upon" });
   await settle();
   expect(last().parts).toEqual([{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once upon" }]);
 });

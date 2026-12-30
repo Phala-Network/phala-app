@@ -1,5 +1,6 @@
 // The preview's stand-in for the chat service: runs that go on by the clock,
 // with the page open or not. It opens no connection and proves nothing.
+import { isMemoryAsk } from "../engine/memory";
 import { applyEvent, beginRun } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decodeMessage, encodeMessage } from "../engine/stored";
@@ -194,6 +195,12 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
       id: turn.id, model: turn.model,
       reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: [], startedAt, pace, truncated: false, verified: true,
       usage: { inputTokens: 3000, outputTokens: 80 }, reasoning: "", text: samples.summary.text,
+    };
+  }
+  if (!turn.store && isMemoryAsk(turn.instructions)) {
+    return {
+      id: turn.id, model: turn.model, before: [], startedAt, pace, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
+      text: /Lisbon|里斯本/.test(textOf(turn.messages[0]!)) ? `ADD ${t("demo.memory")}` : "NONE",
     };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;

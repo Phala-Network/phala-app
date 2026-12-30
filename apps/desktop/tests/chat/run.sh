@@ -23,7 +23,15 @@ rm -f "$repo/$work"/*.json
 docker run -d --name "$name-db" -e POSTGRES_PASSWORD=test postgres:18 >/dev/null
 rust=(--init --cpus 4 "${mounts[@]}" -v chat-cargo:/usr/local/cargo/registry -v chat-git:/usr/local/cargo/git -v "$target:/target"
   -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS=4 -e CARGO_TARGET_DIR=/target/stand)
-docker run --rm "${rust[@]}" rust:1.98.1 cargo build --quiet --locked --manifest-path apps/desktop/tests/chat/Cargo.toml
+docker run --rm "${rust[@]}" rust:1.98.1 bash -ec '
+  cargo build --quiet --locked --manifest-path apps/desktop/tests/chat/Cargo.toml
+  # The encryption of the records, for the page. The tool must be of the version in the lock file.
+  bindgen=$(sed -n "/^name = \"wasm-bindgen\"$/{n;s/version = \"\(.*\)\"/\1/p}" apps/desktop/Cargo.lock)
+  [ "$(/target/tools/bin/wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $bindgen" ] ||
+    cargo install --quiet --locked --root /target/tools "wasm-bindgen-cli@$bindgen"
+  rustup --quiet target add wasm32-unknown-unknown
+  cargo build --quiet --locked --release --target wasm32-unknown-unknown --manifest-path apps/desktop/chat-records/Cargo.toml
+  /target/tools/bin/wasm-bindgen --target web --out-dir apps/desktop/.nsh/records /target/stand/wasm32-unknown-unknown/release/chat_records.wasm'
 until docker exec "$name-db" pg_isready -q -h 127.0.0.1; do sleep 0.3; done
 docker run -d --name "$name-service" --network "container:$name-db" "${rust[@]}" -e DATABASE_URL=postgres://postgres:test@127.0.0.1/postgres \
   rust:1.98.1 /target/stand/debug/chat-stand-in "$work/settings.json" "$web" >/dev/null

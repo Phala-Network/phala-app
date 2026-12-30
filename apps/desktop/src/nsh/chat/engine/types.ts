@@ -293,9 +293,21 @@ export interface Project {
   createdAt: number;
 }
 
+/** One thing remembered about the user. It is never changed, only replaced. */
+export interface Memory {
+  id: string;
+  text: string;
+  createdAt: number;
+  /** The message it was kept from, unless the user wrote it into the list. */
+  from?: string;
+}
+
 export interface ChatSettings {
   /** What the user wants every reply to know or follow. */
   instructions: string;
+  /** Later chats may know what the user said in this one. Off when absent. */
+  remember?: true;
+  memories?: readonly Memory[];
   /** Delete a chat for good this many days after its last message. Never when absent. */
   autoDeleteDays?: number;
 }

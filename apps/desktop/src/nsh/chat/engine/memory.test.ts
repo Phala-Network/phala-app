@@ -1,0 +1,98 @@
+import { expect, test } from "nsh/test";
+import { createChatEngine } from "./engine";
+import { withAnswer } from "./memory";
+import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
+import { textOf } from "./tree";
+import { CHANNEL_CHECKS, type ChatTransport, type Memory, type Turn } from "./types";
+import { contextOf } from "./wire";
+
+const memory = (text: string): Memory => ({ id: text, text, createdAt: 1 });
+const texts = (memories: readonly Memory[] = []) => memories.map(({ text }) => text);
+
+/** The service answers every unstored question with `answer`. */
+async function device(storage: ChatStorage, answer: () => string) {
+  const sent: Turn[] = [];
+  const transport: ChatTransport = {
+    verify: async (_signal, report) => report({ at: 1, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
+    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
+    async start(turn) {
+      sent.push(turn);
+      for (const record of turn.store?.records ?? []) await storage.write(record);
+      return { startedAt: 1, created: true };
+    },
+    async *follow(id) {
+      const asked = !sent.find((turn) => turn.id === id)?.store;
+      yield { cursor: 1, at: 1, event: { type: "text", text: asked ? answer() : "Reply" } };
+      yield { cursor: 2, at: 1, event: { type: "finish", truncated: false } };
+      yield { cursor: 3, at: 1, event: { type: "end", state: "done" } };
+    },
+    cancel: async () => {},
+  };
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
+  await Promise.all([engine.verify(), engine.load()]);
+  return {
+    engine, sent, memories: () => texts(engine.state().settings.memories),
+    async send(text: string) {
+      sent.length = 0;
+      expect(engine.send({ text }, "m")).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await engine.saved();
+    },
+  };
+}
+
+test("only when it is on, a question adds to what later chats know, on every device", async () => {
+  const storage = memoryStorage();
+  const first = await device(storage, () => "ADD Lives in Lisbon.");
+  await first.send("I live in Lisbon.");
+  expect([first.sent.length, first.memories()]).toEqual([1, []]);
+
+  first.engine.setMemory({ remember: true });
+  first.engine.create();
+  await first.send("> I live in Rome.\n\nI live in Lisbon.");
+  const question = first.sent[1]!;
+  expect([textOf(question.messages[0]!), question.store, first.memories()]).toEqual(["I live in Lisbon.", undefined, ["Lives in Lisbon."]]);
+  expect(first.engine.state().settings.memories![0]!.from).toBe(first.sent[0]!.messages[0]!.id);
+
+  const second = await device(storage, () => "NONE");
+  await second.send("Where can I swim?");
+  expect(String(contextOf(second.sent[0]!)[0]!.content)).toContain("- Lives in Lisbon.");
+  second.engine.setMemory({ remember: undefined });
+  second.engine.create();
+  await second.send("And run?");
+  expect([contextOf(second.sent[0]!)[0]!.role, second.memories()]).toEqual(["user", ["Lives in Lisbon."]]);
+});
+
+test("a temporary chat neither uses nor adds to it, and another answer to a question adds nothing", async () => {
+  const { engine, sent, send, memories } = await device(memoryStorage(), () => "ADD More.");
+  engine.setMemory({ remember: true, memories: [memory("Lives in Lisbon.")] });
+  engine.create({ temporary: true });
+  await send("My secret");
+  expect([sent.map((turn) => contextOf(turn)[0]!.role), memories()]).toEqual([["user"], ["Lives in Lisbon."]]);
+  engine.create();
+  await send("Hello");
+  engine.setMemory({ memories: [] });
+  sent.length = 0;
+  engine.retry(engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!.messages.at(-1)!.id, "m");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect([sent.length, memories()]).toEqual([1, []]);
+});
+
+test("two devices change the list at the same time, and neither change is lost", async () => {
+  const storage = memoryStorage();
+  const first = await device(storage, () => "");
+  first.engine.setMemory({ remember: true, memories: [memory("a"), memory("b")] });
+  await first.engine.saved();
+  const second = await device(storage, () => "");
+  first.engine.setMemory({ memories: [memory("b"), memory("c")] });
+  await first.engine.saved();
+  second.engine.setMemory({ memories: [memory("a"), memory("b"), memory("d")] });
+  await second.engine.saved();
+  expect(second.memories()).toEqual(["b", "c", "d"]);
+});
+
+test("reads only the lines it asked for", () => {
+  const list = [memory("Lives in Rome."), memory("Has a dog.")];
+  expect(texts(withAnswer(list, "Sure!\nCHANGE 1 Lives in Lisbon.\nADD Has a dog.\nCHANGE 9 Is a pilot.\n  ADD Writes Rust.  ", memory))).toEqual(["Lives in Lisbon.", "Has a dog.", "Writes Rust."]);
+  expect(withAnswer(list, `NONE\nADD ${"x".repeat(301)}`, memory) === list).toBe(true);
+});

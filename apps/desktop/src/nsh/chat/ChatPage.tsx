@@ -14,10 +14,12 @@ import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Conversation, Project, UserMessage } from "./engine/types";
 import { t } from "./i18n";
+import { MemorySheet } from "./MemorySheet";
 import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
 import { MoveSheet, projectAbout, ProjectSheet } from "./Projects";
 import { ProtectionSheet } from "./Protection";
+import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
@@ -63,6 +65,7 @@ export function ChatPage(props: {
   const settings = signal(false);
   const bin = signal(false);
   const archive = signal(false);
+  const memory = signal(false);
   const shortcuts = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
@@ -103,7 +106,11 @@ export function ChatPage(props: {
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
 
-  if (props.vault) tellDeletionStopped(props.vault);
+  const savingCode = signal(false);
+  if (props.vault) {
+    tellDeletionStopped(props.vault);
+    offerCodeInTime(props.vault, () => savingCode.set(true));
+  }
 
   // The end of a reply is silent for who does not see it.
   let before = { id: "", streaming: false };
@@ -170,6 +177,8 @@ export function ChatPage(props: {
               resume: (reply) => store.engine.resume(reply.id),
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
               quote: (passage) => field?.quote(passage),
+              remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
+              openMemory: () => memory.set(true),
               branch: selected().temporary ? undefined : (reply) => {
                 endEditing();
                 store.engine.branch(reply.id, t("branch.title", { title: selected().title }));
@@ -208,6 +217,7 @@ export function ChatPage(props: {
             onSaved={({ id }) => { if (!shown().project) { endEditing(); store.engine.create({ project: id }); navigation.openChat(); } }} />
         )}
       </If>
+      <If when={memory()}><MemorySheet store={store} onClose={() => memory.set(false)} /></If>
       <If when={archive()}><ArchiveSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => archive.set(false)} /></If>
       <If when={bin()}><BinSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => bin.set(false)} /></If>
       <If when={choosing()}>
@@ -220,8 +230,9 @@ export function ChatPage(props: {
       </If>
       <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
+      <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

@@ -31,8 +31,8 @@ async function send(page, text) {
 test("sign in, talk, leave, come back, and go on with a second device", async ({ page, browser }) => {
   const user = `user-${randomUUID().slice(0, 8)}`;
   await signIn(page, user);
-  await timed("signed in, to the service being verified", () => expect(button(page, "Create recovery code")).toBeVisible(long));
-  await button(page, "Create recovery code").click();
+  await timed("signed in, to the service being verified", () => expect(button(page, "Use a recovery code instead")).toBeVisible(long));
+  await button(page, "Use a recovery code instead").click();
   const code = await page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
   await timed("the first chats made", async () => {
     await button(page, "I have saved it").click();

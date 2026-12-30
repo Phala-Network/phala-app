@@ -1,0 +1,96 @@
+// The recovery code: shown at the first start, or offered later when a passkey made the key.
+import { effect, Storage, Text, View } from "nsh";
+import { Button, icons, Section, Sheet } from "../ui";
+import { notify } from "../ui/Notifications";
+import { copyItem } from "./clipboard";
+import { t } from "./i18n";
+import type { SaveFile } from "./save-file";
+import { SettingRow } from "./SettingRow";
+import type { VaultStore } from "./vault-store";
+import { VaultError } from "./VaultError";
+
+const WEEK = 7 * 86_400_000;
+/** The chats it was offered for last, and when. */
+const OFFERED = "chat.codeOffered";
+
+export function CodeBox(props: { code: string; saveFile?: SaveFile }) {
+  const copy = async () => { if (await copyItem({ text: props.code })) notify(t("common.copied")); };
+  const save = async (saveFile: SaveFile) => {
+    try {
+      await saveFile("phala-recovery-code.txt", `${props.code}\n`);
+    } catch {
+      notify(t("export.failed"), "danger");
+    }
+  };
+  return (
+    <View class="gap-3">
+      <View class="items-center rounded-(--radius-group) border border-border bg-card px-3 py-4">
+        <Text accessibilityLabel={`${t("vault.codeLabel")}: ${props.code}`} class="select-text text-center font-mono text-base leading-6 text-foreground">{props.code}</Text>
+      </View>
+      <View class="flex-row justify-center gap-2">
+        <Button size="md" label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />
+        <If when={props.saveFile}>{(saveFile) => <Button size="md" label={t("vault.saveFile")} icon={icons.download} onPress={() => void save(saveFile())} />}</If>
+      </View>
+    </View>
+  );
+}
+
+const open = (vault: VaultStore) => {
+  const state = vault.state();
+  return state.state === "open" ? state : undefined;
+};
+
+export function RecoveryCodeSheet(props: { vault: VaultStore; saveFile?: SaveFile; onClose: () => void }) {
+  const { vault } = props;
+  const code = () => open(vault)?.code;
+  const later = () => { vault.back(); props.onClose(); };
+  effect(() => { if (!open(vault)?.codeMissing) props.onClose(); });
+  return (
+    <Sheet open title={t("vault.code")} onClose={later} footer={<>
+      <Button size="md" variant="ghost" label={t("vault.later")} disabled={vault.busy()} onPress={later} />
+      <Button size="md" variant="primary" label={t(code() ? "vault.codeSaved" : "vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
+    </>}>
+      <View class="gap-4">
+        <Text class="text-sm leading-5 text-muted-foreground">{t(code() ? "vault.codeText" : "vault.codeOffer")}</Text>
+        <If when={code()}>{(shown) => <CodeBox code={shown()} saveFile={props.saveFile} />}</If>
+        <VaultError vault={vault} />
+      </View>
+    </Sheet>
+  );
+}
+
+/** In the settings until there is a code. */
+export function CodeMissing(props: { vault: VaultStore; onSave: () => void }) {
+  return (
+    <If when={open(props.vault)?.codeMissing}>
+      <Section title={t("vault.codeLabel")}>
+        <SettingRow wrap last title={t("vault.codeMissing")} description={t("vault.codeOffer")}>
+          <Button label={t("vault.code")} onPress={props.onSave} />
+        </SettingRow>
+      </Section>
+    </If>
+  );
+}
+
+/** Once at the first chance, and once more when the chats are a week old. */
+export function isDue(last: string | null, { id, createdOn }: { id: string; createdOn: string }, now: number): boolean {
+  const [chats, at] = last?.split(" ") ?? [];
+  const reminder = Date.parse(createdOn) + WEEK;
+  return chats !== id || (Number(at) < reminder && now >= reminder);
+}
+
+/** Calls `offer` when it is time to. */
+export function offerCodeInTime(vault: VaultStore, offer: () => void) {
+  let asked = false;
+  effect(() => {
+    const state = open(vault);
+    const set = state?.codeMissing && state.vaults.find(({ current }) => current);
+    if (!set || asked) return;
+    asked = true;
+    void Storage.getItem(OFFERED).catch(() => null).then((last) => {
+      if (!isDue(last, set, Date.now()) || !open(vault)?.codeMissing) return;
+      offer();
+      return Storage.setItem(OFFERED, `${set.id} ${Date.now()}`);
+    }).catch(() => {});
+  });
+}

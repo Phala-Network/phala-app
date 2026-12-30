@@ -9,6 +9,7 @@ import audioLines from "./icons/audio-lines.svg";
 import ban from "./icons/ban.svg";
 import bot from "./icons/bot.svg";
 import boxes from "./icons/boxes.svg";
+import brain from "./icons/brain.svg";
 import calendarRange from "./icons/calendar-range.svg";
 import chartNoAxesColumn from "./icons/chart-no-axes-column.svg";
 import check from "./icons/check.svg";
@@ -83,6 +84,7 @@ export const icons = {
   ban,
   bot,
   boxes,
+  brain,
   calendarRange,
   chartNoAxesColumn,
   check,

@@ -25,7 +25,7 @@ const UNKEPT = "chat.draftsUnkept";
 const ROOMY = 280;
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
-export interface Incoming {
+interface Incoming {
   files: readonly File[];
   uris: readonly string[];
 }

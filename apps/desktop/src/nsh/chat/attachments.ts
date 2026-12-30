@@ -70,7 +70,7 @@ export async function pickFiles(limit: number): Promise<Source[]> {
     : { name: file.name, type: file.type, size: file.size, read: async () => new Uint8Array() });
 }
 
-export interface ReadOptions extends PdfOptions {
+interface ReadOptions extends PdfOptions {
   /** Without it, PDFs cannot be read here. */
   readPdf?: ReadPdf;
 }

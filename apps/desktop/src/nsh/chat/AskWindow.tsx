@@ -1,9 +1,10 @@
 // A small window that takes a question from anywhere on the desktop and shows the answer, in a chat of its own.
-import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, type JSX, Scroll, signal, Text, untracked, View } from "nsh";
 import { currentWindow, GlobalShortcut, type MenuItem, Window } from "nsh/desktop";
 import { Button, IconButton, icons } from "../ui";
 import { announceReply } from "./announce-reply";
-import { askKeys, choosing } from "./ask-keys";
+import { askKeys, choosing, refused as keysRefused } from "./ask-keys";
+import { AskSetting } from "./AskSetting";
 import { activePath, textOf } from "./engine/tree";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
@@ -22,12 +23,16 @@ interface Page {
 let page: Page | undefined;
 /** Stays while the window is closed, until it is asked or its account goes. */
 const question = signal("");
-/** Whether the app can be asked from anywhere, and whether the system refused the keys. */
-const offer = signal<"offered" | "refused" | undefined>(undefined);
-export const askOffer = () => offer();
 
-/** Answers questions while the page that calls this is there. */
-export function takeQuestions(asked: Page) {
+/** What the chat's page and its settings do for the window. A platform without one leaves it out of `ChatHost`. */
+export interface AskWindow {
+  /** Answers questions while the page that calls this is there. */
+  take: (asked: Page) => void;
+  Setting: () => JSX.Element;
+}
+export const askWindow: AskWindow = { take: takeQuestions, Setting: AskSetting };
+
+function takeQuestions(asked: Page) {
   page = asked;
   cleanup(() => {
     if (page !== asked) return;
@@ -42,28 +47,28 @@ export function askEntry(show: () => void): () => MenuItem {
   const open = () => {
     const asked = page;
     if (!asked) return show();
-    Window.open(() => <AskWindow {...asked} show={show} />, {
+    Window.open(() => <Ask {...asked} show={show} />, {
       id: ID, kind: "popup", title: t("ask.title"), defaultSize: { width: 664, height: 80 }, sizeToContent: "height", defaultPosition: "center",
       transparent: true, closeOnEscape: true, closeOnBlur: true,
     }).focus();
   };
-  offer.set("offered");
+  void askKeys.restore();
   effect(() => {
     const keys = askKeys.value();
     if (!keys || choosing()) return;
     let wanted = true;
-    const settle = (taken: boolean) => { if (wanted) offer.set(taken ? "offered" : "refused"); };
+    const settle = (taken: boolean) => { if (wanted) keysRefused.set(!taken); };
     GlobalShortcut.register(keys, () => { const shown = Window.get(ID); if (shown) shown.close(); else open(); }).then(settle, () => settle(false));
     return () => {
       wanted = false;
       GlobalShortcut.unregister(keys);
-      offer.set("offered");
+      keysRefused.set(false);
     };
   });
   return () => ({ label: t("ask.title"), onSelect: open });
 }
 
-function AskWindow(props: Page & { show: () => void }) {
+function Ask(props: Page & { show: () => void }) {
   const { store } = props;
   const win = currentWindow();
   /** The chat this window asks in, from its first question on. */

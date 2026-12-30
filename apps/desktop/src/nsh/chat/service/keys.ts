@@ -6,7 +6,7 @@ const KEY = 32;
 const NONCE = 12;
 
 /** Which key of which vault. */
-export interface KeyPlace {
+interface KeyPlace {
   vault: string;
   version: number;
 }

@@ -13,7 +13,7 @@ const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
 ]);
 
 /** The service refused. */
-export class ServiceError extends ChatError {
+class ServiceError extends ChatError {
   /** The service's own word, also where the chat has no kind for it: `locked`, `resync`, `wrongInstance`. */
   readonly code: string;
   readonly answer: Readonly<Record<string, any>>;

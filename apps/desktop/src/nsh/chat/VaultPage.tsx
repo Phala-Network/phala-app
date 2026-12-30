@@ -1,8 +1,9 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
-import { batch, Scroll, signal, Text, View, type JSX } from "nsh";
+import { batch, signal, Text, View, type JSX } from "nsh";
 import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { t } from "./i18n";
+import { StartPage } from "./StartPage";
 import { downloadFile, type SaveFile } from "./save-file";
 import { CodeBox } from "./RecoveryCode";
 import type { VaultState, VaultStore } from "./vault-store";
@@ -20,54 +21,49 @@ export function VaultPage(props: { vault: VaultStore; accounts: AccountStore; sa
   };
   const retry = (label: string) => <Button wide size="md" variant="primary" label={label} icon={icons.rotateCw} onPress={vault.retry} />;
   return (
-    <View class="flex-1 bg-background pt-[env(safe-area-inset-top)]">
-      <View class="h-12 flex-row items-center justify-end px-2">{props.corner}</View>
-      <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center">
-        <View class="w-full max-w-sm items-center gap-6 self-center px-4 pb-16 pt-4">
-          <If when={is("checking")}>
-            <View role="status" class="flex-row items-center gap-2">
-              <View class="animate-spin motion-reduce:animate-none"><Icon source={icons.loaderCircle} muted /></View>
-              <Text class="text-sm text-muted-foreground">{t("vault.checking")}</Text>
-            </View>
-          </If>
-          <If when={is("unreachable")}>
-            <Step icon={icons.wifiOff} title={t("channel.unreachable.title")} text={t("channel.unreachable.text")}>{retry(t("common.tryAgain"))}</Step>
-          </If>
-          <If when={is("failed")}>
-            {(state) => (
-              <Step icon={icons.shieldX} title={t("reply.failed.title")} text={t(`vault.failed.${state().check ?? "other"}`)}>
-                {retry(t("composer.checkAgain"))}
-                <Disclosure label={t("vault.details")}><Value mono text={state().detail} /></Disclosure>
-              </Step>
-            )}
-          </If>
-          <If when={is("tampered")}><Step icon={icons.shieldX} title={t("vault.tampered")} text={t("vault.tamperedText")} /></If>
-          <If when={is("new")}>
-            <Step icon={icons.lock} title={t("vault.new")} text={t(vault.canPasskey() ? "vault.newPasskey" : "vault.newText")}>
-              <Create vault={vault} withCode={vault.create} />
-              <VaultError vault={vault} />
-            </Step>
-          </If>
-          <If when={is("saveCode")}>{(state) => <SaveCode vault={vault} code={state().code} saveFile={props.saveFile ?? downloadFile} />}</If>
-          <If when={is("locked")}>{(state) => <Locked vault={vault} state={state()} />}</If>
-          <If when={is("open")}>
-            <Step icon={icons.lockOpen} title={t("vault.passkey")} text={t("vault.passkeyText")}>
-              <Button wide size="md" variant="primary" label={t("vault.addPasskey")} loading={vault.busy()} onPress={() => void vault.addPasskey()} />
-              <Button wide size="md" variant="ghost" label={t("vault.skipPasskey")} disabled={vault.busy()} onPress={vault.skipPasskey} />
-              <VaultError vault={vault} />
-            </Step>
-          </If>
-          <If when={!is("saveCode") && !is("open") ? props.accounts.account() : undefined}>
-            {(account) => (
-              <View class="max-w-full items-center gap-1">
-                <Text class="max-w-full truncate text-xs text-muted-foreground">{t("vault.signedIn", { name: account().email ?? account().name })}</Text>
-                <Button variant="ghost" label={t("common.signOut")} onPress={() => void props.accounts.signOut()} />
-              </View>
-            )}
-          </If>
+    <StartPage corner={props.corner}>
+      <If when={is("checking")}>
+        <View role="status" class="flex-row items-center gap-2">
+          <View class="animate-spin motion-reduce:animate-none"><Icon source={icons.loaderCircle} muted /></View>
+          <Text class="text-sm text-muted-foreground">{t("vault.checking")}</Text>
         </View>
-      </Scroll>
-    </View>
+      </If>
+      <If when={is("unreachable")}>
+        <Step icon={icons.wifiOff} title={t("channel.unreachable.title")} text={t("channel.unreachable.text")}>{retry(t("common.tryAgain"))}</Step>
+      </If>
+      <If when={is("failed")}>
+        {(state) => (
+          <Step icon={icons.shieldX} title={t("reply.failed.title")} text={t(`vault.failed.${state().check ?? "other"}`)}>
+            {retry(t("composer.checkAgain"))}
+            <Disclosure label={t("vault.details")}><Value mono text={state().detail} /></Disclosure>
+          </Step>
+        )}
+      </If>
+      <If when={is("tampered")}><Step icon={icons.shieldX} title={t("vault.tampered")} text={t("vault.tamperedText")} /></If>
+      <If when={is("new")}>
+        <Step icon={icons.lock} title={t("vault.new")} text={t(vault.canPasskey() ? "vault.newPasskey" : "vault.newText")}>
+          <Create vault={vault} withCode={vault.create} />
+          <VaultError vault={vault} />
+        </Step>
+      </If>
+      <If when={is("saveCode")}>{(state) => <SaveCode vault={vault} code={state().code} saveFile={props.saveFile ?? downloadFile} />}</If>
+      <If when={is("locked")}>{(state) => <Locked vault={vault} state={state()} />}</If>
+      <If when={is("open")}>
+        <Step icon={icons.lockOpen} title={t("vault.passkey")} text={t("vault.passkeyText")}>
+          <Button wide size="md" variant="primary" label={t("vault.addPasskey")} loading={vault.busy()} onPress={() => void vault.addPasskey()} />
+          <Button wide size="md" variant="ghost" label={t("vault.skipPasskey")} disabled={vault.busy()} onPress={vault.skipPasskey} />
+          <VaultError vault={vault} />
+        </Step>
+      </If>
+      <If when={!is("saveCode") && !is("open") ? props.accounts.account() : undefined}>
+        {(account) => (
+          <View class="max-w-full items-center gap-1">
+            <Text class="max-w-full truncate text-xs text-muted-foreground">{t("vault.signedIn", { name: account().email ?? account().name })}</Text>
+            <Button variant="ghost" label={t("common.signOut")} onPress={() => void props.accounts.signOut()} />
+          </View>
+        )}
+      </If>
+    </StartPage>
   );
 }
 

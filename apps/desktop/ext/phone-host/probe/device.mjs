@@ -32,6 +32,8 @@ function android(app) {
       // has just started may refuse it.
       await until(() => { try { return adb("root") || "done"; } catch { return undefined; } }, "adb has no root");
       adb("wait-for-device");
+      // The shared storage comes later than the rest of the system.
+      await until(() => { try { return shell("mkdir -p /sdcard/Download /sdcard/Pictures && echo ready"); } catch { return undefined; } }, "no shared storage");
       for (const port of ports) adb("reverse", `tcp:${port}`, `tcp:${port}`);
     },
     log: (onLine) => follow("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], onLine),

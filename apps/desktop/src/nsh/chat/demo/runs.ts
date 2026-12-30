@@ -10,7 +10,7 @@ import type { DemoState } from "./mock";
 import { sampleFor, samples, searchSample } from "./samples";
 import { t } from "../i18n";
 
-export interface SampleServiceOptions {
+interface SampleServiceOptions {
   state: () => DemoState;
   models: () => readonly ChatModel[];
   /** Holds the runs, so every tab and the next visit find them. */

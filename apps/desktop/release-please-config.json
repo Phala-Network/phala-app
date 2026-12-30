@@ -69,6 +69,41 @@
         },
         {
           "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'apple-speech')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/chat-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'apple-speech')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/phone-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'chat-records')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'private-fs')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/chat-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'private-fs')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/pap-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'private-fs')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/phone-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'private-fs')].version"
+        },
+        {
+          "type": "toml",
           "path": "ext/pap-host/Cargo.toml",
           "jsonpath": "$.package.version"
         },

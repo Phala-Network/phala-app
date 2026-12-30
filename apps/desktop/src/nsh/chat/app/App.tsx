@@ -11,7 +11,7 @@ import { voices } from "../read-aloud-web";
 import { speech } from "../speech-web";
 import { start } from "./start";
 
-export interface ServiceConfig {
+interface ServiceConfig {
   address: string;
   /** The signed list, or for a test the releases themselves. */
   releases: Releases | ReleaseList;

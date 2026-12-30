@@ -2,7 +2,7 @@
 import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
 import type { ChatSettings, Conversation, WholeProject } from "./types";
 
-export interface ConversationGroup {
+interface ConversationGroup {
   id: "pinned" | "today" | "yesterday" | "week" | "older";
   conversations: Conversation[];
 }
@@ -59,7 +59,7 @@ function snippet(text: string, word: string): string {
   return `${at ? "…" : ""}${line.slice(at, at + 160)}`;
 }
 
-export interface ExportWords {
+interface ExportWords {
   modelName: (id: string) => string;
   /** The heading of the user's messages. */
   you: string;

@@ -1,13 +1,13 @@
 import { expect, test } from "nsh/test";
 import { deleteDate } from "./auto-delete";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
-import { ChatError, type ChannelProof, CHANNEL_CHECKS, type ChatTransport, type Turn } from "./types";
+import { ChatError, type Turn } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 100 * DAY + DAY / 2;
-const proof: ChannelProof = { at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} };
 
 /** A chat last written in 90 days ago, one yesterday, and the apps that read them. */
 async function saved() {
@@ -22,8 +22,7 @@ async function saved() {
   }
   const start = async (client: ChatStorage = storage) => {
     const turns: Turn[] = [];
-    const transport: ChatTransport = {
-      verify: async (_signal, report) => report(proof), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
+    const transport = idleService({
       start: async (turn) => {
         turns.push(turn);
         const { chat, records, deleteAt } = turn.store!;
@@ -31,8 +30,8 @@ async function saved() {
         await storage.setDeleteDates([{ chat, deleteAt: deleteAt! }]);
         return { startedAt: time, created: true };
       },
-      follow: () => { throw new ChatError("notFound", "None."); }, cancel: async () => {},
-    };
+      follow: () => { throw new ChatError("notFound", "None."); },
+    });
     const engine = createChatEngine({ transport, storage: client, account: "account", device: memoryValues(), onChange: () => {}, now: () => time });
     await engine.load();
     await engine.verify();

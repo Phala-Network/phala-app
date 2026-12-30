@@ -1,7 +1,6 @@
 import { announce, keymap, platform, signal, Text, View, type ViewRef } from "nsh";
 import { Button, Switch } from "../ui";
-import { askKeys, choosing, shortcutOf, SUGGESTED } from "./ask-keys";
-import { askOffer } from "./AskWindow";
+import { askKeys, choosing, refused, shortcutOf, SUGGESTED } from "./ask-keys";
 import { t } from "./i18n";
 import { SettingRow } from "./SettingRow";
 
@@ -14,8 +13,8 @@ export function AskSetting() {
   const about = () => {
     if (choosing()) return taken() ? t("ask.system", { keys: label(taken()) }) : t(platform.os === "macos" ? "ask.howMac" : "ask.how");
     if (!askKeys.value()) return t("ask.off");
-    if (platform.os === "linux") return t(askOffer() === "refused" ? "ask.refusedLinux" : "ask.aboutLinux", { keys: label() });
-    return t(askOffer() === "refused" ? "ask.refused" : "ask.about", { keys: label() });
+    if (platform.os === "linux") return t(refused() ? "ask.refusedLinux" : "ask.aboutLinux", { keys: label() });
+    return t(refused() ? "ask.refused" : "ask.about", { keys: label() });
   };
   const choose = () => { taken.set(undefined); choosing.set(true); };
   const end = () => { choosing.set(false); requestAnimationFrame(() => button?.focus()); };

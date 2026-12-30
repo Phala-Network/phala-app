@@ -8,7 +8,7 @@ import { randomBytes, toBase64Url, utf8 } from "./service/bytes";
 import type { Credential } from "./service/platform-web";
 
 /** One provider's registration of this page, and its addresses. */
-export interface Registration {
+interface Registration {
   client: string;
   scope: string;
   authorize: string;

@@ -36,14 +36,14 @@ export interface RecordCipher {
   openBlob(key: Uint8Array, place: BlobPlace, sealed: Uint8Array): Promise<Uint8Array>;
 }
 
-export interface RecordPlace {
+interface RecordPlace {
   vault: string;
   chat: string;
   record: string;
   revision: number;
 }
 
-export type BlobPlace = Omit<RecordPlace, "record" | "revision"> & { blob: string };
+type BlobPlace = Omit<RecordPlace, "record" | "revision"> & { blob: string };
 
 /** A gateway's report, and the nonce it answers. */
 export interface GatewayReport {

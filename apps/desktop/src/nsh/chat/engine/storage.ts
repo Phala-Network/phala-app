@@ -34,7 +34,7 @@ export interface DeleteDate {
   deleteAt: number | null;
 }
 
-export interface Erased {
+interface Erased {
   /** `ChatStorage.readTo` from before the chat was read. */
   readTo: number;
   messages: readonly ChatRecord[];

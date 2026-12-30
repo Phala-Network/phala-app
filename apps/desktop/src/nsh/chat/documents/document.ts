@@ -18,7 +18,7 @@ export class DocumentError extends Error {
   }
 }
 
-export interface PdfPages {
+interface PdfPages {
   /** The text of the first pages. Reading may end early: at `room`, or when it takes too long. */
   pages: string[];
   of: number;

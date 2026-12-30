@@ -3,6 +3,7 @@
 use std::{
     io::{Read, Write},
     net::TcpStream,
+    path::Path,
 };
 
 use chat_channel::on_network;
@@ -10,7 +11,7 @@ use nsh_core::{cache_dir, prelude::*};
 use serde::Deserialize;
 
 /// Asks the mock service at `address` for its hardware, which chat-host then trusts, and its release.
-fn trust(address: &str) -> std::io::Result<String> {
+fn trust(address: &str, folder: &Path) -> std::io::Result<String> {
     #[derive(Deserialize)]
     struct Trust {
         release: String,
@@ -20,9 +21,8 @@ fn trust(address: &str) -> std::io::Result<String> {
     let mut answer = String::new();
     service.read_to_string(&mut answer)?;
     let (_, trust) = answer.split_once("\r\n\r\n").unwrap_or_default();
-    let file = cache_dir()
-        .ok_or(std::io::ErrorKind::NotFound)?
-        .join("test-root.json");
+    std::fs::create_dir_all(folder)?;
+    let file = folder.join("test-root.json");
     std::fs::write(&file, trust)?;
     std::env::set_var("CHAT_TEST_ROOT", file);
     Ok(serde_json::from_str::<Trust>(trust)?.release)
@@ -37,7 +37,8 @@ impl PhoneProbe {
     /// Trusts the hardware of the mock service at `address` from now on, and gives
     /// its release.
     pub async fn trust(address: String) -> Result<String, String> {
-        aside(move || trust(&address).map_err(|error| error.to_string())).await
+        let folder = cache_dir().ok_or("There is no place for files.")?;
+        aside(move || trust(&address, &folder).map_err(|error| error.to_string())).await
     }
 
     /// Signs in to the mock service.

@@ -33,7 +33,7 @@ const NEW = "new";
 
 type ByPlace<T> = Readonly<Record<string, T>>;
 
-export interface UnsentOptions {
+interface UnsentOptions {
   engine: Pick<ChatEngine, "send" | "stop" | "state">;
   state: () => ChatState;
   /** Whether messages can leave this device now. */

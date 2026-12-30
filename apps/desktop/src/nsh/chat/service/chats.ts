@@ -46,7 +46,7 @@ interface Changes {
 }
 
 /** What `RunStart.store` holds of a turn. */
-export interface SealedTurn {
+interface SealedTurn {
   chat_id: string;
   chat_key: string;
   new_chat?: WrappedKey;

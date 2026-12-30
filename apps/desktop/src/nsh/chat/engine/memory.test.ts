@@ -1,9 +1,10 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { withAnswer } from "./memory";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { textOf } from "./tree";
-import { CHANNEL_CHECKS, type ChatTransport, type Memory, type Turn } from "./types";
+import type { Memory, Turn } from "./types";
 import { contextOf } from "./wire";
 
 const memory = (text: string): Memory => ({ id: text, text, createdAt: 1 });
@@ -12,9 +13,7 @@ const texts = (memories: readonly Memory[] = []) => memories.map(({ text }) => t
 /** The service answers every unstored question with `answer`. */
 async function device(storage: ChatStorage, answer: () => string) {
   const sent: Turn[] = [];
-  const transport: ChatTransport = {
-    verify: async (_signal, report) => report({ at: 1, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
-    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
+  const transport = idleService({
     async start(turn) {
       sent.push(turn);
       for (const record of turn.store?.records ?? []) await storage.write(record);
@@ -26,8 +25,7 @@ async function device(storage: ChatStorage, answer: () => string) {
       yield { cursor: 2, at: 1, event: { type: "finish", truncated: false } };
       yield { cursor: 3, at: 1, event: { type: "end", state: "done" } };
     },
-    cancel: async () => {},
-  };
+  });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
   await Promise.all([engine.verify(), engine.load()]);
   return {

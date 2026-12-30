@@ -7,7 +7,7 @@ import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Message, type Project, type TurnStore } from "./types";
 
-export interface RecordsOptions {
+interface RecordsOptions {
   storage: ChatStorage;
   /** The account's id. It is also the place of the settings. */
   account: string;
@@ -22,7 +22,7 @@ export interface RecordsOptions {
 }
 
 /** What other devices changed, apart from the chats that were in the list already. */
-export interface News {
+interface News {
   added: Conversation[];
   projects: Project[];
   /** Chats and projects that were deleted. */

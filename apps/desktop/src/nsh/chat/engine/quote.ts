@@ -6,7 +6,7 @@ export const quoted = (text: string) => text.trim().split(/\r?\n/).map((line) =>
 /** Puts a quote at the end of what is written, with room for the words about it. */
 export const withQuote = (text: string, passage: string) => `${text.trim() ? `${text.trimEnd()}\n\n` : ""}${quoted(passage)}\n\n`;
 
-export interface Passage {
+interface Passage {
   quote: boolean;
   text: string;
 }

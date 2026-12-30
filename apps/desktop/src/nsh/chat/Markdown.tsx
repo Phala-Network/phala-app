@@ -2,6 +2,7 @@ import { openUrl, Text, View, type JSX } from "nsh";
 import { TextView } from "nsh/base";
 import { Button, Icon, icons } from "../ui";
 import { displayMath } from "./engine/markdown";
+import { t } from "./i18n";
 
 /**
  * A reply's Markdown. Remote images are never loaded: the request alone would
@@ -16,7 +17,7 @@ export function Markdown(props: { text: string; streaming: boolean }): JSX.Eleme
       markdown={displayMath(props.text)}
       options={{ streaming: props.streaming }}
       streamingCaret={props.streaming ? <Caret /> : undefined}
-      codeBlockActions={[{ id: "copy", label: "Copy code" }]}
+      codeBlockActions={[{ id: "copy", label: t("message.copyCode") }]}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class="gap-3 text-[15px] leading-6 text-foreground"
       classes={{
@@ -39,13 +40,13 @@ function ImageLink(props: { source: string; alt?: string }) {
     <View class="max-w-full gap-2 self-start rounded-(--radius-group) border border-border p-3">
       <View class="flex-row items-center gap-2">
         <Icon source={icons.image} muted />
-        <Text class="min-w-0 shrink text-sm font-medium text-foreground">{props.alt || "Image"}</Text>
+        <Text class="min-w-0 shrink text-sm font-medium text-foreground">{props.alt || t("message.image")}</Text>
       </View>
       <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>
-        {web() ? `Not loaded, to keep this chat private: ${props.source}` : "This image cannot be shown."}
+        {web() ? t("message.imageBlocked", { address: props.source }) : t("message.imageInvalid")}
       </Text>
       <If when={web()}>
-        <View class="flex-row"><Button size="xs" label="Open in browser" icon={icons.externalLink} onPress={() => void openUrl(props.source)} /></View>
+        <View class="flex-row"><Button size="xs" label={t("message.openBrowser")} icon={icons.externalLink} onPress={() => void openUrl(props.source)} /></View>
       </If>
     </View>
   );

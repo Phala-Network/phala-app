@@ -10,6 +10,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { RenameSheet } from "./dialogs";
 import { EncryptionLock } from "./Encryption";
 import type { Conversation, UserMessage } from "./engine/types";
+import { t } from "./i18n";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
 import type { ChatStore } from "./store";
@@ -43,7 +44,7 @@ export function ChatPage(props: {
   const dropping = signal(false);
   const selected = () => store.selected();
   const written = () => store.messages().length > 0 || Boolean(selected().body);
-  const title = () => selected().temporary ? "Temporary chat" : selected().title || "New chat";
+  const title = () => selected().temporary ? t("page.temporary") : selected().title || t("page.newChat");
 
   keymap.bind("mod+k", () => { if (props.active?.() === false) return; drawer.set(false); searching.set(true); });
 
@@ -57,7 +58,7 @@ export function ChatPage(props: {
     <View class="flex-1 bg-background pt-[env(safe-area-inset-top)]">
       <View class="min-h-0 flex-1 flex-row">
         <If when={wide()}>
-          <View role="navigation" accessibilityLabel="Conversations" class="w-64 border-r border-border">{sidebar()}</View>
+          <View role="navigation" accessibilityLabel={t("page.conversations")} class="w-64 border-r border-border">{sidebar()}</View>
         </If>
         <View class="min-w-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
           onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
@@ -65,7 +66,7 @@ export function ChatPage(props: {
           <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-2" style={{ paddingRight: titleBar().right + 8 }}>
             <If when={!wide()}>
               <View>
-                <IconButton ghost label={store.unread() ? "Conversations, new reply" : "Conversations"} icon={icons.panelLeft} onPress={() => drawer.set(true)} />
+                <IconButton ghost label={store.unread() ? t("page.conversationsUnread") : t("page.conversations")} icon={icons.panelLeft} onPress={() => drawer.set(true)} />
                 <If when={store.unread()}><UnreadDot class="absolute right-1 top-1" /></If>
               </View>
             </If>
@@ -80,10 +81,10 @@ export function ChatPage(props: {
             <EncryptionLock compact={!wide()} scope="conversation" verification={store.channel()} sample={props.sample} />
             <If when={selected().temporary} else={
               <If when={!written()}>
-                <IconButton ghost label="Start a temporary chat" icon={icons.messageCircleDashed} onPress={() => store.engine.create(true)} />
+                <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create(true)} />
               </If>
             }>
-              <IconButton ghost label="Leave the temporary chat" icon={icons.x} onPress={() => { editing.set(undefined); store.engine.create(); }} />
+              <IconButton ghost label={t("page.leaveTemporary")} icon={icons.x} onPress={() => { editing.set(undefined); store.engine.create(); }} />
             </If>
           </View>
           <Each of={[selected().id]}>
@@ -110,12 +111,12 @@ export function ChatPage(props: {
           <If when={dropping()}>
             <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
               <Icon source={icons.paperclip} size={24} />
-              <Text class="text-sm font-medium text-foreground">Drop images, text or code files here</Text>
+              <Text class="text-sm font-medium text-foreground">{t("page.drop")}</Text>
             </View>
           </If>
         </View>
       </View>
-      <Drawer side="left" open={drawer() && !wide()} onOpenChange={({ open }) => drawer.set(open)} accessibilityLabel="Conversations"
+      <Drawer side="left" open={drawer() && !wide()} onOpenChange={({ open }) => drawer.set(open)} accessibilityLabel={t("page.conversations")}
         backdropClass="bg-neutral-950/40" popupClass="h-full w-72 border-r border-border bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         {sidebar(() => drawer.set(false))}
       </Drawer>
@@ -133,8 +134,8 @@ function Unread(props: { failed: boolean; onRetry: () => void }) {
   return (
     <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
       <If when={props.failed}>
-        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">This chat could not be read. It may be damaged, or saved by another version of this app.</Text>
-        <Button label="Try again" icon={icons.rotateCw} onPress={props.onRetry} />
+        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t("page.unread")}</Text>
+        <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>
   );
@@ -146,10 +147,10 @@ function Welcome(props: { store: ChatStore; suggestions: readonly string[] }) {
     <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center">
       <View class="w-full items-center gap-5 px-4 py-6">
         <View class="items-center gap-2">
-          <Text role="header" class="text-center text-xl font-semibold text-foreground">{temporary() ? "Temporary chat" : "What can I help with?"}</Text>
+          <Text role="header" class="text-center text-xl font-semibold text-foreground">{temporary() ? t("page.temporary") : t("page.welcome")}</Text>
           <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary()
-            ? "This chat is never saved. It is gone as soon as you leave it."
-            : "Your messages are encrypted on this device before they are sent."}</Text>
+            ? t("page.temporaryAbout")
+            : t("page.welcomeAbout")}</Text>
         </View>
         <If when={!temporary() && props.suggestions.length}>
           <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">

@@ -862,8 +862,8 @@ test("the list is grouped by calendar day, pinned chats first", () => {
     chat("old", "", at(1, 12)), chat("week", "", at(24, 0)), chat("yesterday", "", at(29, 0)),
     chat("today", "", at(30, 0)), chat("pinned", "", at(1, 1), [], { pinned: true }),
   ];
-  expect(groupConversations(chats, at(30, 9)).map(({ title, conversations }) => [title, conversations[0]!.id])).toEqual([
-    ["Pinned", "pinned"], ["Today", "today"], ["Yesterday", "yesterday"], ["Previous 7 days", "week"], ["Older", "old"],
+  expect(groupConversations(chats, at(30, 9)).map(({ id, conversations }) => [id, conversations[0]!.id])).toEqual([
+    ["pinned", "pinned"], ["today", "today"], ["yesterday", "yesterday"], ["week", "week"], ["older", "old"],
   ]);
 });
 
@@ -875,7 +875,7 @@ test("an export holds the shown path as Markdown, and every version as JSON", as
   engine.retry(last().id, "m");
   await settle();
   await answer("Hello again");
-  expect(toMarkdown(conversation(), () => "Model")).toBe("# A short title\n\n## You\n\n> Attached: notes.txt\n\nHi\n\n## Model\n\nHello again\n");
+  expect(toMarkdown(conversation(), { modelName: () => "Model", you: "You", attached: (name) => `Attached: ${name}` })).toBe("# A short title\n\n## You\n\n> Attached: notes.txt\n\nHi\n\n## Model\n\nHello again\n");
   const exported = JSON.parse(toJson(engine.state().conversations, 0));
   expect([exported.version, exported.conversations[0].messages.length]).toEqual([1, 3]);
 });

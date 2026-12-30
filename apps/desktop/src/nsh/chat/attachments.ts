@@ -2,6 +2,7 @@
 import { Picker, type PickedFile } from "nsh";
 import { readFile, stat } from "fs/promises";
 import type { Attachment, ImagePart } from "./engine/types";
+import { t } from "./i18n";
 
 export const MAX_ATTACHMENTS = 8;
 /** About 250,000 tokens of English: more than most models accept. */
@@ -54,7 +55,7 @@ export async function attach(sources: readonly Source[], limit: number): Promise
   const added: Added = { attachments: [], problems: [] };
   for (const source of sources) {
     if (added.attachments.length >= limit) {
-      added.problems.push(`A message takes up to ${MAX_ATTACHMENTS} attachments.`);
+      added.problems.push(t("attach.tooMany", { count: MAX_ATTACHMENTS }));
       break;
     }
     try {
@@ -62,7 +63,7 @@ export async function attach(sources: readonly Source[], limit: number): Promise
       if (typeof result === "string") added.problems.push(result);
       else added.attachments.push(result);
     } catch {
-      added.problems.push(`${source.name} could not be read.`);
+      added.problems.push(t("attach.unreadName", { name: source.name }));
     }
   }
   return added;
@@ -73,13 +74,13 @@ async function read(source: Source): Promise<Attachment | string> {
   const extension = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
   const imageType = Object.values(IMAGE_TYPES).includes(source.type) ? source.type : IMAGE_TYPES[extension];
   const limit = imageType ? MAX_IMAGE : MAX_TEXT;
-  if (extension === "pdf" || source.type === "application/pdf") return `${name} is a PDF, which this app cannot read yet. Paste its text instead.`;
-  if (size > limit) return `${name} is larger than ${formatBytes(limit)}.`;
+  if (extension === "pdf" || source.type === "application/pdf") return t("attach.pdf", { name });
+  if (size > limit) return t("attach.tooLarge", { name, limit: formatBytes(limit) });
   const bytes = await source.read();
   if (imageType) return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${imageType};base64,${base64(bytes)}` } satisfies ImagePart;
   const text = decodeText(bytes);
-  if (text === undefined) return `${name} is not an image or a text file.`;
-  if (!text.trim()) return `${name} is empty.`;
+  if (text === undefined) return t("attach.notText", { name });
+  if (!text.trim()) return t("attach.empty", { name });
   return { type: "file", id: crypto.randomUUID(), name, mediaType: source.type || "text/plain", size, text };
 }
 

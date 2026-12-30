@@ -7,6 +7,7 @@ import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
 import { sampleFor } from "./samples";
+import { t } from "../i18n";
 
 export interface SampleServiceOptions {
   state: () => DemoState;
@@ -79,7 +80,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     async verify(signal) {
       await wait(pace * 30, signal);
       while (state() === "checking") await wait(200, signal);
-      if (state() === "checkFailed") throw new ChatError("verification", "Sample failure: the hardware's signature does not match.");
+      if (state() === "checkFailed") throw new ChatError("verification", t("demo.badSignature"));
       if (state() === "unreachable") throw new ChatError("network", "The service did not answer.");
     },
 
@@ -144,7 +145,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     async check({ valid }, signal) {
       await wait(pace * 20, signal);
-      return valid ? { state: "verified" } : { state: "failed", detail: "Sample failure: the signed receipt does not match this reply." };
+      return valid ? { state: "verified" } : { state: "failed", detail: t("demo.badReceipt") };
     },
   };
 }

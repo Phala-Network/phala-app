@@ -5,6 +5,7 @@ import { notify } from "../../ui/Notifications";
 import { type Account, type AccountStore, createAccountStore } from "../account-store";
 import { SignInPage } from "../Account";
 import { ChatPage } from "../ChatPage";
+import { t } from "../i18n";
 import type { SaveFile } from "../save-file";
 import type { AppearanceSetting } from "../SettingsSheet";
 import { createChatStore } from "../store";
@@ -17,22 +18,9 @@ const MODEL = "chat.model";
 const SELECTED = "chat.selected";
 const tab = typeof sessionStorage === "undefined" ? undefined : sessionStorage;
 
-const STATES: readonly { state: DemoState; label: string }[] = [
-  { state: "normal", label: "Everything works" },
-  { state: "checking", label: "Hardware check is waiting" },
-  { state: "checkFailed", label: "Hardware check fails" },
-  { state: "unreachable", label: "Service does not answer" },
-  { state: "offline", label: "Offline" },
-  { state: "outOfCredit", label: "Out of credit" },
-  { state: "nearlyFull", label: "Chat nearly full" },
-  { state: "tooLong", label: "Chat too long" },
-  { state: "modelGone", label: "Model unavailable" },
-  { state: "unverified", label: "Reply not verified" },
-  { state: "cutOff", label: "Reply cut off" },
-  { state: "lost", label: "Connection lost" },
-  { state: "loading", label: "Chats loading" },
-  { state: "empty", label: "No chats yet" },
-  { state: "long", label: "200 messages" },
+const STATES: readonly DemoState[] = [
+  "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "nearlyFull", "tooLong",
+  "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long",
 ];
 
 /** These show in a reply, so choosing one asks a question. */
@@ -43,20 +31,20 @@ const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long"];
 function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onSignOut?: () => void; onRestart?: () => void }) {
   return (
     <Menu align="end" trigger={
-      <View role="button" focusable accessibilityLabel="Demo" hitSlop={8} class="h-7 shrink-0 flex-row items-center gap-1 rounded-full bg-warning/15 px-2.5 hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring">
+      <View role="button" focusable accessibilityLabel={t("demo.label")} hitSlop={8} class="h-7 shrink-0 flex-row items-center gap-1 rounded-full bg-warning/15 px-2.5 hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring">
         <Icon source={icons.flaskConical} size={12} color={toneColor("warning")} />
-        <Text class="text-xs font-medium text-warning">Demo</Text>
+        <Text class="text-xs font-medium text-warning">{t("demo.label")}</Text>
       </View>
     }>
-      <MenuText title="Demo with sample replies" detail="The account is made up. Nothing is sent; your demo chats stay on this device." />
+      <MenuText title={t("demo.title")} detail={t("demo.about")} />
       <If when={props.onChange}>
         <MenuSeparator />
-        <Each of={STATES} key={({ state }) => state}>
-          {(item) => <MenuItem label={item().label} checked={props.state === item().state} onSelect={() => props.onChange?.(item().state)} />}
+        <Each of={STATES} >
+          {(state) => <MenuItem label={t(`demo.state.${state()}`)} checked={props.state === state()} onSelect={() => props.onChange?.(state())} />}
         </Each>
-        <MenuItem label="Signed out" checked={false} onSelect={() => props.onSignOut?.()} />
+        <MenuItem label={t("demo.signedOut")} checked={false} onSelect={() => props.onSignOut?.()} />
         <MenuSeparator />
-        <MenuItem label="Start over" icon={icons.rotateCw} onSelect={() => props.onRestart?.()} />
+        <MenuItem label={t("demo.restart")} icon={icons.rotateCw} onSelect={() => props.onRestart?.()} />
       </If>
     </Menu>
   );
@@ -119,7 +107,7 @@ function Chat(props: {
       account={props.account}
       appearance={props.appearance}
       active={props.active}
-      sample="Demo: sample replies, nothing is sent"
+      sample={t("demo.sample")}
       suggestions={suggestions}
       corner={<DemoMenu state={props.state} onChange={(state) => void show(state)} onSignOut={() => void props.accounts.signOut()} onRestart={() => void restart()} />}
     />
@@ -130,7 +118,7 @@ function Chat(props: {
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
 export function ChatDemo(props: { model: string; appearance: AppearanceSetting; active?: () => boolean; saveFile?: SaveFile }) {
-  const accounts = createAccountStore(mockAccounts(() => notify("Demo: this opens the billing page of your account.", "neutral")));
+  const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral")));
   const state = signal<DemoState>("normal");
   const model = signal(props.model);
   /** Counts the times the stored chats were replaced. */

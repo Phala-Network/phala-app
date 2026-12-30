@@ -2,6 +2,7 @@ import { computed, List, signal, View, type ListRef } from "nsh";
 import { IconButton, icons } from "../ui";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
+import { t } from "./i18n";
 import { type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 
 /** How close to the end still counts as reading the newest text. */
@@ -42,7 +43,7 @@ export function Transcript(props: {
           keyboardDismissMode="interactive"
           scrollEventThrottle={100}
           onScroll={({ offset, size, contentSize }) => atEnd.set(offset.y + size.height >= contentSize.height - FOLLOW)}
-          accessibilityLabel="Messages"
+          accessibilityLabel={t("message.list")}
           testID="transcript"
           class="flex-1"
           contentClass="py-3"
@@ -77,7 +78,7 @@ export function Transcript(props: {
       </View>
       <If when={!atEnd()}>
         <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
-          <IconButton label="Go to the latest message" icon={icons.arrowDown} onPress={() => list?.scrollToEnd({ animated: true })} />
+          <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => list?.scrollToEnd({ animated: true })} />
         </View>
       </If>
     </View>

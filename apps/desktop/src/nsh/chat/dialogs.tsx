@@ -4,13 +4,14 @@ import { Button, Field, Sheet } from "../ui";
 import { notify } from "../ui/Notifications";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import type { Conversation } from "./engine/types";
+import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
 async function confirmed(title: string, description: string, confirmLabel: string): Promise<boolean> {
   const { action } = await AlertDialog.show({
     title, description,
     actions: [
-      { label: "Cancel", role: "cancel", id: "cancel" },
+      { label: t("common.cancel"), role: "cancel", id: "cancel" },
       { label: confirmLabel, role: "destructive", id: "confirm" },
     ],
   });
@@ -18,11 +19,11 @@ async function confirmed(title: string, description: string, confirmLabel: strin
 }
 
 export async function deleteConversation(store: ChatStore, { id, title }: Conversation) {
-  if (await confirmed("Delete this chat?", `“${title}” is removed from this device. This cannot be undone.`, "Delete")) store.engine.remove(id);
+  if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("common.delete"))) store.engine.remove(id);
 }
 
 export async function deleteAll(store: ChatStore) {
-  if (await confirmed("Delete all chats?", "Every chat of this account is removed from this device. This cannot be undone.", "Delete All")) {
+  if (await confirmed(t("delete.allTitle"), t("delete.all"), t("delete.allConfirm"))) {
     store.engine.removeAll();
   }
 }
@@ -31,7 +32,7 @@ async function save(store: ChatStore, name: string, content: string) {
   try {
     await store.saveFile?.(name, content);
   } catch {
-    notify("The file could not be saved.", "danger");
+    notify(t("export.failed"), "danger");
   }
 }
 
@@ -39,15 +40,15 @@ export async function exportConversation(store: ChatStore, { id }: Conversation)
   await store.engine.readAll([id]);
   const conversation = store.conversations().find((current) => current.id === id);
   if (!conversation) return;
-  if (conversation.body) return notify("This chat could not be read.", "danger");
+  if (conversation.body) return notify(t("export.unread"), "danger");
   const modelName = (id: string) => store.models().find((model) => model.id === id)?.name ?? id;
-  await save(store, fileName(conversation.title, "md"), toMarkdown(conversation, modelName));
+  await save(store, fileName(conversation.title, "md"), toMarkdown(conversation, { modelName, you: t("export.you"), attached: (name) => t("export.attached", { name }) }));
 }
 
 export async function exportAll(store: ChatStore) {
   await store.engine.readAll();
   // A backup that silently misses a chat is worse than none.
-  if (store.conversations().some(({ body }) => body)) return notify("Some chats could not be read, so nothing was exported.", "danger");
+  if (store.conversations().some(({ body }) => body)) return notify(t("export.someUnread"), "danger");
   const now = Date.now();
   await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), now));
 }
@@ -60,11 +61,11 @@ export function RenameSheet(props: { store: ChatStore; conversation: Conversatio
     props.onClose();
   };
   return (
-    <Sheet open title="Rename chat" onClose={props.onClose} footer={<>
-      <Button label="Cancel" onPress={props.onClose} />
-      <Button variant="primary" label="Rename" disabled={!title().trim()} onPress={rename} />
+    <Sheet open title={t("rename.title")} onClose={props.onClose} footer={<>
+      <Button label={t("common.cancel")} onPress={props.onClose} />
+      <Button variant="primary" label={t("common.rename")} disabled={!title().trim()} onPress={rename} />
     </>}>
-      <Field autoFocus label="Name" value={title()} onChange={title.set} onSubmit={rename} />
+      <Field autoFocus label={t("rename.name")} value={title()} onChange={title.set} onSubmit={rename} />
     </Sheet>
   );
 }

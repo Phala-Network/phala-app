@@ -13,6 +13,7 @@ import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
 import { ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
+import { defaultModel } from "./models";
 import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
@@ -149,7 +150,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const picked = signal<Readonly<Record<string, string>>>({});
   const newModel = computed(() => {
     const listed = models();
-    return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
+    return listed.some(({ id }) => id === preferred()) ? preferred() : defaultModel(listed);
   });
   const modelOf = (chat: Conversation) => {
     const own = picked()[chat.id];

@@ -7,7 +7,7 @@ import { ReplyLock } from "./Encryption";
 import { citeSources } from "./engine/markdown";
 import { proofOf } from "./engine/reply";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
-import type { AssistantMessage, ChatModel, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
+import type { AssistantMessage, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
@@ -168,8 +168,6 @@ export function createUnfolded() {
   };
 }
 
-export const modelName = (models: readonly ChatModel[], id: string) => models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
-
 /** Whether its earlier messages are being summarised. */
 export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
 
@@ -222,10 +220,11 @@ export function Reply(props: {
       : t("message.interrupted") : undefined;
   return (
     <View class="gap-2 py-2">
-      <View class="min-h-8 flex-row flex-wrap items-center gap-1">
+      <View class="min-h-8 flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
         <If when={proofOf(props.message)}>
-          {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />}
+          {/* Its own margin goes, so that it lines up with the name when it stands below it. */}
+          {(verification) => <View class="-ml-2"><ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} /></View>}
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>

@@ -108,14 +108,14 @@ test("closed while the reply is written, the chat goes on and is in the list wit
 test("beside a temporary chat it asks in a kept one, with the model chosen last", async () => {
   const { app } = await start();
   await app.press("label:/^Model/");
-  await app.press("text:/Kimi/");
+  await app.press("text:Kimi K3.1 Pro");
   await app.press("label:Start a temporary chat");
   await app.type("id:composer", "between us");
   await app.submit("id:composer");
   await app.waitFor("id:transcript >> label:Copy reply", { timeout: 60_000 });
   await openWindow(app);
   await askIn(app, FIELD, "How tall is it?");
-  await inAnswer(app, "text:/Kimi/");
+  await inAnswer(app, "text:Kimi K3.1 Pro");
   await inAnswer(app, "label:Copy reply");
   await close(app);
   await app.waitFor("id:transcript >> text:between us");

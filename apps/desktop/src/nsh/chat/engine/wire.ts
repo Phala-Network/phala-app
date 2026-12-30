@@ -71,15 +71,25 @@ function chatModel(value: unknown): ChatModel[] {
   if (Array.isArray(endpoints) && !endpoints.includes("/v1/chat/completions")) return [];
   const inputs = Array.isArray(value.input_modalities) ? value.input_modalities : ["text"];
   if (!inputs.includes("text")) return [];
+  // "Maker: Model", as on OpenRouter.
+  const [, maker, name] = /^(.+?): (.+)$/.exec(String(value.name ?? value.id)) ?? [undefined, undefined, String(value.name ?? value.id)];
   return [{
-    id: value.id,
-    name: typeof value.name === "string" ? value.name : value.id,
+    id: value.id, name: name!, maker,
     description: typeof value.description === "string" ? value.description : undefined,
+    uncensored: value.uncensored === true,
+    price: priceOf(value.pricing),
     acceptsImages: inputs.includes("image"),
     takesTools: Array.isArray(value.supported_features) && value.supported_features.includes("tools"),
     contextLength: positive(value.context_length),
     maxOutput: positive(value.max_output_length),
   }];
+}
+
+/** The catalog has it for one token, as text. */
+function priceOf(pricing: unknown): ChatModel["price"] {
+  if (!isRecord(pricing)) return undefined;
+  const [input, output] = [pricing.prompt, pricing.completion].map((price) => typeof price === "string" && price ? Number(price) * 1_000_000 : NaN);
+  return Number.isFinite(input) && Number.isFinite(output) ? { input: input!, output: output! } : undefined;
 }
 
 const positive = (value: unknown) => typeof value === "number" && value > 0 ? value : undefined;

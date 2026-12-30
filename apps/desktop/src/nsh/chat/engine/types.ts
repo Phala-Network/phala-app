@@ -82,8 +82,14 @@ export type MessagePart = TextPart | ReasoningPart | SearchPart | ToolPart | Att
 
 export interface ChatModel {
   id: string;
+  /** Without its maker. */
   name: string;
+  maker?: string;
   description?: string;
+  /** A variant made to refuse less. */
+  uncensored: boolean;
+  /** US dollars for a million tokens. */
+  price?: { input: number; output: number };
   acceptsImages: boolean;
   /** It can ask for tools, such as a web search. */
   takesTools: boolean;

@@ -8,7 +8,8 @@ import { AskSetting } from "./AskSetting";
 import { activePath, textOf } from "./engine/tree";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
-import { createUnfolded, makingRoom, modelName, Reply } from "./Messages";
+import { createUnfolded, makingRoom, Reply } from "./Messages";
+import { modelName } from "./models";
 import type { ChatStore } from "./store";
 
 const ID = "ask";

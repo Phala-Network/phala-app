@@ -52,7 +52,7 @@ Four rules stand behind the table:
 
 | Resource | Limit | For | At the limit | Test |
 | --- | --- | --- | --- | --- |
-| **Connections** | 4096, with 32 KiB of buffer each way | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place` |
+| **Connections** | 4096, with 32 KiB of buffer each way; the container needs `nofile: 16384` for them | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place` |
 | Time to send a request's head | 60 s | Connection | Closed | None: hyper's own |
 | Time a reader takes nothing | 20 s | Connection | Closed | The same as for connections |
 | **Request size** | 32 MiB for a run, 10 MiB for a blob or a recording, 4 MiB for others; which of them shows once it is open | Request | `tooLarge` | `limits_hold_for_runs_too`, `ohttp.rs`: `a_request_that_says_it_is_too_large_is_not_read` |

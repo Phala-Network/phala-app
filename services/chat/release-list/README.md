@@ -6,10 +6,7 @@ The signed list of releases that clients and the chat service accept. It is a [T
 
 One file for each accepted release, under `targets/`. A release is accepted while its file is there.
 
-| File | Content |
-| --- | --- |
-| `gateway-<name>.json` | The release's `measurements.json`, unchanged |
-| `chat-<name>.json` | The same for this service, `sealed-service-measurements/v1` |
+Today there is one kind, `gateway-<name>.json`: the release's `measurements.json`, unchanged. Its `app_compose.json`, which clients do not need, lies beside the list as `composes/gateway-<name>.json`, for the checks below. Entries of this service (SPEC §6) come with the first client that reads them.
 
 A client reads the names it knows and refuses the whole list if it does not understand one of them. A new format therefore gets a new prefix, so that older clients go on.
 
@@ -31,13 +28,22 @@ It can add, change or sign no release: that takes two holders. It can decide whi
 
 The key signs snapshot and timestamp, because tuf-on-ci has one key for both. Without the key, whoever controls the network can only keep a client on what it has, for at most 3 days.
 
-Expiry is judged by the client's clock. The host cannot set the clock of the service back, as long as its compose keeps `secure_time` on (SPEC §6). Holders check that before they sign an entry `chat-*.json`.
+Expiry is judged by the client's clock. The host cannot set the clock of the service back, as long as its compose keeps `secure_time` on (SPEC §6).
 
 After a theft, one holder runs `tuf-on-ci-delegate sign/online-key timestamp` with the new key, and another signs. Clients that get the new root refuse the stolen key, and accept the new one even if the thief had raised the version numbers. Whoever can also keep the new root from a client is stopped only by the 30 days.
 
+Two rules follow for the holders:
+
+- **What two have signed counts as published.** A thief can show it even if it was never merged. So holders do not drop such a signing event. They merge it and correct it with the next one.
+- **No version number is used twice.** tuf-on-ci counts from what is on `main`, so the event after a dropped one gets the same number for other entries, and clients cannot tell which is newer. If it did happen, nothing is signed until the dropped version has expired, or the next events raise the number above it at once.
+
+A client whose file `accepted-version` is damaged reads no list: it no longer knows what it accepted. Nobody repairs the file by hand. The service gets a new, empty disk and is then a client that has seen no list, as above. So first compare the version of targets that is published with the one another instance or a holder has.
+
 ## Setting it up
 
-Needed: a repository made from [tuf-on-ci-template](https://github.com/theupdateframework/tuf-on-ci-template), which brings all workflows but one: [check-entries.yml](check-entries.yml), with `COMMIT` filled in and required for `main`; one signing key in a cloud KMS that only its `online-sign` workflow may use; an address of our own that serves the published files; and three people with a YubiKey each. The three keep their keys in different places, and no two of them share a key, a PIN or a computer.
+Needed: a repository made from [tuf-on-ci-template](https://github.com/theupdateframework/tuf-on-ci-template), which brings all workflows but one: [check-entries.yml](check-entries.yml), with `COMMIT` filled in; a rule for `main` that requires a pull request and that check; one signing key in a cloud KMS that only its `online-sign` workflow may use; an address of our own that serves the published files; and three people with a YubiKey each. The three keep their keys in different places, and no two of them share a key, a PIN or a computer.
+
+CI signs the timestamp on `main` every day without a pull request, which that rule forbids. So tuf-on-ci gets a GitHub App of its own after its [guide](https://github.com/theupdateframework/tuf-on-ci/blob/v0.22.0/docs/GITHUB-APP-SETUP.md), and this App is the only one on the rule's bypass list. No person is.
 
 1. Each holder prepares the YubiKey (firmware 5.7 or later: older ones can leak such a key to whoever holds the device) after tuf-on-ci's [YubiKey guide](https://github.com/theupdateframework/tuf-on-ci/blob/v0.22.0/docs/YUBIKEY-PIV-SETUP.md): new PIN, PUK and management key, then a P-384 signature key **made on the device**. It cannot be copied; there is no backup, the other two holders are the backup.
 2. Each installs `tuf-on-ci-sign` 0.22.0 and writes `.tuf-on-ci-sign.ini` after the [signer guide](https://github.com/theupdateframework/tuf-on-ci/blob/v0.22.0/docs/SIGNER-SETUP.md).
@@ -54,8 +60,8 @@ Needed: a repository made from [tuf-on-ci-template](https://github.com/theupdate
 
 ## A release
 
-1. Its author adds `targets/gateway-<name>.json` on a branch `sign/<name>` and pushes it. The author's own signature is never one of the two; the tool does not check that, so whoever merges does.
-2. The check "Clients understand every entry" must have passed: one entry that a client cannot read stops chat everywhere. Then two holders run `tuf-on-ci-sign sign/<name>`. Before the PIN, each works out the values of the entry themselves (below) and compares them.
+1. Its author adds `targets/gateway-<name>.json` and `composes/gateway-<name>.json` on a branch `sign/<name>` and pushes it. The author's own signature is never one of the two; the tool does not check that, so whoever merges does.
+2. The check "Clients understand every entry" must have passed: one entry that a client cannot read stops chat everywhere. It also runs [check-compose.sh](check-compose.sh). Then two holders run `tuf-on-ci-sign sign/<name>`. Before the PIN, each works out the values of the entry themselves (below) and compares them.
 3. The pull request is merged. CI signs and publishes. The service reads the list every hour, clients daily and when they meet a release they do not know.
 4. The rollout may start, with one check before any traffic moves (below). Both the old and the new release stay listed while both answer.
 5. After the rollout the old file is removed in the same way.
@@ -67,7 +73,7 @@ These are all the values that clients compare. Some come from an independent sou
 | Value | Where a holder gets it | What it rests on |
 | --- | --- | --- |
 | `app.compose_hash` | SHA-256 of an `app_compose.json` made as below | The holder's own reading of what it runs |
-| `app.app_id` | The app's contract, which has this address, as below | Without a contract: the operator's word |
+| `app.app_id` | The holders agree on each once, as below | How they agreed. Without a contract: the operator's word |
 | `kms.ca_public_key` | `kmsInfo()` of the KMS's contract, as below | Without a contract: the operator's word |
 | `os.image_hash` | SHA-256 of `sha256sum.txt` in dstack's release, as below | The build of `Dstack-TEE/dstack` on GitHub |
 | `os.image` | The name of that release, `dstack-<version>` | Nothing: the host states it. The image hash is the proof |
@@ -83,31 +89,67 @@ jq -cjS --rawfile compose docker-compose.yml '.docker_compose_file = $compose' \
 diff <listed release>/docker-compose.yml docker-compose.yml
 ```
 
-If the hash differs, something else changed too: compare the two files with `jq -S .` and read that as well. For the first entry there is no listed release, so all of it is read. A holder signs only if
+If the hash differs, something else changed too: compare the two files with `jq -S .` and read that as well. For the first entry there is no listed release, so all of it is read.
 
+**A release that lets its operator read a chat is never signed.** A holder signs only if
+
+- the gateway sends text only to models whose releases are on a signed list: its config has `accepted_releases`, with the workflow in `Phala-Network/confidential-models` as `signer_identity`;
+- it accepts a machine only if KMS, app id and compose hash are together those of one release on that list. A compose hash alone does not say who else can get the machine's keys;
+- a value that the operator sets stands only in `environment`, as `${…}`. In the text of a config, in a command or in an image name it could change what they do;
 - every image has a digest, and `gh attestation verify oci://<image> --repo <its repository>` shows that the expected workflow built it. For an image without such a record the holder builds it or does not sign;
 - the commit that the launcher builds is on `main` of the gateway's repository, and the holder has read what changed since the listed release;
 - no service got new rights: `privileged`, `cap_add`, devices, volumes of the host, or ports;
-- `allowed_envs` and `${…}` in the compose name only secrets, and nothing that decides where text goes or what is logged. Their values are **not** measured: the operator can set them to anything;
+- `allowed_envs` names only secrets, and nothing that decides where text goes or what is logged. Their values are **not** measured: the operator can set them to anything;
 - `pre_launch_script` and `init_script` are empty or the same as before, nothing gives a shell, and `local_key_provider_enabled` is false.
 
-**Whose keys it gets.** `app_id` decides which keys the KMS gives a machine, and so who else can have them. It is the address of a contract, whose owner decides which compose hashes get those keys. The holders agree once on the address of the KMS's contract, from its operator's documentation, and on the owner of the app's. Then each asks two nodes that different people run, with `cast` from [Foundry](https://getfoundry.sh):
+`check-compose.sh targets/gateway-<name>.json composes/gateway-<name>.json` tests the hash, the first rule and the third. The others need a reader.
+
+**Whose keys it gets.** `app_id` decides which keys the KMS gives a machine, and so who else can have them. It is the address of a contract, whose owner decides which compose hashes get those keys. Anybody can register a contract, and a hostile one answers every question below as a holder hopes. So the holders treat an `app_id` like the key of a new holder: before the first entry that has it, each hears it from the owner of the app, in person or on video and not through the author, and writes it down. The same goes for the owner's address and for the KMS's contract. A new one of the three starts this again.
+
+Then each asks two nodes that different people run, with `cast` from [Foundry](https://getfoundry.sh). For logs they must be nodes that keep them from the first block of the app on and say so if they do not; many free ones refuse such a question.
 
 ```sh
 export ETH_RPC_URL=<node>
 at="--block finalized"
-cast call $at <KMS contract> "kmsInfo()(bytes,bytes,bytes,bytes)"             # the second: kms.ca_public_key
-cast call $at <KMS contract> "registeredApps(address)(bool)" 0x<app_id>       # true
-cast call $at <KMS contract> "allowedOsImages(bytes32)(bool)" 0x<image_hash>  # true
-cast call $at 0x<app_id> "owner()(address)"                                   # the agreed one
-cast call $at 0x<app_id> "allowedComposeHashes(bytes32)(bool)" 0x<compose_hash>   # true
-cast logs --from-block <its first block> --address 0x<app_id> "ComposeHashAdded(bytes32)"
-cast logs --from-block <its first block> --address 0x<app_id> "ComposeHashRemoved(bytes32)"
+kms=<KMS contract> app=0x<app_id> since="--from-block <a block before the app was made>"
 ```
 
-The last two show every other release that may still get the same keys, TLS keys included. An unknown one is a reason not to sign. The owner can allow another one at any time, so the list says what a machine is, and not who else could hold its keys.
+*Is it the code we know?* What a contract answers is worth something only then.
 
-With a KMS without a contract, such as "Phala KMS", `app_id` is only a name that the operator gave. Nobody outside can see which releases get its keys, or that the KMS key is the operator's. The holders then take both from the operator, and compare only that they are the same as in the entries before. That is a reason to run the gateway under a KMS with a contract.
+```sh
+cast logs $since --address $kms "AppDeployedViaFactory(address indexed,address indexed)" $app   # one
+cast logs $since --address $app "Upgraded(address indexed)"
+cast implementation $app
+```
+
+The first shows that the KMS's contract made the app, so nothing was put into it before. If there is none, do not sign. The second names every code that the app ever ran, the last of which `cast implementation` names too. Each must be one that the holders have reviewed: they compare the source that [Sourcify](https://sourcify.dev) gives for that address as an exact match with `dstack/kms/auth-eth/contracts/DstackApp.sol` at a tag of `Dstack-TEE/dstack`.
+
+*What does it allow?*
+
+```sh
+cast call $at $kms "kmsInfo()(bytes,bytes,bytes,bytes)"                       # the second: kms.ca_public_key
+cast call $at $kms "currentRootEpoch()(uint256,bytes32)"                      # the first: <root epoch>
+cast call $at $kms "allowedOsImagesAtEpoch(uint256,bytes32)(bool)" <root epoch> 0x<image_hash>   # true
+cast call $at $kms "registeredApps(address)(bool)" $app                       # true
+cast call $at $app "owner()(address)"                                         # the agreed one
+cast call $at $app "currentAppEpoch()(uint256)"                               # <epoch>
+cast call $at $app "allowedComposeHashesAtEpoch(uint256,bytes32)(bool)" <epoch> 0x<compose_hash>   # true
+```
+
+*Which others get the same keys?* These two name every compose hash that was ever allowed. The first is needed because the hash an app starts with, and those from before it had epochs, are only there.
+
+```sh
+cast logs $since --address $app "ComposeHashAdded(bytes32)"
+cast logs $since --address $app "EpochPolicyChanged(bytes32 indexed,bytes32 indexed,uint256 indexed,bool)" $(cast keccak compose-hash)
+```
+
+For each hash that is not listed, ask `allowedComposeHashesAtEpoch` for every epoch from 0 to `<epoch>` + 1: a machine may ask for the keys of any earlier epoch, and the next one can be filled in advance. One `true` is a reason not to sign, as that release may get the same keys, TLS keys included.
+
+An older contract may have no epochs. Then the calls with `Epoch` in their name fail, and `allowedOsImages(bytes32)` and `allowedComposeHashes(bytes32)` say everything.
+
+The owner can allow another release at any time, or change the contract's code. So the list says what a machine is, and not who else could hold its keys.
+
+With a KMS that asks no contract, `app_id` is only a name that the operator gave. Nobody outside can see which releases get its keys, or that the KMS key is the operator's. The holders then take both from the operator, and compare only that they are the same as in the entries before. That is a reason to run the gateway under a KMS with a contract.
 
 **OS image and boot registers.** Download and unpack `dstack-<version>.tar.gz` from the release `os-v<version>` of `Dstack-TEE/dstack`.
 

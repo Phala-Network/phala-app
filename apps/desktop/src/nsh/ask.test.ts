@@ -40,6 +40,29 @@ test("closed with Escape it keeps what was written, and what cannot be sent wait
   expect(app.value("id:composer")).toBe("Is it raining?");
 }, 90_000);
 
+test("an open temporary chat stays, and the new one is a press away", async () => {
+  const app = await start();
+  await app.press("label:Start a temporary chat");
+  await app.type("id:composer", "between us");
+  const ask = async (question: string) => {
+    await app.keyboard.press("mod+shift+u");
+    await app.waitFor(FIELD);
+    await app.type(FIELD, question);
+    await app.submit(FIELD);
+    await app.waitUntil(() => !app.windowIds().includes("ask"));
+  };
+  await ask("How tall is it?");
+  await app.waitFor("text:Asked in a new chat.");
+  expect(app.value("id:composer")).toBe("between us");
+  await app.press("role:button[Demo]");
+  await app.press("text:Offline");
+  await ask("Is it raining?");
+  await app.waitFor("text:/^Not sent/");
+  expect(app.value("id:composer")).toBe("between us");
+  await app.press("role:button[Open]");
+  expect(app.value("id:composer")).toBe("Is it raining?");
+}, 90_000);
+
 test("the settings say when another app has the keys", async () => {
   const app = await start(false);
   await app.keyboard.press("mod+,");

@@ -197,8 +197,14 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       keep(from);
       return true;
     }),
-    /** Sends a text to the open chat, beside its draft. */
-    sendText: (text: string, model: string) => send(place(), state().selectedId, { text, attachments: [] }, model),
+    /** Sends the first message of a new chat. The draft for a new chat stays. */
+    sendFirst(chat: string, text: string, model: string) {
+      const sent = send(NEW, chat, { text, attachments: [] }, model);
+      if (sent) keep(NEW);
+      return sent;
+    },
+    /** Adds to the draft for a new chat. */
+    addToNew: (text: string) => changeDraft(NEW, (draft) => ({ ...draft, text: [draft.text, text].filter(Boolean).join("\n\n") })),
     noteStored: (messageId: string) => changeSending(({ id }) => id === messageId),
     forget,
     forgetAll() {

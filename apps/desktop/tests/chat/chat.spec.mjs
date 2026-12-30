@@ -79,10 +79,14 @@ test("a chat is there again after a reload, and on a second device with the reco
   await expect(other.getByRole("button", { name: /^Encrypted\. About this reply/ })).toBeVisible();
   await send(other, "And hello from the second");
   await expect(other.getByText("You said: And hello from the second")).toBeVisible();
-  await second.close();
 
-  await page.reload();
+  // The first one shows it by itself, and the next chat too.
   await expect(page.getByText("You said: And hello from the second")).toBeVisible();
+  await other.getByRole("button", { name: "New chat" }).click();
+  await send(other, "Another chat");
+  await expect(other.getByText("You said: Another chat")).toBeVisible();
+  await expect(page.getByRole("navigation").getByRole("button", { name: "A title from the model", exact: true })).toHaveCount(2);
+  await second.close();
 });
 
 test("the network sees neither the message nor the sign-in key", async ({ page }) => {
@@ -232,14 +236,14 @@ test("two devices that write to one chat at once keep both messages", async ({ p
   await other.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(other.getByText("You said: The start")).toBeVisible();
 
-  await send(page, "From one");
-  await expect(page.getByText("You said: From one")).toBeVisible();
-  await send(other, "From two");
-  await expect(other.getByText("You said: From two")).toBeVisible();
-  await page.reload();
-  await expect(page.getByText("You said: From two")).toBeVisible();
-  await page.getByRole("button", { name: "Earlier version" }).click();
-  await expect(page.getByText("You said: From one")).toBeVisible();
+  await Promise.all([composer(page).fill("From one"), composer(other).fill("From two")]);
+  await Promise.all([page, other].map((each) => each.getByRole("button", { name: "Send", exact: true }).click()));
+  for (const each of [page, other]) await expect(each.getByText(/^[12]\/2$/).first()).toBeVisible({ timeout: 20_000 });
+  // The service writes one reply of a chat at a time, so one of the two may have to be asked for again.
+  const sent = page.getByLabel(/^You: From (one|two)$/);
+  const first = await sent.textContent();
+  await page.getByRole("button", { name: /^(Earlier|Later) version$/, disabled: false }).first().click();
+  await expect(sent).not.toHaveText(first);
 });
 
 test("signs in with Phala as well", async ({ page }) => {

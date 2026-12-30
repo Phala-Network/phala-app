@@ -85,6 +85,8 @@ test("a reply of four minutes arrives over one connection, and over a lost one",
   let followed = 0;
   second.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) followed++; });
 
+  await send(page, "Hello machine");
+  await expect(page.getByText("You said: Hello machine")).toBeVisible(long);
   await page.getByRole("button", { name: /^Model: / }).click();
   await page.getByRole("option", { name: "Long" }).click();
   await send(page, "Count");
@@ -94,7 +96,7 @@ test("a reply of four minutes arrives over one connection, and over a lost one",
   await button(second, "Unlock").click();
   await button(second, "Not now").click(long);
   await second.getByRole("button", { name: "A title from the model" }).first().click(long);
-  await expect(second.getByText(/\bn5\b/)).toBeVisible(long);
+  await expect(second.getByText(/\bn5\b/).first()).toBeVisible(long);
   const before = followed;
 
   // One of the two leaves the network for a while, as on the way out of the house.

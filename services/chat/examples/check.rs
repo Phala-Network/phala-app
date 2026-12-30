@@ -3,11 +3,11 @@
 //! `cargo run --example check -- <https://instance> <compose hash> <file>`
 //! verifies its report up to Intel's root, sees that a wrong nonce and a wrong
 //! release are refused, times its quotes, and writes the sealing key to the
-//! file. Run again with the same file after a restart, it sees that the key is
-//! new and that the old one opens nothing.
+//! file. After a restart, `--restarted` as a fourth argument sees that the key is
+//! not the one in the file any more, and that the old one opens nothing.
 //!
-//! With a RedPill sign-in key on standard input it also has one short reply
-//! made, and reads it.
+//! With the key of a RedPill sign-in on standard input (not an API key) it also
+//! has one short reply made, and reads it.
 
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -108,7 +108,12 @@ async fn verify(
 async fn main() -> Result<(), Failure> {
     let mut args = std::env::args().skip(1);
     let (Some(url), Some(compose), Some(file)) = (args.next(), args.next(), args.next()) else {
-        return Err("usage: check <https://instance> <compose hash> <file>".into());
+        return Err("usage: check <https://instance> <compose hash> <file> [--restarted]".into());
+    };
+    let restarted = match args.next().as_deref() {
+        None => false,
+        Some("--restarted") => true,
+        Some(other) => return Err(format!("unknown argument {other}").into()),
     };
     let instance = Instance {
         http: reqwest::Client::builder().no_proxy().build()?,
@@ -162,7 +167,7 @@ async fn main() -> Result<(), Failure> {
     }
 
     println!("4. A restart");
-    if file.exists() {
+    if restarted {
         let old = std::fs::read(file)?;
         expect("the sealing key is new", old != key);
         let device = Device::stranger(&instance.url, "redpill", "none").await;
@@ -173,7 +178,7 @@ async fn main() -> Result<(), Failure> {
         let refused = device.post(sealed).await.status();
         expect("a request sealed to the old key is refused", refused == 400);
     } else {
-        println!("       Restart the instance, then run this again with the same file.");
+        println!("       Restart the instance, then run this again with --restarted.");
     }
     std::fs::write(file, &key)?;
 

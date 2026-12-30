@@ -3,6 +3,7 @@
 //! environment, which its operator can change unseen, comes only
 //! `DATABASE_URL`.
 
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
@@ -54,7 +55,7 @@ type Failure = Box<dyn std::error::Error>;
 async fn main() -> ExitCode {
     // Other crates could log what they handle.
     tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer())
+        .with(tracing_subscriber::fmt::layer().with_ansi(std::io::stdout().is_terminal()))
         .with(Targets::new().with_target("chat_service", tracing::Level::INFO))
         .init();
     match serve().await {

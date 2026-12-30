@@ -16,6 +16,7 @@ mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-st
 
 [dependencies]
 private-ai-proxy-core = { path = "../../core" }
+chat-host = { path = "../chat-host" }
 nsh-core = "=0.10.0"
 base64 = "0.23"
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }

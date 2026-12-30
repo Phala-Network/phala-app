@@ -4,7 +4,8 @@ import { Chat } from "../Chat";
 import { openDevice, vaultDevice } from "../device-web";
 import { readPdf } from "../documents/pdf-web";
 import { passkeysOf } from "../service/passkey";
-import { type Releases, webPlatform } from "../service/platform-web";
+import type { Releases } from "../service/channel";
+import { webPlatform } from "../service/platform-web";
 import { type SignInConfig, webSignIn } from "../sign-in-web";
 import { start } from "./start";
 

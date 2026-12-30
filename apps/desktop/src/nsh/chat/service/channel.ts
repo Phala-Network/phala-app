@@ -1,6 +1,6 @@
 // What a platform brings to reach the chat service: the sealed channel, the
 // encryption of chats, and the check of a gateway's report. The rest is shared.
-import type { ChannelProof, Receipt } from "../engine/types";
+import { type ChannelProof, ChatError, type Receipt } from "../engine/types";
 
 export interface SealedRequest {
   method: "GET" | "PUT" | "POST" | "DELETE";
@@ -51,9 +51,39 @@ export interface GatewayReport {
   report: Readonly<Record<string, unknown>>;
 }
 
+export interface Releases {
+  /** The chat service's own, `sealed-service-measurements/v1`. */
+  service: readonly object[];
+  /** The gateways' that may have signed a receipt. */
+  gateway: readonly object[];
+}
+
 export interface ServicePlatform {
   openChannel(origin: string): SealedChannel;
   cipher: RecordCipher;
   /** Why the receipt proves nothing: its signature, or the hardware and release behind the key. Nothing when it does. */
   refuteReceipt(receipt: Receipt, gateway: GatewayReport): Promise<string | undefined>;
+}
+
+/** What an error of the channel leaves open: whether the request arrived. The web's verifier and the native module name them alike. */
+export function channelError({ code, status, message }: { code?: unknown; status?: unknown; message: string }): ChatError {
+  switch (code) {
+    case "attestation":
+      return new ChatError("verification", message);
+    case "refused":
+      return status === 413 ? new ChatError("tooLarge", "The request is too large.") : new ChatError("network", message);
+    case "date":
+      return new ChatError("network", "The clock of this device is wrong.");
+    case "unsupported-request":
+      return new ChatError("invalidRequest", message);
+    case "signed-out":
+      return new ChatError("unauthorized", message);
+    // The new key is checked before the next request.
+    case "ohttp-key":
+    case "incomplete":
+    case "invalid-response":
+      return new ChatError("interrupted", message);
+    default:
+      return new ChatError("network", "The service could not be reached.");
+  }
 }

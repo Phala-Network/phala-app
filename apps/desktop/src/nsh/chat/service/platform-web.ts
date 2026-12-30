@@ -1,21 +1,14 @@
 // The chat service from a browser. The verifier and the encryption are large, so
 // they load with the first use. chat-web/build.mjs builds them.
 import { host } from "nsh";
-import { type ChannelCheckId, type ChannelProof, ChatError } from "../engine/types";
-import type { SealedChannel, ServicePlatform } from "./channel";
+import type { ChannelCheckId, ChannelProof } from "../engine/types";
+import { channelError, type Releases, type SealedChannel, type ServicePlatform } from "./channel";
 import type { Transcript } from "./web/verifier.js";
 import wasm from "./web/records.wasm?url";
 
 export interface Credential {
   issuer: string;
   token: string;
-}
-
-export interface Releases {
-  /** The chat service's own, `sealed-service-measurements/v1`. */
-  service: readonly object[];
-  /** The gateways' that may have signed a receipt. */
-  gateway: readonly object[];
 }
 
 const verifier = () => import("./web/verifier.js");
@@ -45,25 +38,11 @@ function proofOf({ lines, composeHash, verification, report, nonce }: Transcript
 
 function openChannel(origin: string, releases: Releases, credential: () => Credential): SealedChannel {
   const client = verifier().then(({ createOhttpFetch }) => createOhttpFetch({ gateway: origin, acceptedReleases: releases.service }));
-  /** What a failure leaves open: whether the request arrived. */
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {
     const { OhttpError } = await verifier();
-    if (!(error instanceof OhttpError)) throw new ChatError("network", "The service could not be reached.");
-    switch (error.code) {
-      case "attestation":
-        if (error.transcript) report?.(proofOf(error.transcript));
-        throw new ChatError("verification", error.message);
-      case "refused":
-        if (error.status === 413) throw new ChatError("tooLarge", "The request is too large.");
-        throw new ChatError("network", error.message);
-      case "date":
-        throw new ChatError("network", "The clock of this device is wrong.");
-      case "unsupported-request":
-        throw new ChatError("invalidRequest", error.message);
-      default:
-        // The new key is checked before the next request.
-        throw new ChatError("interrupted", error.message);
-    }
+    if (!(error instanceof OhttpError)) throw channelError({ message: "" });
+    if (error.transcript) report?.(proofOf(error.transcript));
+    throw channelError(error);
   };
   return {
     async confirm(_signal, report) {

@@ -193,6 +193,15 @@ commands! {
     GetAccountBalance { target: AccountBalanceTarget } -> Option<AccountBalance>;
     PollAccountLogin { id: String } -> Option<AccountLoginDetails>;
     CancelAccountLogin { id: String } -> ();
+    /// The key of a finished sign-in, for the chat in this app. Only its native
+    /// side asks for it: the renderer method table does not forward this.
+    FinishChatLogin {
+        id: String,
+        profile: ConfidentialProfileInput,
+        workspace_id: Option<i64>,
+    } -> String;
+    /// Ends that key at the provider.
+    EndChatKey { provider: ServiceProvider, key: String } -> ();
     ActivateProfile { profile_id: String } -> AppStateWire;
     DeleteProfile { profile_id: String } -> AppStateWire;
     ClearApiKey -> AppStateWire;

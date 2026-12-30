@@ -85,6 +85,12 @@ export interface DesktopApi {
     remove(account: string, key: string): Promise<void>;
     clear(account: string): Promise<void>;
   } | undefined;
+  /** The chat's own key, which stays on the native side; desktop only. */
+  chatSignIn: {
+    /** Takes the key of an account login that was authorized. */
+    finish(id: string, profile: ConfidentialProfileInput, workspaceId?: number): Promise<void>;
+    signOut(): Promise<void>;
+  } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;
   requestNotificationPermission(): Promise<NotificationPermissionStatus>;

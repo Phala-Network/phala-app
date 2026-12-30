@@ -2,10 +2,11 @@ use std::{
     fs, io,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 
 use nsh_core::{data_dir, prelude::*};
+use private_fs::{publish, Publish};
 use uuid::Uuid;
 
 use crate::failure;
@@ -13,7 +14,7 @@ use crate::failure;
 /// Stands for `/` in a file's name, as no key has one.
 const SLASH: &str = "_";
 /// What an interrupted write leaves.
-const PART: &str = ".part";
+const PART: &str = ".tmp";
 
 /// Where all copies are.
 pub fn copies() -> Option<PathBuf> {
@@ -79,16 +80,11 @@ async fn with_files<T: Send + 'static>(
 
 struct Files {
     dir: PathBuf,
-    /// Held while writing, so that two writes of one value do not share a file.
-    writing: Mutex<()>,
 }
 
 impl Files {
     fn new(dir: PathBuf) -> Self {
-        Self {
-            dir,
-            writing: Mutex::default(),
-        }
+        Self { dir }
     }
 
     fn path(&self, key: &str) -> io::Result<PathBuf> {
@@ -106,17 +102,12 @@ impl Files {
         }
     }
 
-    /// In one step: a crash leaves the old value or the new one.
     fn set(&self, key: &str, value: &str) -> io::Result<()> {
         let path = self.path(key)?;
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         fs::create_dir_all(&self.dir)?;
-        let part = path.with_extension(&PART[1..]);
-        let mut file = fs::File::create(&part)?;
-        file.write_all(value.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(part, path)
+        publish(&path, Publish::Replace, |file| {
+            file.write_all(value.as_bytes())
+        })
     }
 
     fn remove(&self, key: &str) -> io::Result<()> {
@@ -159,7 +150,7 @@ mod tests {
         files.set("record/a-1/b", "one").unwrap();
         files.set("record/a-1/b", "two").unwrap();
         files.set("cursor/", "3").unwrap();
-        fs::write(dir.path().join("vault/record_c.part"), "cut").unwrap();
+        fs::write(dir.path().join("vault/.record_c.x.tmp"), "cut").unwrap();
         let mut keys = Files::new(dir.path().join("vault")).keys().unwrap();
         keys.sort();
         assert_eq!(keys, ["cursor/", "record/a-1/b"]);
@@ -167,7 +158,7 @@ mod tests {
         files.remove("record/a-1/b").unwrap();
         files.remove("record/a-1/b").unwrap();
         assert_eq!(files.get("record/a-1/b").unwrap(), None);
-        for outside in ["", "../a", "a_b", "a.part", "a\\b"] {
+        for outside in ["", "../a", "a_b", "a.tmp", "a\\b"] {
             assert!(files.set(outside, "x").is_err(), "{outside}");
         }
     }

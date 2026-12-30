@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 
 pub use chat_channel::Credential;
 pub use copy::copies;
-pub use sealed_values::{Opened, SealedValues};
+pub use sealed_values::{Opened, SealedValues, KEY_SERVICE};
 pub use sign_in::{forget_sign_in, keep_sign_in, SignIn};
 pub use values::keep_values_with;
 

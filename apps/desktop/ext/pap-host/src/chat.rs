@@ -89,7 +89,7 @@ fn issuer(provider: ServiceProvider) -> Result<&'static str, String> {
 
 #[cfg(test)]
 mod tests {
-    use chat_host::Opened;
+    use chat_host::{Opened, KEY_SERVICE};
     use sha2::{Digest, Sha256};
 
     use super::*;
@@ -126,11 +126,8 @@ mod tests {
         first.set(&account, "one", "text").unwrap();
         let again = values(&credential_store().unwrap());
         assert_eq!(again.open(&account).unwrap(), ready(&[("one", "text")]));
-        // Installed apps find their keys by these names.
         let name = hex::encode(Sha256::digest(&account));
-        let entry = store
-            .build("org.dstack.private-ai-proxy.chat", &name, None)
-            .unwrap();
+        let entry = store.build(KEY_SERVICE, &name, None).unwrap();
         assert!(entry.get_password().is_ok());
         drop(cleared);
         assert!(matches!(

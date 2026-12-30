@@ -471,6 +471,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "backon"
+version = "1.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb749c29d5eec277b9d87fa91883d43b3c11057adf8c4c6e1a257943ecbcdf9b"
+dependencies = [
+ "fastrand",
+]
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -888,6 +897,41 @@ dependencies = [
  "tokio",
  "url",
  "webpki-roots 1.0.12",
+ "zeroize",
+]
+
+[[package]]
+name = "chat-host"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "chat-channel",
+ "chat-records",
+ "hex",
+ "keyring-core",
+ "nsh-core",
+ "private-fs",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "chat-records"
+version = "0.17.0"
+dependencies = [
+ "chacha20poly1305",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "uuid",
+ "wasm-bindgen",
  "zeroize",
 ]
 
@@ -4188,8 +4232,8 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "block2",
- "chacha20poly1305",
  "chat-channel",
+ "chat-host",
  "futures-util",
  "hex",
  "keyring-core",
@@ -4202,16 +4246,13 @@ dependencies = [
  "objc2-foundation",
  "objc2-local-authentication",
  "objc2-ui-kit",
- "security-framework",
  "serde",
  "serde_json",
  "test-hardware",
- "thiserror 2.0.27",
  "tokio",
- "tokio-util",
  "tower",
+ "tracing",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -4421,6 +4462,17 @@ dependencies = [
  "primefield",
  "serdect",
  "wnaf",
+]
+
+[[package]]
+name = "private-fs"
+version = "0.17.0"
+dependencies = [
+ "backon",
+ "libc",
+ "tempfile",
+ "thiserror 2.0.27",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5856,6 +5908,19 @@ checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
 dependencies = [
  "filetime",
  "libc",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.4",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -4237,7 +4237,6 @@ name = "private-ai-proxy-core"
 version = "0.17.0"
 dependencies = [
  "axum",
- "backon",
  "hex",
  "http-body-util",
  "hyper",

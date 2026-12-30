@@ -76,17 +76,14 @@ jobs:
       - name: Build the mock service
         working-directory: apps/desktop/ext/phone-host
         run: cargo build --locked --example mock-service --features mock-service
+      - run: node scripts/stage-phone.mjs
       - name: Package Chat
         run: |
-          node scripts/stage-phone.mjs
           nsh package .nsh/phone --target ios-simulator --out "$RUNNER_TEMP/chat"
           du -sh "$RUNNER_TEMP"/chat/*.app
       - name: Package the probe app
         if: ${{ !cancelled() }}
-        working-directory: apps/desktop/ext/phone-host
-        run: |
-          cp channel.ts files.ts storage.ts probe/
-          (cd probe && nsh package . --target ios-simulator --out "$RUNNER_TEMP/probe")
+        run: (cd .nsh/probe && nsh package . --target ios-simulator --out "$RUNNER_TEMP/probe")
       # Before the tests, so that a failing one does not lose a long build.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() }}

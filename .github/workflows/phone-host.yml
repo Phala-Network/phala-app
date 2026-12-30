@@ -53,13 +53,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features mock-service -- -D warnings
       - run: cargo test --locked --features mock-service
-      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
-        with: { version: v0.10.0 }
-      - name: Type check
-        run: |
-          # NSH takes only files inside an app's directory.
-          cp channel.ts files.ts storage.ts probe/
-          nsh check probe
       - name: No proxy crate and no test hardware
         run: |
           for crate in . ../chat-host; do
@@ -73,10 +66,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [probe, chat]
+        app: [probe, phone]
     name: android (${{ matrix.app }})
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    env: { APP: "${{ matrix.app }}" }
     steps:
       - *checkout
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -99,25 +93,18 @@ jobs:
       - name: Build the mock service
         if: matrix.app == 'probe'
         run: cargo build --locked --example mock-service --features mock-service
-      - name: Stage the probe
-        if: matrix.app == 'probe'
-        run: |
-          cp channel.ts files.ts storage.ts probe/
-          echo "APP=$PWD/probe" >> "$GITHUB_ENV"
-      - name: Stage Chat
-        if: matrix.app == 'chat'
+      - name: Stage the app
         working-directory: apps/desktop
         run: |
           # The check builds the modules for this computer, where the recorder needs ALSA.
           sudo apt-get install -y -qq --no-install-recommends libasound2-dev > /dev/null
           npm ci --ignore-scripts
           node scripts/stage-phone.mjs
-          nsh check .nsh/phone
-          echo "APP=$PWD/.nsh/phone" >> "$GITHUB_ENV"
+          nsh check ".nsh/$APP"
       - name: Package
         run: |
           rm -f ~/.android/debug.keystore
-          (cd "$APP" && nsh package . --target android --abi x86_64 --out "$RUNNER_TEMP/out")
+          (cd "../../.nsh/$APP" && nsh package . --target android --abi x86_64 --out "$RUNNER_TEMP/out")
           cp "$(find "$RUNNER_TEMP/out" -name '*.apk')" "$RUNNER_TEMP/app.apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/app.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
       # Before the emulator, so that a failing test does not lose a long build.
@@ -165,6 +152,7 @@ jobs:
           rustup target add aarch64-linux-android
       - name: Package the probe app
         run: |
-          cp channel.ts files.ts storage.ts probe/
-          (cd probe && nsh package . --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk")
+          npm ci --ignore-scripts --prefix ../..
+          node ../../scripts/stage-phone.mjs
+          (cd ../../.nsh/probe && nsh package . --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk")
           unzip -lv "$(find "$RUNNER_TEMP/apk" -name '*.apk')" | grep -E 'lib/|files$'

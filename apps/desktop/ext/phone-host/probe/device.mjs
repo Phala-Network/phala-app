@@ -49,7 +49,13 @@ function android(app) {
       shell("input text 1234");
       shell("input keyevent KEYCODE_ENTER");
     },
-    refuse: async () => shell("input keyevent KEYCODE_BACK"),
+    async refuse() {
+      // The first may close only the keyboard.
+      while (/Confirm/.test(focus())) {
+        shell("input keyevent KEYCODE_BACK");
+        await sleep(1000);
+      }
+    },
     /** Shows the notifications that came. */
     notifications: () => shell("cmd statusbar expand-notifications"),
     addPhoto(file) {

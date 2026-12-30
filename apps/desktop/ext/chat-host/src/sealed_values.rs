@@ -35,8 +35,8 @@ const VERSION: u8 = 1;
 const HEADER: usize = MAGIC.len() + 1;
 const NONCE: usize = 24;
 const EXTENSION: &str = "chat";
-/// The credential's service name, beside the account it belongs to.
-const SERVICE: &str = "org.dstack.private-ai-proxy.chat";
+/// The service name of every key in the credential store, beside the account it belongs to.
+pub const KEY_SERVICE: &str = "org.dstack.private-ai-proxy.chat";
 
 /// What a file holds.
 #[derive(Serialize, Deserialize)]
@@ -182,7 +182,7 @@ impl SealedValues {
         #[cfg(not(target_os = "ios"))]
         let modifiers = None;
         let store = state.store.as_ref()?;
-        store.build(SERVICE, &digest(account), modifiers).ok()
+        store.build(KEY_SERVICE, &digest(account), modifiers).ok()
     }
 
     fn cipher(
@@ -473,7 +473,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let keys = store();
         let refuse = |error| {
-            let entry = keys.build(SERVICE, &digest("alice"), None).unwrap();
+            let entry = keys.build(KEY_SERVICE, &digest("alice"), None).unwrap();
             let credential: &mock::Cred = entry.as_any().downcast_ref().unwrap();
             credential.set_error(error);
         };

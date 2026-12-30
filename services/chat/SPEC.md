@@ -148,12 +148,13 @@ Worst case: somebody who holds a sign-in key for `d` days makes a person hold 8 
 
 - Before anything is sent, the gateway must show a fresh report that passes five checks: quote signed by the hardware vendor, nonce and keyset bound, not expired, one listed release matched as a whole (§6), which must list the gateway's host, and the TLS key of this very connection attested. Otherwise nothing is sent. The key is pinned, and the check repeats every 10 min and whenever the key changes. Hardware whose firmware the vendor calls outdated is accepted with a warning in the log.
 - Key custody needs no check of its own: the release names the KMS that gave the gateway its keys.
-- Requests send `aci_verified: true`; models come from TEE-only hostnames, for both brands.
+- For both brands the service talks to one gateway, which serves only models that run in verified hardware. Requests send `aci_verified: true`.
+- Which machines may serve a model is decided by the gateway's signed list of model releases. The gateway holds a model to it only if the list names that model, so the service asks for the list with every check of the gateway, offers only the models that the list enforces, and sends nothing for any other. It relies on the list only if the gateway has confirmed within 24 hours that it is the newest.
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
 - A person is `(issuer, user id)`. The two brands are not merged. The id must be stable: without one the sign-in is refused, and a user name is never used instead.
 - Chats belong to the person, in every workspace; a run is billed to the workspace of the key.
 - Phala keys without a `client_id` are refused, as keys made by hand may be shared. That guards against mistakes and is no security boundary: a client chooses its own `client_id`.
-- Gateway receipts live one hour in one replica's memory, so the service fetches each at once and checks body hashes. The client checks signature, keyset and verified upstream, but cannot tell that a receipt belongs to this text (§7).
+- Gateway receipts live one hour in one replica's memory, so the service fetches each at once. It passes on only one that names the bodies sent and received, the model asked for and a route to it, and says that the upstream was verified because it had to be. Without one a reply counts as not proven. That is found out after the reply, never before it is sent. The client checks signature, keyset and verified upstream, but cannot tell that a receipt belongs to this text (§7).
 
 ## 4. Storage
 
@@ -207,7 +208,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - It covers chat *and gateway* releases. The service reads the gateway entries every hour, and sends nothing to a gateway while it has no list that holds. The last list holds until it expires, after a restart too if the host of the list is down then.
 - Every client keeps the highest version of the entries that it accepted, and refuses a lower one. It uses a list only if timestamp, snapshot and entries belong together and are in date at that moment. It checks this itself, whatever its TUF library does. A client without that state (a new device, a service that lost its disk) accepts any list that has not expired.
 - Clients refresh daily, and once more before they refuse a release that is not listed. They refuse an expired list.
-- Gateway releases, Rapid included, must be listed before rollout or chat stops. So must a new TLS key. During a rollout both releases answer, so both stay listed.
+- Its gateway entries are releases of the one gateway that the service talks to (§3), and only of those that hold their models to the signed list of model releases. A release must be listed before rollout or chat stops. So must a new TLS key. During a rollout both releases answer, so both stay listed.
 - Two of three people sign with hardware keys, never the release author alone. They work the values out themselves where there is an independent source, which is not so for all of them: the README says what each rests on. CI signs only which list is the newest. What its key could do if stolen, the expiries and the signing ceremony: [release-list/README.md](release-list/README.md).
 - A test machine may name its gateway releases in its measured settings instead.
 
@@ -220,9 +221,9 @@ We review `tuf-browser` ourselves before launch.
 | Operator, database | §4 columns, sizes, times; can delete, withhold or roll back |
 | Cloud host, network | Addresses, timing, sizes |
 | Phala or RedPill account service | Credential, account, sign-in checks |
-| Gateway and model hardware | Text of the current request |
+| Gateway and model hardware | Text of the current request. The operator chooses the machines, among the listed releases |
 | Search provider, only if the user turned search on | The query, the service's address and the time; not the user, their address or the chat |
-| Gateway control plane | Key hash, model, token counts, price, prompt-cache key |
+| Gateway control plane | Key hash, model, token counts, price; whether tools or images are used, settings for reasoning and format; times, status and route; a keyed fingerprint that links the requests of one conversation. No text |
 
 **The database may refuse access, never grant it.** Text and keys in memory are given out only for what the request itself proves: a credential its issuer confirms, the access secret, or a chat key that opens the record. A database row may lead to a refusal, a deletion or ciphertext, and to nothing else. By place:
 
@@ -237,12 +238,14 @@ Remaining risks:
 
 - **Web search** gives words of a chat to a company outside verified hardware. Nothing technical binds what it keeps; only a contract does (zero retention). Queries sent close together may show that they come from one person. A malicious page can shape the answer and the next query.
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
+- **The gateway's control plane** is run by the operator outside secure hardware, and its address is not part of what the holders sign, nor that it is reached over TLS. It can refuse a request, choose among the routes to verified models, and change settings such as reasoning. If it sends a request to another model, the reply counts as not proven. It also says which user a request belongs to. If it names one user for several people, they share a prompt cache, and one of them could guess from response times what another has sent.
+- **The list of model releases** is signed by a workflow of its repository, not by the holders of ours. Whoever can merge there can add a release. That is weaker than two of three people with hardware keys, but every signature is in a public log, so an addition cannot be hidden.
 - Whoever controls the gateway's key policy could admit a bad gateway release holding the same keys.
 - **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
 - **A leaked sign-in key** shows how many vaults a person has, and of each its id, the days it was made and last used, its key version, its wrapped keys with their kinds, and the day of a pending deletion. It can spend the account's credit at the gateway, and once that is used up nobody gets new replies. It can use up the person's web searches of the day. Alone, it can neither read, change, hide nor delete an existing vault, nor stop its use. What it can do until it is revoked: make vaults, and so keep the person from making a *new* one, for up to a day longer; and leave them with only 64 MiB for it until the others are gone.
 - **A vault unused for 90 days** can be deleted by whoever has the sign-in key: they ask, and nobody uses it. The service cannot tell a lost key from a long absence. Any device that comes back in time cancels it, and tells the user that somebody asked.
 - **An old release list:** a stolen CI key can hide a withdrawal for up to 30 days, and bring a release that was withdrawn in that time back to a client that has not seen the withdrawal. It cannot add a release. The host cannot do the same by setting the clock of the service back, as the setting that prevents it and the list of time servers are measured (§6). It rests on those servers: a host that also has the key of one of them could.
-- **Who gives the machines their keys:** where the KMS has a contract on a public chain, anybody can compare the KMS key in a release with the one in the contract and read there which KMS versions and app releases may get keys, though not foresee what the contract's owner allows next. "Phala KMS" has none that we know of, so an outsider can check only that a machine got its keys from the KMS key that the holders signed, and must take the operator's word for what else that KMS admits. The app-id is then a name without a rule behind it, and the holders cannot check more than an outsider can. The service keeps no chat under such a key (§2).
+- **Who gives the machines their keys:** where the KMS has a contract on a public chain, anybody can compare the KMS key in a release with the one in the contract and read there which KMS versions and app releases may get keys, though not foresee what the contract's owner allows next. A KMS that asks no contract leaves an outsider to check only that a machine got its keys from the KMS key that the holders signed, and to take the operator's word for what else it admits. The app-id is then a name without a rule behind it, and the holders cannot check more than an outsider can. The service keeps no chat under such a key (§2).
 - **Outdated firmware:** hardware that the vendor calls outdated is accepted, as fixes reach hosts late. A client shows the vendor's status in its expert details.
 - Hardware attacks, bugs in reviewed code, compromised devices, undetected rollback on a new device.
 
@@ -293,6 +296,7 @@ Public text may use a sentence only when its row says "enforced" and the release
 | We do not store your sign-in key | It is held in memory, and cached only as a hash | `no_content_reaches_the_logs_or_the_database` | Enforced |
 | Deleting a chat removes its content, from backups after 7 days | One transaction removes the key, stops runs and hides the content, which is then removed; backup expiry is a database setting | `a_large_deletion_leaves_the_vault_usable_and_may_break_off`, `nothing_of_a_deleted_chat_can_be_followed`, `deleting_a_chat_stops_its_run_on_another_instance` | Not yet: backups |
 | The gateway is checked before anything is sent | §3, five checks, nothing sent otherwise | `nothing_is_sent_to_a_gateway_that_does_not_prove_itself`, `a_quote_that_no_hardware_signed_is_refused`, `a_gateway_with_a_new_key_proves_itself_again`, `only_releases_on_a_list_that_holds_are_accepted` | Not yet: a list signed by the real holders, real hardware |
+| A prompt goes only to a model whose releases are on a signed list | §3, the gateway's list | `only_a_model_that_the_gateway_holds_to_its_list_gets_a_prompt`, `nothing_is_sent_to_a_gateway_that_does_not_prove_itself` | Not yet: a listed gateway release |
 | Messages are encrypted on your device | The service takes only sealed requests; clients must seal | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed` | Not yet: clients |
 | Messages are opened only inside verified secure hardware | The service's proof (§2), the client's check of it, the gateway's check of the model | `an_instance_proves_the_key_it_opens_requests_with`, `a_machine_that_cannot_prove_itself_serves_nobody` | Not yet: a list signed by the real holders, clients, real hardware |
 | We do not have your key | The API has no field for the account key; clients must keep it | None | Not yet: clients |

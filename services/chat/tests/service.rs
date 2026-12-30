@@ -2026,6 +2026,20 @@ async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
             "an edited log",
             Shown::new(Machine::running("gateway").with_edited_log()),
         ),
+        (
+            "a list of models that it has not confirmed since it started",
+            Shown {
+                list_verified_at: None,
+                ..good()
+            },
+        ),
+        (
+            "one that it confirmed long ago",
+            Shown {
+                list_verified_at: Some(now() - 25 * 60 * 60),
+                ..good()
+            },
+        ),
     ];
     for (case, shown) in cases {
         *upstream.shown.lock().unwrap() = shown;
@@ -2047,6 +2061,32 @@ async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
     // The old report is refused for its nonce, and not only for what follows.
     let logs = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
     assert!(logs.contains("Binding: "));
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_a_model_that_the_gateway_holds_to_its_list_gets_a_prompt(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let models = device.get("/v1/models").await.json().await;
+    let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
+    assert_eq!(models["data"], json!([entry("Quick"), entry("slow")]));
+    for model in ["unlisted", "optional"] {
+        let (run, status, _) = start(&device, model).await;
+        assert_eq!(status, 201);
+        assert_eq!(device.ended(run).await["error"], "modelUnavailable");
+    }
+    assert!(upstream.calls.lock().unwrap().replies.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_receipt_that_names_another_model_proves_nothing(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("strayed", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    assert_eq!(device.ended(run).await["state"], "done");
+    let stored = chat.read(&device, reply).await;
+    assert_eq!(text_of(&stored), words(5));
+    assert!(stored["responses"][0].get("receipt").is_none());
 }
 
 #[sqlx::test(migrations = false)]

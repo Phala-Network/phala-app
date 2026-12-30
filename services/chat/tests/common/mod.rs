@@ -79,6 +79,8 @@ pub struct Shown {
     pub nonce: Option<String>,
     /// The paths whose header it obeys.
     pub obeys_header_at: Vec<&'static str>,
+    /// When it confirmed its list of model releases, in Unix seconds.
+    pub list_verified_at: Option<u64>,
 }
 
 impl Shown {
@@ -90,6 +92,7 @@ impl Shown {
             not_after: u64::MAX >> 11,
             nonce: None,
             obeys_header_at: vec!["/v1/audio/transcriptions"],
+            list_verified_at: Some(now()),
         }
     }
 
@@ -162,7 +165,8 @@ pub struct Upstream {
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
 /// `curious` (searches as often as it may, for the last message),
-/// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text) and `poor` (no credit).
+/// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
+/// `poor` (no credit) and `strayed` (its receipt names another model).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
     let issuers = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -185,10 +189,15 @@ pub async fn upstream() -> Upstream {
         .route("/v1/aci/receipts/{id}", get(receipt))
         .route(
             "/v1/models",
-            get(async || Json(json!({ "data": [{ "id": "quick" }] }))),
+            get(async || {
+                let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
+                let ids = ["Quick", "optional", "slow", "unlisted"];
+                Json(json!({ "data": ids.map(entry) }))
+            }),
         )
         .layer(middleware::from_fn_with_state(upstream.clone(), hear))
         .route("/v1/aci/attestation", get(attestation))
+        .route("/v1/accepted-releases", get(accepted_releases))
         .layer(DefaultBodyLimit::disable())
         .with_state(upstream.clone());
     let port = Port(gateway, upstream.shown.clone());
@@ -212,6 +221,31 @@ async fn attestation(
 ) -> Json<Value> {
     assert!(!headers.contains_key(header::AUTHORIZATION));
     Json(upstream.shown.lock().unwrap().report(&query["nonce"]))
+}
+
+/// The list that the gateway holds its models to. It names `optional`, but does
+/// not enforce anything for it, and says nothing of `unlisted`.
+async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
+    let scripts = [
+        "QUICK", "slow", "endless", "flood", "curious", "noisy", "broken", "poor", "strayed",
+    ];
+    let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
+    let finishing = reasons.map(|reason| format!("finish:{reason}"));
+    Json(json!({
+        "sha256": "00",
+        "sequence": 7,
+        "verified_at": upstream.shown.lock().unwrap().list_verified_at,
+        "list": {
+            "schema": "accepted-releases/v1",
+            "sequence": 7,
+            "workloads": {
+                "scripts": { "models": scripts, "enforce": true, "releases": [] },
+                "others": { "models": finishing, "enforce": true, "releases": [] },
+                "sound": { "models": ["quick", "speech"], "enforce": true, "releases": [] },
+                "loose": { "models": ["optional"], "enforce": false, "releases": [] },
+            },
+        },
+    }))
 }
 
 fn user(headers: &HeaderMap) -> Option<String> {
@@ -258,15 +292,27 @@ impl Drop for Watch {
 }
 
 impl Upstream {
-    fn issue_receipt(&self, id: String, sent: impl AsRef<[u8]>, received: impl AsRef<[u8]>) {
+    /// Of `strayed` it says that another model answered.
+    fn issue_receipt(
+        &self,
+        id: String,
+        model: &str,
+        sent: impl AsRef<[u8]>,
+        received: impl AsRef<[u8]>,
+    ) {
         let nonce = "00".repeat(32);
         let keyset = self.shown.lock().unwrap().report(&nonce)["workload_keyset_digest"].clone();
         let named = |hash: &[u8]| format!("sha256:{}", hex::encode(hash));
+        let served = if model == "strayed" { "quick" } else { model };
         let receipt = json!({
             "workload_keyset_digest": keyset,
+            "model": model,
             "receipt_id": id,
             "event_log": [
                 { "type": "request.received", "body_hash": named(sent.as_ref()) },
+                { "type": "route.selected", "target_route_id": format!("stand-in:{served}") },
+                { "type": "upstream.verified", "result": "verified", "required": true,
+                  "model_id": "script", "session_id": "00".repeat(32) },
                 { "type": "response.returned", "body_hash": named(received.as_ref()) },
             ],
         });
@@ -285,6 +331,7 @@ async fn transcriptions(
     DefaultBodyLimit::disable().apply(&mut request);
     let mut form = Multipart::from_request(request, &()).await.unwrap();
     let mut fields = Vec::new();
+    let mut model = String::new();
     while let Some(field) = form.next_field().await.unwrap() {
         let name = field.name().unwrap().to_owned();
         if name != "file" {
@@ -297,6 +344,7 @@ async fn transcriptions(
             media_type: field.content_type().unwrap().to_owned(),
             content: field.bytes().await.unwrap(),
         };
+        model = recording.fields[0].1.clone();
         upstream.calls.lock().unwrap().recordings.push(recording);
     }
     assert!(fields.is_empty(), "the file comes last");
@@ -304,7 +352,12 @@ async fn transcriptions(
         json!({ "text": "A planted sentence.", "usage": { "type": "duration", "seconds": 3 } });
     let answer = answer.to_string();
     let id = Uuid::new_v4().to_string();
-    upstream.issue_receipt(id.clone(), Sha256::digest(&body), Sha256::digest(&answer));
+    upstream.issue_receipt(
+        id.clone(),
+        &model,
+        Sha256::digest(&body),
+        Sha256::digest(&answer),
+    );
     ([("x-receipt-id", id)], answer).into_response()
 }
 
@@ -413,7 +466,7 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
             yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
         }
         hash.update("data: [DONE]\n\n");
-        upstream.issue_receipt(receipt_id, Sha256::digest(&body), hash.finalize());
+        upstream.issue_receipt(receipt_id, &model, Sha256::digest(&body), hash.finalize());
         watch.1 = true;
         yield Bytes::from_static(b"data: [DONE]\n\n");
     };
@@ -1034,6 +1087,12 @@ pub fn text_of(reply: &Value) -> String {
         .filter(|part| part["type"] == "text")
         .map(|part| part["text"].as_str().unwrap())
         .collect()
+}
+
+/// In Unix seconds.
+pub fn now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_secs()
 }
 
 pub fn words(count: usize) -> String {

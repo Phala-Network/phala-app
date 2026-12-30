@@ -211,7 +211,7 @@ impl Job {
     ) -> Result<(Exchange, Option<Wish>), Outcome> {
         let active = self.active.clone();
         let issuer = self.issuer.clone();
-        let request = issuer.gateway.reply(&self.credential, body);
+        let request = issuer.gateway.reply(&self.credential, &self.model, body);
         let mut reply = tokio::select! {
             biased;
             () = active.stop.cancelled() => return Err(Outcome::Stopped),

@@ -22,7 +22,7 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::Stream;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -402,14 +402,14 @@ async fn delete_vault(State(app): State<App>, member: Member) -> Result<StatusCo
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn models(caller: Caller) -> Result<Response> {
+async fn models(caller: Caller) -> Result<Json<Value>> {
     let models = caller
         .sign_in
         .issuer
         .gateway
         .models(&caller.sign_in.credential)
         .await?;
-    Ok(([(header::CONTENT_TYPE, "application/json")], models).into_response())
+    Ok(Json(json!({ "object": "list", "data": models })))
 }
 
 async fn features(State(app): State<App>, _member: Member) -> Response {

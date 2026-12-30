@@ -505,21 +505,28 @@ mod tests {
         lost.set("alice", "one", "new").unwrap();
     }
 
-    /// The system's own store. CI runs it where one exists:
-    /// `cargo test -- --ignored system_credential_store`.
+    /// The system's own store, with a throwaway account that is gone after it:
+    /// `cargo test --lib -- --ignored system_credential_store`. For CI and
+    /// containers, not for a machine whose key store somebody uses.
     #[test]
     #[ignore = "uses the system's credential store"]
     fn the_system_credential_store_keeps_a_key() {
+        struct Cleared<'a>(&'a ChatHistory, &'a str);
+        impl Drop for Cleared<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.clear(self.1);
+            }
+        }
         let temp = tempfile::tempdir().unwrap();
         let account = format!("test-{}", std::process::id());
         let store = credential_store().expect("a credential store");
         let first = history(temp.path(), &store);
+        let cleared = Cleared(&first, &account);
         assert_eq!(first.open(&account).unwrap(), ready(&[], 0));
         first.set(&account, "one", "text").unwrap();
         let again = history(temp.path(), &credential_store().unwrap());
-        let opened = again.open(&account);
-        again.clear(&account).unwrap();
-        assert_eq!(opened.unwrap(), ready(&[("one", "text")], 0));
+        assert_eq!(again.open(&account).unwrap(), ready(&[("one", "text")], 0));
+        drop(cleared);
         assert!(matches!(
             again.entry(&account).unwrap().get_password(),
             Err(KeyringError::NoEntry)

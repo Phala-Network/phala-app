@@ -83,6 +83,7 @@ export interface DesktopApi {
     open(account: string): Promise<{ state: string; items?: [string, string][] }>;
     set(account: string, key: string, data: string): Promise<void>;
     remove(account: string, key: string): Promise<void>;
+    clear(account: string): Promise<void>;
   } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;

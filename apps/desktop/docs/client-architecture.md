@@ -101,7 +101,8 @@ once per backend version.
   desktop Rust seals each value with a key in the system's key store
   (`device-native.ts`, `ext/pap-host/src/chat_history.rs`). Where a platform has
   no such store, or it is locked, drafts stay in memory and the app says so:
-  nothing is written unsealed.
+  nothing is written unsealed. When its key is gone while files remain, the
+  settings offer to delete them and start over (`KeyLost`).
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue

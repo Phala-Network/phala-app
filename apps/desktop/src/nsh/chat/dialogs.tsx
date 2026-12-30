@@ -39,6 +39,16 @@ export async function deleteForGood(store: ChatStore, { id, title }: Conversatio
   if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("bin.deleteNow"))) store.remove(id);
 }
 
+export async function keepDraftsAgain(store: ChatStore) {
+  if (!await confirmed(t("drafts.again"), t("drafts.againAbout"), t("drafts.againConfirm"))) return;
+  try {
+    await store.unsent.keepAgain();
+    notify(t("drafts.kept"));
+  } catch {
+    notify(t("drafts.unkept"), "danger");
+  }
+}
+
 export async function emptyBin(store: ChatStore) {
   if (await confirmed(t("bin.emptyTitle"), t("bin.emptyAbout"), t("bin.empty"))) store.emptyBin();
 }

@@ -93,6 +93,7 @@ export async function createBackend(): Promise<Backend> {
       open: (account) => invoke("chat_history_open", { account }),
       set: (account, key, data) => invoke("chat_history_set", { account, key, data }),
       remove: (account, key) => invoke("chat_history_remove", { account, key }),
+      clear: (account) => invoke("chat_history_clear", { account }),
     },
     requestNotificationPermission: () => invoke("request_notification_permission"),
     openNotificationSettings: () => invoke("open_notification_settings"),

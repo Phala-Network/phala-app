@@ -3,6 +3,7 @@
 import { batch, effect, signal, untracked } from "nsh";
 import { createDrafts, joinDrafts, type Kept, type Queued, type Sending } from "./engine/drafts";
 import type { ChatEngine } from "./engine/engine";
+import { KeyLost } from "./engine/sealed";
 import type { ChatStorage } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { AssistantMessage, Attachment, ChatState } from "./engine/types";
@@ -61,10 +62,16 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
 
   /** Whether this device keeps what is written here. Unset until that is known. */
   const lasting = signal<boolean | undefined>(undefined);
-  void device.then((opened) => lasting.set(Boolean(opened)), () => lasting.set(false));
-  const kept = device.then((opened) => opened && createDrafts({
-    storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)),
-  }), () => undefined);
+  /** Set when what was kept before cannot be read any more, and only deleting it lets anything be kept. */
+  const startOver = signal<(() => Promise<ChatStorage>) | undefined>(undefined);
+  const recordsIn = (opened: ChatStorage | undefined) => {
+    lasting.set(Boolean(opened));
+    return opened && createDrafts({ storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)) });
+  };
+  let kept = device.then(recordsIn, (error: unknown) => {
+    if (error instanceof KeyLost) startOver.set(error.startOver);
+    return recordsIn(undefined);
+  });
   const keep = (key: string) => untracked(() => {
     if (conversationOf(key)?.temporary) return;
     const { text, attachments } = drafts()[key] ?? NO_DRAFT;
@@ -166,7 +173,14 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
 
   const queue = () => queues()[place()] ?? [];
   return {
-    lasting,
+    lasting, startOver,
+    /** Deletes what this device cannot read any more, and keeps all that is written from now on. */
+    async keepAgain() {
+      const opened = await startOver()!();
+      kept = Promise.resolve(recordsIn(opened));
+      startOver.set(undefined);
+      for (const key of new Set([...Object.keys(drafts()), ...Object.keys(queues()), ...Object.keys(sending)])) keep(key);
+    },
     draft: () => drafts()[place()] ?? NO_DRAFT,
     writeDraft: (update: (draft: ComposerDraft) => ComposerDraft) => changeDraft(place(), update),
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */

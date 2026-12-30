@@ -30,6 +30,9 @@ export interface ChatHost {
    * - Make a new key only when the key store says that there is none. When it is
    *   locked, refuses or fails, reject. Never replace a key that may still be
    *   there, and never keep one anywhere else.
+   * - When there are values and the store says that their key is gone, reject with
+   *   `KeyLost`. The settings then offer to delete them and start over. Nothing
+   *   does so by itself: the key may be in a key store that is not in use now.
    * - After a rejection, or without this function, drafts and queued messages
    *   last until the app closes and nothing is written. The app says so by itself.
    * - Log neither key nor values.

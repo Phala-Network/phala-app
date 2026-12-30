@@ -1,4 +1,4 @@
-import { announce, effect, keymap, platform, signal, Text, View, type InputRef } from "nsh";
+import { announce, effect, keymap, platform, signal, Storage, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import type { Tone } from "../../shared/contracts";
 import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSource } from "../ui";
@@ -13,6 +13,7 @@ import type { ChatStore } from "./store";
 import type { ComposerDraft } from "./unsent";
 
 const LINE = 24;
+const UNKEPT = "chat.draftsUnkept";
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
 export interface Incoming {
@@ -192,6 +193,10 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
 function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }) {
   const { store } = props;
+  // Said until it was read once on this device, and always in the settings.
+  const told = signal(true);
+  void Storage.getItem(UNKEPT).then((value) => told.set(Boolean(value)), () => {});
+  const tell = () => { told.set(true); void Storage.setItem(UNKEPT, "1").catch(() => {}); };
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void } | undefined => {
     const { state } = store.channel();
     const { id, binnedUntil } = store.selected();
@@ -209,16 +214,17 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }
     if (state === "verified" && store.nearlyFull()) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.nearlyFull") };
     }
+    if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };
     return undefined;
   };
   return (
     <If when={reason()}>
       {(current) => (
         <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) border px-3 py-2"
-          classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning" }}>
+          classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning", "border-border bg-card": current().tone === "neutral" }}>
           <Icon source={current().icon} color={toneColor(current().tone)} />
           <Text class="min-w-0 flex-1 basis-48 text-sm leading-5 text-foreground">{current().text}</Text>
-          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? icons.undo2 : icons.rotateCw} onPress={() => current().act ? current().act!() : void store.connect()} />}</If>
+          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => current().act ? current().act!() : void store.connect()} />}</If>
         </View>
       )}
     </If>

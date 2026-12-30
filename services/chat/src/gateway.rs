@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use sse_stream::{Sse, SseByteStream};
+use tokio::time::timeout;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -24,6 +25,8 @@ use crate::transcription::Form;
 const SILENCE: Duration = Duration::from_secs(300);
 /// The receipt is issued once the stream is complete.
 const RECEIPT_TRIES: u32 = 5;
+/// For all of them.
+const RECEIPT_TIME: Duration = Duration::from_secs(15);
 const REASON_LENGTH: usize = 64;
 const MODELS_LIMIT: usize = 1024 * 1024;
 const ANSWER_LIMIT: usize = 1024 * 1024;
@@ -206,7 +209,12 @@ impl Gateway {
     }
 
     /// One short answer, read whole.
-    pub async fn answer(&self, credential: &str, model: &str, prompt: &str) -> Result<String> {
+    pub async fn answer(
+        &self,
+        credential: &str,
+        model: &str,
+        prompt: &str,
+    ) -> Result<(String, Exchange)> {
         #[derive(Deserialize)]
         struct Answer {
             choices: Vec<Choice>,
@@ -228,14 +236,20 @@ impl Gateway {
             "prompt_cache_key": Uuid::new_v4(),
         }))
         .map_err(|_| ErrorKind::InvalidRequest)?;
+        let sent = Sha256::digest(&body).into();
         let response = self.post(credential, model, Zeroizing::new(body)).await?;
+        let receipt_id = receipt_id(&response);
         let answer = read(response, ANSWER_LIMIT).await?;
+        let exchange = Exchange {
+            model: model.to_owned(),
+            sent,
+            received: Sha256::digest(&answer).into(),
+            receipt_id,
+        };
         let answer: Answer = serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
-        answer
-            .choices
-            .into_iter()
-            .find_map(|choice| choice.message.content)
-            .ok_or(ErrorKind::Service)
+        let mut texts = answer.choices.into_iter();
+        let text = texts.find_map(|choice| choice.message.content);
+        Ok((text.ok_or(ErrorKind::Service)?, exchange))
     }
 
     /// Has a recording transcribed, and returns the answer unread.
@@ -286,11 +300,16 @@ impl Gateway {
     /// says that they went where they had to. Without one a reply counts as not
     /// proven.
     pub async fn receipt(&self, credential: &str, exchange: &Exchange) -> Option<Value> {
+        let fetched = timeout(RECEIPT_TIME, self.fetch_receipt(credential, exchange));
+        fetched.await.ok()?
+    }
+
+    async fn fetch_receipt(&self, credential: &str, exchange: &Exchange) -> Option<Value> {
         let path = ["aci", "receipts", exchange.receipt_id.as_deref()?];
         let request = |http: &Client, url| {
             http.get(url)
                 .bearer_auth(credential)
-                .timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(5))
         };
         for attempt in 0..RECEIPT_TRIES {
             tokio::time::sleep(Duration::from_millis(200) * attempt).await;

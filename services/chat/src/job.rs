@@ -10,7 +10,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout, time
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::crypto::{ChatKey, RecordPlace};
+use crate::crypto::{ChatKey, OVERHEAD, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
 use crate::registry::{ActiveRun, RunKey};
@@ -34,6 +34,8 @@ pub struct ReplyStore {
     /// The last revision written, and what it counts.
     pub revision: i64,
     pub cost: i64,
+    /// How the last write began, if nobody said whether it was committed.
+    pub unsure: Option<Vec<u8>>,
 }
 
 /// Everything a run needs besides its log.
@@ -90,7 +92,13 @@ async fn interrupt(app: &App, (vault, id): RunKey) -> Result<()> {
 }
 
 impl ReplyStore {
-    pub async fn write(&mut self, writer: &mut Writer, vault: Uuid, content: &[u8]) -> Result<()> {
+    /// Returns how the sealed content begins, which no other write shares.
+    pub async fn write(
+        &mut self,
+        writer: &mut Writer,
+        vault: Uuid,
+        content: &[u8],
+    ) -> Result<Vec<u8>> {
         let place = RecordPlace::new(vault, self.chat, self.record, self.revision + 1);
         let sealed = self.key.seal(place, content);
         writer
@@ -103,7 +111,23 @@ impl ReplyStore {
             .await?;
         self.revision += 1;
         self.cost = store::cost(sealed.len());
-        Ok(())
+        Ok(sealed[..OVERHEAD].to_vec())
+    }
+
+    /// Finds out whether a write was committed whose answer was lost. The vault's
+    /// lock is held, so it is not under way any more.
+    async fn find_lost(&mut self, writer: &mut Writer) -> Result<bool> {
+        let Some(begins) = &self.unsure else {
+            return Ok(false);
+        };
+        let place = (self.chat, self.record, self.revision + 1);
+        let found = writer.reply_that_begins(place, begins).await?;
+        self.unsure = None;
+        if let Some(cost) = found {
+            self.revision += 1;
+            self.cost = cost;
+        }
+        Ok(found.is_some())
     }
 }
 
@@ -375,10 +399,14 @@ impl Job {
             if !matches!(self.renew_lease().await, Ok(true)) {
                 return;
             }
-            let answer = gateway.answer(&self.credential, &self.model, prompt);
-            if let Ok(Ok(answer)) = timeout(TITLE_TIME, answer).await
-                && let Some(title) = title::clean(&answer)
-            {
+            let work = async {
+                let answer = gateway.answer(&self.credential, &self.model, prompt);
+                let (answer, exchange) = answer.await.ok()?;
+                // Not proven, not used.
+                gateway.receipt(&self.credential, &exchange).await?;
+                title::clean(&answer)
+            };
+            if let Ok(Some(title)) = timeout(TITLE_TIME, work).await {
                 self.push(Event::Title { title });
             }
         };
@@ -455,8 +483,16 @@ impl Job {
             Err(error) => return Err(error),
         };
         let error = error.map(|error| error.kind);
-        if let Err(state) = writer.set_run_state(self.id, state.into(), error).await? {
-            return Ok(Err(state));
+        if let Err(stored) = writer.set_run_state(self.id, state.into(), error).await? {
+            // It may have been an earlier try whose answer was lost.
+            if stored != state.into() {
+                return Ok(Err(stored));
+            }
+            let Some(store) = &mut self.store else {
+                return Ok(Ok(None));
+            };
+            let found = store.find_lost(&mut writer).await?;
+            return Ok(found.then_some(Some(store.revision)).ok_or(stored));
         }
         match &mut self.store {
             Some(store) => {
@@ -478,15 +514,15 @@ async fn write_and_commit(
     vault: Uuid,
     content: &[u8],
 ) -> Result<()> {
+    store.find_lost(&mut writer).await?;
     let before = (store.revision, store.cost);
-    let written = match store.write(&mut writer, vault, content).await {
-        Ok(()) => writer.commit().await,
-        Err(error) => Err(error),
-    };
-    if written.is_err() {
+    let begins = store.write(&mut writer, vault, content).await?;
+    let committed = writer.commit().await;
+    if committed.is_err() {
         (store.revision, store.cost) = before;
+        store.unsure = Some(begins);
     }
-    written
+    committed
 }
 
 pub fn end_event(state: EndState, error: Option<ReplyError>, revision: Option<i64>) -> Event {

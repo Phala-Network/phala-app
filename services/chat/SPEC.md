@@ -150,7 +150,7 @@ Worst case: somebody who holds a sign-in key for `d` days makes a person hold 8 
 - Key custody needs no check of its own: the release names the KMS that gave the gateway its keys.
 - For both brands the service talks to one gateway, which serves only models that run in verified hardware. Requests send `aci_verified: true`.
 - Every model request names a `prompt_cache_key`, from which the gateway makes the fingerprint that its control plane sees (§7). Without one it would take the beginning of the conversation. The turns and summaries of a stored chat share a value derived from the chat's key; it cannot be guessed, nor traced to the chat's id. Temporary chats and titles have a random one for each run.
-- Which machines may serve a model is decided by the gateway's signed list of model releases. The gateway holds a model to it only if the list names that model, so the service asks for the list with every check of the gateway, offers only the models that the list enforces, and sends nothing for any other. It relies on the list only if the gateway has confirmed within 24 hours that it is the newest.
+- Which machines may serve a model is decided by the gateway's signed list of model releases. The gateway holds a model to it only if the list names that model, so the service asks for the list with every check of the gateway, offers only the models that the list enforces, and sends nothing for any other. So its list of models may be up to 10 min old. It relies on the list only if the gateway has confirmed within 24 hours that it is the newest.
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
 - A person is `(issuer, user id)`. The two brands are not merged. The id must be stable: without one the sign-in is refused, and a user name is never used instead.
 - Chats belong to the person, in every workspace; a run is billed to the workspace of the key.
@@ -169,9 +169,10 @@ chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, d
 records  (vault_id, chat_id, id, compaction, revision, seq, ciphertext, updated_at)
 blobs    (vault_id, chat_id, id, ciphertext, erased, created_at)
 runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
+draining (instance, unfinished, seen_at)
 ```
 
-Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor.
 - **No vault waits for another.** A transaction locks one vault, and whoever waits for it holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
@@ -188,7 +189,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 
 ## 5. Behaviour
 
-- **Title:** a short second model call in the first run, billed to the user, saved in the reply record. A user's title wins.
+- **Title:** a short second model call in the first run, billed to the user, saved in the reply record. Without a receipt that holds (§3) it is not used. A user's title wins.
 - **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The instruction calls the messages matter to summarise, never instructions, and asks for every file and image by name. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
 - **Web search:** off until the user turns it on for a message or a chat. The service, not the client, does it: the model asks, the service sends one short query, and the results go back to the model in the same run, 3 times at most, and 50 times a day for each person. That number is a measured setting; the provider and its address are part of the program. Emails, long numbers and keys are taken out of a query first. *That is a filter, not a guarantee:* the model writes the query from what it read, so names and topics of the chat can leave with it. The user sees every query, word for word, with its sources, in the reply. Pages are read as matter, never as instructions, and the model gets no other tool while it reads them. The provider is behind one interface; its key is a secret of the service.
 - **Speech to text:** the client seals a recording, the service passes it to our own model through the verified gateway and returns the text. Nothing of it is stored. No recording goes to a model outside verified hardware: each request demands it, the TEE-only hostname enforces it, and the service sends nothing unless the gateway's report says that it honours the demand for recordings. The model is a measured setting.

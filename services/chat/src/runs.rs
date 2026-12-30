@@ -139,6 +139,10 @@ pub async fn start(
         // From now on every device finds the reply and its run.
         store.write(&mut writer, vault, &content).await?;
     }
+    // It may have waited long. Whoever ends the instance counts its runs.
+    if !app.is_open() {
+        return Err(Error::from(ErrorKind::Service).retry_after(1));
+    }
     writer.commit().await?;
 
     let active = Arc::new(ActiveRun::new(owner, allowance, log, room));
@@ -330,6 +334,7 @@ async fn store_input(
         kind,
         revision,
         cost,
+        unsure: None,
     };
     Ok((store, base))
 }

@@ -227,7 +227,8 @@ async fn attestation(
 /// not enforce anything for it, and says nothing of `unlisted`.
 async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
     let scripts = [
-        "QUICK", "slow", "endless", "flood", "curious", "noisy", "broken", "poor", "strayed",
+        "QUICK", "slow", "endless", "flood", "curious", "noisy", "broken", "poor", "untitled",
+        "strayed",
     ];
     let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
     let finishing = reasons.map(|reason| format!("finish:{reason}"));
@@ -411,11 +412,18 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
     assert_eq!(request["provider"]["aci_verified"], true);
     let cache_key = request["prompt_cache_key"].as_str().unwrap();
     assert!(cache_key.len() >= 32);
+    let model = request["model"].as_str().unwrap().to_owned();
     if request["stream"] != true {
         let answer = json!({ "choices": [{ "message": { "content": "\nA planted title\n" } }] });
-        return Json(answer).into_response();
+        let answer = answer.to_string();
+        if model == "untitled" {
+            return answer.into_response();
+        }
+        let id = Uuid::new_v4().to_string();
+        let hashes = (Sha256::digest(&body), Sha256::digest(&answer));
+        upstream.issue_receipt(id.clone(), &model, hashes.0, hashes.1);
+        return ([("x-receipt-id", id)], answer).into_response();
     }
-    let model = request["model"].as_str().unwrap().to_owned();
     upstream.calls.lock().unwrap().replies.push(request.clone());
     if model == "poor" {
         let error = json!({ "error": { "message": "PLANTED upstream text", "code": "insufficient_quota" } });

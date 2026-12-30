@@ -401,6 +401,7 @@
   "message.copy": "Copy message",
   "message.edit": "Edit message",
   "message.copyReply": "Copy reply",
+  "table.wide": "Scroll sideways for more →",
   "table.options": "Table options",
   "table.copy": "Copy table",
   "table.save": "Save as CSV",

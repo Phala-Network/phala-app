@@ -401,6 +401,7 @@
   "message.copy": "复制消息",
   "message.edit": "编辑消息",
   "message.copyReply": "复制回复",
+  "table.wide": "左右滑动查看更多 →",
   "table.options": "表格选项",
   "table.copy": "复制表格",
   "table.save": "保存为 CSV",

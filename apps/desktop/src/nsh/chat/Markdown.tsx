@@ -15,6 +15,8 @@ const FOLD_OVER = 40;
 const FOLDED = 20;
 const BEFORE = 5;
 const COLORED = 200;
+/** The least width of a table's column. NSH takes half of the longest text, so that one column can fill a phone. */
+const COLUMN = 136;
 
 /**
  * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
@@ -85,6 +87,10 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         heading3: "text-base leading-6",
         link: "text-success",
         codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
+        // Without columns of its own the grid makes all alike. The head's look is on its cells, as its row reaches only over the grid's own.
+        tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-t-0`,
+        tableHead: "bg-transparent",
+        tableHeaderCell: "border-t border-border bg-muted",
         table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
       }}
     />
@@ -141,8 +147,11 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
       notify(t("export.failed"), "danger");
     }
   };
+  const width = signal(Infinity);
+  const wide = () => props.table.head.length * COLUMN > width();
   return (
-    <View class="flex-row justify-end">
+    <View class="flex-row items-center justify-end" onLayout={({ bounds }) => width.set(bounds.size.width)}>
+      <If when={wide()}><Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("table.wide")}</Text></If>
       <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
         sections={[{ actions: [
           { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },

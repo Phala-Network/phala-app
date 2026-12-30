@@ -1,0 +1,19 @@
+[package]
+name = "chat-records"
+version.workspace = true
+description = "Encryption of what a chat holds, the same on every platform"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[dependencies]
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["serde"] }
+zeroize = "1"
+
+[dev-dependencies]
+base64 = "0.22"

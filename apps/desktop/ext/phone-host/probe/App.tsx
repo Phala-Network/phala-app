@@ -3,13 +3,17 @@
 import { mount, Notifications, signal, Text, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Haptics } from "nsh/mobile";
-import { PhoneKey, PhoneLock, PhoneProbe } from "phone-host";
-import { phoneChannel } from "./channel";
-import { shareFile } from "./files";
-import { phoneStorage } from "./storage";
+import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatValues } from "chat-host";
+import { PhoneLock, PhoneProbe } from "phone-host";
+import sealed from "./sealed.json" with { type: "json" };
+import { deviceValues } from "./src/nsh/chat/device-native";
+import { ChatError } from "./src/nsh/chat/engine/types";
+import { fromBase64, fromUtf8, readAll, utf8 } from "./src/nsh/chat/service/bytes";
+import type { SealedRequest } from "./src/nsh/chat/service/channel";
+import { nativeCopy, nativePlatform } from "./src/nsh/chat/service/platform-native";
+import { shareFile } from "./src/phone/files";
 
-const ADDRESS = "127.0.0.1:8790";
-const SERVICE = `http://${ADDRESS}`;
+const SERVICE = "127.0.0.1:8790";
 const last = signal("starting");
 const nav = createNavStack<"first" | "second">(["first"]);
 
@@ -19,7 +23,7 @@ function report(step: string, result: Record<string, unknown> = {}) {
 }
 
 const failure = (error: unknown) => error instanceof Error
-  ? { error: "code" in error ? error.code : error.name, message: error.message } : { error: String(error) };
+  ? { error: error instanceof ChatError ? error.kind : error.name, message: error.message } : { error: String(error) };
 
 async function attempt(step: string, work: () => Promise<Record<string, unknown>>) {
   try {
@@ -31,25 +35,32 @@ async function attempt(step: string, work: () => Promise<Record<string, unknown>
   }
 }
 
-const channel = phoneChannel(SERVICE, [await PhoneProbe.trust(ADDRESS)]);
-const api = async (path: string, init?: RequestInit) => {
-  const response = await channel.fetch(`${SERVICE}/v1${path}`, init);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response;
-};
+const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords };
+const release = JSON.parse(await PhoneProbe.trust(SERVICE));
+const { cipher, openChannel } = nativePlatform(host, { service: [release], gateway: [] });
+const channel = openChannel(`http://${SERVICE}`);
+const never = new AbortController().signal;
+
+async function api(method: SealedRequest["method"], path: string, body?: object, signal = never) {
+  const answer = await channel.send({ method, path: `/v1${path}`, headers: { "content-type": "application/json" }, body: body && utf8(JSON.stringify(body)) }, signal);
+  if (answer.status >= 300) throw new Error(`HTTP ${answer.status}`);
+  return answer.body;
+}
+
+const json = async (...request: Parameters<typeof api>) => JSON.parse(fromUtf8(await readAll(await api(...request))));
 
 async function startRun(model: string) {
   const id = crypto.randomUUID();
-  await api(`/runs/${id}`, { method: "PUT", body: JSON.stringify({ model }), headers: { "Content-Type": "application/json" } });
+  await json("PUT", `/runs/${id}`, { model });
   return id;
 }
 
 /** Follows a run to its end; `onEvent` sees each cursor. */
 async function follow(id: string, onEvent?: (cursor: number) => void, signal?: AbortSignal) {
-  const response = await api(`/runs/${id}/events`, { signal });
+  const body = await api("GET", `/runs/${id}/events`, undefined, signal);
   let text = "", buffer = "", state = "";
   const decoder = new TextDecoder();
-  for await (const piece of response.body!) {
+  for await (const piece of body) {
     buffer += decoder.decode(piece, { stream: true });
     const events = buffer.split("\n\n");
     buffer = events.pop()!;
@@ -66,18 +77,31 @@ async function follow(id: string, onEvent?: (cursor: number) => void, signal?: A
   return { state, length: text.length, whole: text.startsWith("第0句") && !text.includes("\uFFFD") };
 }
 
-/** What an earlier start saved, then a new version of it. */
+/** Opens what every client of the service must open, and what this phone seals itself. */
+async function samples() {
+  const key = fromBase64(sealed.key);
+  const { record, blob } = sealed;
+  const recordPlace = { ...record, vault: record.account }, blobPlace = { ...blob, vault: blob.account };
+  const opened = [
+    await cipher.openRecord(key, recordPlace, fromBase64(record.ciphertext)),
+    await cipher.openRecord(key, recordPlace, await cipher.sealRecord(key, recordPlace, utf8(record.content))),
+    await cipher.openBlob(key, blobPlace, fromBase64(blob.ciphertext)),
+    await cipher.openBlob(key, blobPlace, await cipher.sealBlob(key, blobPlace, utf8(blob.content))),
+  ].map(fromUtf8);
+  return { same: opened.join() === [record.content, record.content, blob.content, blob.content].join() };
+}
+
+/** What an earlier start kept, then a new version of it. */
 async function saved() {
-  const chats = phoneStorage("probe", (current) => new Error(`conflict with ${current.revision}`));
-  const [head] = await chats.heads();
-  const revision = (head?.revision ?? 0) + 1;
-  await chats.write({ chat: "chat", id: "chat", revision, data: `private words ${revision}` });
-  if (!head) await chats.writeBlob("chat", "image", "private words");
-  return {
-    before: head?.data ?? null,
-    image: await chats.readBlob("chat", "image"),
-    stale: await chats.write({ chat: "chat", id: "chat", revision, data: "" }).then(() => "written", (error: Error) => error.message),
-  };
+  const values = deviceValues(ChatValues);
+  const { state, items } = await values.open("probe");
+  const before = items?.find(([key]) => key === "draft")?.[1] ?? null;
+  if (state === "ready") await values.set("probe", "draft", `private words ${Number(before?.split(" ").at(-1) ?? 0) + 1}`);
+  // The service's ciphertext, so it may be readable.
+  const copy = nativeCopy(host, sealed.record.account);
+  const copied = await copy.getItem("cursor/");
+  await copy.setItem("cursor/", "7");
+  return { state, before, copied };
 }
 
 /** Covers the app switcher, which the driver opens, then asks twice who holds the phone. */
@@ -125,19 +149,18 @@ async function files() {
 }
 
 async function run() {
-  const before = await PhoneKey.state();
-  const after = before === "absent" ? await PhoneKey.create() : before;
-  report("key", { before, after, fingerprint: await PhoneProbe.keyFingerprint().catch(() => null) });
-  if (after !== "ready") return;
-  await attempt("samples", async () => { await PhoneProbe.replaySamples(); return {}; });
-  await attempt("saved", saved);
-  await attempt("signIn", async () => { await PhoneProbe.signIn("mock-token"); return {}; });
-  const verified = await attempt("confirm", async () => { await channel.confirm(); return {}; });
-  await attempt("models", async () => ({ models: (await (await api("/models")).json()).data.length }));
+  await attempt("samples", samples);
+  const kept = await saved();
+  report("saved", kept);
+  if (kept.state !== "ready") return;
+  // Later starts have it from the phone's key store.
+  if (!kept.before) await attempt("signIn", async () => { await PhoneProbe.signIn("mock-token"); return {}; });
+  const verified = await attempt("confirm", async () => { await channel.confirm(never, () => {}); return {}; });
+  await attempt("models", async () => ({ models: (await json("GET", "/models")).data.length }));
   if (!verified) return;
 
   await attempt("reply", async () => {
-    const active = (await (await api("/runs")).json()).runs[0]?.id;
+    const active = (await json("GET", "/runs")).runs[0]?.id;
     const id = active ?? await startRun("mock/slow");
     report("following", { resumed: active !== undefined });
     let first = 0;
@@ -151,7 +174,7 @@ async function run() {
     const id = await startRun("mock/slow");
     const controller = new AbortController();
     const error = await follow(id, () => controller.abort(), controller.signal).then(() => "none", (cause) => cause.name);
-    const { state } = await (await api(`/runs/${id}/cancel`, { method: "POST" })).json();
+    const { state } = await json("POST", `/runs/${id}/cancel`);
     return { error, state };
   });
   await attempt("long", async () => {
@@ -159,10 +182,10 @@ async function run() {
     const reply = await follow(await startRun("mock/long"));
     return { ...reply, ms: Date.now() - started };
   });
-  await attempt("signOut", async () => ({
-    state: await PhoneKey.clear(),
-    models: await api("/models").then(() => "answered", (error: { code?: string }) => error.code),
-  }));
+  await attempt("signOut", async () => {
+    await PhoneProbe.signOut();
+    return { models: await json("GET", "/models").then(() => "answered", (error) => failure(error).error) };
+  });
   await attempt("left", leavePage);
   await attempt("lock", lock);
   await attempt("pressed", notified);

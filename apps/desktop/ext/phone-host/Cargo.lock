@@ -20,6 +20,7 @@ dependencies = [
  "sha2 0.11.3",
  "sigstore-tuf",
  "thiserror 2.0.27",
+ "tokio",
  "url",
  "webpki-roots 1.0.12",
  "x509-parser",
@@ -473,6 +474,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "backon"
+version = "1.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb749c29d5eec277b9d87fa91883d43b3c11057adf8c4c6e1a257943ecbcdf9b"
+dependencies = [
+ "fastrand",
+]
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -890,6 +900,41 @@ dependencies = [
  "tokio",
  "url",
  "webpki-roots 1.0.12",
+ "zeroize",
+]
+
+[[package]]
+name = "chat-host"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "chat-channel",
+ "chat-records",
+ "hex",
+ "keyring-core",
+ "nsh-core",
+ "private-fs",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "chat-records"
+version = "0.17.0"
+dependencies = [
+ "chacha20poly1305",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "uuid",
+ "wasm-bindgen",
  "zeroize",
 ]
 
@@ -4294,10 +4339,11 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "block2",
- "chacha20poly1305",
  "chat-channel",
+ "chat-host",
  "futures-util",
  "hex",
+ "hpke",
  "keyring-core",
  "ndk-context",
  "nsh-core",
@@ -4312,16 +4358,14 @@ dependencies = [
  "objc2-foundation",
  "objc2-local-authentication",
  "objc2-ui-kit",
- "security-framework",
+ "private-fs",
  "serde",
  "serde_json",
  "test-hardware",
- "thiserror 2.0.27",
  "tokio",
- "tokio-util",
  "tower",
+ "tracing",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -4531,6 +4575,17 @@ dependencies = [
  "primefield",
  "serdect",
  "wnaf",
+]
+
+[[package]]
+name = "private-fs"
+version = "0.17.0"
+dependencies = [
+ "backon",
+ "libc",
+ "tempfile",
+ "thiserror 2.0.27",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

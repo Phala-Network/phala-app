@@ -1,6 +1,7 @@
 // Files between the phone apps and other apps, with the shapes the shared UI
 // expects (`SaveFile` and `ChatHost.incoming` in src/nsh/chat/store.ts). The app
 // needs `"share": true` in its capabilities, and the files it takes in `fileTypes`.
+import { effect, lifecycle } from "nsh";
 import { Application } from "nsh/desktop";
 import { PhoneFiles } from "phone-host";
 
@@ -18,5 +19,25 @@ export function incoming(receive: (shared: { text?: string; files: readonly File
     if (files.length < paths.length) console.warn("A shared file could not be read.");
     receive({ files });
   });
-  return () => { stopText(); stopFiles(); };
+  let stopped = false;
+  // The user comes to the app after the iPhone's share extension.
+  effect(() => {
+    if (lifecycle() === "active") void sealed(receive, () => stopped).catch(() => console.warn("Shared items could not be read."));
+  });
+  return () => { stopped = true; stopText(); stopFiles(); };
+}
+
+/** Gives what the share extension sealed for the app. It stays there while the app is locked. */
+async function sealed(receive: Parameters<typeof incoming>[0], stopped: () => boolean): Promise<void> {
+  // The app locks in the same moment as it becomes active.
+  await Promise.resolve();
+  const texts: string[] = [], files: File[] = [];
+  while (!stopped()) {
+    const item = await PhoneFiles.nextShared();
+    if (!item) break;
+    const content = new Uint8Array(item.content);
+    if (item.name) files.push(new File([content], item.name));
+    else texts.push(new TextDecoder().decode(content));
+  }
+  if (texts.length || files.length) receive({ text: texts.join("\n"), files });
 }

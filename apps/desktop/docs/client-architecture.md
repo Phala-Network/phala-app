@@ -100,8 +100,8 @@ once per backend version.
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the
   key is not extractable and lives in IndexedDB (`device-web.ts`). On the
-  desktop Rust seals each value with a key in the system's key store
-  (`device-native.ts`, `ext/pap-host/src/sealed_values.rs`). Where a platform has
+  desktop and on phones Rust seals each value with a key in the system's key store
+  (`device-native.ts`, `ext/chat-host/src/sealed_values.rs`). Where a platform has
   no such store, or it is locked, drafts stay in memory and the app says so:
   nothing is written unsealed. When its key is gone while files remain, the
   settings offer to delete them and start over (`KeyLost`).

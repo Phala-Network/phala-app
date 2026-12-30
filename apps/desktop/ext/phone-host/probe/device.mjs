@@ -32,6 +32,8 @@ function android(app) {
       // has just started may refuse it.
       await until(() => { try { return adb("root") || "done"; } catch { return undefined; } }, "adb has no root");
       adb("wait-for-device");
+      // The shared storage comes later than the rest of the system.
+      await until(() => { try { return shell("mkdir -p /sdcard/Download /sdcard/Pictures && echo ready"); } catch { return undefined; } }, "no shared storage");
       for (const port of ports) adb("reverse", `tcp:${port}`, `tcp:${port}`);
     },
     log: (onLine) => follow("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], onLine),
@@ -49,7 +51,13 @@ function android(app) {
       shell("input text 1234");
       shell("input keyevent KEYCODE_ENTER");
     },
-    refuse: async () => shell("input keyevent KEYCODE_BACK"),
+    async refuse() {
+      // The first may close only the keyboard.
+      while (/Confirm/.test(focus())) {
+        shell("input keyevent KEYCODE_BACK");
+        await sleep(1000);
+      }
+    },
     /** Shows the notifications that came. */
     notifications: () => shell("cmd statusbar expand-notifications"),
     addPhoto(file) {
@@ -61,6 +69,22 @@ function android(app) {
     addFile(file) {
       adb("push", file, "/sdcard/Download/");
       shell("content call --uri content://media --method scan_volume --arg external_primary");
+    },
+    /** The system's answer that lets the app use the microphone. */
+    allow: "While using the app",
+    /** Takes a photo in the system's camera app, and keeps it. */
+    async takePhoto() {
+      const button = (id) => this.nodes().find((node) => node.id.endsWith(`:id/${id}`));
+      const tap = ({ x, y, width, height }) => this.tapAt(x + width / 2, y + height / 2);
+      const shutter = await until(() => {
+        // The camera app has questions of its own when it first starts.
+        const question = this.find(/^(While using the app|Allow|Next|OK|Got it)$/i);
+        if (question) tap(question);
+        return button("shutter_button");
+      }, () => `no camera in ${JSON.stringify(this.nodes().map(({ id, label }) => id || label).filter(Boolean))}`, 60);
+      await sleep(3000);
+      tap(shutter);
+      tap(await until(() => button("done_button"), "no photo"));
     },
     /** Chooses a file in the system's file picker. */
     chooseFile(name) { return this.press(name); },
@@ -121,6 +145,12 @@ function ios(app) {
   const logs = (action, ...args) => ["simctl", "spawn", udid, "log", action, "--style", "ndjson", ...args];
   const message = (line) => line.startsWith("{") ? JSON.parse(line).eventMessage ?? "" : "";
   const started = new Date();
+  /** The folder of an app group. */
+  const groupFolder = (name) => {
+    const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
+    return path.join(groups, readdirSync(groups).find((group) =>
+      run("plutil", ["-extract", "MCMMetadataIdentifier", "raw", path.join(groups, group, ".com.apple.mobile_container_manager.metadata.plist")]).trim() === name));
+  };
   return {
     name: "ios", app,
     async prepare() {},
@@ -160,12 +190,10 @@ function ios(app) {
     notifications() {},
     addPhoto: (file) => simctl("addmedia", udid, file),
     photo: /^(Photo|Screenshot),/,
+    allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */
     addFile(file) {
-      const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
-      const storage = readdirSync(groups).find((group) =>
-        run("plutil", ["-extract", "MCMMetadataIdentifier", "raw", path.join(groups, group, ".com.apple.mobile_container_manager.metadata.plist")]).trim() === "group.com.apple.FileProvider.LocalStorage");
-      const folder = path.join(groups, storage, "File Provider Storage");
+      const folder = path.join(groupFolder("group.com.apple.FileProvider.LocalStorage"), "File Provider Storage");
       mkdirSync(folder, { recursive: true });
       copyFileSync(file, path.join(folder, path.basename(file)));
     },
@@ -214,6 +242,31 @@ function ios(app) {
     },
     sharing() {
       return this.nodes().some(({ label }) => label === "Copy" || label === "Save to Files");
+    },
+    /** Chooses an app in the share sheet, which may show it only behind "More". */
+    async shareTo(name) {
+      const { x, y, width, height } = await until(() => {
+        const nodes = this.nodes();
+        return nodes.find(({ label }) => label === name) ?? nodes.find(({ label }) => label === "More");
+      }, () => `no ${name} in ${JSON.stringify(this.nodes().map(({ label }) => label).filter(Boolean))}`);
+      this.tapAt(x + width / 2, y + height / 2);
+      await sleep(1500);
+      if (this.find("Ready in Phala")) return;
+      const listed = this.find(name);
+      if (listed) await this.press(name);
+    },
+    openPage: (url) => simctl("openurl", udid, url),
+    /** Safari has its share button in the page's menu, or beside it. */
+    async sharePage() {
+      const button = await this.see(/^(Share|More)$/);
+      await this.press(button.label);
+      if (button.label === "More") await this.press("Share");
+    },
+    /** What the share extension left for the app, and how much of it has `text`. */
+    sharedSealed(text) {
+      const folder = path.join(groupFolder("group.com.phala.app"), "Shared");
+      const items = readdirSync(folder).filter((file) => file !== "key").map((file) => readFileSync(path.join(folder, file)));
+      return { items: items.length, readable: items.filter((item) => item.includes(text)).length };
     },
     async closeShare() {
       const close = this.nodes().find(({ label }) => /^(Close|Done)$/.test(label));

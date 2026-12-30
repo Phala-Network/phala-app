@@ -122,6 +122,9 @@ jobs:
           cargo fmt --manifest-path ext/pap-host/Cargo.toml -- --check
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo fmt --manifest-path ext/chat-host/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --all-features --manifest-path ext/chat-host/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml
           cargo fmt --manifest-path ext/pdf-reader/Cargo.toml -- --check
           cargo clippy --locked --all-targets --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml -- -D warnings
           cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
@@ -133,7 +136,7 @@ jobs:
             ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
             bash -ec 'apt-get update -qq && apt-get install -y -qq --no-install-recommends dbus gnome-keyring libasound2t64 >/dev/null
               dbus-run-session -- bash -ec "printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-                /host-test --ignored --exact sealed_values::tests::the_system_credential_store_keeps_a_key" | tee /tmp/result
+                /host-test --ignored --exact chat::tests::the_system_credential_store_keeps_a_key" | tee /tmp/result
               grep -q "1 passed" /tmp/result'
       # CycloneDX SBOMs that the release job attests. They are generated on
       # every run so that a tool change fails here rather than on a release
@@ -220,10 +223,11 @@ jobs:
           cargo clippy --locked --all-targets --package private-ai-proxy -- -D warnings
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml
           cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
       - name: Keep a key in the Credential Manager
         working-directory: apps/desktop
-        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib sealed_values::tests::the_system_credential_store_keeps_a_key -- --ignored --exact
+        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact
       - *save-rust-cache
 
   version:

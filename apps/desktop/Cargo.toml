@@ -2,11 +2,13 @@
 members = [
     "aci-client",
     "agent-bridge",
+    "apple-speech",
     "chat-channel",
     "chat-recorder",
     "chat-records",
     "cli",
     "core",
+    "private-fs",
     "runtime",
     "src-tauri",
     "test-hardware",

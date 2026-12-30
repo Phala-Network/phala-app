@@ -26,7 +26,7 @@ impl Microphone {
 
     /// Ends the recording and returns it as a WAV file.
     pub async fn stop() -> Result<Vec<u8>, String> {
-        aside(chat_recorder::stop).await
+        Ok(chat_recorder::wav(&aside(chat_recorder::stop).await?))
     }
 
     /// Forgets the recording.
@@ -36,6 +36,74 @@ impl Microphone {
             Ok(())
         })
         .await
+    }
+}
+
+/// Speech that the device itself writes down: iPhone and Mac from version 26 on.
+#[module]
+pub struct LocalSpeech;
+
+#[module]
+impl LocalSpeech {
+    /// `ready`, `missing` until `prepare` got the language, or `unavailable`.
+    pub async fn state(language: String) -> String {
+        system::state(language).await
+    }
+
+    /// Gets the language from the system's maker.
+    pub async fn prepare(language: String) -> Result<(), String> {
+        system::prepare(language).await
+    }
+
+    /// Ends the recording of `Microphone` and returns its text.
+    pub async fn stop(language: String) -> Result<String, String> {
+        let samples = aside(chat_recorder::stop).await?;
+        system::transcribe(language, samples).await
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+mod system {
+    use apple_speech::State;
+
+    pub async fn state(language: String) -> String {
+        let state = match apple_speech::state(&language).await {
+            State::Ready => "ready",
+            State::Missing => "missing",
+            State::Unavailable => "unavailable",
+        };
+        state.to_owned()
+    }
+
+    pub async fn prepare(language: String) -> Result<(), String> {
+        apple_speech::prepare(&language).await.map_err(failed)
+    }
+
+    pub async fn transcribe(language: String, samples: Vec<i16>) -> Result<String, String> {
+        let rate = chat_recorder::RATE.cast_signed();
+        let text = apple_speech::transcribe(&language, &samples, rate).await;
+        text.map_err(failed)
+    }
+
+    fn failed(reason: String) -> String {
+        tracing::warn!("The system's speech: {reason}");
+        chat_recorder::FAILED.to_owned()
+    }
+}
+
+/// Android's and Windows' own recognizers may send the sound away.
+#[cfg(not(target_vendor = "apple"))]
+mod system {
+    pub async fn state(_: String) -> String {
+        "unavailable".to_owned()
+    }
+
+    pub async fn prepare(_: String) -> Result<(), String> {
+        Err(chat_recorder::FAILED.to_owned())
+    }
+
+    pub async fn transcribe(_: String, _: Vec<i16>) -> Result<String, String> {
+        Err(chat_recorder::FAILED.to_owned())
     }
 }
 

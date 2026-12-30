@@ -1,0 +1,7 @@
+"ok" = "好";
+"ready.title" = "已放入 Phala";
+"ready.text" = "打开 Phala，将它添加到消息中。";
+"first.title" = "请先打开 Phala";
+"first.text" = "先打开一次 Phala，然后重新分享。";
+"failed.title" = "未能分享";
+"failed.text" = "Phala 无法读取此内容。每个文件最大 50 MB。";

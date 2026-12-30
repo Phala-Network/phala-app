@@ -9,43 +9,55 @@ publish = false
 [workspace]
 
 [features]
+# Dictation. An app without it asks for no microphone.
+microphone = ["dep:apple-speech", "dep:chat-recorder", "dep:nsh-platform-android"]
 # For tests alone: trusts the hardware described in the file CHAT_TEST_ROOT. No release build compiles it.
 test-root = ["chat-channel/test-root", "dep:base64", "uuid/v4"]
 
 [dependencies]
 base64 = { version = "0.23", optional = true }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 chat-channel = { path = "../../chat-channel" }
-chat-recorder = { path = "../../chat-recorder" }
+chat-recorder = { path = "../../chat-recorder", optional = true }
 chat-records = { path = "../../chat-records" }
+hex = "0.4"
+keyring-core = "1"
 nsh-core = "=0.10.0"
+private-fs = { path = "../../private-fs" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 tokio = { version = "1", features = ["rt", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
 uuid = "1"
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+apple-speech = { path = "../../apple-speech", optional = true }
+
 [target.'cfg(target_os = "android")'.dependencies]
-nsh-platform-android = "=0.10.0"
+nsh-platform-android = { version = "=0.10.0", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
 
 # Apple's systems show these when they first ask, and end an app that asks without them.
-[package.metadata.nsh.ios.infoPlist]
+[package.metadata.nsh.features.microphone.ios.infoPlist]
 NSMicrophoneUsageDescription = "Phala writes down what you say."
 
-[package.metadata.nsh.ios.infoPlistStrings.zh-Hans]
+[package.metadata.nsh.features.microphone.ios.infoPlistStrings.zh-Hans]
 NSMicrophoneUsageDescription = "Phala 把你说的话写成文字。"
 
-[package.metadata.nsh.macos.infoPlist]
+[package.metadata.nsh.features.microphone.macos.infoPlist]
 NSMicrophoneUsageDescription = "Phala writes down what you say."
 
-[package.metadata.nsh.macos.infoPlistStrings.zh-Hans]
+[package.metadata.nsh.features.microphone.macos.infoPlistStrings.zh-Hans]
 NSMicrophoneUsageDescription = "Phala 把你说的话写成文字。"
 
-[package.metadata.nsh.macos.entitlements]
+[package.metadata.nsh.features.microphone.macos.entitlements]
 "com.apple.security.device.audio-input" = true
 
-[package.metadata.nsh.android]
+[package.metadata.nsh.features.microphone.android]
 permissions = ["android.permission.RECORD_AUDIO"]
 
 [lints.rust]

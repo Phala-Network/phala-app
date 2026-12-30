@@ -1,6 +1,6 @@
-// What the desktop app keeps of a chat on this device. Rust seals each value in a
+// What the desktop and phone apps keep of a chat on this device. Rust seals each value in a
 // file of its own, with a key that only the system's key store holds and that
-// never comes here: `ext/pap-host/src/sealed_values.rs`.
+// never comes here: `ext/chat-host/src/sealed_values.rs`.
 import { KeyLost } from "./engine/sealed";
 import { type ChatStorage, type KeyValues, plainStorage } from "./engine/storage";
 import { fromBase64, toBase64 } from "./service/bytes";
@@ -8,7 +8,7 @@ import { type AccountKey, holdKey } from "./service/keys";
 import { type ChatHostModule, nativeCopy } from "./service/platform-native";
 import type { VaultDevice } from "./vault-store";
 
-/** The commands of the desktop's host. */
+/** What a module that seals values does, with the states as names. */
 export interface SealedValues {
   /** Reads all of an account. `ready` alone lets anything be written; the other states are reasons why not. */
   open: (account: string) => Promise<{ state: string; items?: readonly (readonly [string, string])[] }>;
@@ -17,6 +17,11 @@ export interface SealedValues {
   /** Deletes all of an account, its key too. */
   clear: (account: string) => Promise<unknown>;
 }
+
+/** `ChatValues` of the module `chat-host`. */
+type NativeValues = Omit<SealedValues, "open"> & { open: (account: string) => Promise<string> };
+
+export const deviceValues = ({ open, set, remove, clear }: NativeValues): SealedValues => ({ open: async (account) => JSON.parse(await open(account)), set, remove, clear });
 
 /** Rejects where the system keeps no key, or does not give it now. */
 export const openNativeDevice = (files: SealedValues) => async function open(account: string): Promise<ChatStorage> {

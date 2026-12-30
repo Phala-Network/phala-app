@@ -14,7 +14,7 @@ use cpal::{
 use rubato::{audioadapter_buffers::direct::InterleavedSlice, Fft, FixedSync, Resampler};
 
 /// What speech models read. One channel of 16 bits at this rate is 1.8 MiB a minute.
-const RATE: u32 = 16_000;
+pub const RATE: u32 = 16_000;
 /// The renderer stops after 300 seconds. This holds if it does not come to that.
 const LONGEST_SECONDS: usize = 310;
 
@@ -76,12 +76,13 @@ pub fn level() -> Option<f64> {
 }
 
 /// Ends the recording and returns it as a WAV file.
-pub fn stop() -> Result<Vec<u8>, Trouble> {
+/// Ends the recording and gives its samples, at `RATE`.
+pub fn stop() -> Result<Vec<i16>, Trouble> {
     let recording = lock(&CURRENT).take().ok_or(FAILED)?;
     let (sound, rate) = (recording.sound.clone(), recording.rate);
     drop(recording);
     let samples = std::mem::take(&mut lock(&sound).samples);
-    wav(&samples, rate).ok_or(FAILED)
+    resampled(&samples, rate).ok_or(FAILED)
 }
 
 pub fn cancel() {
@@ -162,15 +163,23 @@ fn trouble(error: &Error) -> Trouble {
     }
 }
 
-/// A WAV file of one channel with 16 bits, at `RATE`.
-fn wav(samples: &[f32], rate: u32) -> Option<Vec<u8>> {
+fn resampled(samples: &[f32], rate: u32) -> Option<Vec<i16>> {
     let input = InterleavedSlice::new(samples, 1, samples.len()).ok()?;
     let samples = Fft::<f32>::new(rate as usize, RATE as usize, 1024, 1, FixedSync::Both)
         .ok()?
         .process_all(&input, samples.len(), None)
         .ok()?
         .take_data();
-    let bytes = u32::try_from(samples.len() * 2).ok()?;
+    let samples = samples
+        .iter()
+        .map(|sample| i16::from_sample(sample.clamp(-1.0, 1.0)));
+    Some(samples.collect())
+}
+
+/// A WAV file of what [`stop`] gave.
+pub fn wav(samples: &[i16]) -> Vec<u8> {
+    // At most `LONGEST_SECONDS`, which is far from the limit of the format.
+    let bytes = (samples.len() * 2) as u32;
     let mut file = Vec::with_capacity(44 + samples.len() * 2);
     file.extend(b"RIFF");
     file.extend((36 + bytes).to_le_bytes());
@@ -183,12 +192,8 @@ fn wav(samples: &[f32], rate: u32) -> Option<Vec<u8>> {
     file.extend([2u16, 16].map(u16::to_le_bytes).concat());
     file.extend(b"data");
     file.extend(bytes.to_le_bytes());
-    file.extend(
-        samples
-            .iter()
-            .flat_map(|&sample| i16::from_sample(sample.clamp(-1.0, 1.0)).to_le_bytes()),
-    );
-    Some(file)
+    file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    file
 }
 
 #[cfg(test)]
@@ -200,37 +205,28 @@ mod tests {
         samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count() * RATE as usize / samples.len()
     }
 
-    fn samples_of(file: &[u8]) -> Vec<i16> {
-        file[44..]
-            .as_chunks()
-            .0
-            .iter()
-            .map(|pair| i16::from_le_bytes(*pair))
-            .collect()
-    }
-
     #[test]
-    fn a_recording_is_a_wav_file_with_the_same_sound() {
+    fn a_recording_has_the_same_sound_at_the_rate_of_speech_models() {
         for rate in [16_000, 44_100, 48_000] {
             let tone: Vec<f32> = (0..rate)
                 .map(|n| (n as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() / 2.0)
                 .collect();
-            let file = wav(&tone, rate).unwrap();
-            let samples = samples_of(&file);
+            let samples = resampled(&tone, rate).unwrap();
             assert_eq!(samples.len(), RATE as usize, "a second at {rate}");
             assert!(pitch(&samples).abs_diff(440) < 3, "the tone at {rate}");
             let peak = samples.iter().max().unwrap();
             assert!(peak.abs_diff(i16::MAX / 2) < 400, "as loud at {rate}");
-            assert_eq!(&file[..4], b"RIFF");
-            assert_eq!(file[4..8], (file.len() as u32 - 8).to_le_bytes());
-            assert_eq!(file[24..28], RATE.to_le_bytes());
-            assert_eq!(file[40..44], (file.len() as u32 - 44).to_le_bytes());
         }
     }
 
     #[test]
-    fn nothing_recorded_is_an_empty_file() {
-        assert_eq!(wav(&[], 48_000).unwrap().len(), 44);
+    fn a_wav_file_has_its_sizes_and_samples() {
+        let file = wav(&[1, -2]);
+        assert_eq!(&file[..4], b"RIFF");
+        assert_eq!(file[4..8], 40u32.to_le_bytes());
+        assert_eq!(file[24..28], RATE.to_le_bytes());
+        assert_eq!(file[40..], [4, 0, 0, 0, 1, 0, 0xfe, 0xff]);
+        assert_eq!(resampled(&[], 48_000), Some(Vec::new()));
     }
 
     /// Opens the microphone, so only on a machine made for it: `RECORDS` says whether there is one.
@@ -244,7 +240,7 @@ mod tests {
         start().unwrap();
         std::thread::sleep(std::time::Duration::from_secs(1));
         assert!(level().is_some_and(|level| level > 0.5));
-        assert!(pitch(&samples_of(&stop().unwrap())).abs_diff(440) < 10);
+        assert!(pitch(&stop().unwrap()).abs_diff(440) < 10);
         assert_eq!(level(), None);
         assert_eq!(stop(), Err(FAILED));
     }

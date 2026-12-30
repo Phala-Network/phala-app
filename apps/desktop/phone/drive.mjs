@@ -135,7 +135,7 @@ await test("the sheets for protection and settings", async () => {
 });
 
 await test("a picture is attached from the phone's own picker", async () => {
-  await press("Attach");
+  await press("Add");
   await press("Add images");
   await see(phone.photo);
   await shot("photo-picker");
@@ -145,9 +145,34 @@ await test("a picture is attached from the phone's own picker", async () => {
   await shot("picture-attached");
 });
 
+await test("a photo from the camera goes into the message", async () => {
+  await press("Add");
+  // A simulator has no camera, so the app does not offer one.
+  if (platform === "ios") return assert.equal(find("Take a photo"), undefined);
+  await press("Take a photo");
+  await phone.takePhoto();
+  await see(/^Remove IMG_/);
+  await shot("photo-taken");
+});
+
+await test("dictation asks for the microphone, and its text goes into the message", async () => {
+  await press("Dictate");
+  await see(phone.allow);
+  await shot("microphone-asked");
+  await press(phone.allow);
+  const heard = await see(/^(Stop and turn into text|No microphone was found\.)$/);
+  await shot("dictation");
+  // The Mac of a simulator may have no microphone.
+  if (heard.label.startsWith("No")) return console.log("  this machine has no microphone");
+  await sleep(2000);
+  await press("Stop and turn into text");
+  await until(() => phone.nodes().some(({ value }) => value.includes("This is sample text")), "no text");
+  await shot("dictated");
+});
+
 for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\d+ B$/]]) {
   await test(`${name} is attached with its text`, async () => {
-    await press("Attach");
+    await press("Add");
     await press("Add files");
     await sleep(2000);
     await shot(`file-picker-${path.parse(name).name}`);
@@ -158,8 +183,31 @@ for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\
   });
 }
 
-// An iPhone gets text and links only through an extension, which the app has not yet.
-if (platform === "android") {
+if (platform === "ios") {
+  await test("a link and a file come through the share sheet, sealed", async () => {
+    // A chat's export, which this app can share to itself like any other file.
+    await toList();
+    await press(CHAT);
+    await press(`Options for ${CHAT}`);
+    await press("Export");
+    await until(() => phone.sharing(), "no share sheet");
+    await phone.shareTo("Phala Test");
+    await see("Ready in Phala");
+    await shot("shared-to-phala");
+    assert.deepEqual(phone.sharedSealed(CHAT), { items: 1, readable: 0 });
+    await press("OK");
+    phone.openPage("https://example.com/");
+    await phone.sharePage();
+    await phone.shareTo("Phala Test");
+    await see("Ready in Phala");
+    await press("OK");
+    phone.launch();
+    await see(/^Remove .*\.md$/, 60);
+    await until(() => phone.nodes().some(({ value }) => value.includes("https://example.com/")), "the link did not arrive");
+    await shot("shared-arrived");
+    assert.deepEqual(phone.sharedSealed(CHAT), { items: 0, readable: 0 });
+  });
+} else {
   await test("text shared from another app opens the app with it, unsent", async () => {
     phone.kill();
     phone.shareText("Shared from elsewhere");
@@ -183,7 +231,7 @@ if (platform === "android") {
       phone.addFile(path.join(files, `note-${note}.txt`));
     }
     phone.kill();
-    await phone.shareFiles("note-1.txt", "Phala Test");
+    await phone.shareFiles("note-8.txt", "Phala Test");
     await see("A message takes up to 8 attachments.", 60);
     await until(() => phone.nodes().filter(({ label }) => label.startsWith("Remove ")).length > 1, "no attachments");
     await shot("shared-files");
@@ -221,7 +269,7 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await see("Custom instructions");
   await phone.scroll();
   await shot("settings-lock");
-  await press("App lock");
+  await press("Off");
   await press("After 1 min away");
   await sleep(3000);
   await phone.authenticate();

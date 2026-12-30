@@ -4,10 +4,16 @@
   "version": "0.0.1",
   "locales": ["zh"],
   "entry": "App.tsx",
+  "icon": {
+    "ios": "icon/iphone.png",
+    "android": { "foreground": "icon/android.png", "background": "#CDFA50", "monochrome": "icon/android.png" }
+  },
   "theme": "src/nsh/theme.json",
   "dependencies": {
     "phone-host": { "path": "../../ext/phone-host" },
-    "pdf-reader": { "path": "../../ext/pdf-reader" }
+    "pdf-reader": { "path": "../../ext/pdf-reader" },
+    "chat-host": { "path": "../../ext/chat-host", "features": ["microphone"] },
+    "nsh-extra": { "version": "0.10.0", "features": ["camera"] }
   },
   "capabilities": {
     "clipboard": true,
@@ -31,5 +37,15 @@
       "org.openxmlformats.spreadsheetml.sheet"
     ]
   }],
+  "ios": {
+    "entitlements": { "com.apple.security.application-groups": ["group.com.phala.app"] },
+    "extensions": [{
+      "path": "share/iphoneos/Share.appex",
+      "simulatorPath": "share/iphonesimulator/Share.appex",
+      "entitlements": { "com.apple.security.application-groups": ["group.com.phala.app"] }
+    }],
+    "infoPlist": { "NSCameraUsageDescription": "Phala adds the photo you take to your message." },
+    "infoPlistStrings": { "zh-Hans": { "NSCameraUsageDescription": "Phala 会把你拍的照片添加到消息中。" } }
+  },
   "android": { "allowBackup": false }
 }

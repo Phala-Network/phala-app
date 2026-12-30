@@ -3,6 +3,7 @@
 // Kills the app, tampers with its files and reinstalls it, as a phone's life does.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -51,32 +52,28 @@ try {
   phone.install(app);
   // The log's reader needs a moment before it hears the first line.
   await sleep(platform === "ios" ? 3000 : 0);
-  let key;
 
   await test("a service on other hardware gets nothing", async () => {
     await mock("impostor/true", "POST");
     launch();
-    key = await step("key");
-    assert.deepEqual([key.before, key.after], ["absent", "ready"]);
-    assert.equal((await step("samples")).ok, true);
-    const { before, image, stale } = await step("saved");
-    assert.deepEqual([before, image, stale], [null, "private words", "conflict with 1"]);
+    assert.equal((await step("samples")).same, true);
+    const { state, before, copied } = await step("saved");
+    assert.deepEqual([state, before, copied], ["ready", null, null]);
     assert.equal((await step("signIn")).ok, true);
-    assert.equal((await step("confirm")).error, "attestation");
-    assert.equal((await step("models")).error, "attestation");
+    assert.equal((await step("confirm")).error, "verification");
+    assert.equal((await step("models")).error, "verification");
     const seen = JSON.parse(await mock("seen"));
     assert.ok(seen.length > 0 && seen.every(([line, credential]) => line === "GET /v1/aci/attestation" && !credential), JSON.stringify(seen));
     await mock("impostor/false", "POST");
   });
 
-  await test("the key survives a restart, and the app is killed in a reply", async () => {
+  await test("the keys and the sign-in survive a restart, and the app is killed in a reply", async () => {
     launch();
-    const again = await step("key");
-    assert.deepEqual([again.before, again.fingerprint], ["ready", key.fingerprint]);
-    assert.equal((await step("saved")).before, "private words 1");
-    assert.deepEqual(phone.readable("private words"), [], "a file has readable chats");
+    const { state, before, copied } = await step("saved");
+    assert.deepEqual([state, before, copied], ["ready", "private words 1", "7"]);
+    for (const secret of ["private words", "mock-token"]) assert.deepEqual(phone.readable(secret), [], `a file has "${secret}"`);
     // Android backs up nothing of the app (allowBackup in nsh.json).
-    if (platform === "ios") assert.ok(phone.excluded("chats"), "backups have the chats");
+    if (platform === "ios") for (const folder of ["chats", "chat-copy"]) assert.ok(phone.excluded(folder), `backups have ${folder}`);
     assert.equal((await step("models")).models, 3);
     assert.equal((await step("following")).resumed, false);
     await event((found) => found.step === "event" && found.cursor >= 10);
@@ -97,8 +94,7 @@ try {
     const long = await step("long");
     assert.deepEqual([long.ok, long.state, long.whole], [true, "done", true]);
     assert.ok(long.length > 400_000);
-    const signedOut = await step("signOut");
-    assert.deepEqual([signedOut.state, signedOut.models], ["absent", "refused"]);
+    assert.equal((await step("signOut")).models, "unauthorized");
 
     await step("page");
     await phone.see("The second page");
@@ -153,29 +149,27 @@ try {
 
   await test("the next start has no export, and the log never had one", async () => {
     launch();
-    await step("key");
+    await step("saved");
     await until(() => phone.exports().length === 0, "an export is left", 10);
     assert.deepEqual(phone.logged(/private (words|计划)/), []);
   });
 
   const wrappedKeys = platform === "android" ? await damaged() : undefined;
 
-  await test("a reinstalled app starts without a key", async () => {
+  await test("a reinstalled app starts without keys and sign-in", async () => {
     phone.uninstall();
     phone.install(app);
     launch();
-    const fresh = await step("key");
-    assert.equal(fresh.before, "absent");
-    assert.equal((await step("saved")).before, null);
-    assert.notEqual(fresh.fingerprint, key.fingerprint);
+    const { state, before } = await step("saved");
+    assert.deepEqual([state, before], ["ready", null]);
+    assert.equal((await step("signIn")).ok, true);
   });
 
   if (wrappedKeys) {
-    await test("wrapped keys that came without their Keystore key are lost, not replaced", async () => {
+    await test("wrapped keys that came without their Keystore key are not replaced", async () => {
       phone.shell(`cat /data/local/tmp/kept.xml > ${wrappedKeys}`);
       launch();
-      const foreign = await step("key");
-      assert.deepEqual([foreign.before, foreign.after], ["lost", "lost"]);
+      assert.equal((await step("saved")).state, "storeUnavailable");
     });
   }
   console.log("\nall passed");
@@ -197,19 +191,18 @@ async function damaged() {
   // Never readable outside the app, and never the key itself.
   assert.ok(!stored.includes("mock-token"));
   phone.shell(`cp -p ${file} /data/local/tmp/kept.xml`);
-  const entry = /(<string name="account-key[^>]*>)([^<]+)/;
+  const entry = new RegExp(`(<string name="${createHash("sha256").update("probe").digest("hex")}[^>]*>)([^<]+)`);
   assert.match(stored, entry);
   for (const [damage, change] of [
     ["a byte", (value) => value.slice(0, 40) + (value[40] === "A" ? "B" : "A") + value.slice(41)],
     ["the encoding", (value) => `!${value}`],
   ]) {
-    await test(`a key with ${damage} changed is lost, and stays as it is`, async () => {
+    await test(`a key with ${damage} changed is missing, and stays as it is`, async () => {
       const changed = stored.replace(entry, (_, tag, value) => tag + change(value));
       execFileSync("adb", ["shell", `cat > ${file}`], { input: changed });
       launch();
-      const broken = await step("key");
+      assert.equal((await step("saved")).state, "keyMissing");
       await step("done");
-      assert.deepEqual([broken.before, broken.after], ["lost", "lost"]);
       phone.kill();
       assert.equal(phone.shell(`cat ${file}`), changed);
     });

@@ -17,6 +17,9 @@
   "dependencies": {
     "chat-host": {
       "path": "./ext/chat-host",
+      "features": [
+        "microphone"
+      ],
       "targets": [
         "macos",
         "windows",

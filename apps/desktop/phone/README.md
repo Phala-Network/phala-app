@@ -6,6 +6,7 @@ the proxy would need.
 
 ```sh
 node scripts/stage-phone.mjs   # from apps/desktop: puts the app in .nsh/phone
+phone/share/build.sh .nsh/phone   # for iPhone: its share extension
 nsh package .nsh/phone --target ios-simulator
 ```
 
@@ -33,10 +34,12 @@ workflows. Nothing was tested on a real phone yet.
 
 It takes these records at Apple. None was made for this app yet:
 
-1. The App ID `com.phala.app` in the company's team, with Associated Domains and
-   Push Notifications.
+1. The App ID `com.phala.app` in the company's team, with Associated Domains,
+   Push Notifications and App Groups. The App ID `com.phala.app.Share` for the
+   share extension, with App Groups, and the group `group.com.phala.app`.
 2. A development certificate, the test iPhone's registration, and a provisioning
-   profile. A distribution certificate and profile, for TestFlight later.
+   profile for each of the two. A distribution certificate and profiles, for
+   TestFlight later.
 3. A key for push (APNs), kept by the service.
 4. The app's record in App Store Connect, for TestFlight later.
 

@@ -31,6 +31,7 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::Stream;
 use serde_json::{json, Value};
 use test_hardware::{Machine, Vendor};
@@ -75,8 +76,8 @@ async fn main() -> std::io::Result<()> {
         key: OhttpGatewayKey::derive("mock", &[9; 32]).expect("the mock's key"),
         trust: json!({
             "release": machine.measurements(None).to_string(),
-            "collateral": vendor.serve(vendors).await?,
-            "root": vendor.root(),
+            "pccs": vendor.serve(vendors).await?,
+            "root": STANDARD.encode(vendor.root()),
         }),
         machine,
         impostor: Machine::running(&Vendor::new(), "mock"),

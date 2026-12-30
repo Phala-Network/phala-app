@@ -294,6 +294,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "apple-speech"
+version = "0.17.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "argon2"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4313,7 +4320,6 @@ name = "private-ai-proxy-core"
 version = "0.17.0"
 dependencies = [
  "axum",
- "backon",
  "hex",
  "http-body-util",
  "hyper",
@@ -4324,6 +4330,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "pgp",
+ "private-fs",
  "reqwest",
  "schemars",
  "semver",
@@ -4401,6 +4408,17 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "zbus",
+]
+
+[[package]]
+name = "private-fs"
+version = "0.17.0"
+dependencies = [
+ "backon",
+ "libc",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

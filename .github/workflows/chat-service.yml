@@ -6,6 +6,13 @@ on:
       - '.github/workflows/chat-service.yml'
       - 'apps/desktop/Cargo.toml'
       - 'apps/desktop/aci-client/**'
+      - 'apps/desktop/chat-records/**'
+      - 'apps/desktop/chat-web/**'
+      - 'apps/desktop/package-lock.json'
+      - 'apps/desktop/scripts/stage-chat.mjs'
+      - 'apps/desktop/src/nsh/chat/**'
+      - 'apps/desktop/src/nsh/ui/**'
+      - 'apps/desktop/tests/chat/**'
       - 'services/chat/**'
   push:
     branches:
@@ -14,6 +21,13 @@ on:
       - '.github/workflows/chat-service.yml'
       - 'apps/desktop/Cargo.toml'
       - 'apps/desktop/aci-client/**'
+      - 'apps/desktop/chat-records/**'
+      - 'apps/desktop/chat-web/**'
+      - 'apps/desktop/package-lock.json'
+      - 'apps/desktop/scripts/stage-chat.mjs'
+      - 'apps/desktop/src/nsh/chat/**'
+      - 'apps/desktop/src/nsh/ui/**'
+      - 'apps/desktop/tests/chat/**'
       - 'services/chat/**'
 
 permissions:
@@ -56,6 +70,32 @@ jobs:
       - run: cargo test --locked
       - name: Send, leave, come back and read
         run: cargo run --locked --example local
+
+  web-app:
+    name: Use the web app in three browsers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-node
+      # The image has the browsers of the Playwright in package-lock.json.
+      - name: Add NSH to Playwright's image
+        run: |
+          docker build --tag chat-tests --file - "$(dirname "$(dirname "$(readlink -f "$(command -v nsh)")")")" <<'END'
+          FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+          COPY . /opt/nsh
+          ENV PATH=/opt/nsh/bin:$PATH
+          END
+      - run: CHAT_IMAGE=chat-tests apps/desktop/tests/chat/run.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: chat-web-app
+          path: apps/desktop/.nsh/run/results
+          include-hidden-files: true
+          retention-days: 14
 
   release-list:
     name: Rehearse the release list

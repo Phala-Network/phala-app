@@ -122,6 +122,9 @@ try {
     await phone.refuse();
     assert.equal((await step("lock")).refused, false);
 
+    assert.deepEqual([(await step("copied")).same, phone.nodes().filter(({ label }) => label.includes("private"))], [true, []]);
+    phone.screenshot(path.join(shots, "probe-3-copied.png"));
+
     await step("asking");
     await phone.press("Allow");
     const { permission, shown } = await step("notified");

@@ -20,6 +20,8 @@ export function createChatNavigation() {
 
 /** Android has a bar in the app's colours. iOS keeps its own material. */
 const HEADER = platform.os === "android" ? "bg-background text-foreground tint-foreground" : "tint-foreground";
+/** iOS gives views 36 pt in the middle of its 44 pt capsule. Taller ones start there too, and so sit too low. */
+const HEADER_RIGHT = `flex-row items-center ${platform.os === "ios" ? "h-9 ps-1" : ""}`;
 
 export function ChatLayout(props: {
   wide: boolean;
@@ -58,7 +60,7 @@ export function ChatLayout(props: {
               {props.list()}
             </NavPage>
           ) : (
-            <NavPage title={props.title} headerClass={HEADER} headerRight={<View class="flex-row items-center">{props.trailing()}</View>}
+            <NavPage title={props.title} headerClass={HEADER} headerRight={<View class={HEADER_RIGHT}>{props.trailing()}</View>}
               header={<Bar>{back()}{props.heading()}{props.trailing()}</Bar>} class="flex-1 bg-background">
               {props.chat()}
             </NavPage>

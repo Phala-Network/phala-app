@@ -3,6 +3,9 @@
 
 use nsh_core::prelude::*;
 
+#[cfg(target_os = "android")]
+mod android;
+mod clipboard;
 mod files;
 #[cfg(target_os = "ios")]
 mod ios;
@@ -18,6 +21,7 @@ fn module(registry: &mut Registry) {
     chat_host::keep_values_with(key_store::values);
     registry
         .setup(key_store::find_folders)
+        .module::<clipboard::PhoneClipboard>()
         .module::<files::PhoneFiles>()
         .module::<lock::PhoneLock>();
     #[cfg(feature = "mock-service")]

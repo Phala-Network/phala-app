@@ -1,9 +1,9 @@
 /**
  * The `data` payloads of a Server-Sent Events body, as the WHATWG event stream
- * format defines them. Event names, ids and comments are not used by Chat
- * Completions streams and are skipped.
+ * format defines them, and `undefined` for each comment: the service writes one
+ * to say that it is still there. Event names and ids are skipped.
  */
-export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string | undefined> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffered = "";
@@ -26,6 +26,8 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
         if (line === "") {
           if (data.length) yield data.join("\n");
           data = [];
+        } else if (line[0] === ":") {
+          yield undefined;
         } else if (line.startsWith("data:")) {
           data.push(line.slice(line[5] === " " ? 6 : 5));
         }

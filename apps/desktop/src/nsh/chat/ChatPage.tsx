@@ -19,6 +19,7 @@ import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
 import { MoveSheet, projectAbout, ProjectSheet } from "./Projects";
 import { ProtectionSheet } from "./Protection";
+import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
@@ -105,7 +106,11 @@ export function ChatPage(props: {
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
 
-  if (props.vault) tellDeletionStopped(props.vault);
+  const savingCode = signal(false);
+  if (props.vault) {
+    tellDeletionStopped(props.vault);
+    offerCodeInTime(props.vault, () => savingCode.set(true));
+  }
 
   // The end of a reply is silent for who does not see it.
   let before = { id: "", streaming: false };
@@ -225,8 +230,9 @@ export function ChatPage(props: {
       </If>
       <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
+      <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

@@ -3,13 +3,15 @@ import { expect, test } from "nsh/test";
 import access from "../../../../../../services/chat/fixtures/access.json" with { type: "json" };
 import records from "../../../../../../services/chat/fixtures/records.json" with { type: "json" };
 import runs from "../../../../../../services/chat/fixtures/runs.json" with { type: "json" };
+import summaries from "../../../../../../services/chat/fixtures/summaries.json" with { type: "json" };
 import { fromBase64 } from "../service/bytes";
 import { accessSecret, holdKey } from "../service/keys";
 import { createChatEngine } from "./engine";
 import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, encode } from "./stored";
-import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type RunEvent } from "./types";
+import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type Message, type RunEvent } from "./types";
+import { contextOf } from "./wire";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** What JSON keeps: members that are not set are not there. */
@@ -94,3 +96,9 @@ test("contract: the access secret is the one the service expects", async () => {
   const key = await holdKey(fromBase64(access.account_key), { vault: access.account, version: access.key_version });
   expect(await accessSecret(key)).toEqual({ secret: access.access_secret, verifier: access.access_verifier });
 });
+
+for (const { name, instructions, summary, after, messages } of summaries) {
+  test(`contract, a summary: ${name}`, () => {
+    expect(plain(contextOf({ messages: after as unknown as Message[], summary, instructions: instructions ?? undefined }))).toEqual(messages);
+  });
+}

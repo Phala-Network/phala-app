@@ -32,6 +32,7 @@ export function SettingsSheet(props: {
   appearance: AppearanceSetting;
   /** The key to the chats, where the service keeps them. */
   vault?: VaultStore;
+  onSaveCode: () => void;
   onMemory: () => void;
   onArchive: () => void;
   onBin: () => void;
@@ -138,7 +139,7 @@ export function SettingsSheet(props: {
             <Button variant="danger" label={t("common.delete")} disabled={empty()} onPress={() => void binAll(store)} />
           </SettingRow>
         </Section>
-        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} />}</If>
+        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onSaveCode={props.onSaveCode} />}</If>
       </View>
     </Sheet>
   );

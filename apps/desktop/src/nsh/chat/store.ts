@@ -11,7 +11,7 @@ import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
-import type { ChatModel, ChatState, ChatTransport, Conversation, Features, WholeProject } from "./engine/types";
+import { ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { notify } from "../ui/Notifications";
 
@@ -100,6 +100,8 @@ export function createChatStore(options: ChatStoreOptions) {
 
   const models = signal<readonly ChatModel[]>([]);
   const features = signal<Features>({});
+  /** The service does not take the sign-in any more. */
+  const expired = signal(false);
   const lifetime = new AbortController();
   cleanup(() => {
     lifetime.abort();
@@ -113,8 +115,9 @@ export function createChatStore(options: ChatStoreOptions) {
     if (engine.state().channel.state !== "verified") return;
     try {
       const [listed, offered] = await Promise.all([options.transport.listModels(lifetime.signal), options.transport.features(lifetime.signal).catch((): Features => ({}))]);
-      batch(() => { models.set(listed); features.set(offered); });
-    } catch {
+      batch(() => { models.set(listed); features.set(offered); expired.set(false); });
+    } catch (error) {
+      expired.set(error instanceof ChatError && error.kind === "unauthorized");
       // The picker keeps what it had; checking again reads them again.
     }
   };
@@ -197,7 +200,7 @@ export function createChatStore(options: ChatStoreOptions) {
     incoming: options.host?.incoming,
     lock: options.host?.lock,
     askWindow: options.host?.askWindow,
-    engine, connect, online, models, model, selected, messages, selectedModel,
+    engine, connect, online, expired, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),
@@ -246,6 +249,11 @@ export function createChatStore(options: ChatStoreOptions) {
       const ids = state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id);
       engine.emptyBin();
       unsent.forget(ids);
+    },
+    /** Puts all chats into the bin. What was written and not sent goes for good. */
+    binAll() {
+      engine.binAll();
+      unsent.forgetAll();
     },
     removeAll() {
       engine.removeAll();

@@ -12,7 +12,7 @@ import { VaultError } from "./VaultError";
 
 const WEEK = 7 * 86_400_000;
 /** The chats it was offered for last, and when. */
-const OFFERED = "chat.codeOffered";
+export const CODE_OFFERED = "chat.codeOffered";
 
 export function CodeBox(props: { code: string; saveFile?: SaveFile }) {
   const copy = async () => { if (await copyItem({ text: props.code })) notify(t("common.copied")); };
@@ -98,10 +98,10 @@ export function offerCodeInTime(vault: VaultStore, offer: () => void) {
     const set = state?.codeMissing && state.vaults.find(({ current }) => current);
     if (!set || asked) return;
     asked = true;
-    void Storage.getItem(OFFERED).catch(() => null).then((last) => {
+    void Storage.getItem(CODE_OFFERED).catch(() => null).then((last) => {
       if (!isDue(last, set, Date.now()) || !open(vault)?.codeMissing) return;
       offer();
-      return Storage.setItem(OFFERED, `${set.id} ${Date.now()}`);
+      return Storage.setItem(CODE_OFFERED, `${set.id} ${Date.now()}`);
     }).catch(() => {});
   });
 }

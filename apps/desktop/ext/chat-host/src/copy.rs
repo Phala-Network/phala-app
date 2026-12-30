@@ -64,6 +64,26 @@ impl ChatCopy {
     }
 }
 
+/// The copies of all vaults.
+#[module]
+pub struct ChatCopies;
+
+#[module]
+impl ChatCopies {
+    /// Deletes them. Whoever still needs one reads the chats from the service again.
+    pub async fn clear() -> Result<(), JsError> {
+        let work = || gone(copies().map_or(Ok(()), fs::remove_dir_all));
+        let done = chat_channel::on_network(async move { tokio::task::spawn_blocking(work).await });
+        match done.await {
+            Ok(Ok(Ok(()))) => Ok(()),
+            _ => Err(failure(
+                "failed",
+                "The copy of the chats could not be deleted.",
+            )),
+        }
+    }
+}
+
 async fn with_files<T: Send + 'static>(
     this: Instance<ChatCopy>,
     work: impl FnOnce(&Files) -> io::Result<T> + Send + 'static,

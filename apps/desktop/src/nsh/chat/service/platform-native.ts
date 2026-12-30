@@ -28,6 +28,8 @@ interface NativeCopy {
 export interface ChatHostModule {
   ChatChannel: new (origin: string, releases: string[]) => NativeChannel;
   ChatCopy: new (vault: string) => NativeCopy;
+  /** The copies of all vaults. */
+  ChatCopies: { clear(): Promise<void> };
   ChatReceipts: { refute(receipt: string, report: string, nonce: string, releases: string[]): Promise<string | null | undefined> };
   ChatReleases: { read(url: string, root: string): Promise<string> };
   ChatRecords: {

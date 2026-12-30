@@ -38,6 +38,7 @@ export function SettingsSheet(props: {
   vault?: VaultStore;
   onImport: () => void;
   onSaveCode: () => void;
+  onSignOut: () => void;
   onMemory: () => void;
   onArchive: () => void;
   onBin: () => void;
@@ -68,7 +69,7 @@ export function SettingsSheet(props: {
         <Section title={t("settings.account")}>
           <SettingRow title={props.account.name} description={[SERVICE_PROVIDERS[props.account.provider].label, props.account.email].filter(Boolean).join(" · ")}
             mark={<AccountAvatar account={props.account} />}>
-            <Button label={t("common.signOut")} onPress={() => { props.onClose(); void props.accounts.signOut(); }} />
+            <Button label={t("common.signOut")} onPress={() => { props.onClose(); props.onSignOut(); }} />
           </SettingRow>
           <SettingRow title={`${t("account.workspace")}: ${props.account.workspace}`} description={t("account.workspaceAbout")} />
           <SettingRow title={t("settings.plan")} description={allowance(props.account)} last>
@@ -157,7 +158,7 @@ export function SettingsSheet(props: {
             <Button variant="danger" label={t("common.delete")} disabled={empty()} onPress={() => void binAll(store)} />
           </SettingRow>
         </Section>
-        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onSaveCode={props.onSaveCode} />}</If>
+        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onSaveCode={props.onSaveCode} onDeleted={store.unsent.forgetAll} />}</If>
       </View>
     </Sheet>
   );

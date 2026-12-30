@@ -3,14 +3,22 @@ import { signal, Storage, View } from "nsh";
 import { type Account, type AccountService, createAccountStore, type AccountStore } from "./account-store";
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
+import { STOPS } from "./engine/engine";
+import { CODE_OFFERED } from "./RecoveryCode";
 import type { AppearanceSetting } from "./SettingsSheet";
 import type { ServicePlatform } from "./service/channel";
 import { type ChatHost, createChatStore } from "./store";
-import { lastSelected, rememberSelected } from "./tab";
+import { forgetSelected, lastSelected, rememberSelected } from "./tab";
 import { type ChatSession, createVaultStore, type Passkeys, type VaultDevice, type VaultStore } from "./vault-store";
 import { VaultPage } from "./VaultPage";
 
 const MODEL = "chat.model";
+
+/** What the device notes about chats outside the account's own storage: ids alone. */
+async function forgetNotes() {
+  forgetSelected();
+  for (const key of await Storage.keys()) if (key === CODE_OFFERED || key.startsWith(STOPS)) await Storage.removeItem(key);
+}
 
 /** What one platform brings, and where the service is. */
 interface ChatSetup {
@@ -19,7 +27,7 @@ interface ChatSetup {
   platform: ServicePlatform;
   device: VaultDevice;
   passkeys?: Passkeys;
-  host: ChatHost;
+  host: Omit<ChatHost, "openDevice">;
 }
 
 interface Shown {
@@ -32,7 +40,8 @@ interface Shown {
 function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vaultStore: VaultStore; session: ChatSession; model: string }) {
   const { vault, transport, storage } = props.session;
   const store = createChatStore({
-    account: vault, transport, storage, device: Storage, host: props.setup.host, selected: lastSelected(),
+    account: vault, transport, storage, device: Storage, selected: lastSelected(),
+    host: { ...props.setup.host, openDevice: (vault) => props.setup.device.openDrafts(props.account.id, vault) },
     model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
   });
   rememberSelected(store);
@@ -56,10 +65,16 @@ function Unlocked(props: Shown & { accounts: AccountStore; account: Account; mod
 }
 
 export function Chat(props: Shown) {
-  const accounts = createAccountStore(props.setup.accounts);
+  const { device } = props.setup;
+  const accounts = createAccountStore(props.setup.accounts, {
+    async forget(account) {
+      await Promise.all([device.forget(account), forgetNotes()]);
+    },
+    onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
+  });
   const model = signal<string | undefined>(undefined);
   void Storage.getItem(MODEL).catch(() => null).then((saved) => model.set(saved ?? ""));
-  const ready = () => !accounts.loading() && model() !== undefined;
+  const ready = () => !accounts.loading() && !accounts.leaving() && model() !== undefined;
   return (
     <If when={ready()} else={<View class="flex-1 bg-background" />}>
       <Each of={[accounts.account()]} key={(account) => account?.id ?? ""}>

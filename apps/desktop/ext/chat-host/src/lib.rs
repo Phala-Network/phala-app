@@ -26,6 +26,7 @@ fn module(registry: &mut Registry) {
         .class::<channel::ChatChannel>()
         .class::<channel::ChatRequest>()
         .class::<copy::ChatCopy>()
+        .module::<copy::ChatCopies>()
         .module::<channel::ChatReceipts>()
         .module::<releases::ChatReleases>()
         .module::<values::ChatValues>()

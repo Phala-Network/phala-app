@@ -3,6 +3,7 @@ import { batch, signal, Text, View, type JSX } from "nsh";
 import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { t } from "./i18n";
+import { askSignOut } from "./sign-out";
 import { StartPage } from "./StartPage";
 import { downloadFile, type SaveFile } from "./save-file";
 import { CodeBox } from "./RecoveryCode";
@@ -59,7 +60,7 @@ export function VaultPage(props: { vault: VaultStore; accounts: AccountStore; sa
         {(account) => (
           <View class="max-w-full items-center gap-1">
             <Text class="max-w-full truncate text-xs text-muted-foreground">{t("vault.signedIn", { name: account().email ?? account().name })}</Text>
-            <Button variant="ghost" label={t("common.signOut")} onPress={() => void props.accounts.signOut()} />
+            <Button variant="ghost" label={t("common.signOut")} onPress={() => void askSignOut({ accounts: props.accounts, vault })} />
           </View>
         )}
       </If>

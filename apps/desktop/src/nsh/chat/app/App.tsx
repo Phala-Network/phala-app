@@ -22,7 +22,7 @@ export async function startWeb({ address, releases, signIn }: ServiceConfig) {
   const page = new URL(String(await host.call("page.address")));
   const accounts = webSignIn(signIn, page, openDevice("sign-in"));
   const setup = {
-    address, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, openDevice, speech, voices },
+    address, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, speech, voices },
     passkeys: passkeysOf(page.hostname),
   };
   await start((appearance) => <Chat setup={setup} appearance={appearance} />);

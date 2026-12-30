@@ -146,12 +146,13 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     },
     async signOut() {
       const left = kept;
-      await (await storage).remove(PLACE[0]);
       kept = undefined;
+      await (await storage).remove(PLACE[0]);
       const { key } = left ? config[left.account.provider] : {};
-      // The user is out in any case. A key that stays can be deleted at the provider.
-      if (left && key) await ask(key, { method: "DELETE", headers: bearer(left.key) }).catch(() => {});
+      // The user is out in any case, and may close the page. A key that stays can be deleted at the provider.
+      if (left && key) void ask(key, { method: "DELETE", headers: bearer(left.key), keepalive: true }).catch(() => {});
     },
+    leave() { kept = undefined; },
     async openBilling() {
       window.open(kept?.account.provider === "phala" ? "https://cloud.phala.com" : "https://redpill.ai", "_blank", "noopener");
     },

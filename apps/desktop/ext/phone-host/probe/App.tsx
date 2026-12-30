@@ -3,7 +3,7 @@
 import { mount, Notifications, signal, Text, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Haptics } from "nsh/mobile";
-import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases, ChatValues } from "chat-host";
+import { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases, ChatValues } from "chat-host";
 import { PhoneLock, PhoneProbe } from "phone-host";
 import sealed from "./sealed.json" with { type: "json" };
 import { deviceValues } from "./src/nsh/chat/device-native";
@@ -36,7 +36,7 @@ async function attempt(step: string, work: () => Promise<Record<string, unknown>
   }
 }
 
-const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
+const host = { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
 const release = JSON.parse(await PhoneProbe.trust(SERVICE));
 const { cipher, openChannel } = nativePlatform(host, fixedReleases({ service: [release], gateway: [] }));
 const channel = openChannel(`http://${SERVICE}`);

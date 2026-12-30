@@ -23,27 +23,27 @@ type NativeValues = Omit<SealedValues, "open"> & { open: (account: string) => Pr
 
 export const deviceValues = ({ open, set, remove, clear }: NativeValues): SealedValues => ({ open: async (account) => JSON.parse(await open(account)), set, remove, clear });
 
-/** Rejects where the system keeps no key, or does not give it now. */
-export const openNativeDevice = (files: SealedValues) => async function open(account: string): Promise<ChatStorage> {
+/** Rejects where the system keeps no key, or does not give it now. `prefix` begins the names of what is used of the place. */
+export const openNativeDevice = (files: SealedValues) => async function open(account: string, prefix = ""): Promise<ChatStorage> {
   // Apart from any other use of these files, with a key of its own.
-  const place = `drafts.${account}`;
+  const place = draftsOf(account);
   const { state, items } = await files.open(place);
   if (state === "keyMissing") {
     throw new KeyLost(async () => {
       await files.clear(place);
-      return open(account);
+      return open(account, prefix);
     });
   }
   if (state !== "ready" || !items) throw new Error(`This device keeps no drafts: ${state}.`);
-  const known = new Map(items);
+  const known = new Map(items.flatMap(([key, value]) => key.startsWith(prefix) ? [[key.slice(prefix.length), value]] : []));
   const values: KeyValues = {
     getItem: async (key) => known.get(key) ?? null,
     setItem: async (key, value) => {
-      await files.set(place, key, value);
+      await files.set(place, prefix + key, value);
       known.set(key, value);
     },
     removeItem: async (key) => {
-      await files.remove(place, key);
+      await files.remove(place, prefix + key);
       known.delete(key);
     },
     keys: async () => [...known.keys()],
@@ -52,11 +52,14 @@ export const openNativeDevice = (files: SealedValues) => async function open(acc
 };
 
 const KEY = "account key";
+const draftsOf = (account: string) => `drafts.${account}`;
 
-/** The account key, sealed like the drafts. Without a key store it stays only while the app runs. */
+/** The account key, sealed like the drafts, and the copies. Without a key store the key stays only while the app runs. */
 export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): VaultDevice {
   const held = new Map<string, AccountKey>();
   const placeOf = (account: string) => `vault.${account}`;
+  /** The copies opened since the last sign-out, with what is being written. */
+  let open = { writes: new Set<Promise<void>>(), over: false };
   return {
     async readKey(account) {
       const { state, items } = await files.open(placeOf(account));
@@ -80,6 +83,30 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
       held.delete(account);
       await files.clear(placeOf(account));
     },
-    openCopy: (vault) => nativeCopy(host, vault),
+    openCopy(_account, vault) {
+      const copy = nativeCopy(host, vault);
+      const own = open;
+      return {
+        ...copy,
+        async setItem(key, value) {
+          if (own.over) throw new Error("The account was signed out.");
+          const write = copy.setItem(key, value);
+          own.writes.add(write);
+          await write.finally(() => own.writes.delete(write));
+        },
+      };
+    },
+    openDrafts: (account, vault) => openNativeDevice(files)(account, `${vault}.`),
+    async forget(account) {
+      held.delete(account);
+      open.over = true;
+      const { writes } = open;
+      open = { writes: new Set(), over: false };
+      await files.clear(placeOf(account));
+      await files.clear(draftsOf(account));
+      await Promise.allSettled(writes);
+      // Those of other accounts are read from the service again.
+      await host.ChatCopies.clear();
+    },
   };
 }

@@ -1,56 +1,93 @@
 // What a browser keeps on this device, all in IndexedDB: the account key and the
-// key for drafts, which no script can read out, and what is sealed with them.
+// key for drafts, which no script can read out, and what is sealed with them. Each
+// account has a database of its own, so that signing out deletes it whole.
 import { sealedStorage } from "./engine/sealed";
 import { type ChatStorage, type KeyValues, plainStorage } from "./engine/storage";
 import type { AccountKey } from "./service/keys";
 import type { VaultDevice } from "./vault-store";
 
-const NAME = "phala-chat-device";
+/** What belongs to no account: the sign-in, and the list of releases. */
+const COMMON = "phala-chat-device";
+const databaseOf = (account: string) => `${COMMON}/${account}`;
 
 const done = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
 });
 
-let opened: Promise<IDBDatabase> | undefined;
+const databases = new Map<string, Promise<IDBDatabase>>();
+const watchers = new Set<(name: string) => void>();
+
 /** Rejects where the browser keeps nothing, as in some private windows. */
-const database = () => opened ??= (() => {
-  const request = indexedDB.open(NAME, 1);
+function database(name: string): Promise<IDBDatabase> {
+  const open = databases.get(name);
+  if (open) return open;
+  const request = indexedDB.open(name, 1);
   request.onupgradeneeded = () => { for (const name of ["keys", "values"]) request.result.createObjectStore(name); };
-  return done(request);
-})();
+  const opened = done(request).then((made) => {
+    // Another tab deletes it, and waits until every tab has let it go.
+    made.onversionchange = () => {
+      made.close();
+      databases.delete(name);
+      watchers.forEach((notice) => notice(name));
+    };
+    return made;
+  });
+  databases.set(name, opened);
+  opened.catch(() => databases.delete(name));
+  return opened;
+}
 
-const store = async (name: "keys" | "values", mode: IDBTransactionMode) => (await database()).transaction(name, mode).objectStore(name);
+const store = async (from: Promise<IDBDatabase>, name: "keys" | "values", mode: IDBTransactionMode) => (await from).transaction(name, mode).objectStore(name);
 
-/** The values whose names begin with `prefix`, under the rest of their names. */
-const valuesOf = (prefix: string): KeyValues => ({
-  getItem: async (key) => await done((await store("values", "readonly")).get(prefix + key)) ?? null,
-  setItem: async (key, value) => void await done((await store("values", "readwrite")).put(value, prefix + key)),
-  removeItem: async (key) => done((await store("values", "readwrite")).delete(prefix + key)),
-  keys: async () => (await done((await store("values", "readonly")).getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)))).map((key) => String(key).slice(prefix.length)),
-});
+/** The values whose names begin with `prefix`, under the rest of their names. Once their database was deleted, they are gone and none can be written. */
+function valuesOf(name: string, prefix: string): KeyValues {
+  const opened = database(name);
+  const values = (mode: IDBTransactionMode) => store(opened, "values", mode);
+  return {
+    getItem: async (key) => await done((await values("readonly")).get(prefix + key)) ?? null,
+    setItem: async (key, value) => void await done((await values("readwrite")).put(value, prefix + key)),
+    removeItem: async (key) => done((await values("readwrite")).delete(prefix + key)),
+    keys: async () => (await done((await values("readonly")).getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)))).map((key) => String(key).slice(prefix.length)),
+  };
+}
 
-async function draftsKey(account: string): Promise<CryptoKey> {
+async function sealingKey(name: string, id: string): Promise<CryptoKey> {
   const made = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   // One transaction, so two tabs that start together end up with the same key.
-  const keys = await store("keys", "readwrite");
-  const existing: CryptoKey | undefined = await done(keys.get(account));
+  const keys = await store(database(name), "keys", "readwrite");
+  const existing: CryptoKey | undefined = await done(keys.get(id));
   if (existing) return existing;
-  await done(keys.put(made, account));
+  await done(keys.put(made, id));
   return made;
 }
 
-/** Drafts and what else the service does not get. */
-export const openDevice = async (account: string): Promise<ChatStorage> => sealedStorage(plainStorage(valuesOf(`${account}.`)), await draftsKey(account));
+/** Encrypted storage of this device that belongs to no account. */
+export const openDevice = async (place: string): Promise<ChatStorage> => sealedStorage(plainStorage(valuesOf(COMMON, `${place}.`)), await sealingKey(COMMON, place));
 
 /** What is known of the signed list of releases. */
-export const releaseValues = valuesOf("releases/");
+export const releaseValues = valuesOf(COMMON, "releases/");
 
-const accountKeyAt = (account: string) => `account key/${account}`;
+const ACCOUNT_KEY = "account key";
+const DRAFTS_KEY = "drafts key";
 
 export const vaultDevice: VaultDevice = {
-  readKey: async (account) => done<AccountKey | undefined>((await store("keys", "readonly")).get(accountKeyAt(account))),
-  writeKey: async (account, key) => void await done((await store("keys", "readwrite")).put(key, accountKeyAt(account))),
-  removeKey: async (account) => done((await store("keys", "readwrite")).delete(accountKeyAt(account))),
-  openCopy: (vault) => valuesOf(`copy/${vault}/`),
+  readKey: async (account) => done<AccountKey | undefined>((await store(database(databaseOf(account)), "keys", "readonly")).get(ACCOUNT_KEY)),
+  writeKey: async (account, key) => void await done((await store(database(databaseOf(account)), "keys", "readwrite")).put(key, ACCOUNT_KEY)),
+  removeKey: async (account) => done((await store(database(databaseOf(account)), "keys", "readwrite")).delete(ACCOUNT_KEY)),
+  openCopy: (account, vault) => valuesOf(databaseOf(account), `copy/${vault}/`),
+  openDrafts: async (account, vault) => sealedStorage(plainStorage(valuesOf(databaseOf(account), `drafts/${vault}/`)), await sealingKey(databaseOf(account), DRAFTS_KEY)),
+  async forget(account) {
+    const name = databaseOf(account);
+    const own = await databases.get(name)?.catch(() => undefined);
+    own?.close();
+    databases.delete(name);
+    const request = indexedDB.deleteDatabase(name);
+    await Promise.race([done(request), new Promise((_, reject) => { request.onblocked = () => reject(new Error("Another tab does not let the chats go.")); })]);
+  },
+  onForgotten(notice) {
+    const watch = (name: string) => { if (name !== COMMON) notice(name.slice(databaseOf("").length)); };
+    watchers.add(watch);
+    return () => void watchers.delete(watch);
+  },
 };

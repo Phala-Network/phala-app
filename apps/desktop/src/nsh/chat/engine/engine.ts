@@ -50,6 +50,9 @@ export interface Draft {
   attachments?: readonly Attachment[];
 }
 
+/** Where the device notes the runs that the user stopped and the service has not confirmed. */
+export const STOPS = "chat.stop.";
+
 /** A run whose events this engine reads. Closing it stops nothing at the service. */
 interface Follower {
   abort: AbortController;
@@ -105,7 +108,7 @@ export function createChatEngine(options: EngineOptions) {
   const followers = new Map<string, Follower>();
   /** Runs to stop, and how to try again now. */
   const cancelling = new Map<string, () => void>();
-  const stopKey = `chat.stop.${options.account}.`;
+  const stopKey = `${STOPS}${options.account}.`;
   /** How replies were asked for that are written in place of another. */
   const wishes = new Map<string, Again>();
   /** Replies that a model refused as too long, by the compaction that makes room for them. */

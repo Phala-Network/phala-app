@@ -539,16 +539,45 @@ test("without a list of releases the service is not reached, and with it again i
   await expect(withCode(page)).toBeVisible();
 });
 
-test("signing out ends the key, and the chats open again after signing in", async ({ page }) => {
+const signOut = (page) => page.getByRole("button", { name: "Sign out", exact: true });
+/** Opens the question, and gives its text. */
+async function askToSignOut(page, user) {
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Sign out", { exact: true }).click();
+  await expect(signOut(page)).toBeVisible();
+}
+
+test("signing out ends the key and deletes the account's chats, key and drafts here, in every tab", async ({ page, context }) => {
   const user = newUser();
-  await setUp(page, user);
+  const code = await setUp(page, user);
   await send(page, "Before");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  const accounts = () => page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name).filter((name) => name !== "phala-chat-device"));
+  expect(await accounts()).toHaveLength(1);
+  const tab = await context.newPage();
+  await tab.goto("/");
+  await expect(encrypted(tab)).toBeVisible();
+  await composer(page).fill("Half a thought");
+
+  await askToSignOut(page, user);
+  await expect(page.getByText(/you need your recovery code or a passkey[^]*is not sent yet/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(composer(page)).toHaveValue("Half a thought");
+
   const revoked = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith("/redpill/key"));
-  await page.getByRole("button", { name: `Account: ${user}` }).click();
-  await page.getByText("Sign out").click();
+  await askToSignOut(page, user);
+  await signOut(page).click();
   expect((await revoked).status()).toBe(204);
+  for (const each of [page, tab]) {
+    await expect(each.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+    await expect(each.getByText("You said: Before")).toHaveCount(0);
+  }
+  expect(await accounts()).toEqual([]);
+  await tab.close();
+
   await signIn(page, user);
+  await unlock(page, code);
+  await expect(composer(page)).toHaveValue("");
   await page.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(page.getByText("You said: Before")).toBeVisible();
 });

@@ -1,13 +1,13 @@
 // The chat's own pages on the native module, as in the desktop and phone apps. Only
 // the account and the key store are the test's.
-import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases } from "chat-host";
+import { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases } from "chat-host";
 import { Chat } from "./src/nsh/chat/Chat";
 import { nativeVaultDevice, type SealedValues } from "./src/nsh/chat/device-native";
 import { nativePlatform, nativeReleases } from "./src/nsh/chat/service/platform-native";
 import { start } from "./src/nsh/chat/app/start";
 import service from "./service.json";
 
-const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
+const host = { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
 const kept = new Map<string, Map<string, string>>();
 const files: SealedValues = {
   open: async (account) => ({ state: "ready", items: [...kept.get(account) ?? []] }),

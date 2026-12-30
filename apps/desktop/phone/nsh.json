@@ -6,7 +6,8 @@
   "entry": "App.tsx",
   "theme": "src/nsh/theme.json",
   "dependencies": {
-    "phone-host": { "path": "../../ext/phone-host" }
+    "phone-host": { "path": "../../ext/phone-host" },
+    "pdf-reader": { "path": "../../ext/pdf-reader" }
   },
   "capabilities": {
     "clipboard": true,

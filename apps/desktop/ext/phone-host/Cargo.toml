@@ -28,7 +28,6 @@ keyring-core = "1"
 nsh-extra = { version = "=0.10.0", default-features = false, features = ["share"] }
 # The revision the gateway's service side uses: 0.8.0 has no AES-256-GCM.
 ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "a5c6e6248339be8513479dc81b36d609d65fcc94", default-features = false, features = ["client", "rust-hpke", "stream"] }
-pdf-text = { path = "../pdf-text" }
 reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

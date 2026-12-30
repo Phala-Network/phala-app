@@ -1,15 +1,12 @@
-//! Files between the chat and the phone: an export handed to the phone's
-//! share sheet, and the text of a PDF.
+//! An export handed to the phone's share sheet.
 
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
 };
 
 use nsh_core::{cache_dir, prelude::*};
 use nsh_extra::share::{show, ShareAction, ShareRequest};
-use pdf_text::{Pdf, PdfError};
 use uuid::Uuid;
 
 use crate::channel::on_network;
@@ -60,58 +57,6 @@ impl PhoneFiles {
             _ => Ok(()),
         }
     }
-}
-
-/// A PDF, read page by page. Its errors have a `code`: `password` or `damaged`.
-#[class]
-pub struct PhonePdf {
-    pdf: Arc<Mutex<Pdf>>,
-    pages: u32,
-}
-
-#[class]
-impl PhonePdf {
-    /// Opens the file's bytes.
-    pub async fn open(file: Vec<u8>) -> Result<PhonePdf, JsError> {
-        let pdf = read_pdf(move || Pdf::open(file)).await?;
-        Ok(Self {
-            pages: u32::try_from(pdf.pages()).map_err(|_| pdf_error(PdfError::Damaged))?,
-            pdf: Arc::new(Mutex::new(pdf)),
-        })
-    }
-
-    /// How many pages it has.
-    #[getter]
-    pub fn pages(&self) -> u32 {
-        self.pages
-    }
-
-    /// The text of a page, counted from 0. Empty for a scan.
-    pub async fn text(this: Instance<Self>, page: u32) -> Result<String, JsError> {
-        let pdf = this.with(|this| this.pdf.clone());
-        read_pdf(move || {
-            pdf.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .text(page as usize)
-        })
-        .await
-    }
-}
-
-async fn read_pdf<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, PdfError> + Send + 'static,
-) -> Result<T, JsError> {
-    on_disk(move || Ok(work()))
-        .await
-        .unwrap_or(Err(PdfError::Damaged))
-        .map_err(pdf_error)
-}
-
-fn pdf_error(error: PdfError) -> JsError {
-    JsError::Error(error.to_string()).with_code(match error {
-        PdfError::Password => "password",
-        PdfError::Damaged => "damaged",
-    })
 }
 
 fn exports() -> Option<PathBuf> {

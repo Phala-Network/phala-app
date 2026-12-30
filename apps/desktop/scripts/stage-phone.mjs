@@ -10,4 +10,4 @@ const app = path.join(root, ".nsh/chat-pilot");
 const settings = JSON.parse(await readFile(path.join(root, "phone/nsh.json"), "utf8"));
 await writeFile(path.join(app, "nsh.json"), JSON.stringify({ ...settings, id: `${settings.id}.test`, name: `${settings.name} Test` }, null, 2));
 await cp(path.join(root, "phone/App.tsx"), path.join(app, "App.tsx"));
-for (const file of ["channel.ts", "files.ts", "pdf.ts", "storage.ts"]) await cp(path.join(root, "ext/phone-host", file), path.join(app, "src/phone", file));
+for (const file of ["channel.ts", "files.ts", "storage.ts"]) await cp(path.join(root, "ext/phone-host", file), path.join(app, "src/phone", file));

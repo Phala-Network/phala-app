@@ -9,10 +9,9 @@ Shell module (`import { … } from "phone-host"`). It has no proxy code.
 | `channel.rs` | Seals each request to a verified service and opens the answer as it streams | `ohttp`, `bhttp`; behaves as private-ai-gateway's TypeScript client |
 | `attest.rs` | The seam for the shared attestation verifier | — |
 | `records.rs` | Seals records and images as `services/chat/openapi.yaml` says | `chacha20poly1305` |
-| `files.rs` | Offers an export in the phone's share sheet; reads the text of a PDF | `nsh-extra` (`share`), `../pdf-text` |
+| `files.rs` | Offers an export in the phone's share sheet | `nsh-extra` (`share`) |
 | `files.ts` | Gives the share sheet the shape the shared UI expects (`SaveFile`) | — |
 | `store.rs`, `storage.ts` | Keep the chats encrypted on the phone, as the shared UI's `ChatStorage` | `records.rs`; one file for each record, as the desktop's history |
-| `pdf.ts` | Reads a PDF page by page within limits, as the shared UI's `ReadPdf` | — |
 | `channel.ts` | Gives the channel the shape the shared UI expects (`SealedChannel`) | — |
 
 Rules:

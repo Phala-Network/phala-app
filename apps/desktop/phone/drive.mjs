@@ -1,7 +1,9 @@
 // Uses Chat on a phone as a person does, and takes a picture of each step:
 //   node drive.mjs <android|ios> <app> <directory for pictures>
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { device, until } from "../ext/phone-host/probe/device.mjs";
@@ -35,6 +37,12 @@ async function test(name, work) {
 
 phone.prepare();
 phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
+const files = mkdtempSync(path.join(tmpdir(), "phone-"));
+copyFileSync(path.resolve(import.meta.dirname, "../ext/pdf-reader/tests/files/chrome-zh.pdf"), path.join(files, "report.pdf"));
+mkdirSync(path.join(files, "word"));
+writeFileSync(path.join(files, "word/document.xml"), "<w:document><w:body><w:p><w:r><w:t>Notes, 季度报告</w:t></w:r></w:p></w:body></w:document>");
+execFileSync("zip", ["-qr", "notes.docx", "word"], { cwd: files });
+for (const name of ["report.pdf", "notes.docx"]) phone.addFile(path.join(files, name));
 phone.install(app);
 
 await test("starts with a new chat, light and dark", async () => {
@@ -79,6 +87,19 @@ await test("a picture is attached from the phone's own picker", async () => {
   await see(/^Remove /);
   await shot("picture-attached");
 });
+
+for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\d+ B$/]]) {
+  await test(`${name} is attached with its text`, async () => {
+    await press("Attach");
+    await press("Add files");
+    await sleep(2000);
+    await shot(`file-picker-${path.parse(name).name}`);
+    await phone.chooseFile(name);
+    // Without its text the file is refused, and there is no such line.
+    await see(extent);
+    await shot(`${path.parse(name).name}-attached`);
+  });
+}
 
 await test("large text", async () => {
   phone.largeText(true);

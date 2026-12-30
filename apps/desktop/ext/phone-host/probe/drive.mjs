@@ -111,7 +111,6 @@ try {
     await phone.press(/Your reply is ready/);
     assert.equal((await step("pressed")).id, "chat:1");
 
-    assert.deepEqual([(await step("pdf")).right, (await step("notPdf")).error], [true, "damaged"]);
     assert.equal((await step("badName")).ok, false);
 
     await shareSheet("closed");

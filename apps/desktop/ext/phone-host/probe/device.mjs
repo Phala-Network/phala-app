@@ -1,7 +1,8 @@
 // One phone for the tests, the same for both systems: an Android emulator
 // through adb, or a booted iPhone simulator through simctl and AXe.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -48,6 +49,12 @@ function android(app) {
     },
     /** Pictures in the system's photo picker. */
     photo: /^Photo taken/,
+    addFile(file) {
+      adb("push", file, "/sdcard/Download/");
+      shell("content call --uri content://media --method scan_volume --arg external_primary");
+    },
+    /** Chooses a file in the system's file picker. */
+    chooseFile(name) { return this.press(name); },
     exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean),
     /** The app's files that have this text. */
     readable: (text) => shell(`grep -rl '${text}' /data/data/${app} || true`).split("\n").filter(Boolean),
@@ -114,6 +121,26 @@ function ios(app) {
     notifications() {},
     addPhoto: (file) => simctl("addmedia", udid, file),
     photo: /^(Photo|Screenshot),/,
+    /** Into the storage that the file picker calls On My iPhone. */
+    addFile(file) {
+      const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
+      const storage = readdirSync(groups).find((group) =>
+        run("plutil", ["-extract", "MCMMetadataIdentifier", "raw", path.join(groups, group, ".com.apple.mobile_container_manager.metadata.plist")]).trim() === "group.com.apple.FileProvider.LocalStorage");
+      const folder = path.join(groups, storage, "File Provider Storage");
+      mkdirSync(folder, { recursive: true });
+      copyFileSync(file, path.join(folder, path.basename(file)));
+    },
+    async chooseFile(name) {
+      const file = new RegExp(`^${path.parse(name).name}\\b`);
+      await this.see(/^(Browse|Recents)$/);
+      if (!this.find(file)) {
+        await this.press("Browse");
+        await sleep(1000);
+        if (this.find("On My iPhone")) await this.press("On My iPhone");
+      }
+      await this.press(file);
+      if (this.find("Open")) await this.press("Open");
+    },
     exports() {
       const caches = path.join(simctl("get_app_container", udid, app, "data").trim(), "Library/Caches");
       return existsSync(caches) ? readdirSync(caches, { recursive: true, withFileTypes: true })

@@ -5,7 +5,7 @@ on:
   pull_request:
     paths: &paths
       - .github/workflows/phone-host.yml
-      - apps/desktop/ext/pdf-text/**
+      - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**
       - apps/desktop/phone/**
       - apps/desktop/scripts/stage-*.mjs
@@ -40,18 +40,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/ext/phone-host/target
-          key: phone-host-test-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/ext/pdf-text/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          key: phone-host-test-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features mock-service -- -D warnings
       - run: cargo test --locked --features mock-service
-      - name: PDF text
-        working-directory: apps/desktop/ext/pdf-text
-        env:
-          CARGO_TARGET_DIR: ../phone-host/target/pdf-text
-        run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with: { version: v0.10.0 }
       - name: Type check

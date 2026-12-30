@@ -35,6 +35,7 @@ async function test(name, work) {
     phone.launch();
     await see("Demo", 60);
     await work();
+    phone.assertHealthy();
     console.log(`ok: ${name} (${Date.now() - started} ms)`);
   } catch (error) {
     failures.push(name);

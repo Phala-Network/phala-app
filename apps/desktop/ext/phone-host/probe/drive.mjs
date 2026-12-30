@@ -29,6 +29,7 @@ async function test(name, work) {
   console.log(`\n${name}`);
   const started = Date.now();
   await work();
+  phone.assertHealthy();
   phone.kill();
   console.log(`ok: ${name} (${Date.now() - started} ms)`);
 }

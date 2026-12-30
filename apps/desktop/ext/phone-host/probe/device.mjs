@@ -1,7 +1,7 @@
 // One phone for the tests, the same for both systems: an Android emulator
 // through adb, or a booted iPhone simulator through simctl and AXe.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -40,6 +40,8 @@ function android(app) {
     },
     log: (onLine) => follow("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], onLine),
     logged: (pattern) => adb("logcat", "-d", "-b", "all").split("\n").filter((line) => pattern.test(line)),
+    /** Each crash and each freeze of the app that the system noted. */
+    crashes: () => adb("logcat", "-d", "-b", "events", "-s", "am_crash", "am_anr").split("\n").filter((line) => line.includes(app)),
     crash: () => adb("logcat", "-d", "-b", "crash,main", "-t", "150", "*:W"),
     install: (file) => adb("install", "-r", file),
     uninstall: () => adb("uninstall", app),
@@ -165,6 +167,12 @@ function ios(app) {
       const minutes = Math.ceil((Date.now() - started) / 60_000) + 1;
       return run("xcrun", logs("show", "--info", "--debug", "--last", `${minutes}m`, "--predicate", 'eventMessage CONTAINS "private"'), { timeout: 240_000 })
         .split("\n").map(message).filter((line) => pattern.test(line));
+    },
+    /** Each crash of the app that the Mac noted. */
+    crashes() {
+      const reports = path.join(homedir(), "Library/Logs/DiagnosticReports");
+      return existsSync(reports) ? readdirSync(reports).map((file) => path.join(reports, file))
+        .filter((file) => file.endsWith(".ips") && statSync(file).mtime > started && readFileSync(file, "utf8").includes(app)) : [];
     },
     crash: () => run("xcrun", ["simctl", "spawn", udid, "log", "show", "--last", "2m", "--style", "compact", "--predicate", `processImagePath CONTAINS "${app}" OR subsystem == "${app}" OR eventMessage CONTAINS "${app}"`]).split("\n").slice(-150).join("\n"),
     install: (file) => simctl("install", udid, file),
@@ -294,6 +302,7 @@ export function device(platform, build) {
   const phone = { android, ios }[platform](`${id}.${build}`);
   const matches = (label) => typeof label === "string" ? (node) => node.label === label : (node) => label.test(node.label);
   const visible = ({ width, height }) => width > 0 && height > 0;
+  let known = 0;
   return Object.assign(phone, {
     find: (label) => phone.nodes().filter(visible).find(matches(label)),
     see: (label, seconds) => until(() => phone.find(label),
@@ -302,6 +311,12 @@ export function device(platform, build) {
       const { x, y, width, height } = await phone.see(label, seconds);
       phone.tapAt(x + width / 2, y + height / 2);
       await sleep(400);
+    },
+    /** Fails if the app crashed or froze since the last call. The system's own dialog for it is hidden. */
+    assertHealthy() {
+      const all = phone.crashes(), fresh = all.slice(known);
+      known = all.length;
+      if (fresh.length) throw new Error(`the app crashed or froze: ${fresh.join("; ")}`);
     },
     /** Moves the page up by half a screen. */
     async scroll() {

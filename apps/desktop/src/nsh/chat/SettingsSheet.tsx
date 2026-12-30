@@ -87,7 +87,7 @@ export function SettingsSheet(props: {
             <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />
           </Row>
           <Row title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
-            <Button variant="danger" label={t("delete.allConfirm")} disabled={empty()} onPress={() => void binAll(store)} />
+            <Button variant="danger" label={t("common.delete")} disabled={empty()} onPress={() => void binAll(store)} />
           </Row>
         </Section>
       </View>

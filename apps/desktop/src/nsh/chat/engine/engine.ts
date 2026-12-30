@@ -2,7 +2,7 @@
 import { uuidv7 } from "./ids";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
-import type { ChatStorage, KeyValues } from "./storage";
+import { BIN, type ChatStorage, type KeyValues } from "./storage";
 import { activePath, append, attachmentsOf, choose, reveal, textOf, versionsOf } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
@@ -58,9 +58,6 @@ interface Follower {
 const SILENCE = 45_000;
 /** Failures that say nothing about a run that has started: its events are asked for again. */
 const PASSING: ReadonlySet<ChatErrorKind> = new Set(["network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
-
-/** How long the service keeps a chat in the bin. */
-const BIN = 30 * 24 * 60 * 60 * 1000;
 
 type End = Extract<ReplyEvent, { type: "end" }>;
 

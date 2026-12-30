@@ -67,7 +67,7 @@ export interface KeyValues {
 }
 
 /** How long the bin keeps a chat. The service decides it. */
-const BIN = 30 * 24 * 60 * 60 * 1000;
+export const BIN = 30 * 24 * 60 * 60 * 1000;
 
 /** Keeps the data as it is given: for memory, tests and sample chats only. */
 export function plainStorage(values: KeyValues, prefix = "", now = Date.now): ChatStorage {

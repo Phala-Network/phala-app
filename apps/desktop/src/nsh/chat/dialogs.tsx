@@ -3,6 +3,7 @@ import { AlertDialog } from "nsh/base";
 import { Button, Field, Sheet } from "../ui";
 import { notify } from "../ui/Notifications";
 import { fileName, toJson, toMarkdown } from "./engine/history";
+import { BIN } from "./engine/storage";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
@@ -42,8 +43,18 @@ export async function emptyBin(store: ChatStore) {
   if (await confirmed(t("bin.emptyTitle"), t("bin.emptyAbout"), t("bin.empty"))) store.emptyBin();
 }
 
+/** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
-  if (await confirmed(t("delete.allTitle"), t("delete.all"), t("delete.allConfirm"))) store.engine.binAll();
+  const { action } = await AlertDialog.show({
+    title: t("delete.allTitle"), description: t("delete.all", { date: binDate(Date.now() + BIN) }),
+    actions: [
+      { label: t("common.cancel"), role: "cancel", id: "cancel" },
+      { label: t("delete.allConfirm"), id: "bin" },
+      { label: t("delete.allNow"), role: "destructive", id: "now" },
+    ],
+  });
+  if (action === "bin") store.engine.binAll();
+  else if (action === "now") store.removeAll();
 }
 
 async function save(store: ChatStore, name: string, content: string) {

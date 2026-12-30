@@ -2,7 +2,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: import.meta.dirname,
-  workers: 1,
+  fullyParallel: true,
+  workers: 4,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   outputDir: "../../.nsh/run/results",

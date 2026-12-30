@@ -136,13 +136,19 @@ function Chat(props: {
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
 export function ChatDemo(props: { model: string; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost }) {
-  const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral")), { forget: async () => {} });
+  const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral")), {
+    async forget(account) {
+      const drafts = await props.host.openDevice?.(account);
+      for (const { chat } of await drafts?.heads() ?? []) await drafts?.remove(chat);
+      await clearDemo(Storage);
+    },
+  });
   const state = signal<DemoState>("normal");
   const model = signal(props.model);
   /** Counts the times the stored chats were replaced. */
   const round = signal(0);
   return (
-    <If when={accounts.account()} else={<If when={!accounts.loading()} else={<View class="flex-1 bg-background" />}><SignInPage account={accounts} corner={<DemoMenu />} /></If>}>
+    <If when={!accounts.leaving() && accounts.account()} else={<If when={!accounts.loading() && !accounts.leaving()} else={<View class="flex-1 bg-background" />}><SignInPage account={accounts} corner={<DemoMenu />} /></If>}>
       <Each of={[`${accounts.account()?.id} ${round()}`]}>
         {() => (
           <Chat accounts={accounts} account={accounts.account()!} state={state()}

@@ -333,19 +333,6 @@ export interface RunEvent {
   event: ReplyEvent;
 }
 
-/**
- * One end-to-end encrypted channel to the chat service. The service owns the
- * runs: closing a stream, a page or the app stops none of them, only `cancel`
- * does.
- *
- * Methods throw `ChatError`. `network` and `interrupted` leave the outcome open,
- * so the engine asks again. A run lives on one instance: when another answers
- * `wrongInstance`, the transport asks the one it names.
- *
- * Everything that carries conversation content uses it, a generated title
- * included. No other chat module may open a connection, and none may log
- * content or report analytics.
- */
 /** A recording as the device made it, by its media type. */
 export interface Recording {
   type: string;
@@ -364,6 +351,19 @@ export interface Features {
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
 }
 
+/**
+ * One end-to-end encrypted channel to the chat service. The service owns the
+ * runs: closing a stream, a page or the app stops none of them, only `cancel`
+ * does.
+ *
+ * Methods throw `ChatError`. `network` and `interrupted` leave the outcome open,
+ * so the engine asks again. A run lives on one instance: when another answers
+ * `wrongInstance`, the transport asks the one it names.
+ *
+ * Everything that carries conversation content uses it, a generated title
+ * included. No other chat module may open a connection, and none may log
+ * content or report analytics.
+ */
 export interface ChatTransport {
   /**
    * Makes the checks before anything is encrypted to the service, and reports

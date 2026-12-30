@@ -5,6 +5,9 @@ import { ChatError, type ChatErrorKind, type Receipt, type Recording, type Trans
 /** Why there is no recording. `denied`: the user or the system does not allow the microphone. `unavailable`: there is none. */
 export type MicrophoneTrouble = "denied" | "unavailable" | "failed";
 
+/** For hosts whose errors carry only a message, which then is a `MicrophoneTrouble`. */
+export const microphoneError = (error: unknown): never => { throw Object.assign(new Error("There is no recording."), { code: (error as Error).message }); };
+
 export interface SpeechEvents {
   /** How loud it is, from 0 to 1, about ten times a second. */
   level: (value: number) => void;

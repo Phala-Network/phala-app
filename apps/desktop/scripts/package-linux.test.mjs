@@ -91,7 +91,7 @@ test("the Native Shell payload and dependencies ship with signed updater package
     assert.deepEqual(packages, [deb, rpm, arch]);
     assert.deepEqual((await readdir(release)).sort(), [deb, `${deb}.sig`, arch, rpm, `${rpm}.sig`].map((file) => path.basename(file)).sort());
     assert.equal(output("dpkg-deb", ["-f", deb, "Version"]), "1.2.3~beta.4");
-    assert.equal(output("dpkg-deb", ["-f", deb, "Depends"]), `libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4, debconf (>= 0.5) | debconf-2.0`);
+    assert.equal(output("dpkg-deb", ["-f", deb, "Depends"]), `libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4, libasound2t64 | libasound2, debconf (>= 0.5) | debconf-2.0`);
     assert.equal(output("dpkg-deb", ["-f", deb, "Provides"]), "private-ai-proxy-cli (= 1.2.3~beta.4)");
     assert.equal(output("dpkg-deb", ["-f", deb, "Conflicts"]), "private-ai-proxy-cli");
     const unit = "usr/lib/systemd/user/private-ai-proxy.service";

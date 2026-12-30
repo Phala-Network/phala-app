@@ -51,9 +51,9 @@ export const linuxPackages = {
     provides: true,
     // Arch dependencies also serve the AUR.
     depends: {
-      deb: ["libgtk-4-1 (>= 4.14)", "libwebkitgtk-6.0-4"],
-      rpm: ["gtk4 >= 4.14", "webkitgtk6.0"],
-      archlinux: ["gtk4>=4.14", "webkitgtk-6.0", "desktop-file-utils", "hicolor-icon-theme"],
+      deb: ["libgtk-4-1 (>= 4.14)", "libwebkitgtk-6.0-4", "libasound2t64 | libasound2"],
+      rpm: ["gtk4 >= 4.14", "webkitgtk6.0", "alsa-lib"],
+      archlinux: ["gtk4>=4.14", "webkitgtk-6.0", "alsa-lib", "desktop-file-utils", "hicolor-icon-theme"],
     },
   },
   cli: {

@@ -128,9 +128,10 @@ test("our own export comes back in another account: versions, images, project an
   const [plain] = readExport([tides], options)!.chats;
   const chat: Conversation = { ...plain!, imported: undefined, pinned: true, project: "p", messages: plain!.messages.map((message, at) => at ? message : { ...message, parts: [image, ...message.parts] }) };
   const project: WholeProject = { id: "p", name: "Sea", instructions: "Be brief.", createdAt: 1, files: [{ id: "f", name: "a.txt", mediaType: "text/plain", size: 1, textSize: 1, text: "A" }] };
-  const file = new TextEncoder().encode(toJson([chat], [project], 0));
+  const file = new TextEncoder().encode(toJson([chat], [project], { instructions: "Be kind.", memories: [{ id: "m", text: "I live in Lisbon.", createdAt: 2, from: "b" }] }, 0));
   const read = await readExportFile(file, options);
   if (typeof read === "string") throw new Error(read);
+  expect([read.instructions, read.memories]).toEqual(["Be kind.", [{ id: read.memories[0]!.id, text: "I live in Lisbon.", createdAt: 2 }]]);
   expect([read.source, read.chats.map(originOf), read.unreadable]).toEqual(["Phala", [originOf({ id: chat.id })], 0]);
 
   const stored = memoryStorage();

@@ -301,6 +301,9 @@ export interface Project {
 /** A project with the texts of its files, as an export has it. */
 export type WholeProject = Omit<Project, "files"> & { files: readonly (ProjectFile & { text: string })[] };
 
+/** The longest instructions, for every chat or for a project. */
+export const MAX_INSTRUCTIONS = 4000;
+
 /** One thing remembered about the user. It is never changed, only replaced. */
 export interface Memory {
   id: string;

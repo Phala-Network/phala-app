@@ -9,6 +9,7 @@ import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dial
 import { language, LANGUAGES, t } from "./i18n";
 import { askAnywhere, enterKey, lockAfter, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
+import { MAX_INSTRUCTIONS } from "./engine/types";
 import { SettingRow } from "./SettingRow";
 import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
@@ -24,7 +25,6 @@ export interface AppearanceSetting {
 }
 
 const isWeb = platform.os === "web";
-const MAX_INSTRUCTIONS = 4000;
 const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
 const LOCK_AFTER = [1, 5, 15, 60];
 const AUTO_DELETE = [7, 30, 90, 365];

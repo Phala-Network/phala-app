@@ -1,11 +1,13 @@
 // Takes over the chats of another app: what the file holds is shown before anything is saved.
-import { Picker, platform, signal, Text, View } from "nsh";
-import { Button, Muted, Sheet } from "../ui";
+import { type JSX, Picker, platform, signal, Text, View } from "nsh";
+import { Button, Muted, Section, Sheet, Switch } from "../ui";
 import { notify } from "../ui/Notifications";
 import { type ImportedChats, originOf } from "./engine/import";
+import { MAX_MEMORIES } from "./engine/memory";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
 import { readExportFile } from "./import-file";
+import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
 
 /** The file is read whole, which a phone has less room for. */
@@ -16,6 +18,8 @@ const SHOWN = 8;
 interface Found extends ImportedChats {
   /** The chats that are not here yet, the newest first. */
   fresh: Conversation[];
+  /** How many memories the file has that are not here yet. `memories` are those there is room for. */
+  unknown: number;
 }
 
 export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
@@ -23,6 +27,8 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
   const reading = signal(false);
   const trouble = signal<string>();
   const found = signal<Found>();
+  const withInstructions = signal(false);
+  const withMemories = signal(false);
   const choose = async () => {
     const [picked] = await Picker.pickFiles({ filters: [{ name: t("import.export"), extensions: ["zip", "json"] }], maxSize: MAX_FILE }).catch(() => []);
     if (!picked) return;
@@ -37,13 +43,24 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
     // One that was brought here is known by both names, as it may come back from either side.
     const here = new Set(store.engine.state().conversations.flatMap(({ id, imported }) => [originOf({ id }), originOf({ id, imported })]));
     const fresh = read.chats.filter((chat) => !here.has(originOf(chat)) && here.add(originOf(chat)));
-    found.set({ ...read, fresh: fresh.sort((a, b) => b.updatedAt - a.updatedAt) });
+    const { instructions, memories = [] } = store.settings();
+    const unknown = read.memories.filter(({ text }) => !memories.some((memory) => memory.text === text));
+    withInstructions.set(!instructions);
+    withMemories.set(!memories.length);
+    found.set({ ...read, instructions: read.instructions === instructions ? "" : read.instructions, memories: unknown.slice(0, Math.max(0, MAX_MEMORIES - memories.length)), unknown: unknown.length, fresh: fresh.sort((a, b) => b.updatedAt - a.updatedAt) });
   };
 
-  const save = async ({ fresh, projects }: Found) => {
+  const settingsTaken = ({ instructions, memories }: Found) => Boolean((instructions && withInstructions()) || (memories.length && withMemories()));
+
+  const save = async (chosen: Found) => {
+    const { fresh, projects, instructions, memories } = chosen;
+    const settings = settingsTaken(chosen);
+    if (instructions && withInstructions()) store.engine.setInstructions(instructions);
+    if (memories.length && withMemories()) store.engine.setMemory({ memories: [...store.settings().memories ?? [], ...memories] });
     const { imported, refused, whole } = await store.importChats(fresh, projects);
     notify([
-      whole ? t("import.done", { count: imported }) : t("import.part", { count: imported, all: fresh.length }),
+      ...fresh.length ? [whole ? t("import.done", { count: imported }) : t("import.part", { count: imported, all: fresh.length })] : [],
+      ...settings ? [t("import.settingsDone")] : [],
       ...refused.map(({ title, kind }) => t(kind === "tooLarge" ? "import.leftOutLarge" : "import.leftOut", { title })),
     ].join("\n"), whole && !refused.length ? "success" : "neutral");
     props.onClose();
@@ -54,7 +71,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
       <If when={found()} else={<Button variant="primary" label={t(reading() ? "import.reading" : "import.choose")} disabled={reading()} onPress={() => void choose()} />}>
         {(chats) => <>
           <Button label={t("import.other")} onPress={() => found.set(undefined)} />
-          <Button variant="primary" label={t("import.start", { count: chats().fresh.length })} disabled={!chats().fresh.length} onPress={() => void save(chats())} />
+          <Button variant="primary" label={chats().fresh.length ? t("import.start", { count: chats().fresh.length }) : t("import.open")} disabled={!chats().fresh.length && !settingsTaken(chats())} onPress={() => void save(chats())} />
         </>}
       </If>
     }>
@@ -75,7 +92,22 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
           </View>
         }>
-          {(chats) => <Preview found={chats()} days={store.settings().autoDeleteDays} />}
+          {(chats) => <Preview found={chats()} days={store.settings().autoDeleteDays} >
+            <If when={chats().instructions || chats().unknown}>
+              <Section title={t("import.settings")}>
+                <If when={chats().instructions}>
+                  <SettingRow title={t("settings.instructions")} description={store.settings().instructions ? t("import.instructionsReplace") : undefined} last={!chats().unknown}>
+                    <Switch label={t("settings.instructions")} checked={withInstructions()} onToggle={withInstructions.set} />
+                  </SettingRow>
+                </If>
+                <If when={chats().unknown}>
+                  <SettingRow title={t("memory.title")} last description={chats().memories.length < chats().unknown ? t("import.memoriesFull", { count: chats().memories.length, all: chats().unknown }) : t("import.memories", { count: chats().unknown })}>
+                    <Switch label={t("memory.title")} disabled={!chats().memories.length} checked={withMemories() && Boolean(chats().memories.length)} onToggle={withMemories.set} />
+                  </SettingRow>
+                </If>
+              </Section>
+            </If>
+          </Preview>}
         </If>
       }>
         {(running) => (
@@ -89,7 +121,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
   );
 }
 
-function Preview(props: { found: Found; days?: number }) {
+function Preview(props: { found: Found; days?: number; children?: JSX.Element }) {
   const { found } = props;
   const { fresh } = found;
   const lines = () => [
@@ -120,6 +152,7 @@ function Preview(props: { found: Found; days?: number }) {
           <If when={fresh.length > SHOWN}><View class="pt-2"><Muted text={t("import.more", { count: fresh.length - SHOWN })} /></View></If>
         </View>
       </If>
+      {props.children}
     </View>
   );
 }

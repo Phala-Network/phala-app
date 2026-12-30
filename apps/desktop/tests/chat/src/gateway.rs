@@ -132,6 +132,7 @@ async fn models() -> Json<Value> {
     Json(json!({ "data": [
         model("echo", "Echo"),
         model("slow", "Slow"),
+        model("long", "Long"),
         model("forged", "Forged receipt"),
         model("poor", "No credit"),
         sized("small", "Small", 1_000),
@@ -167,7 +168,8 @@ impl Gateway {
     }
 }
 
-/// `echo` repeats the last message at once, `slow` counts to 60 in twelve seconds,
+/// `echo` repeats the last message at once, `slow` counts to 60 in twelve seconds
+/// and `long` to 60 in four minutes, with a pause of 80 seconds after 30.
 /// `forged` signs its receipt wrongly and `poor` has no credit. For `small` a character
 /// is a token, and it tells how the first question it reads begins.
 async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
@@ -222,9 +224,14 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         };
         let delta = |delta: Value| json!({ "choices": [{ "delta": delta, "finish_reason": null }] }).to_string();
         yield event(delta(json!({ "reasoning_content": "Thinking." })));
-        if model == "slow" {
+        if model == "slow" || model == "long" {
             for number in 1..=60 {
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                let wait = match (model.as_str(), number) {
+                    ("slow", _) => 200,
+                    (_, 31) => 80_000,
+                    _ => 2_700,
+                };
+                tokio::time::sleep(Duration::from_millis(wait)).await;
                 yield event(delta(json!({ "content": format!("n{number} ") })));
             }
         } else {

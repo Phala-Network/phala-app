@@ -98,7 +98,8 @@ jobs:
           curl -fsSL "https://github.com/$repo/releases/download/desktop-v0.17.0/private-ai-proxy-0.17.0-macos-arm64.app.tar.gz" |
             tar -xz -C "$published"
           PREVIOUS_APP="$published/Private AI Proxy.app" cargo test --locked --manifest-path ext/pap-host/Cargo.toml \
-            --lib -- --ignored --exact previous::tests::the_published_app_is_ours_only_for_its_team
+            --lib -- --ignored --exact previous::copy::tests::the_published_app_is_ours_only_for_its_team |
+            tee /dev/stderr | grep '^test result: ok. 1 passed'
       - name: Upgrade, go back and install beside it
         working-directory: apps/desktop/e2e
         env:

@@ -83,8 +83,9 @@ once per backend version.
   the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat as
   the first page and is for development only (`npm run dev:chat`). The web
   app (`src/nsh/chat/app/App.tsx`, staged by `scripts/stage-chat.mjs`) contains
-  Chat and no proxy code. `npm run check:features` builds all three and fails when a
-  bundle contains a module of a feature it does not list.
+  Chat and no proxy code, and so does the phone app (`phone/App.tsx`, staged by
+  `scripts/stage-phone.mjs`). `npm run check:features` builds all four and fails
+  when a bundle contains a module of a feature it does not list.
 - Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
   sends only the text. PDFs are parsed apart from the chat, by pdf.js in
   a worker of the browser and by `ext/pdf-reader` elsewhere: on the desktop a

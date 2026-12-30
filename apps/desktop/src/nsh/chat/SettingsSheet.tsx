@@ -1,4 +1,4 @@
-import { keymap, signal, Text, View } from "nsh";
+import { keymap, platform, signal, Text, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
@@ -8,6 +8,7 @@ import { ASK_KEYS, askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, LANGUAGES, t } from "./i18n";
 import { askAnywhere, enterKey, lockAfter, textSize } from "./preferences";
+import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { SettingRow } from "./SettingRow";
 import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
@@ -22,6 +23,7 @@ export interface AppearanceSetting {
   set: (value: Appearance) => void;
 }
 
+const isWeb = platform.os === "web";
 const MAX_INSTRUCTIONS = 4000;
 const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
 const LOCK_AFTER = [1, 5, 15, 60];
@@ -97,6 +99,13 @@ export function SettingsSheet(props: {
             <SettingRow title={t("ask.setting")} description={t(askOffer() === "refused" ? "ask.refused" : "ask.about", { keys: keymap.label(ASK_KEYS) })}>
               <Switch label={t("ask.setting")} checked={askAnywhere.value() === "on"} onToggle={(on) => askAnywhere.set(on ? "on" : "off")} />
             </SettingRow>
+          </If>
+          <If when={noticePermission()}>
+            {(permission) => (
+              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>
+                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).catch(() => {})} />
+              </SettingRow>
+            )}
           </If>
           <If when={store.lock}>
             {(user) => (

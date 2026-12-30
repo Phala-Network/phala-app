@@ -2,6 +2,7 @@
 import { batch, effect, fontScale, lifecycle, platform, setFontScale, untracked } from "nsh";
 import { deviceChoice } from "./device-choice";
 import { language } from "./i18n";
+import { replyNotices } from "./reply-notice";
 
 const SCALES = { default: 1, small: 0.875, large: 1.15, larger: 1.3 };
 
@@ -21,7 +22,7 @@ export const lockAfter = deviceChoice("chat.lock", ["off", "1", "5", "15", "60"]
 
 /** Call it before the first page shows, and keep it for as long as the app runs. */
 export async function restorePreferences() {
-  await Promise.all([language.restore(), textSize.restore(), enterKey.restore(), askAnywhere.restore(), lockAfter.restore()]);
+  await Promise.all([language.restore(), textSize.restore(), enterKey.restore(), askAnywhere.restore(), lockAfter.restore(), replyNotices.restore()]);
   effect(() => {
     const scale = SCALES[textSize.value()];
     // The user may have been in the system's settings. An own scale hides a change made there.

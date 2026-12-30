@@ -4,6 +4,7 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
+import { noticeReply } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createUnsent } from "./unsent";
@@ -80,6 +81,7 @@ export function createChatStore(options: ChatStoreOptions) {
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
     onStored: (messageId) => unsent.noteStored(messageId),
+    onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
   });

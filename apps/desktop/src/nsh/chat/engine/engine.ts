@@ -25,6 +25,8 @@ export interface EngineOptions {
   contextLength?: (model: string) => number | undefined;
   /** Called once a message the user sent is stored in its chat. */
   onStored?: (messageId: string) => void;
+  /** Called when a reply ends and the user did not stop it. `whole`: nothing of it is missing. */
+  onReply?: (id: string, whole: boolean) => void;
   /**
    * Runs the callback later to apply the text that arrived meanwhile, so a fast
    * stream renders once per frame. Without it every event applies at once.
@@ -326,7 +328,11 @@ export function createChatEngine(options: EngineOptions) {
   };
   const noteEnd = (id: string, replyId: string) => {
     suggestTitle(id, replyId);
-    if (id !== state.selectedId && replyOf(id, replyId)?.status !== "stopped") change(id, (conversation) => ({ ...conversation, unread: true }));
+    const status = replyOf(id, replyId)?.status;
+    if (status && status !== "stopped") {
+      if (id !== state.selectedId) change(id, (conversation) => ({ ...conversation, unread: true }));
+      options.onReply?.(id, status === "done");
+    }
     save(id);
   };
   const finishReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) => {

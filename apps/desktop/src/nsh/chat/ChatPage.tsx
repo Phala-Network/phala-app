@@ -18,6 +18,7 @@ import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
 import { MoveSheet, projectAbout, ProjectSheet } from "./Projects";
 import { ProtectionSheet } from "./Protection";
+import { followNotices } from "./reply-notice";
 import { SearchDialog } from "./SearchDialog";
 import { ImportSheet } from "./ImportSheet";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
@@ -46,6 +47,8 @@ export function ChatPage(props: {
   corner?: JSX.Element;
   /** Whether the page is the one shown, where there are others. */
   active?: () => boolean;
+  /** Brings it to the front there. */
+  show?: () => void;
 }) {
   const { store } = props;
   const wide = () => !isPhone && windowSize().width >= WIDE;
@@ -102,6 +105,7 @@ export function ChatPage(props: {
     if (!ends) open();
     else notify(t(sent ? "ask.sent" : "ask.waiting"), sent ? "success" : "neutral", { label: t("common.open"), onPress: open });
   });
+  followNotices(store, () => { endEditing(); navigation.openChat(); props.show?.(); });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },
     search: () => searching.set(true),

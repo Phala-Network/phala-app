@@ -12,5 +12,5 @@ import { start } from "./shell";
 
 const [{ model }] = await Promise.all([readChoices(), restorePreferences()]);
 start({ menu: chatMenu, tray: askEntry, view: (props) => (
-  <ChatDemo model={model} active={props.active} host={{ saveFile: api.saveFile, readPdf: api.readPdf && pdfReader(api.readPdf), speech: api.microphone && nativeSpeech(api.microphone), openDevice: api.sealedValues && openNativeDevice(api.sealedValues) }} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
+  <ChatDemo model={model} active={props.active} show={props.show} host={{ saveFile: api.saveFile, readPdf: api.readPdf && pdfReader(api.readPdf), speech: api.microphone && nativeSpeech(api.microphone), openDevice: api.sealedValues && openNativeDevice(api.sealedValues) }} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
 ) });

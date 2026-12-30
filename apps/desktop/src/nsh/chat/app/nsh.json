@@ -20,6 +20,7 @@
   "capabilities": {
     "clipboard": true,
     "picker": true,
+    "notifications": true,
     "host": ["asset.url", "page.address", "page.go", "page.open", "page.dropQuery", "microphone.start", "microphone.stop", "microphone.cancel"],
     "windows": {
       "kinds": [

@@ -45,18 +45,17 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
     const fresh = read.chats.filter((chat) => !here.has(originOf(chat)) && here.add(originOf(chat)));
     const { instructions, memories = [] } = store.settings();
     const unknown = read.memories.filter(({ text }) => !memories.some((memory) => memory.text === text));
-    withInstructions.set(!instructions);
-    withMemories.set(!memories.length);
+    withInstructions.set(Boolean(read.instructions) && !instructions);
+    withMemories.set(unknown.length > 0 && !memories.length);
     found.set({ ...read, instructions: read.instructions === instructions ? "" : read.instructions, memories: unknown.slice(0, Math.max(0, MAX_MEMORIES - memories.length)), unknown: unknown.length, fresh: fresh.sort((a, b) => b.updatedAt - a.updatedAt) });
   };
 
-  const settingsTaken = ({ instructions, memories }: Found) => Boolean((instructions && withInstructions()) || (memories.length && withMemories()));
+  const settingsTaken = () => withInstructions() || withMemories();
 
-  const save = async (chosen: Found) => {
-    const { fresh, projects, instructions, memories } = chosen;
-    const settings = settingsTaken(chosen);
-    if (instructions && withInstructions()) store.engine.setInstructions(instructions);
-    if (memories.length && withMemories()) store.engine.setMemory({ memories: [...store.settings().memories ?? [], ...memories] });
+  const save = async ({ fresh, projects, instructions, memories }: Found) => {
+    const settings = settingsTaken();
+    if (withInstructions()) store.engine.setInstructions(instructions);
+    if (withMemories()) store.engine.setMemory({ memories: [...store.settings().memories ?? [], ...memories] });
     const { imported, refused, whole } = await store.importChats(fresh, projects);
     notify([
       ...fresh.length ? [whole ? t("import.done", { count: imported }) : t("import.part", { count: imported, all: fresh.length })] : [],
@@ -71,7 +70,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
       <If when={found()} else={<Button variant="primary" label={t(reading() ? "import.reading" : "import.choose")} disabled={reading()} onPress={() => void choose()} />}>
         {(chats) => <>
           <Button label={t("import.other")} onPress={() => found.set(undefined)} />
-          <Button variant="primary" label={chats().fresh.length ? t("import.start", { count: chats().fresh.length }) : t("import.open")} disabled={!chats().fresh.length && !settingsTaken(chats())} onPress={() => void save(chats())} />
+          <Button variant="primary" label={chats().fresh.length ? t("import.start", { count: chats().fresh.length }) : t("import.open")} disabled={!chats().fresh.length && !settingsTaken()} onPress={() => void save(chats())} />
         </>}
       </If>
     }>
@@ -102,7 +101,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
                 </If>
                 <If when={chats().unknown}>
                   <SettingRow title={t("memory.title")} last description={chats().memories.length < chats().unknown ? t("import.memoriesFull", { count: chats().memories.length, all: chats().unknown }) : t("import.memories", { count: chats().unknown })}>
-                    <Switch label={t("memory.title")} disabled={!chats().memories.length} checked={withMemories() && Boolean(chats().memories.length)} onToggle={withMemories.set} />
+                    <Switch label={t("memory.title")} disabled={!chats().memories.length} checked={withMemories()} onToggle={withMemories.set} />
                   </SettingRow>
                 </If>
               </Section>

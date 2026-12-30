@@ -89,9 +89,7 @@ export function ChatPage(props: {
 
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
-  const fieldHeight = signal(0);
-  noticeAbove.set({ height: () => props.active?.() !== false ? fieldHeight() : 0 });
-  cleanup(() => noticeAbove.set(undefined));
+  cleanup(() => noticeAbove.set(0));
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   cleanup(store.incoming?.(({ text, files }) => {
@@ -208,7 +206,7 @@ export function ChatPage(props: {
       </Each>
       {/* A draft belongs to its conversation, or to the message being edited. */}
       <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-        {() => <View onLayout={({ bounds }) => fieldHeight.set(bounds.size.height)}><Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
+        {() => <View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}><Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
       </Each>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>

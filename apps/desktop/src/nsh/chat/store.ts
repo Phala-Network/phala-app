@@ -116,8 +116,10 @@ export function createChatStore(options: ChatStoreOptions) {
   // At the start, and when the connection comes back.
   effect(() => {
     if (!online()) return;
-    if (engine.state().channel.state === "verified") engine.reconnect();
-    else void connect();
+    untracked(() => {
+      if (engine.state().channel.state === "verified") engine.reconnect();
+      else void connect();
+    });
   });
 
   const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
@@ -165,7 +167,8 @@ export function createChatStore(options: ChatStoreOptions) {
   let temporary: string | undefined;
   effect(() => {
     const { id } = selected();
-    if (temporary && temporary !== id) unsent.forget([temporary]);
+    const left = temporary;
+    if (left && left !== id) untracked(() => unsent.forget([left]));
     temporary = selected().temporary ? id : undefined;
   });
 

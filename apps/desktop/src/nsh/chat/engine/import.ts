@@ -100,7 +100,10 @@ function ownExport({ version, conversations, projects, settings }: Row, options:
     source: "Phala", chats: [], projects: rows(projects).flatMap(ownProject), files: 0, documents: 0, unreadable: 0,
     instructions: (words(instructions) ?? "").trim().slice(0, MAX_INSTRUCTIONS),
     // The messages they were kept from get new ids.
-    memories: rows(memories).flatMap(({ text, createdAt }) => words(text) && (text as string).length <= MAX_MEMORY ? { id: options.newId(), text: text as string, createdAt: Number(createdAt) || options.now } : []),
+    memories: rows(memories).flatMap(({ text, createdAt }) => {
+      const kept = words(text);
+      return kept && kept.length <= MAX_MEMORY ? { id: options.newId(), text: kept, createdAt: Number(createdAt) || options.now } : [];
+    }),
   };
   for (const item of conversations) {
     const chat = ownChat(row(item), options);

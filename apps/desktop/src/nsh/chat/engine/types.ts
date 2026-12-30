@@ -1,4 +1,6 @@
 // The conversation model and the seam between the engine and a network channel.
+// Messages, events and error kinds are those of services/chat/openapi.yaml.
+import type { ChatRecord } from "./storage";
 
 export interface TextPart {
   type: "text";
@@ -47,7 +49,7 @@ export type ToolPart = { type: "tool"; callId: string; name: string } & (
   | { state: "output-denied"; input: unknown }
 );
 
-/** One piece of a message, in the order it was written. Code that reads parts skips the kinds it does not handle. */
+/** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */
 export type MessagePart = TextPart | ReasoningPart | ToolPart | Attachment;
 
 export interface ChatModel {
@@ -61,18 +63,39 @@ export interface ChatModel {
   maxOutput?: number;
 }
 
-/** What the model counted for one reply, in tokens. */
+/** What the model counted for one run, in tokens. */
 export interface Usage {
-  input: number;
-  output: number;
+  inputTokens: number;
+  outputTokens: number;
 }
 
+/** The gateway's signed receipt, unchanged. */
+export type Receipt = Readonly<Record<string, unknown>>;
+
+/** What one run wrote into a reply. Without a receipt nothing is proven, as when the run was stopped. */
+export interface ReplyResponse {
+  runId: string;
+  model: string;
+  receipt?: Receipt;
+  /** Only in the stored reply: no event carries it. */
+  usage?: Usage;
+}
+
+/** Any kind that is not here counts as `service`. */
 export type ChatErrorKind =
   /** The account's credit or plan allowance is used up: retrying cannot help. */
   | "quota"
   | "rateLimit"
   | "unauthorized"
+  | "forbidden"
   | "invalidRequest"
+  /** The service has too many runs of this chat or account, or writes this reply itself right now. */
+  | "busy"
+  /** Another device changed what the request builds on. */
+  | "conflict"
+  | "tooLarge"
+  | "storageFull"
+  | "timeout"
   /** The service does not offer this model, or not any more. */
   | "modelUnavailable"
   /** The chat has more tokens than the model reads. */
@@ -83,8 +106,8 @@ export type ChatErrorKind =
   | "network"
   /** The stream was lost. What it carried may go on at the service. */
   | "interrupted"
-  /** The service knows no run with this id. */
-  | "runNotFound"
+  /** The service does not know it, such as a run it never started. */
+  | "notFound"
   | "service";
 
 export class ChatError extends Error {
@@ -108,12 +131,6 @@ export interface Verification {
   detail?: string;
 }
 
-/** What this device found out about one run. Without a verification nothing is proven, as when the run was stopped. */
-export interface Proof {
-  run: string;
-  verification?: Verification;
-}
-
 interface MessageBase {
   id: string;
   /** The message this one follows; `null` for the first. Messages with one parent are versions of each other. */
@@ -134,23 +151,29 @@ export interface RunProgress {
   id: string;
   /** The last event applied; 0 before the first. */
   cursor: number;
-  /** When it arrived. */
+  /** When it happened, by the service's clock. */
   at: number;
-  /** `cancelling`: the user stopped the reply, and the service has not confirmed it yet. */
+  /**
+   * Until it is `over`, only the service writes the stored reply.
+   * `cancelling`: the user stopped the reply here, and the service has not confirmed it yet. Never stored with the reply.
+   */
   state: "open" | "cancelling" | "over";
 }
 
+/** The service writes it while its run goes on, and this device afterwards, to add the verification. */
 export interface AssistantMessage extends MessageBase {
   role: "assistant";
   model: string;
   status: ReplyStatus;
-  /** Why the text ends early: at the model's output limit, or by a content filter. */
-  cut?: "length" | "filter";
-  /** Unset when the service did not say. */
-  usage?: Usage;
+  /** The model reached its output limit. */
+  truncated?: boolean;
   error?: { kind: ChatErrorKind; message: string };
-  /** One for each run that wrote a part of this reply, oldest first. */
-  proofs: readonly Proof[];
+  /** The service's suggestion for the chat's title. */
+  title?: string;
+  /** One for each run that wrote into this reply, oldest first. */
+  responses: readonly ReplyResponse[];
+  /** What this device found when it checked the receipts of all of them. */
+  verification?: Verification;
   /** The run that writes this reply, or the last one that did. */
   run: RunProgress;
 }
@@ -200,6 +223,20 @@ export interface ChatState {
   };
 }
 
+/** Where the service writes a reply, and what it stores together with the start. */
+export interface TurnStore {
+  chat: string;
+  reply: {
+    id: string;
+    parentId: string;
+    createdAt: number;
+    /** The stored revision this run builds on; 0 for a new reply. */
+    baseRevision: number;
+  };
+  /** The user's message and the chat's summary, as far as they are not stored yet. */
+  records: readonly ChatRecord[];
+}
+
 /** One question to a model. The service answers it in a run of its own. */
 export interface Turn {
   /** The run's id, a UUIDv7 made on this device. */
@@ -207,32 +244,38 @@ export interface Turn {
   model: string;
   messages: readonly Message[];
   instructions?: string;
-  /** The last message is a reply that ended early: go on where it ends. */
+  /** The last message is a reply that ended early: go on where it ends, and add to its parts. */
   resume?: boolean;
   /** Also give the conversation a short title. */
   title?: boolean;
-  /** Belongs to a temporary chat: the service keeps nothing once the run is over. */
-  temporary?: boolean;
+  /** Absent for a temporary chat, of which the service stores nothing. */
+  store?: TurnStore;
 }
 
 export type ReplyEvent =
-  /** The reply so far. It replaces what the client has. */
-  | { type: "snapshot"; parts: readonly (TextPart | ReasoningPart | ToolPart)[] }
+  /** The whole reply so far. At most one comes, before every other event. */
+  | { type: "snapshot"; parts: readonly MessagePart[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
-  /** What this device found when it checked the reply's signed receipt. */
-  | { type: "verification"; verification: Verification }
+  /** The model finished: no text follows, and a stop changes nothing any more. */
+  | { type: "finish"; truncated: boolean }
+  | { type: "receipt"; receipt: Receipt }
   | { type: "title"; title: string }
-  | { type: "usage"; usage: Usage }
-  /** The model finished or stopped. A receipt or a title may still follow. */
-  | { type: "finish"; cut?: "length" | "filter" }
-  /** The last event of every run. `stopped` by the user, here or on another screen. */
-  | { type: "end"; state: "done" | "stopped" | "interrupted" }
-  | { type: "end"; state: "failed"; error: { kind: ChatErrorKind; message: string } };
+  /** The last event of every run, and the only one when the service kept no others: the reply is stored by then. */
+  | { type: "end"; state: "done" | "stopped" | "failed" | "interrupted"; error?: { kind: ChatErrorKind; message: string } };
+
+export interface StartedRun {
+  /** By the service's clock. */
+  startedAt: number;
+  /** Whether this call made the run and stored its records. */
+  created: boolean;
+}
 
 export interface RunEvent {
   /** Counts up within a run. */
   cursor: number;
+  /** When it happened, by the service's clock. */
+  at: number;
   event: ReplyEvent;
 }
 
@@ -242,7 +285,8 @@ export interface RunEvent {
  * does.
  *
  * Methods throw `ChatError`. `network` and `interrupted` leave the outcome open,
- * so the engine asks again; every other kind is final.
+ * so the engine asks again. A run lives on one instance: when another answers
+ * `wrongInstance`, the transport asks the one it names.
  *
  * Everything that carries conversation content uses it, a generated title
  * included. No other chat module may open a connection, and none may log
@@ -252,14 +296,16 @@ export interface ChatTransport {
   /** Proves the secure hardware before anything is encrypted to it. Throws when it cannot. */
   verify(signal: AbortSignal): Promise<void>;
   listModels(signal: AbortSignal): Promise<ChatModel[]>;
-  /** Starts the turn's run. With an id the service already knows it does nothing. */
-  start(turn: Turn, signal: AbortSignal): Promise<void>;
+  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
+  start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
   /**
    * The run's events after this cursor, then new ones as they happen, up to its
-   * `end`. When the service holds only the stored reply, a snapshot and an `end`.
-   * `alive` passes on that the service wrote to say it is still there.
+   * `end`. `alive` passes on that the service wrote to say it is still there.
+   * An event of a kind this version does not know is passed on too.
    */
   follow(runId: string, after: number, signal: AbortSignal): AsyncIterable<RunEvent | "alive">;
-  /** Stops the run. One that is over stays as it is. */
+  /** Stops the run and resolves once its reply is stored. One that is over stays as it is, and one not started never starts. */
   cancel(runId: string): Promise<void>;
+  /** Checks a receipt's signature and the hardware it names. Throws when there was no answer to check. */
+  check(receipt: Receipt, signal: AbortSignal): Promise<Verification>;
 }

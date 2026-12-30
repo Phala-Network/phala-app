@@ -117,7 +117,7 @@ fn default_reporter_with(
         tracing::warn!("!! {}", safe(&line));
     } else if let Err(error) = output(format!("{}\n", safe(&line)).as_bytes()) {
         tracing::warn!(
-            "phala-app serve: cannot write request report: {}",
+            "phala-ai serve: cannot write request report: {}",
             safe(&error)
         );
     }
@@ -126,7 +126,7 @@ fn default_reporter_with(
 pub(super) fn json_reporter(outcome: RequestOutcome) {
     let event = request_outcome_event(outcome);
     if let Err(error) = write_json_event(&event) {
-        tracing::warn!("phala-app serve: cannot write JSON event: {error}");
+        tracing::warn!("phala-ai serve: cannot write JSON event: {error}");
     }
 }
 
@@ -154,7 +154,7 @@ pub(super) fn json_event_sink(event: VerifierEvent) {
         VerifierEvent::Ready { .. } => return,
     };
     if let Err(error) = write_json_event(&value) {
-        tracing::warn!("phala-app serve: cannot write JSON event: {error}");
+        tracing::warn!("phala-ai serve: cannot write JSON event: {error}");
     }
 }
 
@@ -260,7 +260,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(
             String::from_utf8(output.stderr).unwrap(),
-            "phala-app serve: cannot write request report: injected output failure\n"
+            "phala-ai serve: cannot write request report: injected output failure\n"
         );
         assert_eq!(
             String::from_utf8(output.stdout).unwrap(),

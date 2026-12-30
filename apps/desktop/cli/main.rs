@@ -54,7 +54,6 @@ enum Command {
 async fn main() {
     desktop_core::logging::init();
     private_ai_proxy::install_crypto_provider();
-    legacy_alias_hint();
     if std::env::args_os().nth(1).is_none() {
         if let Err(error) = invocation_command().0.print_help() {
             eprintln!("error: could not print help: {error}");
@@ -130,19 +129,6 @@ fn json_error(error: CallError) -> serde_json::Value {
     serde_json::json!({ "error": { "code": code, "message": message } })
 }
 
-/// `aci` is a legacy alias of this executable. Interactive use gets a one-line
-/// nudge toward `phala-app`; machine-readable modes and redirected stderr never do.
-fn legacy_alias_hint() {
-    if invoked_as_aci(
-        std::env::args_os().next().as_deref(),
-        std::env::var_os(desktop_core::launch::ALIAS_ENV).as_deref(),
-    ) && !machine_output(&["--json", "--json-events"])
-        && std::io::stderr().is_terminal()
-    {
-        eprintln!("note: `aci` is a legacy alias; use `phala-app` instead.");
-    }
-}
-
 /// Build the command with the name used to invoke it.
 fn invocation_command() -> (clap::Command, &'static str) {
     let argv0 = std::env::args_os().next();
@@ -151,12 +137,14 @@ fn invocation_command() -> (clap::Command, &'static str) {
     let mut command = Cli::command().bin_name(name);
     // Installers and scripts compare the `private-ai-proxy <version>` line of
     // the older names.
-    if name == desktop_core::distribution::PHALA_APP {
+    if name == desktop_core::distribution::PHALA_AI {
         command = command.display_name(name);
     }
     (command, name)
 }
 
+/// Symlinks and the npm launcher name the alias in `argv[0]`; Windows `.cmd`
+/// shims, which cannot, name it in [`desktop_core::launch::ALIAS_ENV`].
 fn invocation_name(argv0: Option<&OsStr>, alias: Option<&OsStr>) -> &'static str {
     let stem = argv0.and_then(|name| Path::new(name).file_stem());
     for name in [alias, stem].into_iter().flatten() {
@@ -166,13 +154,7 @@ fn invocation_name(argv0: Option<&OsStr>, alias: Option<&OsStr>) -> &'static str
             }
         }
     }
-    desktop_core::distribution::PHALA_APP
-}
-
-/// Symlinks and the npm launcher name the alias in `argv[0]`; Windows `.cmd`
-/// shims, which cannot, name it in [`desktop_core::launch::ALIAS_ENV`].
-fn invoked_as_aci(argv0: Option<&OsStr>, alias: Option<&OsStr>) -> bool {
-    invocation_name(argv0, alias) == "aci"
+    desktop_core::distribution::PHALA_AI
 }
 
 #[cfg(test)]
@@ -182,16 +164,18 @@ mod tests {
     #[test]
     fn every_alias_channel_is_recognized() {
         let name = |value: &'static str| Some(OsStr::new(value));
-        // Linux packages and `phala-app cli install` symlinks, and the npm launcher's argv0.
-        assert!(invoked_as_aci(name("/usr/bin/aci"), None));
-        assert!(invoked_as_aci(name("aci"), None));
+        // Linux packages and `phala-ai cli install` symlinks, and the npm launcher's argv0.
+        assert_eq!(invocation_name(name("/usr/bin/aci"), None), "aci");
+        assert_eq!(invocation_name(name("pap"), None), "pap");
         // A Windows `.cmd` shim runs the executable by its own path.
-        assert!(invoked_as_aci(
-            name(r"C:\pap\private-ai-proxy.exe"),
-            name("aci")
-        ));
-        assert!(!invoked_as_aci(name("/usr/bin/pap"), None));
-        assert!(!invoked_as_aci(name("private-ai-proxy"), name("pap")));
-        assert!(!invoked_as_aci(None, None));
+        assert_eq!(
+            invocation_name(name(r"C:\app\private-ai-proxy.exe"), name("aci")),
+            "aci"
+        );
+        assert_eq!(
+            invocation_name(name("private-ai-proxy"), None),
+            "private-ai-proxy"
+        );
+        assert_eq!(invocation_name(None, None), "phala-ai");
     }
 }

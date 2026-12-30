@@ -145,7 +145,7 @@ fn start_reports_skipped_or_failed_supervision_without_failing_protection() {
                 "{first_stderr}"
             );
             assert!(
-                first_stderr.contains("environment first, then run `phala-app service enable`"),
+                first_stderr.contains("environment first, then run `phala-ai service enable`"),
                 "{first_stderr}"
             );
         }
@@ -563,7 +563,7 @@ fn agents_connect_starts_protection_only_with_consent_and_outside_dry_run() {
     assert!(error["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("Run phala-app profiles verify "));
+        .contains("Run phala-ai profiles verify "));
     assert!(backend
         .run(&["agents", "list"])
         .as_array()
@@ -626,7 +626,7 @@ fn agents_connect_rejects_shell_only_inline_config() {
         "{error}"
     );
     assert!(!error.contains("private-inline-config"));
-    assert!(error.contains("phala-app service restart"), "{error}");
+    assert!(error.contains("phala-ai service restart"), "{error}");
     assert_eq!(backend.run(&["status"])["gateway"]["sessionActive"], false);
 }
 
@@ -1480,7 +1480,7 @@ fn legacy_aci_alias_output_matches_the_canonical_command() {
 fn completions_and_argument_errors_use_the_invoked_alias() {
     #[cfg(unix)]
     let directory = tempfile::tempdir().unwrap();
-    for name in ["phala-app", "pap", "aci", "private-ai-proxy"] {
+    for name in ["phala-ai", "pap", "aci", "private-ai-proxy"] {
         #[cfg(unix)]
         let executable = {
             let alias = directory.path().join(name);
@@ -1713,7 +1713,7 @@ fn a_password_hash_from_an_earlier_version_signs_in_until_replaced() {
     // Only the hash is known, so there is nothing to show.
     assert!(backend
         .password_error("command_failed")
-        .contains("phala-app web-ui password rotate"));
+        .contains("phala-ai web-ui password rotate"));
     let Some(authority) = backend.enable_web_ui() else {
         return;
     };

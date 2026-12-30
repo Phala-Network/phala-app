@@ -1,0 +1,805 @@
+[
+  {
+    "name": "a new reply with reasoning, title and receipt",
+    "run": "01941a00-0000-7000-8000-000000000005",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": null,
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000400,
+        "event": {
+          "type": "reasoning",
+          "text": "The user "
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000650,
+        "event": {
+          "type": "reasoning",
+          "text": "says hello."
+        }
+      },
+      {
+        "cursor": 3,
+        "at": 1767100000900,
+        "event": {
+          "type": "text",
+          "text": "Hello"
+        }
+      },
+      {
+        "cursor": 4,
+        "at": 1767100000950,
+        "event": {
+          "type": "text",
+          "text": " 👋"
+        }
+      },
+      {
+        "cursor": 5,
+        "at": 1767100001000,
+        "event": {
+          "type": "finish",
+          "truncated": false
+        }
+      },
+      {
+        "cursor": 6,
+        "at": 1767100001200,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "sample-1",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 7,
+        "at": 1767100001500,
+        "event": {
+          "type": "title",
+          "title": "A greeting"
+        }
+      },
+      {
+        "cursor": 8,
+        "at": 1767100001510,
+        "event": {
+          "type": "end",
+          "state": "done",
+          "revision": 3
+        }
+      }
+    ],
+    "usage": {
+      "inputTokens": 12,
+      "outputTokens": 7
+    },
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 4,
+            "at": 1767100000950,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "reasoning",
+                  "text": "The user says hello.",
+                  "ms": 650
+                },
+                {
+                  "type": "text",
+                  "text": "Hello 👋"
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 5,
+            "at": 1767100001000,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 6,
+            "at": 1767100001200,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-1",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 7,
+            "at": 1767100001500,
+            "event": {
+              "type": "title",
+              "title": "A greeting"
+            }
+          },
+          {
+            "cursor": 8,
+            "at": 1767100001510,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3
+            }
+          }
+        ]
+      },
+      {
+        "after": 2,
+        "events": [
+          {
+            "cursor": 4,
+            "at": 1767100000950,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "reasoning",
+                  "text": "The user says hello.",
+                  "ms": 650
+                },
+                {
+                  "type": "text",
+                  "text": "Hello 👋"
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 5,
+            "at": 1767100001000,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 6,
+            "at": 1767100001200,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-1",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 7,
+            "at": 1767100001500,
+            "event": {
+              "type": "title",
+              "title": "A greeting"
+            }
+          },
+          {
+            "cursor": 8,
+            "at": 1767100001510,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3
+            }
+          }
+        ]
+      },
+      {
+        "after": 3,
+        "events": [
+          {
+            "cursor": 4,
+            "at": 1767100000950,
+            "event": {
+              "type": "text",
+              "text": " 👋"
+            }
+          },
+          {
+            "cursor": 5,
+            "at": 1767100001000,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 6,
+            "at": 1767100001200,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-1",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 7,
+            "at": 1767100001500,
+            "event": {
+              "type": "title",
+              "title": "A greeting"
+            }
+          },
+          {
+            "cursor": 8,
+            "at": 1767100001510,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3
+            }
+          }
+        ]
+      },
+      {
+        "after": 4,
+        "events": [
+          {
+            "cursor": 5,
+            "at": 1767100001000,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 6,
+            "at": 1767100001200,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-1",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 7,
+            "at": 1767100001500,
+            "event": {
+              "type": "title",
+              "title": "A greeting"
+            }
+          },
+          {
+            "cursor": 8,
+            "at": 1767100001510,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3
+            }
+          }
+        ]
+      },
+      {
+        "after": 8,
+        "events": []
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "reasoning",
+            "text": "The user says hello.",
+            "ms": 650
+          },
+          {
+            "type": "text",
+            "text": "Hello 👋"
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 12,
+              "outputTokens": 7
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000005",
+          "cursor": 8,
+          "at": 1767100001510,
+          "state": "over"
+        },
+        "title": "A greeting"
+      }
+    }
+  },
+  {
+    "name": "a reply that was cut off is continued",
+    "run": "01941a00-0000-7000-8000-000000000006",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "tool-call",
+            "id": "call-1",
+            "name": "search",
+            "input": {
+              "query": "weather"
+            }
+          },
+          {
+            "type": "text",
+            "text": "One, two,"
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000005",
+          "cursor": 4,
+          "at": 1767100000300,
+          "state": "over"
+        },
+        "truncated": true,
+        "verification": {
+          "state": "verified"
+        },
+        "later": {
+          "kept": true
+        }
+      }
+    },
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000100,
+        "event": {
+          "type": "text",
+          "text": " three"
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000150,
+        "event": {
+          "type": "text",
+          "text": " four."
+        }
+      },
+      {
+        "cursor": 3,
+        "at": 1767100000160,
+        "event": {
+          "type": "finish",
+          "truncated": false
+        }
+      },
+      {
+        "cursor": 4,
+        "at": 1767100000300,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "sample-2",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 5,
+        "at": 1767100000310,
+        "event": {
+          "type": "end",
+          "state": "done",
+          "revision": 9
+        }
+      }
+    ],
+    "usage": {
+      "inputTokens": 12,
+      "outputTokens": 7
+    },
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 2,
+            "at": 1767100000150,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "tool-call",
+                  "id": "call-1",
+                  "name": "search",
+                  "input": {
+                    "query": "weather"
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": "One, two, three four."
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 3,
+            "at": 1767100000160,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 4,
+            "at": 1767100000300,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-2",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 5,
+            "at": 1767100000310,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 9
+            }
+          }
+        ]
+      },
+      {
+        "after": 1,
+        "events": [
+          {
+            "cursor": 2,
+            "at": 1767100000150,
+            "event": {
+              "type": "text",
+              "text": " four."
+            }
+          },
+          {
+            "cursor": 3,
+            "at": 1767100000160,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 4,
+            "at": 1767100000300,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-2",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 5,
+            "at": 1767100000310,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 9
+            }
+          }
+        ]
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "tool-call",
+            "id": "call-1",
+            "name": "search",
+            "input": {
+              "query": "weather"
+            }
+          },
+          {
+            "type": "text",
+            "text": "One, two, three four."
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000006",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-2",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 12,
+              "outputTokens": 7
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000006",
+          "cursor": 5,
+          "at": 1767100000310,
+          "state": "over"
+        },
+        "later": {
+          "kept": true
+        }
+      }
+    }
+  },
+  {
+    "name": "stopped by the user",
+    "run": "01941a00-0000-7000-8000-000000000005",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": null,
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000200,
+        "event": {
+          "type": "text",
+          "text": "Once upon"
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000500,
+        "event": {
+          "type": "end",
+          "state": "stopped",
+          "revision": 2
+        }
+      }
+    ],
+    "usage": null,
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 1,
+            "at": 1767100000200,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "Once upon"
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 2,
+            "at": 1767100000500,
+            "event": {
+              "type": "end",
+              "state": "stopped",
+              "revision": 2
+            }
+          }
+        ]
+      },
+      {
+        "after": 1,
+        "events": [
+          {
+            "cursor": 2,
+            "at": 1767100000500,
+            "event": {
+              "type": "end",
+              "state": "stopped",
+              "revision": 2
+            }
+          }
+        ]
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "stopped",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Once upon"
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model"
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000005",
+          "cursor": 2,
+          "at": 1767100000500,
+          "state": "over"
+        }
+      }
+    }
+  },
+  {
+    "name": "the gateway fails while the model writes",
+    "run": "01941a00-0000-7000-8000-000000000005",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": null,
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000200,
+        "event": {
+          "type": "text",
+          "text": "Once upon"
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000500,
+        "event": {
+          "type": "end",
+          "state": "failed",
+          "error": {
+            "kind": "rateLimit",
+            "message": "Too many requests."
+          },
+          "revision": 2
+        }
+      }
+    ],
+    "usage": null,
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 1,
+            "at": 1767100000200,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "Once upon"
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 2,
+            "at": 1767100000500,
+            "event": {
+              "type": "end",
+              "state": "failed",
+              "error": {
+                "kind": "rateLimit",
+                "message": "Too many requests."
+              },
+              "revision": 2
+            }
+          }
+        ]
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "error",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Once upon"
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model"
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000005",
+          "cursor": 2,
+          "at": 1767100000500,
+          "state": "over"
+        },
+        "error": {
+          "kind": "rateLimit",
+          "message": "Too many requests."
+        }
+      }
+    }
+  }
+]

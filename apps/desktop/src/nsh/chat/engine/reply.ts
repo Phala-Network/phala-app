@@ -1,9 +1,6 @@
 // How the events of a run become a reply. No state of its own: the same events
-// give the same conversation, on every device and after every restart.
-import type { AssistantMessage, Conversation, MessagePart, ReplyStatus, RunEvent, Verification } from "./types";
-
-/** An event and when it arrived. */
-export type ReceivedEvent = RunEvent & { at: number };
+// give the same reply, here and at the service.
+import type { AssistantMessage, Conversation, MessagePart, Receipt, ReplyResponse, ReplyStatus, RunEvent, Verification } from "./types";
 
 export function changeReply(conversation: Conversation, replyId: string, update: (reply: AssistantMessage) => AssistantMessage): Conversation {
   return {
@@ -12,15 +9,17 @@ export function changeReply(conversation: Conversation, replyId: string, update:
   };
 }
 
-export function applyEvent(conversation: Conversation, replyId: string, item: ReceivedEvent): Conversation {
-  const { event } = item;
-  const next = changeReply(conversation, replyId, (reply) => addEvent(reply, item));
-  if (event.type !== "title" || next.renamed) return next;
-  return { ...next, title: cleanTitle(event.title) || next.title };
+/** A reply as a new run finds it: a new one, or an earlier one that goes on. */
+export function beginRun(reply: AssistantMessage, run: { id: string; startedAt: number }): AssistantMessage {
+  return {
+    ...reply, status: "streaming", truncated: undefined, error: undefined, verification: undefined,
+    responses: [...reply.responses, { runId: run.id, model: reply.model }],
+    run: { id: run.id, cursor: 0, at: run.startedAt, state: "open" },
+  };
 }
 
-/** An event the reply already holds changes nothing. */
-function addEvent(reply: AssistantMessage, { cursor, at, event }: ReceivedEvent): AssistantMessage {
+/** An event the reply already holds changes nothing, and one of an unknown kind only counts. */
+export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEvent): AssistantMessage {
   const { run } = reply;
   if (run.state !== "open" || cursor <= run.cursor) return reply;
   const next = { ...reply, run: { ...run, cursor, at } };
@@ -35,44 +34,40 @@ function addEvent(reply: AssistantMessage, { cursor, at, event }: ReceivedEvent)
     }
     case "reasoning": {
       const last = reply.parts.at(-1);
-      const ms = at - run.at;
+      // The clocks of two machines may meet here, when the answer to the start was lost.
+      const ms = Math.max(0, at - run.at);
       return { ...next, parts: last?.type === "reasoning"
         ? replaceLast(reply.parts, { ...last, text: last.text + event.text, ms: last.ms + ms })
         : [...reply.parts, { type: "reasoning", text: event.text, ms }] };
     }
-    case "verification":
-      return withProof(next, event.verification);
     case "finish":
-      return { ...next, status: "done", cut: event.cut };
-    case "end":
-      return endReply({ ...next, error: event.state === "failed" ? event.error : undefined }, event.state === "failed" ? "error" : event.state);
-    case "usage":
-      return { ...next, usage: event.usage };
+      return { ...next, status: "done", truncated: event.truncated || undefined };
+    case "receipt":
+      return { ...next, responses: next.responses.map((response) => response.runId === run.id ? { ...response, receipt: event.receipt } : response) };
     case "title":
+      return { ...next, title: event.title };
+    case "end":
+      return endReply({ ...next, error: event.error }, event.state === "failed" ? "error" : event.state);
+    default:
       return next;
   }
 }
 
-/** Nothing more will come. A reply that is not complete has no proof to show, and one whose check never ended is not proven. */
+/** Nothing more will come. */
 export function endReply(reply: AssistantMessage, status: Exclude<ReplyStatus, "streaming">): AssistantMessage {
-  const verification = reply.proofs.at(-1)?.verification;
-  return withProof({ ...reply, status, run: { ...reply.run, state: "over" } }, status !== "done" ? undefined
-    : verification?.state === "verifying" ? { state: "failed", detail: "The check did not finish." } : verification);
+  return { ...reply, status, run: { ...reply.run, state: "over" } };
 }
 
-/** Sets the proof of the run that writes the reply now. Those of earlier runs stay. */
-export function withProof(reply: AssistantMessage, verification?: Verification): AssistantMessage {
-  return { ...reply, proofs: [...reply.proofs.filter(({ run }) => run !== reply.run.id), { run: reply.run.id, verification }] };
+/** The receipts to check, unless that is done. Every run of the reply counts. */
+export function receiptsToCheck({ run, verification, responses }: AssistantMessage): Receipt[] {
+  if (run.state !== "over" || verification?.state === "verified" || verification?.state === "failed") return [];
+  return responses.flatMap(({ receipt }) => receipt ? [receipt] : []);
 }
 
-/** The weakest proof of a reply's runs stands for the whole reply. */
-export function verificationOf({ proofs }: AssistantMessage): Verification | undefined {
-  for (const state of ["failed", "unreachable"] as const) {
-    const found = proofs.find(({ verification }) => verification?.state === state);
-    if (found) return found.verification;
-  }
-  if (proofs.some(({ verification }) => !verification)) return undefined;
-  return (proofs.find(({ verification }) => verification?.state === "verifying") ?? proofs[0])?.verification;
+/** A reply is as proven as the weakest of its runs, and not at all when one of them has no receipt. */
+export function weakest(responses: readonly ReplyResponse[], found: readonly Verification[]): Verification | undefined {
+  return found.find(({ state }) => state === "failed") ?? found.find(({ state }) => state === "unreachable")
+    ?? (responses.every(({ receipt }) => receipt) ? found[0] : undefined);
 }
 
 const replaceLast = (parts: readonly MessagePart[], part: MessagePart) => [...parts.slice(0, -1), part];
@@ -81,7 +76,7 @@ const replaceLast = (parts: readonly MessagePart[], part: MessagePart) => [...pa
 export const cutTitle = (text: string) => [...text].slice(0, 60).join("");
 
 /** Models like to quote a title, end it with a period or mark it as a heading. */
-function cleanTitle(text: string): string {
+export function cleanTitle(text: string): string {
   const line = text.trim().split("\n", 1)[0]!;
   return cutTitle(line.replace(/^[#\s"'“”‘’「《*]+|["'“”‘’」》*.。\s]+$/g, ""));
 }

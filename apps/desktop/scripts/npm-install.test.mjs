@@ -52,7 +52,7 @@ test("npm, pnpm and bun install the wrapper with only the host platform version"
     await installLocalTarballs(root, "unpublished-stable", stable, registry.url);
     await publishRelease(registry, stable, "latest");
     await npmInstall(root, "upgrade", ["private-ai-proxy@latest"], registry.url);
-    for (const command of ["private-ai-proxy", "phala-app", "pap", "aci"]) {
+    for (const command of ["private-ai-proxy", "phala-ai", "pap", "aci"]) {
       assert.equal(run(installed.bin(command), "--version"), "private-ai-proxy 1.0.0");
     }
     assert.deepEqual(await readdir(installed.modules), [hostAlias]);

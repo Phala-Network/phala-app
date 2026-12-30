@@ -1,17 +1,21 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { uuidv7 } from "./ids";
 import { createRecords } from "./records";
-import { applyEvent, changeReply, cutTitle, endReply, type ReceivedEvent, withProof } from "./reply";
-import type { ChatStorage } from "./storage";
+import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, receiptsToCheck, weakest } from "./reply";
+import type { ChatStorage, KeyValues } from "./storage";
 import { activePath, append, attachmentsOf, choose, reveal, textOf, versionsOf } from "./tree";
 import {
-  ChatError, type AssistantMessage, type Attachment, type ChatState, type ChatTransport, type Conversation,
-  type MessagePart, type ReplyStatus, type RunEvent, type RunProgress, type Turn, type UserMessage,
+  ChatError, type AssistantMessage, type Attachment, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
+  type MessagePart, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
 } from "./types";
 
 export interface EngineOptions {
   transport: ChatTransport;
   storage: ChatStorage;
+  /** The account's id at the service, under which the settings are stored. */
+  account: string;
+  /** Kept on this device: the ids of runs the user stopped and the service has not confirmed. */
+  device: KeyValues;
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
   /**
@@ -40,17 +44,25 @@ interface Follower {
   /** The last event received, applied or not. */
   cursor: number;
   /** Events in the order they arrived, not applied yet. */
-  pending: ReceivedEvent[];
+  pending: RunEvent[];
   scheduled: boolean;
-  savedAt: number;
   /** Ends the pause before the next attempt. */
   wake: () => void;
 }
 
 /** The service writes at least every 15 seconds: this is three times in a row that nothing came. */
 const SILENCE = 45_000;
-/** A long reply is saved this often while it arrives, in milliseconds. */
-const SAVE_EVERY = 3000;
+/** Failures that say nothing about a run that has started: its events are asked for again. */
+const PASSING: ReadonlySet<ChatErrorKind> = new Set(["network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
+
+type End = Extract<ReplyEvent, { type: "end" }>;
+
+/** A run to start, and its reply as it was before. */
+interface Start {
+  turn: Turn;
+  before: AssistantMessage;
+}
+
 export type ChatEngine = ReturnType<typeof createChatEngine>;
 
 export function createChatEngine(options: EngineOptions) {
@@ -68,7 +80,11 @@ export function createChatEngine(options: EngineOptions) {
   });
   /** By reply. */
   const followers = new Map<string, Follower>();
-  const cancelling = new Set<string>();
+  /** Runs to stop, and how to try again now. */
+  const cancelling = new Map<string, () => void>();
+  const stopKey = `chat.stop.${options.account}.`;
+  /** Runs whose receipts are being checked. */
+  const checking = new Set<string>();
   const lifetime = new AbortController();
   /** Chats whose messages are being read. */
   const reading = new Map<string, Promise<void>>();
@@ -93,7 +109,7 @@ export function createChatEngine(options: EngineOptions) {
     change(id, (conversation) => changeReply(conversation, replyId, update));
 
   const records = createRecords({
-    storage, find, update: change,
+    storage, account: options.account, find, update: change,
     onUnsaved: (unsaved) => {
       if (Boolean(state.history.unsaved) !== unsaved) publish({ ...state, history: { ...state.history, unsaved: unsaved || undefined } });
     },
@@ -102,6 +118,9 @@ export function createChatEngine(options: EngineOptions) {
 
   const load = async () => {
     publish({ ...state, history: { ...state.history, state: "loading", unreadable: 0 } });
+    // First, so that none of these runs is followed.
+    const stops = await options.device.keys().catch(() => []);
+    for (const key of stops) if (key.startsWith(stopKey)) void cancel(key.slice(stopKey.length));
     try {
       const { conversations, unfinished, settings, unreadable } = await records.load();
       // A chat started meanwhile stays.
@@ -110,22 +129,27 @@ export function createChatEngine(options: EngineOptions) {
         ...state, settings: settings ?? state.settings, history: { ...state.history, state: "ready", unreadable },
         conversations: [...state.conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
-      await Promise.all(unfinished.map(read));
+      await Promise.all(unfinished.map((id) => read(id).then(() => catchUp(id))));
     } catch {
       publish({ ...state, history: { ...state.history, state: "failed", unreadable: 0 } });
     }
+  };
+
+  /** A reply was being written when this chat was last saved. When it ended meanwhile, nobody has seen it. */
+  const catchUp = (id: string) => {
+    const conversation = find(id);
+    const reply = conversation && activePath(conversation).at(-1);
+    if (reply?.role === "assistant" && reply.run.state === "over") noteEnd(id, reply.id);
   };
 
   /** Reads a chat's messages, once, and goes on with the runs they still wait for. */
   const read = (id: string): Promise<void> => {
     if (!find(id)?.body) return Promise.resolve();
     const task = reading.get(id) ?? records.messages(id).then((messages) => {
-      change(id, (conversation) => ({ ...conversation, messages, body: undefined }));
-      for (const message of messages) {
-        if (message.role !== "assistant") continue;
-        if (message.run.state === "cancelling") void cancel(id, message.id, message.run.id);
-        else if (message.run.state === "open") void follow(id, message.id);
-      }
+      change(id, (conversation) => ({ ...conversation, body: undefined, messages: messages.map((message) =>
+        message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) }));
+      for (const message of messages) if (message.role === "assistant" && message.run.state === "open") void follow(id, message.id);
+      prove(id);
     }, () => change(id, (conversation) => ({ ...conversation, body: "failed" }))).finally(() => reading.delete(id));
     reading.set(id, task);
     return task;
@@ -140,6 +164,7 @@ export function createChatEngine(options: EngineOptions) {
       if (signal.aborted) return;
       publish({ ...state, channel: { state: "verified" } });
       reconnect();
+      for (const { id } of state.conversations) prove(id);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof ChatError && error.kind === "network") {
@@ -154,24 +179,41 @@ export function createChatEngine(options: EngineOptions) {
     publish({ ...state, reconnecting: value ? [...state.reconnecting, replyId] : state.reconnecting.filter((id) => id !== replyId) });
   };
 
+  /** Checks the receipts of the replies read so far. A reply that goes on meanwhile is checked again at its end. */
+  const prove = (id: string) => {
+    if (!open()) return;
+    for (const message of find(id)?.messages ?? []) if (message.role === "assistant") void proveReply(id, message);
+  };
+  const proveReply = async (id: string, { id: replyId, run, responses, verification, ...reply }: AssistantMessage) => {
+    const receipts = receiptsToCheck({ ...reply, id: replyId, run, responses, verification });
+    if (!receipts.length || checking.has(run.id)) return;
+    checking.add(run.id);
+    if (receipts.length === responses.length) updateReply(id, replyId, (current) => ({ ...current, verification: { state: "verifying" } }));
+    const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, lifetime.signal)).catch((error): Verification =>
+      ({ state: "unreachable", detail: error instanceof ChatError ? error.message : undefined }))));
+    checking.delete(run.id);
+    if (lifetime.signal.aborted || replyOf(id, replyId)?.run.id !== run.id) return;
+    updateReply(id, replyId, (current) => ({ ...current, verification: weakest(responses, found) }));
+    save(id);
+  };
+
   /** Applies what has arrived. */
-  const flush = (run: Follower, update: (reply: AssistantMessage) => AssistantMessage = (reply) => reply) => {
+  const flush = (run: Follower) => {
     const { conversationId, replyId, pending } = run;
     run.pending = [];
-    const before = replyOf(conversationId, replyId)?.status;
-    change(conversationId, (conversation) =>
-      changeReply(pending.reduce((current, item) => applyEvent(current, replyId, item), conversation), replyId, update));
-    const ended = before === "streaming" && replyOf(conversationId, replyId)?.status !== "streaming";
-    if (ended || now() - run.savedAt >= SAVE_EVERY) {
-      run.savedAt = now();
-      save(conversationId);
-    }
+    updateReply(conversationId, replyId, (reply) => pending.reduce(applyEvent, reply));
+    suggestTitle(conversationId, replyId);
+  };
+  /** The title the service wrote into a reply, unless the user chose one. */
+  const suggestTitle = (id: string, replyId: string) => {
+    const title = cleanTitle(replyOf(id, replyId)?.title ?? "");
+    if (title && !find(id)!.renamed && find(id)!.title !== title) change(id, (conversation) => ({ ...conversation, title }));
   };
 
   const receive = (run: Follower, item: RunEvent) => {
     if (item.cursor <= run.cursor) return;
     run.cursor = item.cursor;
-    run.pending.push({ ...item, at: now() });
+    run.pending.push(item);
     const { type } = item.event;
     if (!options.schedule || (type !== "text" && type !== "reasoning")) flush(run);
     else if (!run.scheduled) {
@@ -192,15 +234,47 @@ export function createChatEngine(options: EngineOptions) {
     setReconnecting(run.replyId, false);
   };
 
-  /** The run is over. A reply that ends while another conversation is open leaves a mark. */
-  const settle = (run: Follower, end?: (reply: AssistantMessage) => AssistantMessage) => {
-    const { conversationId, replyId } = run;
-    flush(run, end);
-    close(run);
-    if (conversationId !== state.selectedId && replyOf(conversationId, replyId)?.status !== "stopped") {
-      change(conversationId, (conversation) => ({ ...conversation, unread: true }));
+  /** The reply as it is stored. A temporary chat has none. */
+  const recall = async (id: string, replyId: string): Promise<AssistantMessage | undefined> => {
+    if (find(id)?.temporary) return undefined;
+    const stored = await records.message(id, replyId);
+    return stored?.role === "assistant" ? stored : undefined;
+  };
+
+  /**
+   * A reply whose run is over. The stored one counts, as it also holds what this
+   * device missed. Of what was known here, only a failed proof still matters.
+   */
+  const ended = (reply: AssistantMessage, stored: AssistantMessage | undefined, end: End): AssistantMessage => {
+    let over = stored;
+    if (!stored || (stored.run.id === reply.run.id && stored.run.state !== "over")) {
+      // After an interruption the service has only what it saved last, and this device may have read more.
+      const last = stored && stored.run.cursor > reply.run.cursor ? stored : reply;
+      // Once the model finished, the text is whole. Before that, an `end` alone means that some of it is lost.
+      over = endReply({ ...last, error: end.error }, end.state === "failed" ? "error" : last.status === "done" ? "done" : end.state === "done" ? "interrupted" : end.state);
     }
-    save(conversationId);
+    return { ...over!, verification: stored?.verification ?? (reply.verification?.state === "failed" ? reply.verification : undefined) };
+  };
+
+  /** Nothing more comes from this run. A reply that ends while another conversation is open leaves a mark. */
+  const settle = (run: Follower, update: (reply: AssistantMessage) => AssistantMessage) => {
+    const { conversationId, replyId } = run;
+    close(run);
+    finishReply(conversationId, replyId, update);
+    noteEnd(conversationId, replyId);
+  };
+  const noteEnd = (id: string, replyId: string) => {
+    suggestTitle(id, replyId);
+    if (id !== state.selectedId && replyOf(id, replyId)?.status !== "stopped") change(id, (conversation) => ({ ...conversation, unread: true }));
+    save(id);
+  };
+  const finishReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) => {
+    updateReply(id, replyId, update);
+    suggestTitle(id, replyId);
+    save(id);
+    prove(id);
+    // Another device may have let it go on already.
+    void follow(id, replyId);
   };
 
   const pause = (run: Follower, ms?: number) => new Promise<void>((resolve) => {
@@ -212,21 +286,28 @@ export function createChatEngine(options: EngineOptions) {
   });
 
   /**
-   * Reads a reply's run to its end, however often the stream is lost. `turn`
+   * Reads a reply's run to its end, however often the stream is lost. `begin`
    * starts the run first. When it is unknown whether it started, the run is
    * looked for before the same id is started again, so there is never a second.
    */
-  const follow = async (id: string, replyId: string, turn?: Turn) => {
+  const follow = async (id: string, replyId: string, begin?: Start) => {
     const progress = replyOf(id, replyId)?.run;
     if (progress?.state !== "open" || followers.has(replyId)) return;
     const run: Follower = {
-      abort: new AbortController(), conversationId: id, replyId, cursor: progress.cursor, pending: [], scheduled: false, savedAt: now(), wake: () => {},
+      abort: new AbortController(), conversationId: id, replyId, cursor: progress.cursor, pending: [], scheduled: false, wake: () => {},
     };
     followers.set(replyId, run);
     const { signal } = run.abort;
+    const finish = async (end: End) => {
+      const stored = await answered(recall(id, replyId));
+      if (!signal.aborted) settle(run, (reply) => ended(reply, stored, end));
+    };
     /** Set until the service has confirmed the start. */
-    let unconfirmed = turn;
-    let start = Boolean(turn);
+    let unconfirmed = begin;
+    let start = Boolean(begin);
+    let conflict = false;
+    /** The service has forgotten the run. Its reply may still be stored. */
+    let gone = false;
     let attempts = 0;
     while (!signal.aborted) {
       if (!open()) {
@@ -237,11 +318,26 @@ export function createChatEngine(options: EngineOptions) {
       const attempt = new AbortController();
       const abandon = () => attempt.abort();
       signal.addEventListener("abort", abandon);
+      let starting = start;
       try {
+        if (gone) return await finish({ type: "end", state: "interrupted" });
         if (start && unconfirmed) {
+          const { turn, before } = unconfirmed;
+          if (conflict) {
+            const stored = await answered(recall(id, replyId));
+            if (signal.aborted) return;
+            // Another device let this reply go on: its run is the one to follow.
+            if (stored && stored.run.id !== before.run.id) return settle(run, () => stored);
+          }
           start = false;
-          await answered(transport.start(unconfirmed, attempt.signal));
+          const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : records.start(id, replyId, (store) => {
+            attempt.signal.throwIfAborted();
+            return transport.start({ ...turn, store }, attempt.signal);
+          }));
+          if (signal.aborted) return;
+          starting = false;
           unconfirmed = undefined;
+          updateReply(id, replyId, (reply) => ({ ...reply, run: { ...reply.run, at: startedAt } }));
         }
         const events = transport.follow(progress.id, run.cursor, attempt.signal)[Symbol.asyncIterator]();
         for (;;) {
@@ -252,20 +348,36 @@ export function createChatEngine(options: EngineOptions) {
           attempts = 0;
           setReconnecting(replyId, false);
           if (item === "alive") continue;
+          if (item.event.type === "end") return await finish(item.event);
           receive(run, item);
-          if (item.event.type === "end") return settle(run);
         }
-      } catch (error) {
+      } catch (thrown) {
         if (signal.aborted) return;
-        const { kind, message } = error instanceof ChatError ? error : new ChatError("service", "The service could not answer. Try again.");
+        const error = thrown instanceof ChatError ? thrown : new ChatError("invalidRequest", "The service could not answer. Try again.");
+        const { kind, message } = error;
         // A channel that lost its proof takes no more messages until it passes again.
         if (kind === "verification") fail(message);
-        // A finished reply stays finished, whatever becomes of its receipt.
-        const giveUp = (status: Exclude<ReplyStatus, "streaming">, failure?: AssistantMessage["error"]) => settle(run, (reply) =>
-          reply.status === "streaming" ? endReply({ ...reply, error: failure }, status) : endReply(reply, reply.status));
-        if (kind === "runNotFound" && unconfirmed) start = true;
-        else if (kind === "runNotFound") return giveUp("interrupted");
-        else if (kind !== "network" && kind !== "interrupted" && (kind !== "verification" || unconfirmed)) return giveUp("error", { kind, message });
+        if (starting && unconfirmed) {
+          if (kind === "conflict" && !conflict) {
+            conflict = start = true;
+            continue;
+          }
+          const { turn, before } = unconfirmed;
+          if (kind !== "network" && kind !== "interrupted") {
+            // Nothing was started. A reply that was to go on is as it was.
+            return settle(run, () => turn.resume ? { ...before, error: { kind, message } } : { ...endReply(before, "error"), error: { kind, message } });
+          }
+        } else if (kind === "notFound" && unconfirmed) start = true;
+        else if (kind === "notFound") {
+          gone = true;
+          continue;
+        } else if (kind !== "verification" && !PASSING.has(kind)) {
+          // The run may go on without this device, so its reply is not over and stays the service's to write.
+          close(run);
+          return updateReply(id, replyId, (reply) => ({
+            ...reply, verification: undefined, ...(reply.status === "streaming" && { status: "error", error: { kind, message } }),
+          }));
+        }
       } finally {
         signal.removeEventListener("abort", abandon);
         abandon();
@@ -275,42 +387,68 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
 
-  /** Tries lost streams again now, as when the connection is back. */
+  /** Tries lost streams and unconfirmed stops again now, as when the connection is back. */
   const reconnect = () => {
     for (const run of followers.values()) run.wake();
+    for (const wake of cancelling.values()) wake();
   };
 
-  /** Asks the service to end a run until it confirms. The reply may be gone by then. */
-  const cancel = async (id: string, replyId: string, runId: string) => {
+  /** Where a run writes, once its chat is read. */
+  const placeOf = (runId: string) => {
+    for (const { id, messages } of state.conversations) {
+      const reply = messages.find((message) => message.role === "assistant" && message.run.id === runId);
+      if (reply) return { id, replyId: reply.id };
+    }
+    return undefined;
+  };
+
+  /**
+   * Asks the service to end a run until it confirms, after a restart too, then
+   * takes over the reply it stored. Until then the run costs the user.
+   */
+  const cancel = async (runId: string) => {
     if (cancelling.has(runId)) return;
-    cancelling.add(runId);
-    for (let attempts = 0; !lifetime.signal.aborted; attempts += 1) {
-      try {
-        await answered(transport.cancel(runId));
-      } catch (error) {
-        if (error instanceof ChatError && (error.kind === "network" || error.kind === "interrupted")) {
-          await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts)));
-          continue;
+    let wake = () => {};
+    cancelling.set(runId, () => wake());
+    const noted = options.device.setItem(stopKey + runId, "").catch(() => {});
+    for (let attempts = 0; !lifetime.signal.aborted;) {
+      if (open()) {
+        try {
+          // One too old to be known cannot be running.
+          await answered(transport.cancel(runId)).catch((error) => { if (!(error instanceof ChatError && error.kind === "notFound")) throw error; });
+          const place = placeOf(runId);
+          const stored = place && await answered(recall(place.id, place.replyId));
+          cancelling.delete(runId);
+          await noted;
+          void options.device.removeItem(stopKey + runId).catch(() => {});
+          if (place && replyOf(place.id, place.replyId)?.run.id === runId) {
+            finishReply(place.id, place.replyId, (reply) => ended(reply, stored, { type: "end", state: "stopped" }));
+          }
+          return;
+        } catch {
+          // Asked again below.
         }
-        // Any other answer is final: there is nothing left to stop.
       }
-      cancelling.delete(runId);
-      if (replyOf(id, replyId)?.run.id !== runId) return;
-      updateReply(id, replyId, (reply) => ({ ...reply, run: { ...reply.run, state: "over" } }));
-      save(id);
-      return;
+      await new Promise<void>((resolve) => {
+        const timer = open() ? setTimeout(resolve, retryDelay(attempts++)) : undefined;
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
     }
   };
 
-  /** Stops the replies being written, here and at the service. Their text stays; an unfinished reply has no proof to show. */
+  /** What arrived stays. The reply is stopped once the service says so. */
+  const stopping = (reply: AssistantMessage): AssistantMessage => ({
+    ...reply, run: { ...reply.run, state: "cancelling" }, verification: reply.verification?.state === "failed" ? reply.verification : undefined,
+  });
+
+  /** Stops the replies being written, here and at the service. */
   const stop = (id: string) => {
     for (const message of find(id)?.messages ?? []) {
-      if (message.role !== "assistant" || message.status !== "streaming") continue;
+      if (message.role !== "assistant" || message.status !== "streaming" || message.run.state !== "open") continue;
       const run = followers.get(message.id);
       if (run) close(run);
-      updateReply(id, message.id, (reply) => withProof({ ...reply, status: "stopped", run: { ...reply.run, state: "cancelling" } }));
-      save(id);
-      void cancel(id, message.id, message.run.id);
+      updateReply(id, message.id, stopping);
+      void cancel(message.run.id);
     }
   };
   /** Ends all that goes on in a conversation about to be dropped. */
@@ -319,28 +457,28 @@ export function createChatEngine(options: EngineOptions) {
     for (const run of followers.values()) if (run.conversationId === id) close(run);
   };
 
-  const newRun = (): RunProgress => ({ id: uuidv7(now()), cursor: 0, at: now(), state: "open" });
-  /** Starts a run for a reply that is already part of the conversation. */
-  const run = (id: string, replyId: string, model: string, resume?: boolean) => {
+  /** Starts a run that writes a reply already in the conversation. */
+  const run = (id: string, before: AssistantMessage, resume?: boolean) => {
+    const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
+    updateReply(id, before.id, () => ({ ...begun, verification: before.verification?.state === "failed" ? before.verification : { state: "verifying" } }));
     const conversation = find(id)!;
     const path = activePath(conversation);
-    const progress = replyOf(id, replyId)!.run;
-    save(id);
-    void follow(id, replyId, {
-      id: progress.id, model, resume, instructions: state.settings.instructions || undefined,
+    const { temporary } = conversation;
+    void follow(id, before.id, { before, turn: {
+      id: begun.run.id, model: before.model, resume, instructions: state.settings.instructions || undefined,
       messages: resume ? path : path.slice(0, -1),
-      title: (conversation.messages.length === 2 && !conversation.renamed && !conversation.temporary) || undefined,
-      temporary: conversation.temporary,
-    });
+      title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
+    } });
   };
 
   /** Asks for a reply to the message shown last. */
   const answer = (id: string, parentId: string, model: string) => {
-    const reply = withProof({
-      role: "assistant", id: newId(), parentId, createdAt: now(), model, parts: [], status: "streaming", proofs: [], run: newRun(),
-    }, { state: "verifying" });
+    const reply: AssistantMessage = {
+      role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
+      run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
+    };
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now() }));
-    run(id, reply.id, model);
+    run(id, reply);
   };
 
   const replyOf = (id: string, replyId: string) => find(id)?.messages.find(
@@ -464,12 +602,10 @@ export function createChatEngine(options: EngineOptions) {
     resume(replyId: string) {
       const id = state.selectedId;
       const reply = replyOf(id, replyId);
-      if (!reply || !(reply.cut === "length" || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
+      if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
       if (previous) close(previous);
-      const next = newRun();
-      updateReply(id, replyId, (current) => withProof({ ...current, status: "streaming", cut: undefined, run: next }, { state: "verifying" }));
-      run(id, replyId, reply.model, true);
+      run(id, reply, true);
     },
 
     /** Sends another version of a message. Its attachments stay. */

@@ -69,10 +69,10 @@ const RESERVE = 16_000;
  * is nothing to say.
  */
 export function nearlyFull(path: readonly Message[], model: ChatModel | undefined): boolean {
-  const usage = path.findLast((message) => message.role === "assistant" && message.usage);
-  if (usage?.role !== "assistant" || !usage.usage || !model?.contextLength) return false;
+  const usage = path.flatMap((message) => message.role === "assistant" ? message.responses.at(-1)?.usage ?? [] : []).at(-1);
+  if (!usage || !model?.contextLength) return false;
   const reserve = Math.max(model.contextLength * RESERVE_SHARE, Math.min(model.maxOutput ?? RESERVE, RESERVE));
-  return usage.usage.input + usage.usage.output > model.contextLength - reserve;
+  return usage.inputTokens + usage.outputTokens > model.contextLength - reserve;
 }
 
 /** One conversation as it is shown, for reading elsewhere. */

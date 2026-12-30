@@ -58,9 +58,11 @@ export function textOf(message: Message): string {
   let text = "";
   let apart = false;
   for (const part of message.parts) {
-    // Text goes on after reasoning, even within a word when a reply was continued. After a tool it starts anew.
-    if (part.type === "tool") apart = Boolean(text);
-    if (part.type !== "text") continue;
+    // Text goes on after reasoning, even within a word when a reply was continued. After anything else, such as a tool, it starts anew.
+    if (part.type !== "text") {
+      if (part.type !== "reasoning") apart = Boolean(text);
+      continue;
+    }
     text += apart ? `\n\n${part.text}` : part.text;
     apart = false;
   }

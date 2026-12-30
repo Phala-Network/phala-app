@@ -1,6 +1,6 @@
 import { View } from "nsh";
 import type { JSX } from "nsh";
-import { capabilities, isWeb, navigate, page, section, setPanel, signOut, state, status, type Destination } from "./session";
+import { capabilities, isWeb, navigate, page, section, setPanel, signOut, state, status, type Destination, type Page } from "./session";
 import { Button, providerMark, SheetContent, SheetFrame } from "./ui";
 import { serviceHost } from "../shared/lib/format";
 import { activeProfile, profileIsAvailable } from "../shared/lib/protection";
@@ -30,7 +30,7 @@ function activeDialog() {
 
 /** Defer navigation until the editor closes. Both profile commands share one sheet. */
 export function createMenuNavigation() {
-  let pending: Destination | undefined;
+  let pending: Destination | Page | undefined;
   let pageSheetOpen = false;
   function registerPageSheet() {
     const origin = page();
@@ -41,7 +41,7 @@ export function createMenuNavigation() {
       else pending = undefined;
     };
   }
-  function request(target: Destination) {
+  function request(target: Destination | Page) {
     const dialog = activeDialog();
     const profiles = target === "profiles" || target === "profile-setup";
     if (dialog || pageSheetOpen) pending = profiles && dialog?.id === "profiles" ? undefined : target;

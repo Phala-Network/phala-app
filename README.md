@@ -1,6 +1,6 @@
 # Phala
 
-Private AI on your computer: a desktop app, the `phala-app` command-line client and a
+Private AI on your computer: a desktop app, the `phala-ai` command-line client and a
 local API that send coding agents and other clients through verified
 confidential AI services.
 
@@ -20,6 +20,7 @@ Releases are also published
 - [`private-ai-proxy` crate](apps/desktop/cli/README.md)
 - [Codex model catalog](apps/desktop/docs/codex-catalog.md)
 - [Live end-to-end tests](apps/desktop/e2e/README.md)
+- [Chat service](services/chat/SPEC.md)
 - [Changelog](apps/desktop/CHANGELOG.md)
 
 ## Releases

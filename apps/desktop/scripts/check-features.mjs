@@ -1,0 +1,50 @@
+// Builds each target's entry and fails unless it bundles exactly the features
+// listed in features.json. The source map of a bundle names every module in it.
+// "desktop" is also the web UI that the desktop app's service hosts.
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import path from "node:path";
+
+const root = path.resolve(import.meta.dirname, "..");
+const targets = JSON.parse(await readFile(path.join(import.meta.dirname, "features.json"), "utf8"));
+const nsh = process.env.NSH_BIN || "nsh";
+
+/** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
+const SHARED = [/^src\/nsh\/ui\//, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//];
+const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined : module.startsWith("src/nsh/chat/") ? "chat" : "proxy";
+const STAGED = ".nsh/chat-pilot/";
+const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
+
+execFileSync(process.execPath, ["scripts/stage-chat-pilot.mjs"], { cwd: root, stdio: "ignore" });
+const failures = [];
+const { entry: released } = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
+if (released !== targets.desktop.entry) failures.push(`releases build ${released}, not the entry checked here`);
+for (const [target, { entry, features }] of Object.entries(targets)) {
+  const out = await mkdtemp(path.join(root, ".nsh/features-"));
+  try {
+    execFileSync(nsh, ["build", entry, "--out", out], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+    const { sources } = JSON.parse(await readFile(path.join(out, "bundle.js.map"), "utf8"));
+    // The map names them from the entry's directory; the staged app is a copy of this one. Entries belong to no feature.
+    const modules = sources.map((module) => path.join(path.dirname(entry), module).replace(STAGED, "")).filter((module) => !/^(src\/nsh\/)?App(WithChat)?\.tsx$/.test(module));
+    for (const module of modules) {
+      const feature = featureOf(module);
+      if (feature && !features.includes(feature)) failures.push(`${target}: ${module} belongs to "${feature}"`);
+    }
+    for (const feature of features) {
+      if (!modules.some((module) => featureOf(module) === feature)) failures.push(`${target}: nothing of "${feature}" is bundled`);
+    }
+    if (!features.includes("proxy")) {
+      const word = PROXY_WORDS.exec(await readFile(path.join(out, "bundle.js"), "utf8"));
+      if (word) failures.push(`${target}: the bundle says "${word[0]}"`);
+      const manifest = JSON.parse(await readFile(path.join(root, path.dirname(entry), "nsh.json"), "utf8"));
+      if (manifest.dependencies) failures.push(`${target}: native modules are linked`);
+    }
+    console.log(`${target}: ${features.join(", ")} (${modules.length} modules)`);
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+}
+if (failures.length) {
+  console.error(failures.join("\n"));
+  process.exit(1);
+}

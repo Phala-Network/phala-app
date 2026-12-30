@@ -1,4 +1,4 @@
-//! `phala-app curl`: verify an ACI origin, then delegate one request to system curl.
+//! `phala-ai curl`: verify an ACI origin, then delegate one request to system curl.
 //!
 //! The ACI client runs the attestation checks. System curl then makes the
 //! request with the TLS keys the verifier established pinned, so supported
@@ -134,7 +134,7 @@ fn validate_curl_args(args: &[OsString]) -> Result<(), String> {
                 .ok_or_else(|| format!("curl option {value:?} needs a value"))?;
         } else if !listed(FLAGS) {
             return Err(format!(
-                "curl argument {value:?} is not supported by phala-app curl; use a single URL and supported request options"
+                "curl argument {value:?} is not supported by phala-ai curl; use a single URL and supported request options"
             ));
         }
     }

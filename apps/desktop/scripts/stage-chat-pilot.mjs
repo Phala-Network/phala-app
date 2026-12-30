@@ -13,6 +13,9 @@ for (const source of ["src/nsh", "src/shared", "node_modules/@lobehub/icons-stat
     recursive: true, filter: (file) => ![".nsh", "tsconfig.json"].includes(path.basename(file)),
   });
 }
+// The contract's samples stay where they are, two directories further up from here.
+const contract = path.join(app, "src/nsh/chat/engine/contract.test.ts");
+await writeFile(contract, (await readFile(contract, "utf8")).replaceAll("../services/", "../../../services/"));
 // Moved, not copied: NSH reads the nsh.json nearest to the entry.
 await rename(path.join(app, "src/nsh/chat/pilot/nsh.json"), path.join(app, "nsh.json"));
 const { compilerOptions } = JSON.parse(await readFile(path.join(root, "src/nsh/tsconfig.json"), "utf8"));

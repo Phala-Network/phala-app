@@ -89,6 +89,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm run check
+          npm run check:features
           npm run build:web
           npm run test:release
       - name: Test Native Shell behavior headlessly

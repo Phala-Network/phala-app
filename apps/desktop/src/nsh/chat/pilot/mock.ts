@@ -58,7 +58,8 @@ export function mockAccounts(onBilling: () => void): AccountService {
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
-const CHATS = "demo.chats.";
+/** Raise the number when the records change: a demo keeps no old ones. */
+const CHATS = "demo.chats2.";
 const SEEDED = "demo.seeded.";
 
 /**
@@ -120,7 +121,7 @@ function sent(id: string, parentId: string | null, createdAt: number, text: stri
 function replied(id: string, parentId: string, createdAt: number, { reasoning, text }: Sample, model: string): AssistantMessage {
   return {
     role: "assistant", id, parentId, createdAt, model, status: "done",
-    proofs: [{ run: id, verification: { state: "verified" } }], run: { id, cursor: 1, at: createdAt, state: "over" },
+    responses: [{ runId: id, model, receipt: { valid: true } }], verification: { state: "verified" }, run: { id, cursor: 1, at: createdAt, state: "over" },
     parts: [...(reasoning ? [{ type: "reasoning" as const, text: reasoning, ms: 4000 }] : []), { type: "text", text }],
   };
 }

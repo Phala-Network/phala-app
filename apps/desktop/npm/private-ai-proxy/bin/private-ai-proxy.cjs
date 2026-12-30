@@ -30,7 +30,7 @@ function reinstallInstructions(version) {
 }
 
 function fail(message) {
-  console.error(`phala-app: ${message}`);
+  console.error(`phala-ai: ${message}`);
   process.exitCode = 1;
 }
 

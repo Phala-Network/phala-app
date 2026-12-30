@@ -183,14 +183,14 @@ async function installUpdate(): Promise<void> {
       }
       // The same instance means only this page's connection was lost.
       if ((await call("get_state", {}, deadline)).backendInstance !== backendInstance) {
-        throw new AuthoredError("The update was not installed; the previous version is running again. Run `phala-app update` on the host to see why.");
+        throw new AuthoredError("The update was not installed; the previous version is running again. Run `phala-ai update` on the host to see why.");
       }
     } catch (error) {
       // Includes the end of the session, which returns the page to sign-in.
       if (error instanceof AuthoredError) throw error;
     }
   }
-  throw new AuthoredError("The update did not finish. Run `phala-app status` and `phala-app update` on the host.");
+  throw new AuthoredError("The update did not finish. Run `phala-ai status` and `phala-ai update` on the host.");
 }
 
 async function signIn(password: string): Promise<void> {

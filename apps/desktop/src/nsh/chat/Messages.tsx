@@ -3,7 +3,6 @@ import { TextView } from "nsh/base";
 import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { EncryptionLock } from "./Encryption";
-import { verificationOf } from "./engine/reply";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
 import { Caret, Markdown } from "./Markdown";
@@ -89,27 +88,29 @@ export function Reply(props: {
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
+  const stopping = () => props.message.run.state === "cancelling";
   const text = () => textOf(props.message);
   const parts = () => props.message.parts;
   /** The part being written now. */
-  const active = (index: number) => streaming() && index === parts().length - 1;
+  const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
   /** Why the reply ends early, when it can go on from there. */
-  const early = () => props.message.cut === "length" ? "The reply reached the model's length limit."
+  const early = () => props.message.truncated ? "The reply reached the model's length limit."
     : props.message.status === "interrupted" ? "The service lost this reply before it was finished." : undefined;
   const plain = () => TextView.plainText(TextView.parse(text()));
   return (
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
         <Text class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
-        <If when={verificationOf(props.message)}>
+        <If when={props.message.verification}>
           {(verification) => <EncryptionLock scope="reply" verification={verification()} sample={props.sample} />}
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
         {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} />}
       </Each>
-      <If when={streaming() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
+      <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text="Reconnecting. The reply continues in the meantime." /></If>
+      <If when={stopping()}><Note text="Stopping this reply." /></If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
@@ -119,7 +120,6 @@ export function Reply(props: {
           </If>
         </View>
       </If>
-      <If when={props.message.cut === "filter"}><Note text="A content filter ended this reply early." /></If>
       <If when={props.message.status === "stopped"}><Note text="You stopped this reply." /></If>
       <If when={props.message.error}>
         {(error) => (

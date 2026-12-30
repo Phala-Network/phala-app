@@ -3,6 +3,7 @@
 import { batch, effect, signal, untracked } from "nsh";
 import { createDrafts, joinDrafts, type Kept, type Queued, type Sending } from "./engine/drafts";
 import type { ChatEngine } from "./engine/engine";
+import { KeyLost } from "./engine/sealed";
 import type { ChatStorage } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { AssistantMessage, Attachment, ChatState } from "./engine/types";
@@ -59,9 +60,18 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     return length || body || temporary ? id : NEW;
   };
 
-  const kept = device.then((opened) => opened && createDrafts({
-    storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)),
-  }), () => undefined);
+  /** Whether this device keeps what is written here. Unset until that is known. */
+  const lasting = signal<boolean | undefined>(undefined);
+  /** Set when what was kept before cannot be read any more, and only deleting it lets anything be kept. */
+  const startOver = signal<(() => Promise<ChatStorage>) | undefined>(undefined);
+  const recordsIn = (opened: ChatStorage | undefined) => {
+    lasting.set(Boolean(opened));
+    return opened && createDrafts({ storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)) });
+  };
+  let kept = device.then(recordsIn, (error: unknown) => {
+    if (error instanceof KeyLost) startOver.set(error.startOver);
+    return recordsIn(undefined);
+  });
   const keep = (key: string) => untracked(() => {
     if (conversationOf(key)?.temporary) return;
     const { text, attachments } = drafts()[key] ?? NO_DRAFT;
@@ -118,12 +128,11 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     const waiting = Object.entries(queues()).filter(([, queue]) => queue.length);
     for (const [chat, [next]] of waiting) {
       const reply = lastReply(chat);
-      if (!reply) continue;
       if (isOpen(reply)) {
         running.add(chat);
         continue;
       }
-      if (running.delete(chat)) {
+      if (reply && running.delete(chat)) {
         const whole = reply.status === "done" && !reply.truncated;
         if (hurried.delete(chat) || whole) untracked(() => setDue(chat, true));
       }
@@ -163,6 +172,14 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
 
   const queue = () => queues()[place()] ?? [];
   return {
+    lasting, startOver,
+    /** Deletes what this device cannot read any more, and keeps all that is written from now on. */
+    async keepAgain() {
+      const opened = await startOver()!();
+      kept = Promise.resolve(recordsIn(opened));
+      startOver.set(undefined);
+      for (const key of new Set([...Object.keys(drafts()), ...Object.keys(queues()), ...Object.keys(sending)])) keep(key);
+    },
     draft: () => drafts()[place()] ?? NO_DRAFT,
     writeDraft: (update: (draft: ComposerDraft) => ComposerDraft) => changeDraft(place(), update),
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */
@@ -196,7 +213,9 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     hold: (): Hold | undefined => {
       const chat = place();
       const reply = lastReply(chat);
-      if (!queue().length || due().has(chat) || !reply || isOpen(reply)) return undefined;
+      if (!queue().length || due().has(chat) || isOpen(reply)) return undefined;
+      // The reply they waited for was deleted.
+      if (!reply) return "closed";
       return reply.status === "stopped" ? "stopped" : reply.status === "done" && !reply.truncated ? "closed" : "failed";
     },
     /** Puts the draft at the end of the queue. */

@@ -1,9 +1,11 @@
-import { signal } from "nsh";
+import { announce, signal } from "nsh";
 import { Button, Field, Sheet } from "../ui";
-import { ask, canAsk, confirmed } from "../ui/alert";
+import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { fileName, toJson, toMarkdown } from "./engine/history";
-import type { Conversation } from "./engine/types";
+import { BIN } from "./engine/storage";
+import { withFollowing } from "./engine/tree";
+import type { Conversation, Message } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
@@ -27,12 +29,52 @@ export async function deleteForGood(store: ChatStore, { id, title }: Conversatio
   if (await confirmed({ title: t("delete.oneTitle"), description: t("delete.one", { title }), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) store.remove(id);
 }
 
+/** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */
+export async function deleteMessage(store: ChatStore, message: Message) {
+  const { messages, temporary } = store.selected();
+  const following = withFollowing(messages, message.id).some(({ id, erased }) => id !== message.id && !erased);
+  const only = messages.every(({ id, erased }) => erased || id === message.id);
+  const about = temporary ? t("erase.temporary") : t("erase.about");
+  const answer = await choose({
+    title: t("erase.title"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about, cancel: t("common.cancel"),
+    answers: [
+      { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
+      ...following ? [{ id: "following" as const, label: t("erase.following"), destructive: true }] : [],
+    ],
+  });
+  if (!answer) return false;
+  try {
+    await store.engine.erase(message.id, answer === "following");
+    announce(t("erase.done"));
+    return true;
+  } catch {
+    notify(t("erase.failed"), "danger");
+    return false;
+  }
+}
+
+export async function keepDraftsAgain(store: ChatStore) {
+  if (!await confirmed({ title: t("drafts.again"), description: t("drafts.againAbout"), confirm: t("drafts.againConfirm"), cancel: t("common.cancel") })) return;
+  try {
+    await store.unsent.keepAgain();
+    notify(t("drafts.kept"));
+  } catch {
+    notify(t("drafts.unkept"), "danger");
+  }
+}
+
 export async function emptyBin(store: ChatStore) {
   if (await confirmed({ title: t("bin.emptyTitle"), description: t("bin.emptyAbout"), confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
 }
 
+/** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
-  if (await confirmed({ title: t("delete.allTitle"), description: t("delete.all"), confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) store.engine.binAll();
+  const answer = await choose({
+    title: t("delete.allTitle"), description: t("delete.all", { date: binDate(Date.now() + BIN) }), cancel: t("common.cancel"),
+    answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
+  });
+  if (answer === "bin") store.engine.binAll();
+  else if (answer === "now") store.removeAll();
 }
 
 async function save(store: ChatStore, name: string, content: string) {

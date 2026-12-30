@@ -1,10 +1,11 @@
-import { announce, effect, keymap, platform, signal, Text, View, type InputRef } from "nsh";
+import { announce, effect, keymap, platform, signal, Storage, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
+import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
@@ -14,6 +15,7 @@ import type { ChatStore } from "./store";
 import type { ComposerDraft } from "./unsent";
 
 const LINE = 24;
+const UNKEPT = "chat.draftsUnkept";
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
 export interface Incoming {
@@ -74,8 +76,15 @@ export interface Editing {
   save: (text: string) => void;
 }
 
+/** The message field, for the page around it. */
+export interface MessageField {
+  focus: () => void;
+  /** Adds a passage to what is written, and puts the caret after it. */
+  quote: (passage: string) => void;
+}
+
 /** Writes a new message, or changes `editing`. */
-export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd: () => void; /** Hands out how to put the caret in the field. */ onFocusable?: (focus: () => void) => void }) {
+export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   problems.set([]);
   const edited = signal(props.editing?.text ?? "");
@@ -88,13 +97,21 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     const run = !focused() ? undefined : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined;
     if (run) keymap.bind("escape", run, { when: "always" });
   });
-  props.onFocusable?.(() => input?.focus());
 
   const text = () => props.editing ? edited() : store.unsent.draft().text;
   const setText = (value: string) => {
     if (props.editing) edited.set(value);
     else store.unsent.writeDraft((draft) => ({ ...draft, text: value }));
   };
+  props.onField?.({
+    focus: () => input?.focus(),
+    quote(passage) {
+      const value = withQuote(text(), passage);
+      setText(value);
+      // The field has the new text by then.
+      requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
+    },
+  });
   const attachments = () => props.editing?.attachments ?? store.unsent.draft().attachments;
   const remove = (id: string) => {
     problems.set([]);
@@ -192,6 +209,10 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
 function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }) {
   const { store } = props;
+  // Said until it was read once on this device, and always in the settings.
+  const told = signal(true);
+  void Storage.getItem(UNKEPT).then((value) => told.set(Boolean(value)), () => {});
+  const tell = () => { told.set(true); void Storage.setItem(UNKEPT, "1").catch(() => {}); };
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void } | undefined => {
     const { state } = store.channel();
     const { id, binnedUntil } = store.selected();
@@ -209,16 +230,17 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }
     if (state === "verified" && store.nearlyFull()) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.nearlyFull") };
     }
+    if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };
     return undefined;
   };
   return (
     <If when={reason()}>
       {(current) => (
         <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) border px-3 py-2"
-          classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning" }}>
+          classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning", "border-border bg-card": current().tone === "neutral" }}>
           <Icon source={current().icon} color={toneColor(current().tone)} />
           <Text class="min-w-0 flex-1 basis-48 text-sm leading-5 text-foreground">{current().text}</Text>
-          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? icons.undo2 : icons.rotateCw} onPress={() => current().act ? current().act!() : void store.connect()} />}</If>
+          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => current().act ? current().act!() : void store.connect()} />}</If>
         </View>
       )}
     </If>

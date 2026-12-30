@@ -14,6 +14,9 @@ export interface Commands {
   settings?: () => void;
 }
 
+/** As in Gmail. It works while text is selected. */
+export const QUOTE_KEYS = "mod+shift+9";
+
 const KEYS = {
   search: "mod+k", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
 } as const satisfies Record<keyof Commands, string>;
@@ -58,6 +61,7 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: "escape", text: "keys.stop" },
   { keys: KEYS.focusMessage, text: "keys.focus" },
   { keys: KEYS.copyReply, text: "keys.copyReply" },
+  { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },
   { keys: KEYS.search, text: "list.search" },
   { keys: KEYS.settings, text: "common.settings" },

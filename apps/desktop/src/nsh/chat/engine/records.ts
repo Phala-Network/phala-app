@@ -1,7 +1,8 @@
 // Saves chats as records: only what changed, in order, and never over what
 // another tab or device wrote meanwhile.
 import { type ChatRecord, type ChatStorage, RevisionConflict } from "./storage";
-import { decode, encode, encodeMessage, type Head, headOf, mergeHead, mergeMessage } from "./stored";
+import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, mergeHead, mergeMessage } from "./stored";
+import { shellOf, withFollowing } from "./tree";
 import { ChatError, type ChatSettings, type Conversation, type Message, type TurnStore } from "./types";
 
 export interface RecordsOptions {
@@ -16,16 +17,23 @@ export interface RecordsOptions {
   onStored?: (messageId: string) => void;
 }
 
+/** How often to read a chat again that other devices write in at the same time. */
+const ERASE_TRIES = 5;
+
+/** Not a summary of messages, or something a newer version stores beside them. */
+const isMessage = ({ data }: ChatRecord) => ["user", "assistant"].includes(decode<{ role: string }>(data).role);
+const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : []);
+
 export function createRecords({ storage, account, find, update, onUnsaved, onStored }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
-  const messages = new Map<string, Message>();
+  const storedMessages = new Map<string, Message>();
   const heads = new Map<string, Head>();
   const images = new Set<string>();
   const place = (chat: string, id: string) => `${chat}/${id}`;
   const noteStored = (message: Message) => {
-    const first = !messages.has(message.id);
-    messages.set(message.id, message);
+    const first = !storedMessages.has(message.id);
+    storedMessages.set(message.id, message);
     if (first && message.role === "user") onStored?.(message.id);
   };
   const known = ({ chat, id, revision }: ChatRecord) => revisions.set(place(chat, id), revision);
@@ -45,7 +53,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   /** Writes the next revision, merged with the stored one when that is news. Returns what is stored then. */
-  const put = async <T>(chat: string, id: string, value: T, form: (value: T) => string, merge: (theirs: T, ours: T) => T): Promise<T> => {
+  const put = async <T>(chat: string, id: string, value: T, form: (value: T) => string, merge: (theirs: T, ours: T) => T, read: (data: string) => T = decode): Promise<T> => {
     for (;;) {
       const record = { chat, id, revision: (revisions.get(place(chat, id)) ?? 0) + 1, data: form(value) };
       try {
@@ -54,7 +62,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
         return value;
       } catch (error) {
         if (!(error instanceof RevisionConflict)) throw error;
-        const theirs = decode<T>(error.current.data);
+        const theirs = read(error.current.data);
         known(error.current);
         value = merge(theirs, value);
         if (value === theirs) return value;
@@ -64,7 +72,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
   /** What is not stored yet. A reply is the service's to write until its run is over. */
   const changed = ({ messages: all }: Conversation) => all.filter((message) => {
-    const stored = messages.get(message.id);
+    const stored = storedMessages.get(message.id);
     return message !== stored && (message.role === "user" || message.run.state === "over")
       && !(stored && encodeMessage(stored) === encodeMessage(message));
   });
@@ -81,7 +89,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     await writeImages(chat, message);
     let stored: Message;
     try {
-      stored = await put(chat, message.id, message, encodeMessage, mergeMessage);
+      stored = await put(chat, message.id, message, encodeMessage, mergeMessage, decodeMessage);
     } catch (error) {
       // Another device lets the reply go on, which makes this change out of date.
       if (error instanceof ChatError && error.kind === "busy") return;
@@ -122,7 +130,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
   /** A message as it is stored, with its images. */
   const open = async (record: ChatRecord): Promise<Message> => {
-    const message = decode<Message>(record.data);
+    const message = decodeMessage(record.data);
     const parts = await Promise.all(message.parts.map(async (part) => {
       if (part.type !== "image") return part;
       const dataUrl = await storage.readBlob(record.chat, part.id);
@@ -132,7 +140,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }));
     const whole = { ...message, parts };
     known(record);
-    messages.set(message.id, whole);
+    storedMessages.set(message.id, whole);
     return whole;
   };
 
@@ -163,7 +171,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** One chat's messages with their images, oldest first. */
     async messages(chat: string): Promise<Message[]> {
-      const found = await Promise.all((await storage.records(chat)).filter(({ id }) => id !== chat).map(open));
+      const found = await Promise.all((await storage.records(chat)).filter((record) => record.id !== chat && isMessage(record)).map(open));
       return found.sort((a, b) => a.createdAt - b.createdAt);
     },
 
@@ -212,6 +220,53 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     saveSettings: (settings: ChatSettings) =>
       enqueue(account, async () => void await put(account, account, settings, encode, (theirs, ours) => ({ ...theirs, ...ours }))),
+
+    /**
+     * Deletes a message for good, with all that follow it if asked, wherever they
+     * are stored. Tells which those are, and whether any other message is stored.
+     */
+    erase: (chat: string, messageId: string, following: boolean) => new Promise<{ ids: string[]; others: boolean }>((resolve, reject) => {
+      writes = writes.then(async () => {
+        for (let tries = 1; ; tries++) {
+          // As it is stored now: another device may have written, and it has everything that must go.
+          const stored = (await storage.records(chat)).filter(({ id }) => id !== chat).map((record) => ({ record, message: decodeMessage(record.data) }));
+          const messages = stored.filter(({ record }) => isMessage(record)).map(({ message }) => message);
+          const erased = following ? withFollowing(messages, messageId) : messages.filter(({ id }) => id === messageId);
+          const ids = new Set(erased.map(({ id }) => id));
+          const revisionOf = new Map(stored.map(({ record }) => [record.id, record.revision]));
+          // Another version of a message has the same images.
+          const used = new Set(messages.filter(({ id }) => !ids.has(id)).flatMap(imagesOf));
+          const shells = erased.filter((message) => !message.erased).map((message): ChatRecord =>
+            ({ chat, id: message.id, revision: revisionOf.get(message.id)! + 1, data: encodeMessage(shellOf(message)) }));
+          const covered = (from: Message) => {
+            const seen = new Set<string>();
+            for (let at = from.parentId; at && !seen.has(at); at = messages.find(({ id }) => id === at)?.parentId ?? null) {
+              if (ids.has(at)) return true;
+              seen.add(at);
+            }
+            return false;
+          };
+          const removed = erased.flatMap(imagesOf).filter((id) => !used.has(id));
+          try {
+            if (shells.length) {
+              await storage.erase(chat, {
+                messages: shells, images: removed,
+                compactions: stored.filter(({ record, message }) => !isMessage(record) && covered(message)).map(({ record }) => record.id),
+              });
+            }
+          } catch (error) {
+            const changed = error instanceof RevisionConflict || (error instanceof ChatError && error.kind === "conflict");
+            if (!changed || tries === ERASE_TRIES) throw error;
+            continue;
+          }
+          shells.forEach(known);
+          // An unsaved version of the message may still need them.
+          for (const id of removed) images.delete(id);
+          for (const message of erased) storedMessages.set(message.id, shellOf(message));
+          return resolve({ ids: [...ids], others: messages.some((message) => !message.erased && !ids.has(message.id)) });
+        }
+      }).catch(reject);
+    }),
 
     /** The chat is back in the list when this fails. */
     bin: (id: string) => enqueue(id, async () => {

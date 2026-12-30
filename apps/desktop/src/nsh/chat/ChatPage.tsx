@@ -1,17 +1,18 @@
 import { announce, effect, keyboardFrame, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, Icon, IconButton, icons, isMobileApp, isPhone } from "../ui";
+import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { BinSheet } from "./BinSheet";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
-import { Composer, type Editing, receive } from "./Composer";
+import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
-import { renameConversation, RenameSheet } from "./dialogs";
+import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
-import type { Conversation, UserMessage } from "./engine/types";
+import type { AssistantMessage, Conversation, UserMessage } from "./engine/types";
 import { t } from "./i18n";
+import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
 import { ProtectionSheet } from "./Protection";
 import { SearchDialog } from "./SearchDialog";
@@ -43,6 +44,9 @@ export function ChatPage(props: {
   const places: Places = new Map();
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
+  /** The reply to write again with another model, or with a change the user describes. */
+  const choosing = signal<AssistantMessage | undefined>(undefined);
+  const wishing = signal<AssistantMessage | undefined>(undefined);
   const renaming = signal<Conversation | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
@@ -54,22 +58,25 @@ export function ChatPage(props: {
   const title = () => selected().temporary ? t("page.temporary") : selected().title || t("page.newChat");
 
   const queued = () => store.unsent.queue().find(({ id }) => id === store.unsent.editing());
-  const endEditing = () => { editing.set(undefined); store.unsent.editing.set(undefined); };
+  const endEditing = () => { editing.set(undefined); wishing.set(undefined); store.unsent.editing.set(undefined); };
   const change = (): Editing | undefined => {
     const message = editing();
     if (message) return { text: textOf(message), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => store.engine.edit(message.id, text, store.model()) };
+    const reply = wishing();
+    if (reply) return { text: "", attachments: [], note: t("again.note"), save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
     const item = queued();
     return item && { text: item.text, attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
 
-  let focusMessage = () => {};
+  let field: MessageField | undefined;
+  const focusMessage = () => field?.focus();
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
   bindShortcuts({
-    create, focusMessage: () => focusMessage(),
+    create, focusMessage,
     search: () => searching.set(true),
     copyReply: () => {
-      const reply = store.messages().findLast((message) => message.role === "assistant");
+      const reply = store.messages().findLast((message) => message.role === "assistant" && !message.erased);
       if (reply?.role === "assistant" && reply.status !== "streaming") void copyReply(reply);
     },
     shortcuts: () => shortcuts.set(true),
@@ -132,7 +139,17 @@ export function ChatPage(props: {
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              retry: (reply) => store.engine.retry(reply.id, store.model()),
+              retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); },
+              chooseModel: choosing.set,
+              branch: selected().temporary ? undefined : (reply) => {
+                endEditing();
+                store.engine.branch(reply.id, t("branch.title", { title: selected().title }));
+                announce(t("branch.done"));
+                focusMessage();
+              },
+              remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) endEditing(); }),
+              quote: (passage) => field?.quote(passage),
+              sayWish: (reply) => { endEditing(); wishing.set(reply); },
               resume: (reply) => store.engine.resume(reply.id),
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
               openBilling: () => void props.accounts.openBilling(),
@@ -142,8 +159,8 @@ export function ChatPage(props: {
         )}
       </Each>
       {/* A draft belongs to its conversation, or to the message being edited. */}
-      <Each of={[editing()?.id ?? queued()?.id ?? selected().id]}>
-        {() => <Composer store={store} editing={change()} onEditEnd={endEditing} onFocusable={(focus) => { focusMessage = focus; }} />}
+      <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
+        {() => <Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
       </Each>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -160,6 +177,14 @@ export function ChatPage(props: {
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={bin()}><BinSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => bin.set(false)} /></If>
+      <If when={choosing()}>
+        {(reply) => (
+          <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
+            <ModelList store={store} current={reply().model} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
+              onCancel={() => choosing.set(undefined)} onSelect={(id) => { const { id: replyId } = reply(); choosing.set(undefined); endEditing(); store.engine.retry(replyId, id); }} />
+          </SheetFrame>
+        )}
+      </If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} chatOnly={Boolean(props.active)} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />

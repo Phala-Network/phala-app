@@ -1,13 +1,16 @@
-import { computed, effect, List, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
-import { IconButton, icons } from "../ui";
+import { type Bounds, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
+import { Button, IconButton, icons } from "../ui";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
-import { type MessageActions, Reply, SentMessage, type Version } from "./Messages";
+import { DeletedMessage, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 import type { SaveFile } from "./save-file";
+import { QUOTE_KEYS } from "./shortcuts";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
+/** The apps for phones have it in the menu of a selection, which the web cannot extend. */
+const BAR = platform.os !== "ios" && platform.os !== "android";
 /** The room above and below the messages, `py-3`. */
 const PADDING = 12;
 /** A question taller than this rests with only its last lines in view, so that its reply has room: the measures of assistant-ui (MIT). */
@@ -106,6 +109,18 @@ export function Transcript(props: {
   };
   const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
+  /** What the user marked, wherever in the messages. */
+  const selection = signal("");
+  /** What the bar would quote, and where. It keeps the text, as some browsers drop the selection once the bar is pressed. */
+  const marked = signal<{ text: string; bounds: Bounds } | undefined>(undefined);
+  const quote = () => {
+    const text = selection() || marked()?.text;
+    selection.set("");
+    marked.set(undefined);
+    if (text) props.actions.quote(text);
+  };
+  effect(() => { if (selection()) keymap.bind(QUOTE_KEYS, quote, { when: "always" }); });
+
   const version = (message: Message): Version => {
     const versions = versionsOf(props.conversation, message);
     return { index: versions.findIndex(({ id }) => id === message.id) + 1, count: versions.length };
@@ -113,7 +128,11 @@ export function Transcript(props: {
 
   return (
     <View class="min-h-0 flex-1">
-      <View selectable class="min-h-0 flex-1">
+      <View selectable class="min-h-0 flex-1" selectionMenu={[{ label: t("message.quote"), onSelect: quote }]} onSelectionChange={(event) => {
+        const text = event.text.trim();
+        selection.set(text);
+        if (text) marked.set(!event.dragging && event.pageBounds ? { text, bounds: event.pageBounds } : undefined);
+      }}>
         <List
           ref={list}
           each={props.messages}
@@ -130,6 +149,7 @@ export function Transcript(props: {
             if (y < offset() - 1) following.set(false);
             offset.set(y);
             void keepPlace();
+            marked.set(undefined);
           }}
           accessibilityLabel={t("message.list")}
           testID="transcript"
@@ -142,32 +162,42 @@ export function Transcript(props: {
               <View class="w-full max-w-3xl self-center px-4"
                 style={{ minHeight: resting() && message().parentId === resting() && props.messages.at(-1)?.id === message().id ? Math.max(0, height() - shown() - PADDING) : undefined }}
                 onLayout={({ bounds }) => { if (role() === "user") measure(message().id, bounds.size.height); }}>
-                <If when={role() === "user"} else={
-                  <Reply
-                    message={message() as AssistantMessage}
-                    version={version(message())}
-                    last={props.messages.at(-1)?.id === message().id}
-                    reconnecting={props.reconnecting.includes(message().id)}
-                    modelName={modelName((message() as AssistantMessage).model)}
-                    temporary={Boolean(props.conversation.temporary)}
-                    sample={props.sample}
-                    saveFile={props.saveFile}
-                    reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
-                    onToggleReasoning={(index) => {
-                      const key = `${message().id} ${index}`;
-                      reasoning.update((open) => ({ ...open, [key]: !open[key] }));
-                    }}
-                    folds={foldsOf(message() as AssistantMessage)}
-                    actions={props.actions}
-                  />
-                }>
-                  <SentMessage message={message() as UserMessage} version={version(message())} actions={props.actions} />
+                <If when={!message().erased} else={<DeletedMessage message={message()} version={version(message())} actions={props.actions} />}>
+                  <If when={role() === "user"} else={
+                    <Reply
+                      message={message() as AssistantMessage}
+                      version={version(message())}
+                      asked={!props.messages.find(({ id }) => id === message().parentId)?.erased}
+                      last={props.messages.at(-1)?.id === message().id}
+                      reconnecting={props.reconnecting.includes(message().id)}
+                      modelName={modelName((message() as AssistantMessage).model)}
+                      temporary={Boolean(props.conversation.temporary)}
+                      sample={props.sample}
+                      saveFile={props.saveFile}
+                      reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
+                      onToggleReasoning={(index) => {
+                        const key = `${message().id} ${index}`;
+                        reasoning.update((open) => ({ ...open, [key]: !open[key] }));
+                      }}
+                      folds={foldsOf(message() as AssistantMessage)}
+                      actions={props.actions}
+                    />
+                  }>
+                    <SentMessage message={message() as UserMessage} version={version(message())} actions={props.actions} />
+                  </If>
                 </If>
               </View>
             );
           }}
         </List>
       </View>
+            <If when={BAR ? marked() : undefined}>
+        {(passage) => (
+          <Overlay anchor={passage().bounds} placement={platform.desktop ? "top" : "bottom"} offset={6} margin={8} onPressOutside={() => marked.set(undefined)} onCancel={() => marked.set(undefined)}>
+            <Button size="sm" label={t("message.quote")} icon={icons.textQuote} onPress={quote} />
+          </Overlay>
+        )}
+      </If>
       <If when={!atEnd()}>
         <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
           <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => { following.set(true); list?.scrollToEnd({ animated: !reduceMotion() }); }} />

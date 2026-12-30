@@ -378,6 +378,34 @@ test("a run the service no longer knows is interrupted, not stopped, and can go 
   expect([after.texts(), after.last().status]).toEqual([["one", "Once more"], "done"]);
 });
 
+test("a reply can be asked for again with a wish: the model reads the earlier one, which stays a version", async () => {
+  const { engine, requests, failures, answer, texts, last, conversation } = await ready();
+  engine.send({ text: "one" }, "m");
+  await settle();
+  await answer("A long answer");
+  engine.retry(last().id, "other", "Shorter.");
+  await settle();
+  const { turn, sent } = requests[1]!;
+  expect([sent, turn.wish, turn.model, turn.title]).toEqual([["one", "A long answer"], "Shorter.", "other", undefined]);
+  const context = contextOf(turn);
+  expect([context.length, context.at(-1)!.role, String(context.at(-1)!.content).includes("Shorter.")]).toEqual([3, "user", true]);
+  await answer("Short");
+  expect([texts(), versionsOf(conversation(), last()).map(textOf)]).toEqual([["one", "Short"], ["A long answer", "Short"]]);
+
+  // The wish is not a message of the chat, and a refused one is asked for once more in the same way.
+  failures.push(new ChatError("rateLimit", "Wait."));
+  engine.retry(last().id, "m", "In French.");
+  await settle();
+  expect(last().status).toBe("error");
+  engine.retry(last().id, "m");
+  await settle();
+  expect([requests[2]!.sent, requests[2]!.turn.wish]).toEqual([["one", "Short"], "In French."]);
+  await answer("Court");
+  engine.send({ text: "two" }, "m");
+  await settle();
+  expect([requests[3]!.sent, requests[3]!.turn.wish]).toEqual([["one", "Court", "two"], undefined]);
+});
+
 test("a refused start is an error, and a stop that cannot be delivered is tried again", async () => {
   const { engine, service, failures, last, requests } = await ready();
   failures.push(new ChatError("quota", "Used up."));

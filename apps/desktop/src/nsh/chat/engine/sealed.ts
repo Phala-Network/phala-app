@@ -4,6 +4,17 @@ import type { ChatStorage } from "./storage";
 
 const NONCE = 12;
 
+/** There are values, and the key store says that it has no key for them. */
+export class KeyLost extends Error {
+  /** Deletes those values, and opens the storage with a new key. */
+  readonly startOver: () => Promise<ChatStorage>;
+
+  constructor(startOver: () => Promise<ChatStorage>) {
+    super("The key of this device's storage is gone.");
+    this.startOver = startOver;
+  }
+}
+
 /**
  * Seals data and images with AES-256-GCM. Each is bound to its place, and a
  * record to its revision too, so none can stand in for another.
@@ -36,6 +47,9 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
       return data && open(data, "blob", chat, id);
     },
     writeBlob: async (chat, id, data) => storage.writeBlob(chat, id, await seal(data, "blob", chat, id)),
+    erase: async (chat, erased) => storage.erase(chat, {
+      ...erased, messages: await Promise.all(erased.messages.map(async (record) => ({ ...record, data: await seal(record.data, "record", chat, record.id, record.revision) }))),
+    }),
     bin: storage.bin,
     restore: storage.restore,
     remove: storage.remove,

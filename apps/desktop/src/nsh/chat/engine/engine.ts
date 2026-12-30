@@ -1,9 +1,10 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { uuidv7 } from "./ids";
+import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
-import type { ChatStorage, KeyValues } from "./storage";
-import { activePath, append, attachmentsOf, choose, reveal, textOf, versionsOf } from "./tree";
+import { BIN, type ChatStorage, type KeyValues } from "./storage";
+import { activePath, append, attachmentsOf, choose, reveal, shellOf, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
   type MessagePart, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
@@ -59,9 +60,6 @@ const SILENCE = 45_000;
 /** Failures that say nothing about a run that has started: its events are asked for again. */
 const PASSING: ReadonlySet<ChatErrorKind> = new Set(["network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
 
-/** How long the service keeps a chat in the bin. */
-const BIN = 30 * 24 * 60 * 60 * 1000;
-
 type End = Extract<ReplyEvent, { type: "end" }>;
 
 /** A run to start, and its reply as it was before. */
@@ -69,6 +67,9 @@ interface Start {
   turn: Turn;
   before: AssistantMessage;
 }
+
+/** A reply to write again: the messages down to it, and what should be different. */
+type Again = Required<Pick<Turn, "messages" | "wish">>;
 
 export type ChatEngine = ReturnType<typeof createChatEngine>;
 
@@ -90,6 +91,8 @@ export function createChatEngine(options: EngineOptions) {
   /** Runs to stop, and how to try again now. */
   const cancelling = new Map<string, () => void>();
   const stopKey = `chat.stop.${options.account}.`;
+  /** How replies were asked for that are written in place of another. */
+  const wishes = new Map<string, Again>();
   /** Runs whose receipts are being checked. */
   const checking = new Set<string>();
   const lifetime = new AbortController();
@@ -477,7 +480,7 @@ export function createChatEngine(options: EngineOptions) {
   };
 
   /** Starts a run that writes a reply already in the conversation. */
-  const run = (id: string, before: AssistantMessage, resume?: boolean) => {
+  const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
     const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
     updateReply(id, before.id, () => ({ ...begun, verification: before.verification?.state === "failed" ? before.verification : { state: "verifying" } }));
     const conversation = find(id)!;
@@ -485,19 +488,20 @@ export function createChatEngine(options: EngineOptions) {
     const { temporary } = conversation;
     void follow(id, before.id, { before, turn: {
       id: begun.run.id, model: before.model, resume, instructions: state.settings.instructions || undefined,
-      messages: resume ? path : path.slice(0, -1),
+      messages: resume ? path : again?.messages ?? path.slice(0, -1), wish: again?.wish,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
   };
 
   /** Asks for a reply to the message shown last. */
-  const answer = (id: string, parentId: string, model: string) => {
+  const answer = (id: string, parentId: string, model: string, again?: Again) => {
     const reply: AssistantMessage = {
       role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
       run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
     };
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now() }));
-    run(id, reply);
+    if (again) wishes.set(reply.id, again);
+    run(id, reply, { again });
   };
 
   const replyOf = (id: string, replyId: string) => find(id)?.messages.find(
@@ -660,12 +664,17 @@ export function createChatEngine(options: EngineOptions) {
     /** Stops the selected conversation's reply and keeps what arrived. */
     stop: () => stop(state.selectedId),
 
-    /** Asks again, for another version of a reply. */
-    retry(replyId: string, model: string) {
+    /** Asks again, for another version of a reply. With a wish, the model reads the reply and what should be different. */
+    retry(replyId: string, model: string, wish?: string) {
       const id = state.selectedId;
-      const parentId = messageOf(id, replyId)?.parentId;
-      if (!parentId || !replyOf(id, replyId) || !free(id)) return;
-      answer(id, parentId, model);
+      const reply = replyOf(id, replyId);
+      if (!reply?.parentId || messageOf(id, reply.parentId)?.erased || !free(id)) return;
+      const path = activePath(find(id)!);
+      const again = wish?.trim() && textOf(reply)
+        ? { wish: wish.trim(), messages: path.slice(0, path.findIndex((message) => message.id === replyId) + 1) }
+        // One that failed is asked for in the same way.
+        : reply.status === "error" ? wishes.get(replyId) : undefined;
+      answer(id, reply.parentId, model, again);
     },
 
     /** Goes on with a reply that ended early, in a run of its own. */
@@ -675,7 +684,7 @@ export function createChatEngine(options: EngineOptions) {
       if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
       if (previous) close(previous);
-      run(id, reply, true);
+      run(id, reply, { resume: true });
     },
 
     /** Sends another version of a message. Its attachments stay. */
@@ -688,6 +697,57 @@ export function createChatEngine(options: EngineOptions) {
       const message: UserMessage = { ...original, id: newId(), createdAt: now(), parts };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
+    },
+
+    /**
+     * Deletes a message for good, with all that follow it if asked, in every
+     * version. With nothing left the chat goes too. Rejects when it could not be done.
+     */
+    async erase(messageId: string, following: boolean) {
+      const id = state.selectedId;
+      const conversation = find(id);
+      if (!conversation || !messageOf(id, messageId)) return;
+      if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
+      const local = following ? withFollowing(conversation.messages, messageId).map((message) => message.id) : [messageId];
+      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following);
+      const gone = new Set([...local, ...stored.ids]);
+      // They hold what earlier messages said.
+      for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);
+      if (!stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id))) {
+        drop([id]);
+        if (!conversation.temporary) records.remove(id);
+        return;
+      }
+      change(id, (current) => {
+        const messages = current.messages.map((message) => gone.has(message.id) ? shellOf(message) : message);
+        const next = { ...current, messages };
+        // An automatic title is made from how the chat began.
+        const first = (messageId: string | null) => messageId === null || conversation.messages.some((message) => message.id === messageId && message.parentId === null);
+        if (current.renamed || !conversation.messages.some((message) => gone.has(message.id) && first(message.parentId))) return next;
+        const question = activePath(next).find((message) => message.role === "user" && !message.erased);
+        return { ...next, title: question?.role === "user" ? firstLine(question) : NO_TITLE };
+      });
+      save(id);
+    },
+
+    /** Opens a new chat that starts with a copy of this one, as it is shown, up to a reply. */
+    branch(replyId: string, title: string) {
+      const id = state.selectedId;
+      const conversation = find(id);
+      const path = conversation ? activePath(conversation) : [];
+      const at = path.findIndex((message) => message.id === replyId);
+      if (!conversation || conversation.temporary || at < 0 || streaming(id)) return;
+      let parentId: string | null = null;
+      const messages = path.slice(0, at + 1).filter(({ erased }) => !erased).map((message) => {
+        // Images are kept by their id, and each chat has its own.
+        const parts = message.parts.map((part) => part.type === "image" ? { ...part, id: newId() } : part);
+        const copy = { ...message, id: newId(), parentId, parts };
+        parentId = copy.id;
+        return copy;
+      });
+      const next = { ...empty(), title, messages };
+      show([next, ...state.conversations], next.id);
+      save(next.id);
     },
 
     /** Shows the version `step` places after (or, negative, before) this one. */
@@ -726,11 +786,15 @@ export function createChatEngine(options: EngineOptions) {
   };
 }
 
+const NO_TITLE = "New chat";
+
 function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();
   return trimmed ? [...attachments, { type: "text", text: trimmed }] : [...attachments];
 }
 
 function firstLine(message: UserMessage): string {
-  return cutTitle(textOf(message).split("\n", 1)[0]!) || attachmentsOf(message)[0]?.name || "New chat";
+  const passages = passagesOf(textOf(message));
+  const { text = "" } = passages.find(({ quote }) => !quote) ?? passages[0] ?? {};
+  return cutTitle(text.trim().split("\n", 1)[0]!) || attachmentsOf(message)[0]?.name || NO_TITLE;
 }

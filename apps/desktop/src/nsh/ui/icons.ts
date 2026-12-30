@@ -51,7 +51,6 @@ import mic from "./icons/mic.svg";
 import monitor from "./icons/monitor.svg";
 import moon from "./icons/moon.svg";
 import network from "./icons/network.svg";
-import panelLeft from "./icons/panel-left.svg";
 import paperclip from "./icons/paperclip.svg";
 import pencil from "./icons/pencil.svg";
 import pinOff from "./icons/pin-off.svg";
@@ -75,6 +74,7 @@ import type from "./icons/type.svg";
 import upload from "./icons/upload.svg";
 import users from "./icons/users.svg";
 import wifiOff from "./icons/wifi-off.svg";
+import volume from "./icons/volume-2.svg";
 import x from "./icons/x.svg";
 
 export const icons = {
@@ -128,7 +128,6 @@ export const icons = {
   monitor,
   moon,
   network,
-  panelLeft,
   paperclip,
   pencil,
   pin,
@@ -152,6 +151,7 @@ export const icons = {
   upload,
   users,
   wifiOff,
+  volume,
   x,
 };
 

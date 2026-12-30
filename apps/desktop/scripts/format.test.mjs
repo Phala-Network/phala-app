@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countOf, currency, formatCalendarDate, formatCompact, formatMoney, formatUsageValue } from "../src/shared/lib/format.ts";
-
-test("a count of one takes the singular, any other count the plural", () => {
-  assert.equal(countOf(1, "record", "records"), "1 record");
-  assert.equal(countOf(0, "record", "records"), "0 records");
-  assert.equal(countOf(2, "duplicate", "duplicates"), "2 duplicates");
-});
+import { currency, formatCalendarDate, formatCompact, formatMoney, formatUsageValue, protectedShare } from "../src/shared/lib/format.ts";
 
 test("a compact figure keeps small fractions, as on the cost axis", () => {
   assert.equal(formatCompact(0.02), "0.02");
@@ -50,4 +44,11 @@ test("the usage chart writes a cost as the Cost card does, and a count in full",
 
 test("a deprecation date is the UTC calendar date, whatever the local time zone", () => {
   assert.equal(formatCalendarDate(Date.UTC(2026, 10, 20)), "Nov 20, 2026");
+});
+
+test("100% protected means every response, however many there are", () => {
+  assert.equal(protectedShare(1202, 1202), "100%");
+  assert.equal(protectedShare(1198, 1202), "99.6%");
+  assert.equal(protectedShare(999_999, 1_000_000), "99.9%");
+  assert.equal(protectedShare(0, 3), "0%");
 });

@@ -1,8 +1,8 @@
 // How this device shows the chat and takes text.
 import { batch, effect, fontScale, lifecycle, platform, setFontScale, untracked } from "nsh";
+import { deviceChoice } from "../device-choice";
+import { language } from "../language";
 import { askKeys } from "./ask-keys";
-import { deviceChoice } from "./device-choice";
-import { language } from "./i18n";
 import { replyNotices } from "./reply-notice";
 
 const SCALES = { default: 1, small: 0.875, large: 1.15, larger: 1.3 };

@@ -3,24 +3,27 @@ import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/b
 import type { UsagePage, UsageQuery } from "../shared/contracts";
 import { api, desktopUsageFilters, isWeb, state, webAddress } from "./session";
 import { AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, Segmented, Select, Stat, SURFACE } from "./ui";
-import { agentName, countOf, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
+import { formatCount, protectedShare } from "../shared/lib/format";
+import { agentName, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { agentsView } from "./pages/agents";
 import { receiptSheet, UsageList } from "./pages/receipt";
 import { UsageChart, UsageChartPlaceholder } from "./pages/usage-chart";
 import { DATE_PRESETS, USAGE_PAGE_SIZES, dayKey, usageDateBounds, usageDateLabel, type UsageMetric } from "./pages/usage-data";
 import { DEFAULT_FILTERS, formatUsageSearch, parseUsageSearch, USAGE_PATH, type UsageFilters } from "./pages/usage-search";
+import { countText, t } from "./i18n";
+import { inLanguage } from "./../shared/lib/format";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const monthFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short" }));
+const monthName = (month: number) => monthFormat().format(new Date(2000, month - 1, 1));
 const twoMonths = () => windowSize().width >= 768;
 
 function calendarItem(item: CalendarEntry) {
   switch (item.kind) {
     case "previous": return <Icon source={icons.chevronLeft} />;
     case "next": return <Icon source={icons.chevronRight} />;
-    case "weekday": return <Text class="text-xs text-muted-foreground">{WEEKDAYS[item.value]}</Text>;
-    case "month": return <Text>{MONTHS[item.value - 1]}</Text>;
-    case "monthToggle": return <Text class="font-medium">{MONTHS[item.month - 1]}{twoMonths() ? " " + item.year : ""}</Text>;
+    case "weekday": return <Text class="text-xs text-muted-foreground">{t("usage.weekdays").split(" ")[item.value]}</Text>;
+    case "month": return <Text>{monthName(item.value)}</Text>;
+    case "monthToggle": return <Text class="font-medium">{twoMonths() ? t("usage.monthYear", { month: monthName(item.month), year: item.year }) : monthName(item.month)}</Text>;
     default: return <Text class={item.today ? "font-bold" : ""}>{String(item.value)}</Text>;
   }
 }
@@ -111,9 +114,9 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
   const pageIndex = () => cursors().length - 1;
   const position = () => {
     const current = page();
-    if (!current || current.items.length === 0) return `Page ${cursors().length}`;
+    if (!current || current.items.length === 0) return t("usage.page", { page: cursors().length });
     const first = pageIndex() * pageSize() + 1;
-    return `Page ${cursors().length} · ${first.toLocaleString()}–${(first + current.items.length - 1).toLocaleString()} of ${current.summary.requests.toLocaleString()}`;
+    return t("usage.position", { page: cursors().length, first: formatCount(first), last: formatCount(first + current.items.length - 1), total: formatCount(current.summary.requests) });
   };
   const calendarOpen = signal(false);
   const calendarHeight = signal<number | undefined>(undefined);
@@ -137,17 +140,17 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
   };
   return (
     <View class="@container/usage gap-4">
-      <View role="group" accessibilityLabel="Usage filters" class="flex-row flex-wrap items-end gap-2.5">
+      <View role="group" accessibilityLabel={t("usage.filters")} class="flex-row flex-wrap items-end gap-2.5">
         <View class="min-w-[144px] flex-[0.9] @max-[390px]/usage:min-w-full">
-          <Select label="Agent" renderMark={(id) => <AgentMark compact id={id()} name={agentName(id())} />} value={agentFilter()} onChange={(value) => update({ agent: value })} searchable={agentOptions().length >= 8}
-            options={[{ value: "", label: "All agents" }, ...agentOptions().map((entry) => ({ value: entry, label: agentName(entry) }))]} />
+          <Select label={t("common.agent")} renderMark={(id) => <AgentMark compact id={id()} name={agentName(id())} />} value={agentFilter()} onChange={(value) => update({ agent: value })} searchable={agentOptions().length >= 8}
+            options={[{ value: "", label: t("usage.allAgents") }, ...agentOptions().map((entry) => ({ value: entry, label: agentName(entry) }))]} />
         </View>
         <View class="min-w-[180px] flex-[1.25] @max-[390px]/usage:min-w-full">
-          <Select label="Model" renderMark={(id) => <ModelMark id={id()} />} value={modelFilter()} onChange={(value) => update({ model: value })} searchable={modelOptions().length >= 8}
-            options={[{ value: "", label: "All models" }, ...modelOptions().map((entry) => ({ value: entry, label: entry }))]} />
+          <Select label={t("common.model")} renderMark={(id) => <ModelMark id={id()} />} value={modelFilter()} onChange={(value) => update({ model: value })} searchable={modelOptions().length >= 8}
+            options={[{ value: "", label: t("usage.allModels") }, ...modelOptions().map((entry) => ({ value: entry, label: entry }))]} />
         </View>
         <View class="gap-3 @max-[500px]/usage:w-full">
-          <Text class="text-sm font-medium text-foreground">Time</Text>
+          <Text class="text-sm font-medium text-foreground">{t("usage.time")}</Text>
           <Popover open={calendarOpen()} align="end" offset={6}
             onOpenChange={({ open }) => {
               if (open) draft.set(customRange());
@@ -156,22 +159,22 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
             onPosition={({ available }) => calendarHeight.set(available.height)}
             popupStyle={{ maxHeight: calendarHeight() }}
             popupClass="w-[312px] rounded-(--radius-group) border border-border bg-card p-3 shadow-lg md:w-[560px]"
-            trigger={<View class="h-(--height-input) flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-muted px-3 hover:bg-border" accessibilityLabel={"Date range: " + usageDateLabel(range())}>
+            trigger={<View class="h-(--height-input) flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-muted px-3 hover:bg-border" accessibilityLabel={t("usage.dateRange", { range: usageDateLabel(range()) })}>
               <Icon source={icons.calendarRange} />
               <Text class="min-w-0 shrink truncate text-sm text-foreground">{usageDateLabel(range())}</Text>
               <View class="ml-auto"><Icon source={icons.chevronDown} muted /></View>
             </View>}>
             <Scroll class="min-h-0 shrink">
               <View class="gap-3">
-                <Select label="Quick date range" placeholder="Custom range" value={range().preset === "custom" ? undefined : range().preset} onChange={(value) => {
+                <Select label={t("usage.quickRange")} placeholder={t("usage.customRange")} value={range().preset === "custom" ? undefined : range().preset} onChange={(value) => {
                   if (value === "24h" || value === "7d" || value === "30d" || value === "90d" || value === "all") {
                     update({ range: { preset: value } });
                     calendarOpen.set(false);
                   }
-                }} options={Object.entries(DATE_PRESETS).map(([value, label]) => ({ value, label }))} />
+                }} options={DATE_PRESETS.map((value) => ({ value, label: t(`usage.preset.${value}`) }))} />
                 <Calendar range numberOfMonths={twoMonths() ? 2 : 1}
                   value={draft()} onChangeStart={({ value }) => draft.set(value)} onChange={({ value }) => draft.set(value)}
-                  previousAccessibilityLabel="Previous month" nextAccessibilityLabel="Next month"
+                  previousAccessibilityLabel={t("usage.previousMonth")} nextAccessibilityLabel={t("usage.nextMonth")}
                   class="gap-1" headerClass="flex-row items-center justify-between" bodyClass="gap-3"
                   itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring selected:bg-primary selected:text-primary-foreground data-range-middle:rounded-none data-range-middle:bg-muted data-range-middle:text-foreground data-range-preview-middle:bg-muted data-outside:text-muted-foreground disabled:opacity-40"
                   renderItem={calendarItem}
@@ -180,8 +183,8 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
             </Scroll>
             <View class="mt-3 flex-row items-center justify-between gap-2">
               <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{Intl.DateTimeFormat().resolvedOptions().timeZone}</Text>
-              <Button label="Cancel" onPress={() => calendarOpen.set(false)} />
-              <Button label="Apply" disabled={!complete()} variant="primary" onPress={applyRange} />
+              <Button label={t("common.cancel")} onPress={() => calendarOpen.set(false)} />
+              <Button label={t("usage.apply")} disabled={!complete()} variant="primary" onPress={applyRange} />
             </View>
           </Popover>
         </View>
@@ -190,11 +193,11 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
       <If when={page()?.summary.requests || restoringChart()}>
         <Card>
           <View class="flex-row flex-wrap items-center justify-between gap-3">
-            <Text role="header" class="text-base font-semibold text-foreground">Usage by model</Text>
+            <Text role="header" class="text-base font-semibold text-foreground">{t("usage.byModel")}</Text>
             <Segmented<UsageMetric>
-              label="Chart metric"
+              label={t("usage.metric")}
               value={metric()}
-              options={[{ value: "tokens", label: "Tokens" }, { value: "cost", label: "Cost" }, { value: "requests", label: "Requests" }]}
+              options={[{ value: "tokens", label: t("common.tokens") }, { value: "cost", label: t("common.cost") }, { value: "requests", label: t("common.requests") }]}
               onChange={(value) => metric.set(value)}
             />
           </View>
@@ -205,20 +208,20 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
       </If>
       <If when={!page() && !result.error() && !restoringChart()}>
         <View class="h-52 items-center justify-center rounded-(--radius-card) bg-card" role="status">
-          <Text class="text-sm text-muted-foreground">Loading usage…</Text>
+          <Text class="text-sm text-muted-foreground">{t("usage.loading")}</Text>
         </View>
       </If>
       <If when={page() || result.error() && !loading()}>
         <Card>
-          <CardHeader title="Usage history" description={page() ? `${countOf(page()?.summary.requests ?? 0, "record", "records")} · kept on this device` : undefined} />
+          <CardHeader title={t("usage.history")} description={page() ? countText("usage.kept", page()?.summary.requests ?? 0) : undefined} />
           <If when={result.error() && !loading()}>
-            <Empty text={page() ? "Could not refresh usage." : "Could not load usage."}>
-              <Button label="Retry" onPress={result.refetch} />
+            <Empty text={page() ? t("usage.refreshFailed") : t("usage.loadFailed")}>
+              <Button label={t("common.retry")} onPress={result.refetch} />
             </Empty>
           </If>
           <If when={page()?.items.length === 0}>
-            <If when={filtered()} else={<Empty text={`No requests in the ${usageDateLabel(range()).toLowerCase()}. Requests appear here once your agents or tools use the Local API with protection on.`} />}>
-              <Empty text="No requests match these filters."><Button label="Clear Filters" onPress={clearFilters} /></Empty>
+            <If when={filtered()} else={<Empty text={t("usage.none")} />}>
+              <Empty text={t("usage.noMatch")}><Button label={t("usage.clearFilters")} onPress={clearFilters} /></Empty>
             </If>
           </If>
           <If when={(page()?.items.length ?? 0) > 0}>
@@ -227,14 +230,14 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
           <If when={page()?.items.length || cursors().length > 1}>
             <View class="flex-row flex-wrap items-center justify-center gap-3 pt-1">
               <View class="w-36">
-                <Select label="Rows per page" value={String(pageSize())} disabled={loading()}
+                <Select label={t("usage.rows")} value={String(pageSize())} disabled={loading()}
                   options={USAGE_PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) }))}
                   onChange={(value) => { const size = USAGE_PAGE_SIZES.find((entry) => String(entry) === value); if (size) update({ rows: size }); }} />
               </View>
               <View class="flex-row items-center gap-2">
-                <IconButton label="Previous usage page" icon={icons.chevronLeft} disabled={loading() || cursors().length === 1} onPress={() => cursors.update((stack) => stack.slice(0, -1))} />
+                <IconButton label={t("usage.previousPage")} icon={icons.chevronLeft} disabled={loading() || cursors().length === 1} onPress={() => cursors.update((stack) => stack.slice(0, -1))} />
                 <Text role="status" class="min-w-32 text-center text-sm text-muted-foreground">{position()}</Text>
-                <IconButton label="Next usage page" icon={icons.chevronRight} disabled={loading() || !page()?.nextCursor} onPress={() => {
+                <IconButton label={t("usage.nextPage")} icon={icons.chevronRight} disabled={loading() || !page()?.nextCursor} onPress={() => {
                   const next = page()?.nextCursor;
                   if (next) cursors.update((stack) => [...stack, next]);
                 }} />
@@ -256,10 +259,10 @@ function UsageStats(props: { page?: UsagePage }): JSX.Element {
     const failedOrRejected = (s?.blockedLocally ?? 0) + (s?.failedProof ?? 0);
     return [
       // Billed media goes with the requests, as on the RedPill web.
-      { label: "Requests", value: s ? s.requests.toLocaleString() : "—", detail: s ? [`${failedOrRejected.toLocaleString()} failed or rejected`, formatMediaUsage(s)].filter(Boolean).join(" · ") : "—" },
-      { label: "Tokens", value: s ? formatTokens(s.inputTokens + s.outputTokens) : "—", detail: s ? `${formatTokens(s.inputTokens)} in · ${formatTokens(s.outputTokens)} out` : "—" },
-      { label: "Cost", value: s ? formatMoney(s.costUsd) : "—", detail: "As reported by the service" },
-      { label: "Protected", value: forwarded() ? `${Math.round(((s?.protected ?? 0) / forwarded()) * 100)}%` : "—", detail: s ? `${s.protected.toLocaleString()} of ${forwarded().toLocaleString()} responses` : "—" },
+      { label: t("common.requests"), value: s ? formatCount(s.requests) : "—", detail: s ? [t("usage.rejected", { count: formatCount(failedOrRejected) }), formatMediaUsage(s)].filter(Boolean).join(" · ") : "—" },
+      { label: t("common.tokens"), value: s ? formatTokens(s.inputTokens + s.outputTokens) : "—", detail: s ? t("usage.inOut", { input: formatTokens(s.inputTokens), output: formatTokens(s.outputTokens) }) : "—" },
+      { label: t("common.cost"), value: s ? formatMoney(s.costUsd) : "—", detail: t("usage.reported") },
+      { label: t("outcome.protected"), value: forwarded() ? protectedShare(s?.protected ?? 0, forwarded()) : "—", detail: s ? t("usage.responses", { count: formatCount(s.protected), total: formatCount(forwarded()) }) : "—" },
     ];
   };
   return (

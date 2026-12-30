@@ -8,11 +8,12 @@ import type { AboutLink, CliRegistration } from "../../shared/contracts";
 import { parentDirectory } from "../../shared/lib/format";
 import { afterReset, changeChannel, checkForUpdates, checks, ready, restartable, restartToUpdate, statusLabel, updates } from "./update-state";
 import { Code, confirm, failure, Link, List, Notice, operation, Row, SectionTitle } from "./controls";
+import { t } from "../i18n";
 
 const PRODUCT_NAME = "Phala";
 const confirmingRestart = signal(false);
 /** The app restarts into a release it already downloaded; the web UI has the service install one. */
-const UPDATE_LABEL = isWeb ? "Install Update" : "Restart to Update";
+const updateLabel = () => isWeb ? t("updates.install") : t("menus.restart");
 
 export function RestartButton(props: { sidebar?: boolean; compact?: boolean }): JSX.Element {
   async function restart() {
@@ -21,9 +22,9 @@ export function RestartButton(props: { sidebar?: boolean; compact?: boolean }): 
     confirmingRestart.set(true);
     try {
       if (await confirm({
-        title: isWeb ? "Install update?" : "Restart to update?",
-        message: `Version ${version} is ${isWeb ? "available" : "ready"}. Protection will pause during the restart and resume only after fresh verification. In-flight requests may be interrupted.`,
-        confirmLabel: UPDATE_LABEL,
+        title: isWeb ? t("updates.installTitle") : t("updates.restartTitle"),
+        message: t(isWeb ? "updates.installText" : "updates.restartText", { version }),
+        confirmLabel: updateLabel(),
       })) await restartToUpdate(version);
     } finally {
       confirmingRestart.set(false);
@@ -32,9 +33,9 @@ export function RestartButton(props: { sidebar?: boolean; compact?: boolean }): 
   const onPress = () => void restart().catch(report);
   return <If when={restartable()}>
     <If when={props.compact} else={
-      <Button label={UPDATE_LABEL} variant={props.sidebar ? "outline" : "primary"} icon={props.sidebar ? icons.rotateCw : undefined} disabled={confirmingRestart()} onPress={onPress} />
+      <Button label={updateLabel()} variant={props.sidebar ? "outline" : "primary"} icon={props.sidebar ? icons.rotateCw : undefined} disabled={confirmingRestart()} onPress={onPress} />
     }>
-      <IconButton label={UPDATE_LABEL} icon={icons.rotateCw} disabled={confirmingRestart()} onPress={onPress} />
+      <IconButton label={updateLabel()} icon={icons.rotateCw} disabled={confirmingRestart()} onPress={onPress} />
     </If>
   </If>;
 }
@@ -54,32 +55,32 @@ export function About(): JSX.Element {
   };
   const linkError = signal<string | undefined>(undefined);
   return <View>
-    <SectionTitle title="About" />
+    <SectionTitle title={t("updates.about")} />
     <List>
       <Row title={PRODUCT_NAME}>
-        <Text class="text-sm font-medium tabular-nums text-card-foreground">{updates.installedVersion() ?? updates.info()?.currentVersion ? `v${updates.installedVersion() ?? updates.info()?.currentVersion}` : "Version unavailable"}</Text>
+        <Text class="text-sm font-medium tabular-nums text-card-foreground">{updates.installedVersion() ?? updates.info()?.currentVersion ? `v${updates.installedVersion() ?? updates.info()?.currentVersion}` : t("updates.noVersion")}</Text>
         <If when={isWeb || !restartable() || Boolean(updates.activity())}>
           <Text class="max-w-full select-text text-sm text-muted-foreground" role="status">{statusLabel()}</Text>
         </If>
         <RestartButton />
         <If when={!ready() && checks()}>
-          <Button label="Check for Updates" disabled={Boolean(updates.activity())} onPress={() => void checkForUpdates()} />
+          <Button label={t("updates.check")} disabled={Boolean(updates.activity())} onPress={() => void checkForUpdates()} />
         </If>
       </Row>
       <If when={ready() ? updates.info()?.releaseUrl : undefined}>
-        {(url) => <Row title={`What’s new in ${updates.info()?.version ?? ""}`} description={url()} />}
+        {(url) => <Row title={t("updates.whatsNew", { version: updates.info()?.version ?? "" })} description={url()} />}
       </If>
       <If when={manual()?.packageUrl}>
-        {(url) => <Row title="Update with your AUR helper" description={url()} />}
+        {(url) => <Row title={t("updates.aur")} description={url()} />}
       </If>
       <If when={instructions()}>
-        {(text) => <Row title={manual()?.upgradeCommands.length ? (isWeb ? ready() ? "Or run:" : "Run:" : `Quit ${PRODUCT_NAME}, then run:`) : "Extract this archive into a new directory:"}>
+        {(text) => <Row title={manual()?.upgradeCommands.length ? (isWeb ? t("updates.run") : t("updates.quitRun", { app: PRODUCT_NAME })) : t("updates.extract")}>
           <Code text={text()} />
-          <Button label="Copy" onPress={() => void api.copyText(text()).then(() => notify("Copied"), (error: unknown) => ops.error.set(failure("Could not copy.", error)))} />
+          <Button label={t("common.copy")} onPress={() => void api.copyText(text()).then(() => notify(t("common.copied")), (error: unknown) => ops.error.set(failure(t("common.couldNotCopy"), error)))} />
         </Row>}
       </If>
-      <Each of={ABOUT} key={(link) => link.target}>
-        {(link) => <Link title={link().label} external onPress={() => void api.openAboutLink(link().target).catch((failed: unknown) => linkError.set(failure("Could not open the link.", failed)))} />}
+      <Each of={ABOUT} key={(link) => link}>
+        {(link) => <Link title={link() === "documentation" ? t("updates.documentation") : "GitHub"} external onPress={() => void api.openAboutLink(link()).catch((failed: unknown) => linkError.set(failure(t("updates.linkFailed"), failed)))} />}
       </Each>
     </List>
     <Notice text={ops.error()} />
@@ -92,11 +93,11 @@ function ChannelRow(): JSX.Element {
   const ops = operation();
   const channelManaged = () => Boolean(updates.info()?.packageManagerChannel || updates.info()?.packageUrl);
   return <>
-    <Row title="Update channel" description={channelManaged()
-      ? updates.info()?.packageUrl ? "Stable releases from the Arch User Repository" : "Managed by your package repositories"
-      : updates.info()?.channel === "beta" ? "Beta and stable releases" : "Stable releases"}>
+    <Row title={t("updates.channel")} description={channelManaged()
+      ? updates.info()?.packageUrl ? t("updates.aurReleases") : t("updates.managed")
+      : updates.info()?.channel === "beta" ? t("updates.betaReleases") : t("updates.stableReleases")}>
       <If when={!channelManaged()}>
-        <Segmented label="Update channel" value={updates.info()?.channel} options={[{ value: "stable", label: "Stable" }, { value: "beta", label: "Beta" }]}
+        <Segmented label={t("updates.channel")} value={updates.info()?.channel} options={[{ value: "stable", label: t("updates.stable") }, { value: "beta", label: t("updates.beta") }]}
           disabled={!updates.info()?.channel || Boolean(updates.activity())}
           onChange={(next) => { void ops.run(() => changeChannel(next)); }} />
       </If>
@@ -105,10 +106,7 @@ function ChannelRow(): JSX.Element {
   </>;
 }
 
-const ABOUT: ReadonlyArray<{ target: AboutLink; label: string }> = [
-  { target: "documentation", label: "Documentation" },
-  { target: "github", label: "GitHub" },
-];
+const ABOUT: ReadonlyArray<AboutLink> = ["documentation", "github"];
 
 /** The phala-ai command, the settings file, diagnostics and reset. */
 export function Advanced(): JSX.Element {
@@ -116,15 +114,18 @@ export function Advanced(): JSX.Element {
   const locked = () => !backendConnected() || protectionPending() || state().status === "verifying" || agentsView.changing();
   const confirmReset = async () => {
     const kept = [
-      "Profiles and their credentials", "the Local API token", "usage history",
-      ...capabilities.notifications ? ["system notification permission"] : [],
-      ...capabilities.cliRegistration ? ["the phala-ai command"] : [],
+      t("reset.profiles"), t("reset.token"), t("reset.usage"),
+      ...capabilities.notifications ? [t("reset.notifications")] : [],
+      ...capabilities.cliRegistration ? [t("reset.command")] : [],
     ];
-    const web = capabilities.webUi ? " The web UI turns off and its password is removed." : "";
     const confirmed = await confirm({
-      title: "Reset settings?",
-      message: `Protection stops, managed agents disconnect and settings return to their defaults.${web} ${kept.slice(0, -1).join(", ")}, and ${kept.at(-1)} are kept.`,
-      confirmLabel: "Reset Settings",
+      title: t("reset.title"),
+      message: [
+        t("reset.text"),
+        ...capabilities.webUi ? [t("reset.webUi")] : [],
+        t("reset.kept", { items: kept.slice(0, -1).join(t("reset.separator")), last: kept.at(-1) ?? "" }),
+      ].join(t("language.sentenceSpace")),
+      confirmLabel: t("reset.confirm"),
       destructive: true,
     });
     if (confirmed && !locked()) await resetSettings(afterReset);
@@ -136,21 +137,21 @@ export function Advanced(): JSX.Element {
         <If when={capabilities.nativeUpdates}><ChannelRow /></If>
         <If when={capabilities.cliRegistration}><CliCommand /></If>
         <If when={state().configFiles.configPath}>
-          {(path) => <Row title="Settings file" description={`${path()}. API keys and the web UI password are in credentials.toml beside it.`}>
-            <Button label="Copy Path" onPress={() => void api.copyText(path()).then(() => notify("Path copied"), (error: unknown) => ops.error.set(failure("Could not copy the path.", error)))} />
+          {(path) => <Row title={t("updates.file")} description={t("updates.fileAbout", { path: path() })}>
+            <Button label={t("updates.copyPath")} onPress={() => void api.copyText(path()).then(() => notify(t("updates.pathCopied")), (error: unknown) => ops.error.set(failure(t("updates.pathFailed"), error)))} />
             <If when={!isWeb}>
-              <Button label="Show in Folder" onPress={() => void api.revealSettingsFile().catch((error: unknown) => ops.error.set(failure("Could not show the settings file.", error)))} />
+              <Button label={t("updates.showFolder")} onPress={() => void api.revealSettingsFile().catch((error: unknown) => ops.error.set(failure(t("updates.showFailed"), error)))} />
             </If>
           </Row>}
         </If>
-        <Link action title={ops.busy() ? "Exporting diagnostics" : "Export diagnostics"} disabled={ops.busy() || resettingSettings()} onPress={() => void ops.run(() => api.saveDiagnosticsExport())} />
-        <Link action title={resettingSettings() ? "Resetting settings…" : "Reset settings"} disabled={locked() || ops.busy()} onPress={() => void confirmReset()} />
+        <Link action title={ops.busy() ? t("updates.exporting") : t("updates.export")} disabled={ops.busy() || resettingSettings()} onPress={() => void ops.run(() => api.saveDiagnosticsExport())} />
+        <Link action title={resettingSettings() ? t("updates.resetting") : t("updates.reset")} disabled={locked() || ops.busy()} onPress={() => void confirmReset()} />
       </List>
     }>
       <PressTarget expanded={open()} onPress={() => open.set(!open())}
         class="mb-2 h-9 flex-row items-center gap-1.5 self-start rounded-4xl px-2.5 hover:bg-muted">
         <View class={open() ? "rotate-90" : ""}><Icon source={icons.chevronRight} size={15} /></View>
-        <Text class="text-sm font-medium text-foreground">Advanced</Text>
+        <Text class="text-sm font-medium text-foreground">{t("updates.advanced")}</Text>
       </PressTarget>
     </Collapsible>
     <Notice text={ops.error()} />
@@ -163,16 +164,16 @@ function CliCommand(): JSX.Element {
   void api.getCliRegistration().then((next) => registration.set(next), report);
   const description = () => {
     const current = registration();
-    if (!current) return "Command registration is unavailable.";
+    if (!current) return t("command.unavailable");
     const directory = parentDirectory(current.commandPath);
-    if (current.systemManaged) return `Managed by the system package at ${directory}.`;
-    if (!current.installed) return `Default location: ${directory}`;
-    return current.onPath ? `Installed at ${directory}. This app can run ${current.command}; your terminal’s PATH may differ.` : `Installed at ${directory}. Add this directory to your terminal’s PATH.`;
+    if (current.systemManaged) return t("command.managed", { directory });
+    if (!current.installed) return t("command.default", { directory });
+    return current.onPath ? t("command.onPath", { directory, command: current.command }) : t("command.notOnPath", { directory });
   };
   return <>
-    <Row title={`${registration()?.command ?? "phala-ai"} command`} description={description()}>
+    <Row title={t("command.title", { command: registration()?.command ?? "phala-ai" })} description={description()}>
       <If when={registration() && !registration()?.systemManaged}>
-        <Button label={ops.busy() ? "Working…" : registration()?.installed ? "Remove" : "Install"} loading={ops.busy()} onPress={() => void ops.run(async () => {
+        <Button label={ops.busy() ? t("command.working") : registration()?.installed ? t("command.remove") : t("command.install")} loading={ops.busy()} onPress={() => void ops.run(async () => {
           const current = registration();
           if (current) registration.set(await api.setCliRegistration(!current.installed));
         })} />

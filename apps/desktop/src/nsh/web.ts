@@ -182,7 +182,7 @@ async function installUpdate(): Promise<void> {
       const bootstrap = await request<WebBootstrap>("/api/bootstrap", { signal: deadline });
       if (bootstrap.version !== appInfo().version) {
         if (reloadIfUpgraded(bootstrap)) return;
-        throw new AuthoredError(`Version ${bootstrap.version} is installed. Reload this page to use it.`);
+        throw new AuthoredError("The new version is installed. Reload this page to use it.");
       }
       // The same instance means only this page's connection was lost.
       if ((await call("get_state", {}, deadline)).backendInstance !== backendInstance) {

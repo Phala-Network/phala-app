@@ -41,7 +41,7 @@ const projectSize = (store: ChatStore) => textSizeOf(store.project() ?? { files:
 const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length + reading.length;
 
 /** Adds the files that `choose` gives to the draft of the chat that is open now. */
-export async function addAttachments(store: ChatStore, choose: (limit: number) => Promise<Source[]>) {
+async function addAttachments(store: ChatStore, choose: (limit: number) => Promise<Source[]>) {
   problems.set([]);
   const add = (problem: string) => problems.update((all) => [...all, problem]);
   try {
@@ -145,7 +145,12 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     for (let number = 2; names.includes(name); number++) name = `${t("paste.name")} ${number}.txt`;
     return name;
   };
-  const dictate = () => void store.dictation.start((spoken, proven) => {
+  const dictate = () => {
+    // The microphone would hear it.
+    store.aloud.stop();
+    void store.dictation.start(land);
+  };
+  const land = (spoken: string, proven: boolean) => {
     if (!spoken) return notify(t("dictation.empty"), "neutral");
     // Chinese has no spaces between sentences.
     const value = `${text()}${/[^\s\u3000-\u9fff\uff00-\uffef]$/.test(text()) ? " " : ""}${spoken}`;
@@ -153,7 +158,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     announce(t("dictation.added"));
     if (!proven) notify(t("dictation.unproven"), "neutral");
     if (platform.desktop) requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
-  });
+  };
   const canSearch = () => store.searches(store.model());
   const searches = () => Boolean(store.selected().search) && canSearch();
   const reading = () => props.editing ? [] : store.unsent.draft().reading;

@@ -2,18 +2,19 @@ import { signal, Text, View, windowSize, type JSX } from "nsh";
 import { AgentMark, Button, Icon, IconButton, icons, Sheet, StateLabel, Switch, PressTarget } from "../ui";
 import type { AgentStatus } from "../../shared/contracts";
 import { agentsView, openWebsite, presence, requestAccess, setConnection } from "./agents";
+import { serviceText, t } from "../i18n";
 
 function AgentAttention(props: { agent: AgentStatus; message: string; disabled: boolean }) {
   const open = signal(false);
   const close = () => open.set(false);
   const repair = () => props.disabled ? undefined : props.agent.repairAction;
   const label = () => {
-    if (props.agent.authorized) return "Check model";
-    if (repair() === "reconnect") return "Reconnect required";
-    if (repair() === "disconnect") return "Finish disconnecting";
-    return "Check configuration";
+    if (props.agent.authorized) return t("agentRow.checkModel");
+    if (repair() === "reconnect") return t("agentRow.reconnect");
+    if (repair() === "disconnect") return t("agentRow.finish");
+    return t("agentRow.check");
   };
-  const title = () => props.agent.name + ": " + label();
+  const title = () => t("agentRow.title", { agent: props.agent.name, state: label() });
   return (
     <View class="max-w-full">
       <PressTarget accessibilityLabel={title()} class="min-h-6 max-w-full flex-row items-center gap-1.5 rounded-full border border-border px-2 hover:bg-accent" onPress={() => open.set(true)}>
@@ -23,9 +24,9 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
       <If when={open()}>
         <Sheet open title={title()} onClose={close} footer={
           <>
-            <Button label={repair() ? "Cancel" : "Done"} onPress={close} />
+            <Button label={repair() ? t("common.cancel") : t("common.done")} onPress={close} />
             <If when={repair()}>
-              {(action) => <Button variant="primary" label={(action() === "reconnect" ? "Reconnect " : "Disconnect ") + props.agent.name}
+              {(action) => <Button variant="primary" label={t(action() === "reconnect" ? "agentRow.reconnectAgent" : "agentRow.disconnectAgent", { agent: props.agent.name })}
                 onPress={() => {
                   const connect = action() === "reconnect";
                   close();
@@ -34,7 +35,7 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
             </If>
           </>
         }>
-          <Text class="select-text text-sm text-muted-foreground">{props.message}</Text>
+          <Text class="select-text text-sm text-muted-foreground">{serviceText(props.message)}</Text>
         </Sheet>
       </If>
     </View>
@@ -71,13 +72,13 @@ export function AgentRow(props: { agent: AgentStatus; disabled: boolean; detecti
       </View>
       <If when={props.agent.installed || props.detectionLabel} else={
         <If when={windowSize().width <= 440} else={
-          <Button label="Website" accessibilityLabel={props.agent.name + " website"} trailingIcon={icons.externalLink} onPress={() => void openWebsite(props.agent)} />
+          <Button label={t("agentRow.website")} accessibilityLabel={t("agentRow.agentWebsite", { agent: props.agent.name })} trailingIcon={icons.externalLink} onPress={() => void openWebsite(props.agent)} />
         }>
-          <IconButton label={props.agent.name + " website"} icon={icons.externalLink} onPress={() => void openWebsite(props.agent)} />
+          <IconButton label={t("agentRow.agentWebsite", { agent: props.agent.name })} icon={icons.externalLink} onPress={() => void openWebsite(props.agent)} />
         </If>
       }>
         <Switch
-          label={`${props.agent.name} connection`}
+          label={t("agentRow.connection", { agent: props.agent.name })}
           checked={on()}
           disabled={locked()}
           busy={change() !== undefined}
@@ -96,12 +97,12 @@ export function AccessNotice(): JSX.Element {
       <View role="status" class="flex-row flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 px-3.5 py-2.5">
         <Icon source={icons.folderLock} muted />
         <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-          <Text class="font-medium text-foreground">Home access required. </Text>
-          Allow it to detect installed agents and manage the connections you choose. Workspace files are not read.
+          <Text class="font-medium text-foreground">{t("agentRow.accessTitle")}{t("language.sentenceSpace")}</Text>
+          {t("agentRow.accessText")}
         </Text>
         <Button
           loading={agentsView.authorizing()}
-          label={agentsView.authorizing() ? "Waiting…" : again() ? "Re-enable" : "Enable"}
+          label={agentsView.authorizing() ? t("common.waiting") : again() ? t("common.reenable") : t("common.enable")}
           disabled={!agentsView.access() || agentsView.authorizing()}
           onPress={() => void requestAccess()}
         />

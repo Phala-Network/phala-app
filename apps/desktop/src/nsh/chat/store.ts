@@ -8,9 +8,11 @@ import type { TakePhoto } from "./attachments";
 import { noticeReply } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
+import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
 import type { ChatModel, ChatState, ChatTransport, Conversation, Features, WholeProject } from "./engine/types";
 import { t } from "./i18n";
+import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
 export interface ChatHost {
@@ -25,6 +27,8 @@ export interface ChatHost {
   incoming?: (receive: (shared: { text?: string; files: readonly File[] }) => void) => () => void;
   /** Without it there is no dictation. */
   speech?: Speech;
+  /** Without it nothing is read aloud. */
+  voices?: Voices;
   /**
    * Opens this device's encrypted storage for an account, for what the service
    * does not get, such as drafts. Called once at each start of the chat.
@@ -139,14 +143,15 @@ export function createChatStore(options: ChatStoreOptions) {
     const listed = models();
     return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
   });
-  const model = computed(() => {
-    const own = picked()[selected().id];
+  const modelOf = (chat: Conversation) => {
+    const own = picked()[chat.id];
     if (own) return own;
-    const last = messages().findLast((message) => message.role === "assistant" && !message.erased);
+    const last = activePath(chat).findLast((message) => message.role === "assistant" && !message.erased);
     if (last?.role !== "assistant") return newModel();
     // The model of an imported chat is another service's.
-    return selected().imported && !models().some(({ id }) => id === last.model) ? newModel() : last.model;
-  });
+    return chat.imported && !models().some(({ id }) => id === last.model) ? newModel() : last.model;
+  };
+  const model = computed(() => modelOf(selected()));
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
   const open = () => online() && state().channel.state === "verified";
@@ -166,6 +171,8 @@ export function createChatStore(options: ChatStoreOptions) {
     transcribe: options.transport.transcribe,
     check: options.transport.check,
   });
+
+  const aloud = createReadAloud(options.host?.voices, () => notify(t("aloud.failed"), "neutral"));
 
   // What was written for a temporary chat goes with it.
   let temporary: string | undefined;
@@ -216,13 +223,14 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictation, features, searches,
+    unsent, dictation, aloud, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
-    /** Asks beside the open chat: in `chat`, or a new one. Returns that chat, or nothing when it cannot be sent now. */
-    ask(question: string, chat?: string) {
-      if (!open() || !newModel()) return undefined;
-      const id = chat ?? engine.add();
-      return unsent.sendTo(id, question, newModel()) ? id : undefined;
+    /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
+    ask(question: string, chat?: Conversation) {
+      const asked = chat ? modelOf(chat) : newModel();
+      if (!open() || !models().some(({ id }) => id === asked)) return undefined;
+      const id = chat?.id ?? engine.add();
+      return unsent.sendTo(id, question, asked) ? id : undefined;
     },
     /** Deletes a chat for good, and what was written for it and not sent. */
     remove(id: string) {

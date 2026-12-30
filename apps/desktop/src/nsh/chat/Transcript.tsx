@@ -5,9 +5,10 @@ import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { Remembered } from "./MemorySheet";
-import { DeletedMessage, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
+import { createUnfolded, DeletedMessage, makingRoom, type MessageActions, modelName, Reply, SentMessage, type Version } from "./Messages";
 import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
+import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { QUOTE_KEYS } from "./shortcuts";
 import { Summary } from "./Summary";
@@ -41,6 +42,9 @@ export function Transcript(props: {
   models: readonly ChatModel[];
   sample?: string;
   saveFile?: SaveFile;
+  aloud: ReadAloud;
+  /** Whether this chat is open and shows the message with this id. */
+  shown: (id: string) => boolean;
   places: Places;
   actions: MessageActions;
   /** Hands out what opens the search in this chat. */
@@ -109,7 +113,7 @@ export function Transcript(props: {
   };
   cleanup(() => clearTimeout(still));
   // List cells are reused, so a row's own state is kept here, by message and part.
-  const openParts = signal<Record<string, boolean>>({});
+  const unfolded = createUnfolded();
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
@@ -169,7 +173,6 @@ export function Transcript(props: {
     return found;
   });
 
-  const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
   /** What the user marked, wherever in the messages. */
   const selection = signal("");
@@ -236,18 +239,16 @@ export function Transcript(props: {
                       message={message() as AssistantMessage}
                       version={version(message())}
                       asked={!props.messages.find(({ id }) => id === message().parentId)?.erased}
-                      makingRoom={Boolean(props.conversation.compactions?.some(({ status }) => status === "streaming"))}
+                      makingRoom={makingRoom(props.conversation)}
                       last={props.messages.at(-1)?.id === message().id}
                       reconnecting={props.reconnecting.includes(message().id)}
-                      modelName={modelName((message() as AssistantMessage).model)}
+                      modelName={modelName(props.models, (message() as AssistantMessage).model)}
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
-                      partOpen={(index) => Boolean(openParts()[`${message().id} ${index}`])}
-                      onTogglePart={(index) => {
-                        const key = `${message().id} ${index}`;
-                        openParts.update((open) => ({ ...open, [key]: !open[key] }));
-                      }}
+                      aloud={props.aloud}
+                      shown={props.shown}
+                      unfolded={unfolded}
                       folds={foldsOf(message() as AssistantMessage)}
                       found={(index) => foundIn().get(`${message().id} ${index}`)}
                       actions={props.actions}
@@ -261,8 +262,8 @@ export function Transcript(props: {
                 </If>
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
-                    <Summary compaction={compaction()} modelName={modelName(compaction().model)} sample={props.sample} saveFile={props.saveFile}
-                      open={Boolean(openParts()[compaction().id])} onToggle={() => openParts.update((open) => ({ ...open, [compaction().id]: !open[compaction().id] }))} />
+                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model)} sample={props.sample} saveFile={props.saveFile}
+                      open={unfolded.has(compaction().id)} onToggle={() => unfolded.toggle(compaction().id)} />
                   )}
                 </If>
               </View>

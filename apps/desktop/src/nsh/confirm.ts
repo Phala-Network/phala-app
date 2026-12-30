@@ -1,6 +1,7 @@
 import { createDialogQueue } from "../shared/lib/dialog-queue";
 import { report } from "./session";
 import { choose } from "./ui/alert";
+import { t } from "./i18n";
 
 interface Question {
   title: string;
@@ -21,7 +22,7 @@ async function present(question: Question) {
   let confirmed = false;
   try {
     confirmed = await choose({
-      title: question.title, description: question.message, cancel: question.cancelLabel ?? "Cancel",
+      title: question.title, description: question.message, cancel: question.cancelLabel ?? t("common.cancel"),
       answers: [{ id: "confirm", label: question.confirmLabel, destructive: question.destructive }],
     }) === "confirm";
   } catch (error) {

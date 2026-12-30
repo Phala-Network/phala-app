@@ -556,6 +556,10 @@ fn events(
         let mut cursor = after;
         let opening = log.borrow_and_update().open(after);
         for event in opening {
+            // The reader may have been slow, and the chat deleted since.
+            if log.borrow().gone() {
+                break;
+            }
             cursor = event.cursor;
             yield sse_event(&event);
         }
@@ -587,4 +591,74 @@ fn sse_event(event: &RunEvent) -> Result<sse::Event, Infallible> {
     Ok(sse::Event::default()
         .id(event.cursor.to_string())
         .data(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Timing;
+    use crate::reply::{Event, ReplyLog};
+    use crate::store::NewRun;
+    use http_body_util::BodyExt;
+    use sqlx::PgPool;
+
+    #[sqlx::test]
+    async fn a_slow_follower_reads_nothing_of_a_chat_deleted_meanwhile(pool: PgPool) {
+        let app = App::idle(pool.clone(), Timing::default());
+        let account = store::open_account(&pool, "redpill", "alice").await;
+        let account = account.unwrap().id;
+        let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
+        sqlx::query("update accounts set key_version = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut writer = Writer::begin(&pool, account).await.unwrap();
+        writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        let run = NewRun {
+            id,
+            reply: Some((chat, Uuid::now_v7())),
+            instance: "here",
+            state: RunState::Done,
+            lease_seconds: 0.0,
+        };
+        writer.insert_run(run).await.unwrap();
+        writer.commit().await.unwrap();
+
+        let mut log = ReplyLog::new(id, 0, "model".into(), None);
+        for event in [
+            Event::Text {
+                text: "PLANTED".into(),
+            },
+            Event::Title {
+                title: "PLANTED".into(),
+            },
+            end_event(EndState::Done, None),
+        ] {
+            log.push(1, event);
+        }
+        let active = Arc::new(ActiveRun::new(log, app.registry.room(1).unwrap()));
+        app.registry.insert((account, id), active.clone());
+        let follower = app.registry.follow(&active).unwrap();
+        let mut body = Sse::new(events(active.clone(), follower, 0))
+            .into_response()
+            .into_body();
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert!(first.starts_with(b"id: 1"));
+
+        // The registry lets go of the finished run while the follower is slow.
+        app.registry.finish((account, id), &active);
+        drop(active);
+        app.registry.release((account, id));
+        let mut writer = Writer::begin(&pool, account).await.unwrap();
+        writer.delete_chat(chat).await.unwrap();
+        writer.commit().await.unwrap();
+        let held = app.registry.held_by(account);
+        runs::drop_deleted(&app, &held).await.unwrap();
+
+        let rest = body.collect().await.unwrap().to_bytes();
+        let rest = String::from_utf8(rest.to_vec()).unwrap();
+        assert!(!rest.contains("PLANTED"), "{rest}");
+        assert!(rest.contains(r#""state":"stopped""#), "{rest}");
+        assert!(app.registry.held().is_empty());
+    }
 }

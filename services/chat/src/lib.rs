@@ -98,6 +98,25 @@ impl std::ops::Deref for App {
     }
 }
 
+#[cfg(test)]
+impl App {
+    /// An instance without issuers, HTTP or background work.
+    fn idle(pool: PgPool, timing: Timing) -> Self {
+        Self(Arc::new(State {
+            config: Config {
+                instance: "here".into(),
+                issuers: Vec::new(),
+                origins: Vec::new(),
+                timing,
+            },
+            pool,
+            issuers: Vec::new(),
+            registry: registry::Registry::default(),
+            changed: broadcast::channel(1).0,
+        }))
+    }
+}
+
 /// Starts an instance and returns its router. The sealing key is made here, is
 /// held in memory only, and is gone with the process.
 pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartError> {

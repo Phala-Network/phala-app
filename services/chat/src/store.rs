@@ -159,10 +159,23 @@ pub async fn find_account(pool: &PgPool, issuer: &str, subject: &str) -> Result<
 }
 
 pub async fn delete_account(pool: &PgPool, account: Uuid) -> Result<()> {
-    // Its runs go with it: their instances find no row and stop.
+    let mut tx = pool.begin().await?;
+    // Its runs go with it: their instances are told, find no row and stop.
     sqlx::query("delete from accounts where id = $1")
         .bind(account)
-        .execute(pool)
+        .execute(&mut *tx)
+        .await?;
+    notify_changed(&mut tx, account).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Tells every instance once this transaction commits.
+async fn notify_changed(tx: &mut Transaction<'_, Postgres>, account: Uuid) -> Result<()> {
+    sqlx::query("select pg_notify($1, $2)")
+        .bind(CHANGED)
+        .bind(account.to_string())
+        .execute(&mut **tx)
         .await?;
     Ok(())
 }
@@ -460,11 +473,7 @@ impl Writer {
         .bind(self.stored_bytes)
         .execute(&mut *self.tx)
         .await?;
-        sqlx::query("select pg_notify($1, $2)")
-            .bind(CHANGED)
-            .bind(self.account.to_string())
-            .execute(&mut *self.tx)
-            .await?;
+        notify_changed(&mut self.tx, self.account).await?;
         self.tx.commit().await?;
         Ok(())
     }
@@ -879,11 +888,12 @@ impl Writer {
         Ok((recent, active))
     }
 
+    /// The lease counts from now, however long this transaction has waited.
     pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
         let (chat, record) = run.reply.unzip();
         Ok(sqlx::query_as(
             "insert into runs (account_id, id, chat_id, record_id, instance, state, lease_until, ended_at)
-             values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7), case when $6 = 'running' then null else now() end)
+             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end)
              returning id, instance, state, created_at as started_at, error, chat_id, record_id",
         )
         .bind(self.account)
@@ -897,7 +907,7 @@ impl Writer {
         .await?)
     }
 
-    /// Sets the state of a run that is still running; the state it has if not.
+    /// Sets the state of a run whose lease still holds; the state it has if not.
     pub async fn set_run_state(
         &mut self,
         id: Uuid,
@@ -906,7 +916,7 @@ impl Writer {
     ) -> Result<Result<(), RunState>> {
         let updated = sqlx::query(
             "update runs set state = $3, error = $4, ended_at = case when $3 = 'running' then null else now() end
-             where account_id = $1 and id = $2 and state = 'running'",
+             where account_id = $1 and id = $2 and state = 'running' and lease_until >= clock_timestamp()",
         )
         .bind(self.account)
         .bind(id)
@@ -923,8 +933,13 @@ impl Writer {
                 .bind(id)
                 .fetch_optional(&mut *self.tx)
                 .await?;
-        // Gone with its account.
-        Ok(Err(state.unwrap_or(RunState::Stopped)))
+        Ok(Err(match state {
+            // Its lease ran out, and nobody has written that down yet.
+            Some(RunState::Running) => RunState::Interrupted,
+            Some(state) => state,
+            // Gone with its account.
+            None => RunState::Stopped,
+        }))
     }
 }
 
@@ -932,5 +947,33 @@ pub fn conflict(current: Option<Record>) -> Error {
     Error {
         current: current.map(Box::new),
         ..ErrorKind::Conflict.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[sqlx::test]
+    async fn a_lease_that_runs_out_during_a_save_ends_it(pool: PgPool) {
+        let account = open_account(&pool, "redpill", "alice").await.unwrap().id;
+        let id = Uuid::now_v7();
+        let mut writer = Writer::begin(&pool, account).await.unwrap();
+        let run = NewRun {
+            id,
+            reply: None,
+            instance: "here",
+            state: RunState::Running,
+            lease_seconds: 1.0,
+        };
+        writer.insert_run(run).await.unwrap();
+        let set = writer.set_run_state(id, RunState::Running, None).await;
+        assert_eq!(set.unwrap(), Ok(()));
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        for state in [RunState::Running, RunState::Done] {
+            let set = writer.set_run_state(id, state, None).await;
+            assert_eq!(set.unwrap(), Err(RunState::Interrupted), "{state:?}");
+        }
     }
 }

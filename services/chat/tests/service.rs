@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use common::*;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgListener};
 use uuid::Uuid;
 
 /// One instance and a signed-in device with a key.
@@ -521,6 +521,18 @@ async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn deleting_an_account_tells_every_instance(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let mut listener = PgListener::connect_with(&pool).await.unwrap();
+    listener.listen("chat_account_changed").await.unwrap();
+    let deleted = device.send("DELETE", "/v1/account", b"").await;
+    assert_eq!(deleted.status, 204);
+    let told = tokio::time::timeout(Duration::from_secs(5), listener.recv()).await;
+    let told = told.expect("the instances are told").unwrap();
+    assert_eq!(told.payload(), device.account.to_string());
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
@@ -556,6 +568,44 @@ async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
     let end = device.follow(run, 0).await.events().await.pop().unwrap();
     assert_eq!(end["event"]["state"], "interrupted");
     assert_eq!(chat.read(&device, reply).await["mine"], true);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_that_waits_longer_than_a_lease_still_holds_one(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    let mut busy = pool.begin().await.unwrap();
+    sqlx::query("select from accounts for update")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let path = format!("/v1/runs/{run}");
+    let release = async {
+        tokio::time::sleep(quick_timing().lease + Duration::from_millis(500)).await;
+        busy.commit().await.unwrap();
+    };
+    let (started, ()) = tokio::join!(device.put(&path, &start), release);
+    assert_eq!(started.status, 201);
+    assert_eq!(device.ended(run).await["state"], "done");
+    assert_eq!(replies(&upstream), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_that_lost_its_lease_calls_no_model(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    // As if the instance had paused between the commit and the call.
+    for statement in [
+        "create function pause() returns trigger language plpgsql as
+         $$ begin new.lease_until := clock_timestamp() - interval '1 second'; return new; end $$",
+        "create trigger pause before insert on runs for each row execute function pause()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    assert_eq!(device.ended(run).await["state"], "interrupted");
+    device.follow(run, 0).await.events().await;
+    assert_eq!(replies(&upstream), 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -597,6 +647,8 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
         "parts": [part],
     });
     assert_eq!(start_run(&temporary).await, (413, json!("tooLarge")));
+    let named = json!({ "model": "m".repeat(257), "messages": temporary["messages"] });
+    assert_eq!(start_run(&named).await, (400, json!("invalidRequest")));
     // A wrapped key of any size.
     let chat = ChatOnDevice::new(&device);
     let (_, _, mut start) = chat.first_run("quick", "Hello");

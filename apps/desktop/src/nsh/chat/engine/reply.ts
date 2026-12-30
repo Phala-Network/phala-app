@@ -12,7 +12,7 @@ export function changeReply(conversation: Conversation, replyId: string, update:
 /** A reply as a new run finds it: a new one, or an earlier one that goes on. */
 export function beginRun(reply: AssistantMessage, run: { id: string; startedAt: number }): AssistantMessage {
   return {
-    ...reply, status: "streaming", truncated: undefined, error: undefined, verification: undefined,
+    ...reply, status: "streaming", truncated: undefined, finishReason: undefined, error: undefined, verification: undefined,
     responses: [...reply.responses, { runId: run.id, model: reply.model }],
     run: { id: run.id, cursor: 0, at: run.startedAt, state: "open" },
   };
@@ -41,17 +41,22 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
         : [...reply.parts, { type: "reasoning", text: event.text, ms }] };
     }
     case "finish":
-      return { ...next, status: "done", truncated: event.truncated || undefined };
+      return { ...next, status: "done", truncated: event.truncated || undefined, finishReason: event.reason };
     case "receipt":
-      return { ...next, responses: next.responses.map((response) => response.runId === run.id ? { ...response, receipt: event.receipt } : response) };
+      return noteResponse(next, { receipt: event.receipt });
     case "title":
       return { ...next, title: event.title };
     case "end":
-      return endReply({ ...next, error: event.error }, event.state === "failed" ? "error" : event.state);
+      return endReply({ ...(event.usage ? noteResponse(next, { usage: event.usage }) : next), error: event.error }, event.state === "failed" ? "error" : event.state);
     default:
       return next;
   }
 }
+
+/** Adds to what the reply says about its last run. */
+export const noteResponse = (reply: AssistantMessage, about: Partial<ReplyResponse>): AssistantMessage => ({
+  ...reply, responses: reply.responses.map((response) => response.runId === reply.run.id ? { ...response, ...about } : response),
+});
 
 /** Nothing more will come. */
 export function endReply(reply: AssistantMessage, status: Exclude<ReplyStatus, "streaming">): AssistantMessage {

@@ -17,14 +17,11 @@ for (const run of runs) {
   const blank = { role: "assistant", id: record.id, parentId: record.parentId, createdAt: record.createdAt, model: run.model, status: "streaming", parts: [], responses: [], run: record.run } as AssistantMessage;
   const begun = beginRun(run.base ? run.base.value as unknown as AssistantMessage : blank, { id: run.run, startedAt: run.startedAt });
   const events = run.events as unknown as RunEvent[];
-  /** No event carries the count of tokens. */
-  const uncounted = { ...record, responses: record.responses.map(({ usage: _, ...response }) => response) };
-
   test(`contract, ${run.name}: every way to follow gives the stored reply`, () => {
-    expect(plain(events.reduce(applyEvent, begun))).toEqual(uncounted);
+    expect(plain(events.reduce(applyEvent, begun))).toEqual(record);
     for (const { after, events: received } of run.follow) {
       const held = events.filter(({ cursor }) => cursor <= after).reduce(applyEvent, begun);
-      expect(plain((received as unknown as RunEvent[]).reduce(applyEvent, held))).toEqual(uncounted);
+      expect(plain((received as unknown as RunEvent[]).reduce(applyEvent, held))).toEqual(record);
     }
   });
 

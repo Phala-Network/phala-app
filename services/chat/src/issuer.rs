@@ -1,0 +1,136 @@
+//! Who a credential belongs to. Only its issuer can say; the answer is kept for
+//! five minutes under the credential's hash, and the credential not at all.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use moka::future::Cache;
+use reqwest::{StatusCode, Url};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::error::{ErrorKind, Result};
+use crate::gateway::{Gateway, read};
+
+const CACHE_TIME: Duration = Duration::from_secs(300);
+const ANSWER_LIMIT: usize = 64 * 1024;
+const CACHE_SIZE: u64 = 100_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IssuerKind {
+    Phala,
+    Redpill,
+}
+
+impl IssuerKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Phala => "phala",
+            Self::Redpill => "redpill",
+        }
+    }
+}
+
+pub struct IssuerConfig {
+    pub kind: IssuerKind,
+    /// Where the issuer says who a credential belongs to.
+    pub identity: Url,
+    /// The API root of the gateway that takes this issuer's credentials.
+    pub gateway: Url,
+    /// Phala's sign-in clients whose keys are accepted. RedPill's endpoint
+    /// answers for keys from a sign-in only.
+    pub clients: Vec<String>,
+}
+
+pub struct Issuer {
+    config: IssuerConfig,
+    pub gateway: Gateway,
+    http: reqwest::Client,
+    subjects: Cache<[u8; 32], Arc<str>>,
+}
+
+#[derive(Deserialize)]
+struct RedpillAccount {
+    user_id: String,
+}
+
+#[derive(Deserialize)]
+struct PhalaSelf {
+    user: PhalaUser,
+    client_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PhalaUser {
+    id: String,
+}
+
+impl Issuer {
+    pub fn new(config: IssuerConfig, http: reqwest::Client) -> Self {
+        Self {
+            gateway: Gateway::new(http.clone(), config.gateway.clone()),
+            config,
+            http,
+            subjects: Cache::builder()
+                .time_to_live(CACHE_TIME)
+                .max_capacity(CACHE_SIZE)
+                .build(),
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.config.kind.name()
+    }
+
+    /// The stable user id behind a credential. Requests that come at once ask once.
+    pub async fn subject(&self, credential: &str) -> Result<Arc<str>> {
+        let key = Sha256::digest(credential).into();
+        self.subjects
+            .try_get_with(key, self.ask(credential))
+            .await
+            .map_err(|kind| (*kind).into())
+    }
+
+    async fn ask(&self, credential: &str) -> Result<Arc<str>, ErrorKind> {
+        let response = self
+            .http
+            .get(self.config.identity.clone())
+            .bearer_auth(credential)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|_| ErrorKind::Service)?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Err(ErrorKind::Unauthorized);
+            }
+            StatusCode::TOO_MANY_REQUESTS => return Err(ErrorKind::RateLimit),
+            _ => return Err(ErrorKind::Service),
+        }
+        let answer = read(response, ANSWER_LIMIT).await?;
+        let subject = match self.config.kind {
+            IssuerKind::Redpill => {
+                let account: RedpillAccount =
+                    serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
+                account.user_id
+            }
+            IssuerKind::Phala => {
+                let answer: PhalaSelf =
+                    serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
+                // A key made by hand can be shared, so it names nobody.
+                let signed_in = answer
+                    .client_id
+                    .is_some_and(|client| self.config.clients.contains(&client));
+                if !signed_in {
+                    return Err(ErrorKind::Forbidden);
+                }
+                answer.user.id
+            }
+        };
+        if subject.is_empty() {
+            return Err(ErrorKind::Service);
+        }
+        Ok(subject.into())
+    }
+}

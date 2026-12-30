@@ -81,6 +81,7 @@ export function Reply(props: {
   /** Its stream is lost for now. */
   reconnecting: boolean;
   modelName: string;
+  temporary: boolean;
   sample?: string;
   /** Whether the reasoning at this place among the parts is open. */
   reasoningOpen: (index: number) => boolean;
@@ -95,7 +96,9 @@ export function Reply(props: {
   const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
   /** Why the reply ends early, when it can go on from there. */
   const early = () => props.message.truncated ? "The reply reached the model's length limit."
-    : props.message.status === "interrupted" ? "The service lost this reply before it was finished." : undefined;
+    : props.message.status === "interrupted" ? props.temporary
+      ? "This reply is lost. The service keeps the reply of a temporary chat only for a few minutes, and this device was not connected."
+      : "The service lost this reply before it was finished." : undefined;
   const plain = () => TextView.plainText(TextView.parse(text()));
   return (
     <View class="gap-2 py-2">
@@ -120,6 +123,7 @@ export function Reply(props: {
           </If>
         </View>
       </If>
+      <If when={props.message.finishReason === "content_filter"}><Note text="The model's filter ended this reply." /></If>
       <If when={props.message.status === "stopped"}><Note text="You stopped this reply." /></If>
       <If when={props.message.error}>
         {(error) => (

@@ -1,7 +1,7 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { uuidv7 } from "./ids";
 import { createRecords } from "./records";
-import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, receiptsToCheck, weakest } from "./reply";
+import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
 import type { ChatStorage, KeyValues } from "./storage";
 import { activePath, append, attachmentsOf, choose, reveal, textOf, versionsOf } from "./tree";
 import {
@@ -251,7 +251,7 @@ export function createChatEngine(options: EngineOptions) {
       // After an interruption the service has only what it saved last, and this device may have read more.
       const last = stored && stored.run.cursor > reply.run.cursor ? stored : reply;
       // Once the model finished, the text is whole. Before that, an `end` alone means that some of it is lost.
-      over = endReply({ ...last, error: end.error }, end.state === "failed" ? "error" : last.status === "done" ? "done" : end.state === "done" ? "interrupted" : end.state);
+      over = endReply({ ...(end.usage ? noteResponse(last, { usage: end.usage }) : last), error: end.error }, end.state === "failed" ? "error" : last.status === "done" ? "done" : end.state === "done" ? "interrupted" : end.state);
     }
     return { ...over!, verification: stored?.verification ?? (reply.verification?.state === "failed" ? reply.verification : undefined) };
   };
@@ -309,6 +309,7 @@ export function createChatEngine(options: EngineOptions) {
     /** The service has forgotten the run. Its reply may still be stored. */
     let gone = false;
     let attempts = 0;
+    let wait = 0;
     while (!signal.aborted) {
       if (!open()) {
         await pause(run);
@@ -355,6 +356,7 @@ export function createChatEngine(options: EngineOptions) {
         if (signal.aborted) return;
         const error = thrown instanceof ChatError ? thrown : new ChatError("invalidRequest", "The service could not answer. Try again.");
         const { kind, message } = error;
+        wait = error.retryAfter ?? 0;
         // A channel that lost its proof takes no more messages until it passes again.
         if (kind === "verification") fail(message);
         if (starting && unconfirmed) {
@@ -383,7 +385,8 @@ export function createChatEngine(options: EngineOptions) {
         abandon();
       }
       setReconnecting(replyId, true);
-      if (open()) await pause(run, retryDelay(attempts++));
+      if (open()) await pause(run, Math.max(wait, retryDelay(attempts++)));
+      wait = 0;
     }
   };
 

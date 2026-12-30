@@ -74,6 +74,8 @@ export interface DesktopApi {
   /** Saves where the user chooses, unless they cancel. */
   saveProfileExport(): Promise<void>;
   saveDiagnosticsExport(): Promise<void>;
+  /** Saves a text where the user chooses, unless they cancel; desktop only. */
+  saveFile: ((name: string, content: string) => Promise<void>) | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;
   requestNotificationPermission(): Promise<NotificationPermissionStatus>;

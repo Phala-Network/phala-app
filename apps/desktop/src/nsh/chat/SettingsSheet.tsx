@@ -69,9 +69,11 @@ export function SettingsSheet(props: {
           </Row>
         </Section>
         <Section title="Data">
-          <Row title="Export all chats" description="Saves every chat as one JSON file. The file is not encrypted.">
-            <Button label="Export" icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
-          </Row>
+          <If when={store.saveFile}>
+            <Row title="Export all chats" description="Saves every chat as one JSON file. The file is not encrypted.">
+              <Button label="Export" icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
+            </Row>
+          </If>
           <Row title="Delete all chats" description="Removes every chat of this account from this device." last>
             <Button variant="danger" label="Delete All" disabled={empty()} onPress={() => void deleteAll(store)} />
           </Row>

@@ -4,7 +4,6 @@ import { Button, Field, Sheet } from "../ui";
 import { notify } from "../ui/Notifications";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import type { Conversation } from "./engine/types";
-import { saveFile } from "./save-file";
 import type { ChatStore } from "./store";
 
 async function confirmed(title: string, description: string, confirmLabel: string): Promise<boolean> {
@@ -28,9 +27,9 @@ export async function deleteAll(store: ChatStore) {
   }
 }
 
-async function save(name: string, content: string, type: string) {
+async function save(store: ChatStore, name: string, content: string) {
   try {
-    await saveFile(name, content, type);
+    await store.saveFile?.(name, content);
   } catch {
     notify("The file could not be saved.", "danger");
   }
@@ -42,7 +41,7 @@ export async function exportConversation(store: ChatStore, { id }: Conversation)
   if (!conversation) return;
   if (conversation.body) return notify("This chat could not be read.", "danger");
   const modelName = (id: string) => store.models().find((model) => model.id === id)?.name ?? id;
-  await save(fileName(conversation.title, "md"), toMarkdown(conversation, modelName), "text/markdown");
+  await save(store, fileName(conversation.title, "md"), toMarkdown(conversation, modelName));
 }
 
 export async function exportAll(store: ChatStore) {
@@ -50,7 +49,7 @@ export async function exportAll(store: ChatStore) {
   // A backup that silently misses a chat is worse than none.
   if (store.conversations().some(({ body }) => body)) return notify("Some chats could not be read, so nothing was exported.", "danger");
   const now = Date.now();
-  await save(`chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), now), "application/json");
+  await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), now));
 }
 
 export function RenameSheet(props: { store: ChatStore; conversation: Conversation; onClose: () => void }) {

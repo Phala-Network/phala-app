@@ -480,7 +480,7 @@ release, the feeds and npm are unchanged.
 - Otherwise, or if App Store Connect already lists the build or a pending
   upload, keep the notes, delete the draft release and its tag, land the fix on `main` and release
   `<next-patch>` with the steps above. release-please has already recorded
-  `<version>` on `main` and does not tag it again. Its empty commit needs the
+  `<version>` on `main` and does not tag it again. The commit that asks for it needs the
   footer `Release-As: <next-patch>`; without it, prerelease versioning proposes
   `<next-patch>-beta.1`.
 

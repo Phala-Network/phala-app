@@ -1,5 +1,7 @@
-// What a chat looks like in its records. Raise `VERSION` with every change that
-// an older app would misread, and turn the older form into the new one in `decode`.
+// What a chat looks like in its records: `StoredRecord` in services/chat/openapi.yaml.
+// Raise `VERSION` with every change that an older app would misread, and turn the
+// older form into the new one in `decode`. Members and parts this version does not
+// know stay as they are.
 import type { ChatRecord } from "./storage";
 import type { Conversation, Message } from "./types";
 
@@ -30,9 +32,18 @@ export function headOf({ title, renamed, pinned, unread, createdAt, updatedAt, c
 }
 
 /** Images have entries of their own: the message only names them. */
-export const encodeMessage = (message: Message) => encode({
-  ...message, parts: message.parts.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part),
-});
+export function encodeMessage(message: Message): string {
+  const parts = message.parts.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
+  if (message.role === "user") return encode({ ...message, parts });
+  const { status, error, verification } = message;
+  return encode({
+    ...message, parts,
+    // A refused Continue says so only here.
+    error: status === "error" ? error : undefined,
+    // A check without a result is made again by whoever reads the reply.
+    verification: verification?.state === "verified" || verification?.state === "failed" ? verification : undefined,
+  });
+}
 
 /** A chat without images, as records written once. */
 export const recordsOf = (conversation: Conversation): ChatRecord[] => [
@@ -51,12 +62,9 @@ function changes<T extends object>(base: T, theirs: T, ours: T): T {
   return merged;
 }
 
-/** Only a reply changes after it was sent: the later run wins, then whoever read more of it. */
+/** What is stored counts. This device only adds what it found out about the same run: how it ended, and its verification. */
 export function mergeMessage(theirs: Message, ours: Message): Message {
-  if (theirs.role !== "assistant" || ours.role !== "assistant") return theirs;
-  // Run ids are UUIDv7, so they sort by the time they were made.
-  if (ours.run.id !== theirs.run.id) return ours.run.id > theirs.run.id ? ours : theirs;
-  const order = { open: 0, cancelling: 1, over: 2 };
-  const ahead = order[ours.run.state] - order[theirs.run.state] || ours.run.cursor - theirs.run.cursor;
-  return ahead > 0 ? ours : theirs;
+  if (theirs.role !== "assistant" || ours.role !== "assistant" || theirs.run.id !== ours.run.id) return theirs;
+  if (theirs.run.state !== "over") return ours.run.state === "over" ? ours : theirs;
+  return ours.verification && !theirs.verification ? { ...theirs, verification: ours.verification } : theirs;
 }

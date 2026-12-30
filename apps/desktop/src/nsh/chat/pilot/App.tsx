@@ -74,12 +74,14 @@ function Chat(props: {
   appearance: Appearance;
   onAppearance: (value: Appearance) => void;
 }) {
+  const storage = sampleStorage(props.account, props.state, Storage, Date.now());
   const store = createChatStore({
+    account: props.account.id,
     transport: sampleService({
-      state: () => props.state, storage: Storage,
+      state: () => props.state, storage: Storage, chats: storage,
       models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
     }),
-    storage: sampleStorage(props.account, props.state, Storage, Date.now()),
+    storage,
     selected: tab?.getItem(SELECTED) ?? undefined,
     model: props.model,
     onModelChange: props.onModel,

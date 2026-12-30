@@ -1,8 +1,10 @@
 // The preview's stand-in for the chat service: runs that go on by the clock,
 // with the page open or not. It opens no connection and proves nothing.
-import { type KeyValues, memoryValues } from "../engine/storage";
+import { applyEvent, beginRun } from "../engine/reply";
+import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
+import { decode, encode } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
-import { ChatError, type ChatModel, type ChatTransport, type ReasoningPart, type ReplyEvent, type RunEvent, type TextPart, type Turn, type Usage } from "../engine/types";
+import { type AssistantMessage, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
 import { sampleFor } from "./samples";
 
@@ -11,6 +13,8 @@ export interface SampleServiceOptions {
   models: () => readonly ChatModel[];
   /** Holds the runs, so every tab and the next visit find them. */
   storage: KeyValues;
+  /** Where the replies are stored. */
+  chats: ChatStorage;
   /** The pause between two chunks, in milliseconds. */
   pace?: number;
   now?: () => number;
@@ -18,18 +22,19 @@ export interface SampleServiceOptions {
 
 /** A recorded reply and when it began. What the user wrote is not part of it. */
 interface SampleRun {
+  /** Its place among the stored chats. */
+  reply?: { chat: string; id: string };
+  /** What an earlier run wrote. */
+  before: readonly MessagePart[];
   startedAt: number;
   pace: number;
   title?: string;
   reasoning: string;
   text: string;
-  cut?: "length";
+  truncated: boolean;
   verified: boolean;
   usage: Usage;
 }
-
-/** An event and when it happens, in milliseconds since the run started. */
-type TimedEvent = RunEvent & { at: number };
 
 const RUN = "demo.run.";
 /** Kept apart from the run, so a stop from another tab, or before the start, always counts. */
@@ -39,7 +44,7 @@ const KEEP = 24 * 60 * 60 * 1000;
 const OUTAGE = 4000;
 
 export function sampleService(options: SampleServiceOptions): ChatTransport {
-  const { state, storage } = options;
+  const { state, storage, chats } = options;
   const pace = options.pace ?? 24;
   const now = options.now ?? Date.now;
   const temporary = memoryValues();
@@ -48,6 +53,27 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   /** When the stream of a run was cut, for "Connection lost". */
   const outages = new Map<string, number>();
   void expire(storage, now());
+
+  const load = async (id: string) => {
+    const saved = await place(id).getItem(RUN + id);
+    const run: SampleRun | undefined = saved === null ? undefined : JSON.parse(saved);
+    if (!run) return undefined;
+    const stopped = Number(await place(id).getItem(STOP + id) ?? Infinity);
+    return { run, events: until(timeline(run), stopped) };
+  };
+  /** Stores the whole reply, unless another tab did. */
+  const finish = async (id: string) => {
+    const { run, events } = await load(id) ?? {};
+    const record = run?.reply && await chats.record(run.reply.chat, run.reply.id);
+    if (!run || !record) return;
+    const reply = decode<AssistantMessage>(record.data);
+    if (reply.run.id !== id || reply.run.state !== "open") return;
+    const whole = events!.reduce(applyEvent, reply);
+    const responses = whole.responses.map((response) => response.runId === id && response.receipt ? { ...response, usage: run.usage } : response);
+    await write({ ...record, revision: record.revision + 1, data: encode({ ...whole, responses }) });
+  };
+  const write = (record: Parameters<ChatStorage["write"]>[0]) =>
+    chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
 
   return {
     async verify(signal) {
@@ -60,44 +86,65 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     listModels: async () => [...options.models()],
 
     async start(turn, signal) {
-      if (turn.temporary) memoryRuns.add(turn.id);
-      if (await place(turn.id).getItem(RUN + turn.id)) return;
+      const { store } = turn;
+      if (!store) memoryRuns.add(turn.id);
+      const existing = await load(turn.id);
+      if (existing) return { startedAt: existing.run.startedAt, created: false };
+      if (await place(turn.id).getItem(STOP + turn.id)) return { startedAt: now(), created: false };
       if (state() === "offline") throw new ChatError("network", "You are offline.");
       await wait(pace * 10, signal);
       if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
       if (state() === "tooLong") throw new ChatError("contextTooLong", "This chat is too long for the model. Start a new chat, or choose a model that reads more.");
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
-      await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, now())));
+      const startedAt = now();
+      if (store) {
+        const { chat, records, reply: { id, parentId, createdAt, baseRevision } } = store;
+        const base = await chats.record(chat, id);
+        if ((base?.revision ?? 0) !== baseRevision) throw new ChatError("conflict", "This chat was changed in another tab.");
+        for (const item of records) await write(item);
+        const reply: AssistantMessage = base ? decode(base.data)
+          : { role: "assistant", id, parentId, createdAt, model: turn.model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at: startedAt, state: "open" } };
+        await write({ chat, id, revision: baseRevision + 1, data: encode(beginRun(reply, { id: turn.id, startedAt })) });
+      }
+      await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, startedAt)));
+      return { startedAt, created: true };
     },
 
     async *follow(id, after, signal) {
-      const saved = await place(id).getItem(RUN + id);
-      if (!saved) throw new ChatError("runNotFound", "This reply is not kept any more.");
-      const run: SampleRun = JSON.parse(saved);
-      const events = timeline(run);
       for (let cursor = after; ;) {
+        const { run, events } = await load(id) ?? {};
+        if (!run || !events) {
+          const stopped = await place(id).getItem(STOP + id);
+          if (!stopped) throw new ChatError("notFound", "This reply is not kept any more.");
+          return yield { cursor: after + 1, at: Number(stopped), event: { type: "end", state: "stopped" } };
+        }
         if (state() === "offline" || now() < (outages.get(id) ?? 0) + OUTAGE) throw new ChatError("network", "The service did not answer.");
-        const stopped = Number(await place(id).getItem(STOP + id) ?? Infinity) - run.startedAt;
-        for (const item of until(events, stopped)) {
+        const first = cursor === after ? snapshot(run, events, now(), after) : undefined;
+        for (const item of first ? [first] : events) {
           if (item.cursor <= cursor) continue;
-          if (item.at > now() - run.startedAt) break;
-          const past = cursor === after ? snapshot(until(events, stopped), now() - run.startedAt, after) : undefined;
-          yield past ?? { cursor: item.cursor, event: item.event };
-          cursor = past?.cursor ?? item.cursor;
-          if (past) break;
+          if (item.at > now()) break;
+          if (item.event.type === "end") await finish(id);
+          yield item;
+          cursor = item.cursor;
           if (state() === "lost" && !outages.has(id) && cursor > 60) {
             outages.set(id, now());
             throw new ChatError("interrupted", "The connection was lost.");
           }
         }
-        if (cursor >= until(events, stopped).at(-1)!.cursor) return;
-        await wait(pace, signal);
+        if (cursor >= events.at(-1)!.cursor) return;
+        if (!first) await wait(pace, signal);
       }
     },
 
     async cancel(id) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
       if (!await place(id).getItem(STOP + id)) await place(id).setItem(STOP + id, String(now()));
+      await finish(id);
+    },
+
+    async check({ valid }, signal) {
+      await wait(pace * 20, signal);
+      return valid ? { state: "verified" } : { state: "failed", detail: "Sample failure: the signed receipt does not match this reply." };
     },
   };
 }
@@ -105,60 +152,52 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 function record(turn: Turn, state: DemoState, pace: number, startedAt: number): SampleRun {
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const sample = sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
-  const cut = state === "cutOff" && !turn.resume ? "length" : undefined;
+  const truncated = state === "cutOff" && !turn.resume;
   return {
-    startedAt, pace, cut, verified: state !== "unverified",
-    usage: { input: state === "nearlyFull" ? 250_000 : 400, output: 200 },
+    reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: turn.resume ? turn.messages.at(-1)!.parts : [],
+    startedAt, pace, truncated, verified: state !== "unverified",
+    usage: { inputTokens: state === "nearlyFull" ? 250_000 : 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
     reasoning: turn.resume ? "" : sample.reasoning ?? "",
-    text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, cut ? Math.min(420, sample.text.length - 40) : undefined),
+    text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ pace, title, reasoning, text, cut, verified, usage }: SampleRun): TimedEvent[] {
-  const events: TimedEvent[] = [];
-  let at = 0;
+function timeline({ startedAt, pace, title, reasoning, text, truncated, verified }: SampleRun): RunEvent[] {
+  const events: RunEvent[] = [];
+  let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
     at += steps * pace;
     events.push({ cursor: events.length + 1, at, event });
   };
-  at += pace * 10;
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
-  add({ type: "finish", cut }, 0);
-  add({ type: "usage", usage }, 0);
+  add({ type: "finish", truncated }, 0);
+  add({ type: "receipt", receipt: { valid: verified } }, 5);
   if (title) add({ type: "title", title }, 10);
-  add({ type: "verification", verification: verified ? { state: "verified" }
-    : { state: "failed", detail: "Sample failure: the signed receipt does not match this reply." } }, 10);
   add({ type: "end", state: "done" }, 0);
   return events;
 }
 
 /** What is left of the events when the run is stopped at this time. After the reply's end it changes nothing. */
-function until(events: readonly TimedEvent[], stopped: number): readonly TimedEvent[] {
+function until(events: readonly RunEvent[], stopped: number): readonly RunEvent[] {
   const end = events.findIndex(({ at }) => at > stopped);
   if (end < 0 || events.slice(0, end).some(({ event }) => event.type === "finish")) return events;
   // Another tab may have read a little past the stop, so the end comes after every other cursor.
-  return [...events.slice(0, end), { cursor: events.length + 1, at: Math.max(0, stopped), event: { type: "end", state: "stopped" } }];
+  return [...events.slice(0, end), { cursor: events.length + 1, at: stopped, event: { type: "end", state: "stopped" } }];
 }
 
-/** The text written by now as one event, for someone who comes back. */
-function snapshot(events: readonly TimedEvent[], elapsed: number, after: number): RunEvent | undefined {
-  const parts: (TextPart | ReasoningPart)[] = [];
-  let cursor = 0;
-  let before = 0;
-  for (const { at, cursor: next, event } of events) {
-    if (at > elapsed || (event.type !== "text" && event.type !== "reasoning")) break;
-    const last = parts.at(-1);
-    if (last?.type === event.type) last.text += event.text;
-    else parts.push(event.type === "text" ? { type: "text", text: event.text } : { type: "reasoning", text: event.text, ms: 0 });
-    const part = parts.at(-1)!;
-    if (part.type === "reasoning") part.ms += at - before;
-    before = at;
-    cursor = next;
-  }
-  return cursor > after + 1 ? { cursor, event: { type: "snapshot", parts } } : undefined;
+/** The reply so far as one event, for someone who comes back. */
+function snapshot(run: SampleRun, events: readonly RunEvent[], now: number, after: number): RunEvent | undefined {
+  const written = events.filter(({ at, event }) => at <= now && (event.type === "text" || event.type === "reasoning"));
+  const last = written.at(-1);
+  if (!last || last.cursor < after + (after ? 2 : 1)) return undefined;
+  const { parts } = written.reduce(applyEvent, {
+    role: "assistant", id: "", parentId: "", createdAt: 0, model: "", status: "streaming", parts: run.before, responses: [],
+    run: { id: "", cursor: 0, at: run.startedAt, state: "open" },
+  } satisfies AssistantMessage as AssistantMessage);
+  return { ...last, event: { type: "snapshot", parts } };
 }
 
 async function expire(storage: KeyValues, now: number) {

@@ -2,20 +2,19 @@
 // another tab or device wrote meanwhile.
 import { type ChatRecord, type ChatStorage, RevisionConflict } from "./storage";
 import { decode, encode, encodeMessage, type Head, headOf, mergeHead, mergeMessage } from "./stored";
-import type { ChatSettings, Conversation, Message } from "./types";
-
-/** Stands for the account itself, whose one record is its settings. */
-const SETTINGS = "settings";
+import { ChatError, type ChatSettings, type Conversation, type Message, type TurnStore } from "./types";
 
 export interface RecordsOptions {
   storage: ChatStorage;
+  /** The account's id. It is also the place of the settings. */
+  account: string;
   find: (id: string) => Conversation | undefined;
   /** Takes over what another tab or device wrote. */
   update: (id: string, change: (conversation: Conversation) => Conversation) => void;
   onUnsaved: (unsaved: boolean) => void;
 }
 
-export function createRecords({ storage, find, update, onUnsaved }: RecordsOptions) {
+export function createRecords({ storage, account, find, update, onUnsaved }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const messages = new Map<string, Message>();
@@ -49,36 +48,78 @@ export function createRecords({ storage, find, update, onUnsaved }: RecordsOptio
     }
   };
 
-  const writeMessage = async (chat: string, message: Message) => {
-    for (const part of message.parts) {
+  /** What is not stored yet. A reply is the service's to write until its run is over. */
+  const changed = ({ messages: all }: Conversation) => all.filter((message) => {
+    const stored = messages.get(message.id);
+    return message !== stored && (message.role === "user" || message.run.state === "over")
+      && !(stored && encodeMessage(stored) === encodeMessage(message));
+  });
+
+  const writeImages = async (chat: string, { parts }: Message) => {
+    for (const part of parts) {
       if (part.type !== "image" || images.has(part.id)) continue;
       await storage.writeBlob(chat, part.id, part.dataUrl);
       images.add(part.id);
     }
-    const stored = await put(chat, message.id, message, encodeMessage, mergeMessage);
+  };
+
+  const writeMessage = async (chat: string, message: Message) => {
+    await writeImages(chat, message);
+    let stored: Message;
+    try {
+      stored = await put(chat, message.id, message, encodeMessage, mergeMessage);
+    } catch (error) {
+      // Another device lets the reply go on, which makes this change out of date.
+      if (error instanceof ChatError && error.kind === "busy") return;
+      throw error;
+    }
     messages.set(message.id, stored);
     if (stored !== message) {
       update(chat, (conversation) => ({
-        ...conversation, messages: conversation.messages.map((ours) => ours.id === stored.id ? mergeMessage(stored, ours) : ours),
+        ...conversation, messages: conversation.messages.map((ours) =>
+          ours.id !== stored.id || (ours.role === "assistant" && ours.run.state !== "over") ? ours : mergeMessage(stored, ours)),
       }));
     }
+  };
+
+  /** The chat's summary, when it differs from the stored one. */
+  const nextHead = (conversation: Conversation): Head | undefined => {
+    const base = heads.get(conversation.id);
+    const head: Head = {
+      ...base, ...headOf(conversation),
+      unfinished: conversation.body ? base?.unfinished
+        : conversation.messages.some((message) => message.role === "assistant" && message.run.state !== "over") || undefined,
+    };
+    return JSON.stringify(head) === JSON.stringify(base) ? undefined : head;
   };
 
   /** Messages first, so a chat in the list always has them. */
   const writeChat = async (id: string) => {
     const conversation = find(id);
     if (!conversation) return;
-    for (const message of conversation.messages) if (messages.get(message.id) !== message) await writeMessage(id, message);
+    for (const message of changed(conversation)) await writeMessage(id, message);
     const base = heads.get(id);
-    const head: Head = {
-      ...headOf(conversation),
-      unfinished: conversation.body ? base?.unfinished
-        : conversation.messages.some((message) => message.role === "assistant" && message.run.state !== "over") || undefined,
-    };
-    if (JSON.stringify(head) === JSON.stringify(base)) return;
+    const head = nextHead(conversation);
+    if (!head) return;
     const stored = await put(id, id, head, encode, (theirs, ours) => mergeHead(base, theirs, ours));
     heads.set(id, stored);
     if (stored !== head) update(id, (current) => ({ ...current, ...headOf(mergeHead(head, stored, headOf(current))) }));
+  };
+
+  /** A message as it is stored, with its images. */
+  const open = async (record: ChatRecord): Promise<Message> => {
+    const message = decode<Message>(record.data);
+    const parts = await Promise.all(message.parts.map(async (part) => {
+      if (part.type !== "image") return part;
+      const dataUrl = await storage.readBlob(record.chat, part.id);
+      if (!dataUrl) throw new Error("An image of this chat is missing.");
+      images.add(part.id);
+      return { ...part, dataUrl };
+    }));
+    const whole = { ...message, parts };
+    known(record);
+    messages.set(message.id, whole);
+    return whole;
   };
 
   return {
@@ -91,7 +132,7 @@ export function createRecords({ storage, find, update, onUnsaved }: RecordsOptio
       for (const record of await storage.heads()) {
         try {
           known(record);
-          if (record.chat === SETTINGS) {
+          if (record.chat === account) {
             settings = decode<ChatSettings>(record.data);
             continue;
           }
@@ -108,21 +149,44 @@ export function createRecords({ storage, find, update, onUnsaved }: RecordsOptio
 
     /** One chat's messages with their images, oldest first. */
     async messages(chat: string): Promise<Message[]> {
-      const found = await Promise.all((await storage.records(chat)).filter(({ id }) => id !== chat).map(async (record) => {
-        const message = decode<Message>(record.data);
-        const parts = await Promise.all(message.parts.map(async (part) => {
-          if (part.type !== "image") return part;
-          const dataUrl = await storage.readBlob(chat, part.id);
-          if (!dataUrl) throw new Error("An image of this chat is missing.");
-          images.add(part.id);
-          return { ...part, dataUrl };
-        }));
-        const whole = { ...message, parts };
-        known(record);
-        messages.set(message.id, whole);
-        return whole;
-      }));
+      const found = await Promise.all((await storage.records(chat)).filter(({ id }) => id !== chat).map(open));
       return found.sort((a, b) => a.createdAt - b.createdAt);
+    },
+
+    /** One message as it is stored now. */
+    async message(chat: string, id: string): Promise<Message | undefined> {
+      const record = await storage.record(chat, id);
+      return record && open(record);
+    },
+
+    /**
+     * Starts the run of a reply, which stores the chat's unsaved records in the
+     * same step. `send` tells whether it did. What it did not store is saved on its own.
+     */
+    start<T extends { created: boolean }>(id: string, replyId: string, send: (store: TurnStore) => Promise<T>): Promise<T> {
+      const started = writes.then(async () => {
+        const conversation = find(id);
+        const reply = conversation?.messages.find((message) => message.id === replyId);
+        if (!conversation || !reply?.parentId) throw new ChatError("interrupted", "The chat was deleted.");
+        const unsent = changed(conversation);
+        for (const message of unsent) await writeImages(id, message);
+        const head = nextHead(conversation);
+        const next = (record: string, data: string): ChatRecord => ({ chat: id, id: record, revision: (revisions.get(place(id, record)) ?? 0) + 1, data });
+        const records = [...unsent.map((message) => next(message.id, encodeMessage(message))), ...(head ? [next(id, encode(head))] : [])];
+        const result = await send({
+          chat: id, records,
+          reply: { id: replyId, parentId: reply.parentId, createdAt: reply.createdAt, baseRevision: revisions.get(place(id, replyId)) ?? 0 },
+        });
+        if (result.created) {
+          records.forEach(known);
+          for (const message of unsent) messages.set(message.id, message);
+          if (head) heads.set(id, head);
+        }
+        return result;
+      });
+      writes = started.then(() => {}, () => {});
+      enqueue(id, () => writeChat(id));
+      return started;
     },
 
     /** The only way a chat reaches storage: a temporary or empty one never does. */
@@ -132,13 +196,13 @@ export function createRecords({ storage, find, update, onUnsaved }: RecordsOptio
     },
 
     saveSettings: (settings: ChatSettings) =>
-      enqueue(SETTINGS, async () => void await put(SETTINGS, SETTINGS, settings, encode, (_theirs, ours) => ours)),
+      enqueue(account, async () => void await put(account, account, settings, encode, (theirs, ours) => ({ ...theirs, ...ours }))),
 
     remove: (id: string) => enqueue(id, () => storage.remove(id)),
 
     /** Removes every chat, those this version cannot read included. */
     removeAll: () => enqueue("all", async () => {
-      for (const { chat } of await storage.heads()) if (chat !== SETTINGS) await storage.remove(chat);
+      for (const { chat } of await storage.heads()) if (chat !== account) await storage.remove(chat);
       unsaved.clear();
     }),
 

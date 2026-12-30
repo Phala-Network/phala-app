@@ -8,6 +8,8 @@ import type { Attachment, ChatModel, ChatState, ChatTransport } from "./engine/t
 export interface ChatStoreOptions {
   transport: ChatTransport;
   storage: ChatStorage;
+  /** The account's id at the service. */
+  account: string;
   /** The model chosen last, for a new chat. */
   model?: string;
   onModelChange?: (id: string) => void;
@@ -33,6 +35,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const engine: ChatEngine = createChatEngine({
     transport: options.transport,
     storage: options.storage,
+    account: options.account,
     onChange: (state) => publish(state),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),

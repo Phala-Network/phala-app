@@ -1,7 +1,7 @@
 /** One encrypted entry at the service, and one entry here: a message, or what the list shows of a chat. */
 export interface ChatRecord {
   chat: string;
-  /** Unique within the chat. The record that describes the chat has the chat's own id. */
+  /** Unique within the chat. The record that describes the chat has the chat's own id. The settings have the account's id as both. */
   id: string;
   /** Counts up from 1 with each write. */
   revision: number;
@@ -24,11 +24,16 @@ export class RevisionConflict extends Error {
  * memory must encrypt it on this device, bound to its chat, id and revision.
  */
 export interface ChatStorage {
-  /** The record that describes each chat. */
+  /** The record that describes each chat, and the settings. */
   heads(): Promise<ChatRecord[]>;
   /** Every record of one chat. */
   records(chat: string): Promise<ChatRecord[]>;
-  /** Writes the next revision. Throws `RevisionConflict` when the stored one is not the one before it. */
+  /** One record as it is now. */
+  record(chat: string, id: string): Promise<ChatRecord | undefined>;
+  /**
+   * Writes the next revision. Throws `RevisionConflict` when the stored one is not
+   * the one before it, and `ChatError` with `busy` for a reply the service still writes.
+   */
   write(record: ChatRecord): Promise<void>;
   /** An image, kept apart from its message and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
@@ -66,6 +71,7 @@ export function plainStorage(values: KeyValues, prefix = ""): ChatStorage {
   return {
     heads: async () => readAll((await list()).filter(([chat, id]) => chat === id)),
     records: async (chat) => readAll((await list()).filter(([owner]) => owner === chat)),
+    record: read,
     write({ chat, id, revision, data }) {
       const written = last.then(async () => {
         const current = await read(chat, id);

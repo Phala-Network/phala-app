@@ -948,9 +948,9 @@ test("an event stream is read whatever its chunks and line ends", async () => {
       controller.close();
     },
   });
-  const seen: string[] = [];
+  const seen: (string | undefined)[] = [];
   for await (const data of sseData(body)) seen.push(data);
-  expect(seen).toEqual(['{"a":"想"}', "one\ntwo"]);
+  expect(seen).toEqual([undefined, '{"a":"想"}', "one\ntwo"]);
 });
 
 test("the catalog's text models are listed with their limits", () => {

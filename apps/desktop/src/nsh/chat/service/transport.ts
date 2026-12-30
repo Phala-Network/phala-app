@@ -1,0 +1,83 @@
+// The engine's transport, over the chat service.
+import { sseData } from "../engine/sse";
+import { ChatError, type ChatTransport, type Receipt, type RunEvent } from "../engine/types";
+import { chatModels, contextOf } from "../engine/wire";
+import { fromUtf8, readAll } from "./bytes";
+import type { GatewayReport, SealedReply, ServicePlatform } from "./channel";
+import type { VaultChats } from "./chats";
+import { type Ask, refusedWith, type Service, type VaultService } from "./service";
+
+interface WireRun {
+  instance: string;
+  started_at: number;
+}
+
+export function serviceTransport({ service, inVault, chats, platform }: {
+  service: Service;
+  inVault: VaultService;
+  chats: VaultChats;
+  platform: ServicePlatform;
+}): ChatTransport {
+  /** Where runs live, as far as this device was told. */
+  const instances = new Map<string, string>();
+  /** Asks the instance that holds the run. */
+  const askRun = async (id: string, ask: Omit<Ask, "path" | "secret">, path = ""): Promise<SealedReply> => {
+    const send = () => inVault.send({ ...ask, path: `/v1/runs/${id}${path}`, instance: instances.get(id) });
+    try {
+      return await send();
+    } catch (error) {
+      const instance = refusedWith(error, "wrongInstance") ? error.answer.run?.instance : undefined;
+      if (!instance || instance === instances.get(id)) throw error;
+      instances.set(id, instance);
+      return send();
+    }
+  };
+  const reports = new Map<string, Promise<GatewayReport>>();
+  const reportOf = (digest: string) => {
+    let report = reports.get(digest);
+    if (!report) {
+      report = inVault.ask<GatewayReport>({ method: "GET", path: `/v1/gateway-reports/${digest}` });
+      reports.set(digest, report);
+      report.catch(() => reports.delete(digest));
+    }
+    return report;
+  };
+
+  return {
+    verify: service.verify,
+    listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
+    // Nothing is offered until `/v1/features` and `/v1/transcriptions` are asked here.
+    features: async () => ({}),
+    transcribe: async () => { throw new ChatError("service", "This is not offered yet."); },
+    async start(turn, signal) {
+      const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
+      const reply = await askRun(turn.id, {
+        method: "PUT", signal,
+        body: {
+          model: turn.model, messages: contextOf(turn), title: turn.title, store,
+          parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
+        },
+      });
+      const run: WireRun = JSON.parse(fromUtf8(await readAll(reply.body)));
+      instances.set(turn.id, run.instance);
+      const created = reply.status === 201;
+      if (created && store) await chats.keepTurn(store);
+      return { startedAt: run.started_at, created };
+    },
+    async *follow(id, after, signal) {
+      const { body } = await askRun(id, { method: "GET", signal }, `/events?after=${after}`);
+      try {
+        for await (const data of sseData(body)) yield data === undefined ? "alive" : JSON.parse(data) as RunEvent;
+      } catch (error) {
+        throw error instanceof ChatError ? error : new ChatError("interrupted", "The connection was lost.");
+      }
+    },
+    cancel: async (id) => void await askRun(id, { method: "POST" }, "/cancel"),
+    async check(receipt: Receipt) {
+      const digest = receipt.workload_keyset_digest;
+      if (typeof digest !== "string") return { state: "failed", detail: "The receipt names no gateway." };
+      const detail = await platform.refuteReceipt(receipt, await reportOf(digest));
+      return detail === undefined ? { state: "verified" } : { state: "failed", detail };
+    },
+  };
+}

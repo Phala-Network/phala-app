@@ -37,6 +37,7 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::aci::tls::is_pin_mismatch;
+use crate::aci::verifier::GatewayRelease;
 use crate::args::ServeArgs;
 use crate::checks::{BodyDigest, EstablishedIdentity, RequiredClaim, VerifierPolicy};
 use crate::client::AciClient;
@@ -625,6 +626,8 @@ async fn run_inner(args: ServeArgs) -> Result<i32, String> {
                 "policy": {
                     "enforce_verified": !args.allow_unverified,
                     "accepted_composes": args.policy.accepted_composes,
+                    "accepted_releases": args.policy.accepted_releases.iter()
+                        .map(GatewayRelease::name).collect::<Vec<_>>(),
                     "accepted_subjects": args.policy.accepted_subjects,
                     "accepted_dstack_kms_root_public_keys":
                         args.policy.accepted_dstack_kms_root_public_keys,

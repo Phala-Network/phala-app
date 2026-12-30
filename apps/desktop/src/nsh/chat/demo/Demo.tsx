@@ -1,5 +1,5 @@
 // Chat with a made-up account and sample replies, for previews without the service.
-import { effect, signal, Storage, Text, View } from "nsh";
+import { signal, Storage, Text, View } from "nsh";
 import { Icon, icons, Menu, MenuItem, MenuSeparator, MenuText, toneColor } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { type Account, type AccountStore, createAccountStore } from "../account-store";
@@ -8,26 +8,28 @@ import { ChatPage } from "../ChatPage";
 import { t } from "../i18n";
 import type { AppearanceSetting } from "../SettingsSheet";
 import { type ChatHost, createChatStore } from "../store";
+import { lastSelected, rememberSelected } from "../tab";
+import { VaultPage } from "../VaultPage";
 import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
 import { samples, suggestions } from "./samples";
+import { type SampleVaultState, sampleVault } from "./vault";
 
 const MODEL = "chat.model";
-/** The chat this tab shows, for a reload. A new tab has none and opens a new chat. */
-const SELECTED = "chat.selected";
-const tab = typeof sessionStorage === "undefined" ? undefined : sessionStorage;
 
 const STATES: readonly DemoState[] = [
   "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "nearlyFull", "tooLong",
   "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long",
 ];
 
+const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked", "failed", "tampered", "stopped"];
+
 /** These show in a reply, so choosing one asks a question. */
 const IN_REPLY: readonly DemoState[] = ["outOfCredit", "nearlyFull", "tooLong", "unverified", "cutOff", "lost"];
 /** These change what is stored, so the page starts over. */
 const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long"];
 
-function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onSignOut?: () => void; onRestart?: () => void }) {
+function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onVault?: (state: SampleVaultState) => void; onSignOut?: () => void; onRestart?: () => void }) {
   return (
     <Menu align="end" trigger={
       <View role="button" focusable accessibilityLabel={t("demo.label")} hitSlop={8} class="h-7 shrink-0 flex-row items-center gap-1 rounded-full bg-warning/15 px-2.5 hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring">
@@ -41,6 +43,8 @@ function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => v
         <Each of={STATES} >
           {(state) => <MenuItem label={t(`demo.state.${state()}`)} checked={props.state === state()} onSelect={() => props.onChange?.(state())} />}
         </Each>
+        <MenuSeparator />
+        <Each of={VAULT_STATES}>{(state) => <MenuItem label={t(`demo.vault.${state()}`)} checked={false} onSelect={() => props.onVault?.(state())} />}</Each>
         <MenuItem label={t("demo.signedOut")} checked={false} onSelect={() => props.onSignOut?.()} />
         <MenuSeparator />
         <MenuItem label={t("demo.restart")} icon={icons.rotateCw} onSelect={() => props.onRestart?.()} />
@@ -62,26 +66,27 @@ function Chat(props: {
   host: ChatHost;
 }) {
   const storage = sampleStorage(props.account, props.state, Storage, Date.now());
+  const transport = sampleService({
+    state: () => props.state, storage: Storage, chats: storage,
+    models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
+  });
   const store = createChatStore({
     account: props.account.id,
     device: Storage,
-    transport: sampleService({
-      state: () => props.state, storage: Storage, chats: storage,
-      models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
-    }),
+    transport,
     storage,
-    selected: tab?.getItem(SELECTED) ?? undefined,
+    selected: lastSelected(),
     model: props.model,
     onModelChange: props.onModel,
     online: () => props.state !== "offline",
     host: props.host,
   });
-  effect(() => {
-    const { id, temporary, messages: { length } } = store.selected();
-    if (store.history().state !== "ready") return;
-    if (length && !temporary) tab?.setItem(SELECTED, id);
-    else tab?.removeItem(SELECTED);
-  });
+  rememberSelected(store);
+  const vault = sampleVault({ vault: props.account.id, transport, storage });
+  const open = () => {
+    const state = vault.state();
+    return state.state === "open" && !state.canAddPasskey;
+  };
   const restart = async () => {
     store.removeAll();
     await store.engine.saved();
@@ -99,17 +104,24 @@ function Chat(props: {
       store.engine.send({ text: samples.quadratic.prompt }, store.model());
     } else if (state === "modelGone") store.engine.select("sample-kyoto");
   };
+  const corner = () => (
+    <DemoMenu state={props.state} onChange={(state) => void show(state)} onVault={vault.show}
+      onSignOut={() => void props.accounts.signOut()} onRestart={() => void restart()} />
+  );
   return (
-    <ChatPage
-      store={store}
-      accounts={props.accounts}
-      account={props.account}
-      appearance={props.appearance}
-      active={props.active}
-      sample={t("demo.sample")}
-      suggestions={suggestions}
-      corner={<DemoMenu state={props.state} onChange={(state) => void show(state)} onSignOut={() => void props.accounts.signOut()} onRestart={() => void restart()} />}
-    />
+    <If when={open()} else={<VaultPage vault={vault} accounts={props.accounts} corner={corner()} />}>
+      <ChatPage
+        store={store}
+        accounts={props.accounts}
+        account={props.account}
+        vault={vault}
+        appearance={props.appearance}
+        active={props.active}
+        sample={t("demo.sample")}
+        suggestions={suggestions}
+        corner={corner()}
+      />
+    </If>
   );
 }
 

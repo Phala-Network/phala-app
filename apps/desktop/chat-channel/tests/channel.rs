@@ -1,0 +1,163 @@
+//! The channel against a service on test hardware, over a real socket.
+
+mod service;
+
+use chat_channel::{Channel, ChannelError, Credential, GatewayRelease, Reply, Request, Verifier};
+use service::{Fault, Service};
+
+fn channel(service: &Service) -> Channel {
+    with_release(service, &service.release)
+}
+
+fn with_release(service: &Service, release: &str) -> Channel {
+    let release = GatewayRelease::parse(release.as_bytes()).unwrap();
+    let verifier = Verifier::new(vec![release])
+        .with_test_root(service.collateral.clone(), service.root.clone());
+    Channel::new(&service.origin, verifier).unwrap()
+}
+
+async fn get(channel: &Channel, path: &str) -> Result<Reply, ChannelError> {
+    let request = Request {
+        method: "GET".to_owned(),
+        path: path.to_owned(),
+        headers: vec![("x-access-secret".to_owned(), "secret".to_owned())],
+        body: Vec::new(),
+    };
+    let credential = Credential {
+        issuer: "phala".to_owned(),
+        token: "token".to_owned().into(),
+    };
+    channel.send(&request, Some(&credential)).await
+}
+
+async fn text(mut reply: Reply) -> Result<String, ChannelError> {
+    let mut all = Vec::new();
+    while let Some(piece) = reply.read().await? {
+        all.extend(piece);
+    }
+    Ok(String::from_utf8(all).unwrap())
+}
+
+fn passed(channel: &Channel) -> Vec<(&'static str, bool)> {
+    let proof = channel.proof().unwrap();
+    let checks = proof.checks.iter();
+    checks.map(|check| (check.id, check.passed)).collect()
+}
+
+const REPORT: &str = "GET /v1/aci/attestation signed out";
+const HELLO: &str = "GET /hello phala token secret";
+
+#[tokio::test]
+async fn a_request_is_signed_in_inside_the_seal_of_a_verified_service() {
+    let service = Service::start().await;
+    let channel = channel(&service);
+    for _ in 0..2 {
+        let reply = get(&channel, "/hello").await.unwrap();
+        assert_eq!(text(reply).await.unwrap(), "hello");
+    }
+    // One check for both requests, and without the credential.
+    assert_eq!(service.seen(), [REPORT, HELLO, HELLO]);
+    let all = [("hardware", true), ("release", true), ("key", true)];
+    assert_eq!(passed(&channel), all);
+}
+
+#[tokio::test]
+async fn a_service_that_is_not_verified_gets_nothing() {
+    for (fault, failed) in [
+        (Fault::Hardware, "hardware"),
+        (Fault::Nonce, "hardware"),
+        (Fault::Expired, "hardware"),
+        (Fault::Key, "key"),
+    ] {
+        let service = Service::start().await;
+        service.set(fault);
+        let channel = channel(&service);
+        let sent = get(&channel, "/hello").await;
+        assert!(
+            matches!(sent, Err(ChannelError::Attestation(_))),
+            "{fault:?}"
+        );
+        assert!(passed(&channel).contains(&(failed, false)), "{fault:?}");
+        assert_eq!(service.seen(), [REPORT]);
+
+        // It is asked again, so a service that is repaired works.
+        service.set(Fault::None);
+        assert!(get(&channel, "/hello").await.is_ok());
+    }
+
+    let service = Service::start().await;
+    let other = service.release.replace("\"vcpus\":4", "\"vcpus\":8");
+    assert_ne!(other, service.release);
+    let channel = with_release(&service, &other);
+    assert!(get(&channel, "/hello").await.is_err());
+    let only = [("hardware", true), ("release", false), ("key", true)];
+    assert_eq!(passed(&channel), only);
+    assert_eq!(service.seen(), [REPORT]);
+}
+
+#[tokio::test]
+async fn an_answer_arrives_as_it_is_written_and_whole() {
+    let service = Service::start().await;
+    let channel = channel(&service);
+    let mut reply = get(&channel, "/endless").await.unwrap();
+    assert_eq!(reply.read().await.unwrap().unwrap(), b"word ");
+    drop(reply);
+    let long = text(get(&channel, "/long").await.unwrap()).await.unwrap();
+    assert_eq!(long, service::long());
+}
+
+#[tokio::test]
+async fn an_answer_that_was_cut_or_changed_is_an_error() {
+    for (fault, expected) in [
+        (Fault::Cut, ChannelError::Incomplete),
+        (Fault::Tampered, ChannelError::InvalidResponse),
+    ] {
+        let service = Service::start().await;
+        let channel = channel(&service);
+        channel.confirm().await.unwrap();
+        service.set(fault);
+        let answer = match get(&channel, "/hello").await {
+            Ok(reply) => text(reply).await,
+            Err(error) => Err(error),
+        };
+        assert_eq!(answer, Err(expected));
+    }
+}
+
+#[tokio::test]
+async fn a_request_the_service_refused_to_open_is_not_sent_again() {
+    let service = Service::start().await;
+    let channel = channel(&service);
+    channel.confirm().await.unwrap();
+    service.set(Fault::KeyRefused);
+    let sent = get(&channel, "/hello").await;
+    assert_eq!(sent.err(), Some(ChannelError::OhttpKey));
+    service.set(Fault::None);
+    assert!(get(&channel, "/hello").await.is_ok());
+    // The key was confirmed again, for the later request alone.
+    assert_eq!(service.seen(), [REPORT, REPORT, HELLO]);
+}
+
+#[tokio::test]
+async fn a_device_with_a_slow_clock_still_works() {
+    let service = Service::start().await;
+    service.set(Fault::Clock);
+    assert!(get(&channel(&service), "/hello").await.is_ok());
+}
+
+#[tokio::test]
+async fn an_address_or_header_that_would_leak_is_refused() {
+    for address in ["http://chat.example", "http://127.0.0.1.example", "chat"] {
+        assert!(Channel::new(address, Verifier::new(Vec::new())).is_err());
+    }
+    let service = Service::start().await;
+    let request = Request {
+        method: "GET".to_owned(),
+        path: "/hello".to_owned(),
+        headers: vec![("Authorization".to_owned(), "Bearer other".to_owned())],
+        body: Vec::new(),
+    };
+    let sent = channel(&service).send(&request, None).await;
+    assert!(matches!(sent, Err(ChannelError::UnsupportedRequest(_))));
+    assert!(service.seen().is_empty());
+}

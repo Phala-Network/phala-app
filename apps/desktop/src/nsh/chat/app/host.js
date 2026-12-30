@@ -5,6 +5,10 @@ export const createHost = (player) => {
   return {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
+      if (name === "page.address") return location.href;
+      if (name === "page.go" && typeof value === "string" && /^https?:/.test(value)) return location.assign(value);
+      // Takes a sign-in's code out of the address and the history.
+      if (name === "page.dropQuery") return history.replaceState(null, "", location.pathname);
       if (name === "microphone.start") return microphone.start();
       if (name === "microphone.stop") return microphone.stop();
       if (name === "microphone.cancel") return microphone.cancel();

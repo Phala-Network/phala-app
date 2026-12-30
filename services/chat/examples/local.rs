@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("The service listens on http://{address}");
 
     let laptop = Device::new(address, "redpill", &format!("sk-{}", uuid::Uuid::new_v4())).await;
-    laptop.set_first_key().await;
+    laptop.make_vault().await;
     let chat = ChatOnDevice::new(&laptop);
     let (run, reply, start) = chat.first_run("slow", "Hello");
     let path = format!("/v1/runs/{run}");

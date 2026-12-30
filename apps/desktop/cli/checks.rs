@@ -22,7 +22,8 @@ use crate::aci::keys::verify_receipt_signature;
 use crate::aci::receipt::receipt_signing_input;
 use crate::aci::types::{AttestationReport, WorkloadKeyset};
 use crate::aci::verifier::{
-    appraise_report, AppraisalInputs, CheckId, CheckResult, CustodyEvidence, CustodyPolicy, Outcome,
+    appraise_report, AppraisalInputs, CheckId, CheckResult, CustodyEvidence, CustodyPolicy,
+    GatewayRelease, Outcome,
 };
 pub use crate::aci::verifier::{ChannelEvidence, QuoteSource};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -54,6 +55,9 @@ pub struct VerifierPolicy {
     /// verified and reported, not pinned — the operator appraises the
     /// provenance themselves.
     pub accepted_composes: Vec<String>,
+    /// Gateway releases this caller accepts. If given, the machine must match
+    /// one of them whole, boot measurements included.
+    pub accepted_releases: Option<Vec<GatewayRelease>>,
     /// The §9.1(5) custody policy. Without one, id-5 is an honest skip.
     pub custody: Option<CustodyPolicy>,
 }
@@ -133,6 +137,7 @@ pub async fn run_report_checks(
         expiry_waived: cx.expiry_skipped,
         quote: cx.quote,
         accepted_composes: &cx.policy.accepted_composes,
+        accepted_releases: cx.policy.accepted_releases.as_deref(),
         custody: match &cx.policy.custody {
             Some(policy) => CustodyEvidence::DstackKms { policy },
             None => CustodyEvidence::NotConfigured {
@@ -827,6 +832,7 @@ mod tests {
 
     static NO_POLICY: VerifierPolicy = VerifierPolicy {
         accepted_composes: Vec::new(),
+        accepted_releases: None,
         custody: None,
     };
 

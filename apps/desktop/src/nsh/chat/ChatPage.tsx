@@ -23,6 +23,8 @@ import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { type Places, Transcript } from "./Transcript";
+import type { VaultStore } from "./vault-store";
+import { tellDeletionStopped } from "./VaultSettings";
 
 /** From this width the conversations stay beside the chat. A phone turned on its side is too low for that. */
 const WIDE = 768;
@@ -32,6 +34,8 @@ export function ChatPage(props: {
   accounts: AccountStore;
   account: Account;
   appearance: AppearanceSetting;
+  /** The key to the chats, where the service keeps them. */
+  vault?: VaultStore;
   /** Says that everything shown is sample data, beside each encryption state. */
   sample?: string;
   /** Prompts a new chat offers. */
@@ -94,6 +98,8 @@ export function ChatPage(props: {
     // Beside other pages, the app's own settings have this key.
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
+
+  if (props.vault) tellDeletionStopped(props.vault);
 
   // The end of a reply is silent for who does not see it.
   let before = { id: "", streaming: false };
@@ -200,7 +206,7 @@ export function ChatPage(props: {
       <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} chatOnly={Boolean(props.active)} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

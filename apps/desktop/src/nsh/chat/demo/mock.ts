@@ -30,13 +30,12 @@ export const MODELS: readonly ChatModel[] = [
 export function mockAccounts(onBilling: () => void): AccountService {
   const accounts: Record<AccountProvider, Account> = {
     redpill: {
-      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspaceId: "personal",
-      workspaces: [{ id: "personal", name: "Personal" }, { id: "studio", name: "Harbor Studio" }],
+      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspace: "Personal",
       plan: { name: "Pro", usedPercent: 38, resets: "Monday" }, balanceUsd: 12.4,
     },
     phala: {
-      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspaceId: "alex",
-      workspaces: [{ id: "alex", name: "Alex's workspace" }], balanceUsd: 25,
+      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspace: "Alex's workspace",
+      balanceUsd: 25,
     },
   };
   let current: AccountProvider | undefined = "redpill";
@@ -47,10 +46,6 @@ export function mockAccounts(onBilling: () => void): AccountService {
       return accounts[(current = provider)];
     },
     async signOut() { current = undefined; },
-    async useWorkspace(id) {
-      const provider = current ?? "redpill";
-      return (accounts[provider] = { ...accounts[provider], workspaceId: id });
-    },
     async openBilling() { onBilling(); },
   };
 }

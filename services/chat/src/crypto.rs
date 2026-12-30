@@ -21,6 +21,7 @@ pub const OVERHEAD: usize = 1 + NONCE_LEN + 16;
 /// sorted order, and ids and small integers have one form only.
 #[derive(Clone, Copy, Serialize)]
 pub struct RecordPlace {
+    /// The vault, under the name the format gives it.
     account: Uuid,
     chat: Uuid,
     record: Uuid,
@@ -29,9 +30,9 @@ pub struct RecordPlace {
 }
 
 impl RecordPlace {
-    pub fn new(account: Uuid, chat: Uuid, record: Uuid, revision: i64) -> Self {
+    pub fn new(vault: Uuid, chat: Uuid, record: Uuid, revision: i64) -> Self {
         Self {
-            account,
+            account: vault,
             chat,
             record,
             revision,
@@ -100,17 +101,17 @@ mod tests {
     #[test]
     fn a_record_opens_only_unchanged_and_at_its_own_place() {
         let key = ChatKey::new(Zeroizing::new([7; 32]));
-        let [account, chat, record, other] = [1, 2, 3, 4].map(Uuid::from_u128);
-        let place = RecordPlace::new(account, chat, record, 5);
+        let [vault, chat, record, other] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let place = RecordPlace::new(vault, chat, record, 5);
         let sealed = key.seal(place, b"hello");
         assert_eq!(sealed.len(), 5 + OVERHEAD);
         assert_eq!(&key.open(place, &sealed).unwrap()[..], b"hello");
 
         for elsewhere in [
             RecordPlace::new(other, chat, record, 5),
-            RecordPlace::new(account, other, record, 5),
-            RecordPlace::new(account, chat, other, 5),
-            RecordPlace::new(account, chat, record, 4),
+            RecordPlace::new(vault, other, record, 5),
+            RecordPlace::new(vault, chat, other, 5),
+            RecordPlace::new(vault, chat, record, 4),
         ] {
             assert!(key.open(elsewhere, &sealed).is_err());
         }
@@ -128,10 +129,9 @@ mod tests {
 
     #[test]
     fn the_associated_data_is_the_documented_form() {
-        let [account, chat, record] = [1, 2, 3].map(Uuid::from_u128);
+        let [vault, chat, record] = [1, 2, 3].map(Uuid::from_u128);
         assert_eq!(
-            String::from_utf8(RecordPlace::new(account, chat, record, 5).associated_data())
-                .unwrap(),
+            String::from_utf8(RecordPlace::new(vault, chat, record, 5).associated_data()).unwrap(),
             r#"{"account":"00000000-0000-0000-0000-000000000001","chat":"00000000-0000-0000-0000-000000000002","record":"00000000-0000-0000-0000-000000000003","revision":5,"v":1}"#,
         );
     }

@@ -7,3 +7,4 @@
 /runtime/web-dist/
 /src-tauri/binaries/*
 /src-tauri/icons/Assets.car
+/src/nsh/chat/service/web/

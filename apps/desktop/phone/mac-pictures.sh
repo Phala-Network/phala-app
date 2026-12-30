@@ -12,6 +12,15 @@ nsh run AppWithChat.tsx &
 app=$!
 trap 'kill $app' EXIT
 
+# The owner, layer and size of every window there is.
+windows() {
+  swift - <<'SWIFT'
+import CoreGraphics
+for window in CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as! [[String: Any]] {
+  print(window["kCGWindowOwnerName"] ?? "", window["kCGWindowLayer"] ?? "", window["kCGWindowIsOnscreen"] ?? "hidden", window["kCGWindowBounds"] ?? "")
+}
+SWIFT
+}
 # The app's window, once there is one. The first start builds its native module.
 window() {
   swift - <<'SWIFT'
@@ -29,7 +38,12 @@ for _ in {1..120}; do
   [ -z "$id" ] || break
   sleep 10
 done
-[ -n "$id" ] || { echo "no window"; exit 1; }
+if [ -z "$id" ]; then
+  echo "no window of the app; all windows:"
+  windows
+  screencapture -x "$shots/no-window.png"
+  exit 1
+fi
 
 for dark in false true; do
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark"

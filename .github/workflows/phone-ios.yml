@@ -155,7 +155,7 @@ jobs:
           say -v Samantha -o "$RUNNER_TEMP/spoken.wav" --file-format=WAVE --data-format=LEI16@16000 "The weather is nice today."
           SPOKEN="$RUNNER_TEMP/spoken.wav" cargo test --locked --no-fail-fast -p apple-speech -- --include-ignored --nocapture
           rustup target add aarch64-apple-ios
-          cargo test --locked -p apple-speech --no-run --target aarch64-apple-ios
+          IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo test --locked -p apple-speech --no-run --target aarch64-apple-ios
       - name: Keep a key in the Mac's own Keychain
         if: ${{ !cancelled() }}
         run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact

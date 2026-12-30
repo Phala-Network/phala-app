@@ -686,7 +686,7 @@ components:
         status:
           type: string
           enum: [streaming, done, stopped, interrupted, error]
-          description: The service writes `streaming` until the end. If the run is `interrupted`, only the run says so, and a client may write it.
+          description: The service writes `streaming` until the model finished. If the run is `interrupted`, only the run says so, and a client may write it.
         truncated: {type: boolean, description: The model reached its output limit. Absent when false.}
         error: {$ref: "#/components/schemas/ReplyError"}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}

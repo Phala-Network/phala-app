@@ -76,7 +76,8 @@ function createMicrophone(player) {
         reader.onerror = () => reject(new Error("failed"));
         reader.readAsDataURL(new Blob(pieces));
       });
-      return { type: recorder.mimeType, data: address.slice(address.indexOf(",") + 1) };
+      // Firefox names the type only on what it recorded.
+      return { type: pieces[0]?.type || recorder.mimeType, data: address.slice(address.indexOf(",") + 1) };
     },
   };
 }

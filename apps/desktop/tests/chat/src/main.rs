@@ -8,11 +8,12 @@ mod gateway;
 mod guest;
 mod operator;
 mod sign_in;
+mod web_search;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
-    Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig,
+    SourceProvenance, Timing,
 };
 use serde_json::json;
 use sqlx::{PgPool, postgres::PgConnectOptions};
@@ -39,6 +40,7 @@ async fn main() {
         .unwrap();
     let (gateway, gateway_release) = gateway::serve(&vendor).await;
     let issuers = sign_in::serve().await;
+    let provider = web_search::serve().await;
     let operator = operator::serve(PgPool::connect_lazy_with(database.clone())).await;
 
     let machine = Machine::running(&vendor, "chat");
@@ -78,6 +80,12 @@ async fn main() {
                 issuer(IssuerKind::Redpill, "/redpill/account"),
                 issuer(IssuerKind::Phala, "/phala/self"),
             ],
+            transcription_model: Some("speech".into()),
+            search: Some(SearchConfig {
+                address: format!("http://{provider}/search").parse().unwrap(),
+                key: "test".to_owned().into(),
+                per_day: 50,
+            }),
             origins: vec![web.parse().unwrap()],
             timing: Timing::default(),
         };

@@ -8,7 +8,12 @@ export default defineConfig({
   workers: 4,
   timeout: 90_000,
   expect: { timeout: 10_000 },
-  projects: ["chromium", "firefox", "webkit"].map((browserName) => ({ name: browserName, use: { browserName } })),
+  projects: Object.entries({
+    // With a microphone that beeps. WebKit has none for tests.
+    chromium: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+    firefox: { firefoxUserPrefs: { "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true } },
+    webkit: {},
+  }).map(([browserName, launchOptions]) => ({ name: browserName, use: { browserName, launchOptions } })),
   outputDir: "../../.nsh/run/results",
   // What `nsh package` made. Passkeys need a name: an address is no site for them.
   webServer: { command: "node tests/chat/serve.mjs .nsh/run/web/Phala 8123", cwd: "../..", url: "http://localhost:8123" },

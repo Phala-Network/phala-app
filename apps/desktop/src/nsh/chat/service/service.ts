@@ -31,6 +31,8 @@ export const refusedWith = (error: unknown, code: string): error is ServiceError
 export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
   /** Sent as JSON, unless it is bytes. */
   body?: object | Uint8Array;
+  /** The media type of the bytes, if they are not sealed data. */
+  type?: string;
   /** The access secret of the vault meant. */
   secret?: string;
   /** Another instance than the usual one. */
@@ -73,14 +75,14 @@ export function createService(platform: ServicePlatform, address: string) {
     return channel;
   };
 
-  const send = async ({ method, path, body, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
+  const send = async ({ method, path, body, type, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
     const origin = other ?? await instance();
     const bytes = body instanceof Uint8Array;
     let reply: SealedReply;
     try {
       reply = await channelTo(origin).send({
         method, path,
-        headers: { ...(body && { "content-type": bytes ? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }) },
+        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }) },
         body: body && (bytes ? body : utf8(JSON.stringify(body))),
       }, signal ?? AbortSignal.timeout(TIME_LIMIT));
     } catch (error) {

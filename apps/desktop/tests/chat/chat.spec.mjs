@@ -296,6 +296,35 @@ test("a project's file reaches the model, and is there again after a reload", as
   await expect(page.getByText("You said: Second I know the word lantern")).toBeVisible();
 });
 
+test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Curious");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Search the web").click();
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await send(page, "tides today");
+  const found = page.getByRole("button", { name: "Searched for “tides today” · Sources: 1" });
+  await expect(found).toBeVisible();
+  await expect(page.getByText(/High at noon/)).toBeVisible();
+  // Both calls of the model have a receipt.
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.reload();
+  await found.click();
+  await expect(page.getByRole("link", { name: "1. About tides today, example.com" })).toBeVisible();
+});
+
+test("a recording becomes text in the message, which nobody sends but the user", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit", "It has no microphone for tests.");
+  await setUp(page, newUser());
+  await page.getByRole("button", { name: "Dictate" }).click();
+  await expect(page.getByText("0:02")).toBeVisible();
+  await page.getByRole("button", { name: "Stop and turn into text" }).click();
+  await expect(composer(page)).toHaveValue(/^Spoken as audio\/(webm|ogg|mp4)\.$/);
+  await expect(page.getByText("There is no valid proof")).toHaveCount(0);
+  await send(page, "Typed instead");
+  await expect(page.getByText("You said: Typed instead")).toBeVisible();
+});
+
 test("imported chats are saved, each once, and open on another device", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);

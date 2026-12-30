@@ -158,10 +158,10 @@ impl Job {
     /// Calls the model, and again after each search it asked for.
     async fn generate(&mut self, deadline: Instant, held: usize) -> Outcome {
         let mut added = Vec::new();
-        // Only the turns of a stored chat share one.
+        // Only the runs of a stored chat share one.
         let cache_key = match &self.store {
-            Some(store) if store.kind == RunKind::Reply => store.key.cache_key(),
-            _ => Uuid::new_v4().to_string(),
+            Some(store) => store.key.cache_key(),
+            None => Uuid::new_v4().to_string(),
         };
         for searches in 0.. {
             // The start or a search may have taken long, or the run was ended since.

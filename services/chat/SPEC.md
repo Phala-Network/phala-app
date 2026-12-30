@@ -52,7 +52,7 @@ Four rules stand behind the table:
 
 | Resource | Limit | For | At the limit | Test |
 | --- | --- | --- | --- | --- |
-| **Connections** | 4096, with 32 KiB of buffer each way; the container needs `nofile: 16384` for them | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place` |
+| **Connections** | 4096, with 32 KiB of buffer each way; the program does not start unless it may open 8192 files, so the compose sets `nofile: 16384` | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place`; `the_program_runs_from_its_settings` |
 | Time to send a request's head | 60 s | Connection | Closed | None: hyper's own |
 | Time a reader takes nothing | 20 s | Connection | Closed | The same as for connections |
 | **Request size** | 32 MiB for a run, 10 MiB for a blob or a recording, 4 MiB for others; which of them shows once it is open | Request | `tooLarge` | `limits_hold_for_runs_too`, `ohttp.rs`: `a_request_that_says_it_is_too_large_is_not_read` |
@@ -149,7 +149,7 @@ Worst case: somebody who holds a sign-in key for `d` days makes a person hold 8 
 - Before anything is sent, the gateway must show a fresh report that passes five checks: quote signed by the hardware vendor, nonce and keyset bound, not expired, one listed release matched as a whole (§6), which must list the gateway's host, and the TLS key of this very connection attested. Otherwise nothing is sent. The key is pinned, and the check repeats every 10 min and whenever the key changes. Hardware whose firmware the vendor calls outdated is accepted with a warning in the log.
 - Key custody needs no check of its own: the release names the KMS that gave the gateway its keys.
 - For both brands the service talks to one gateway, which serves only models that run in verified hardware. Requests send `aci_verified: true`.
-- Every model request names a `prompt_cache_key`, from which the gateway makes the fingerprint that its control plane sees (§7). Without one it would take the beginning of the conversation. The turns of a stored chat share a value derived from the chat's key; it cannot be guessed, nor traced to the chat's id. Temporary chats, summaries and titles have a random one for each run.
+- Every model request names a `prompt_cache_key`, from which the gateway makes the fingerprint that its control plane sees (§7). Without one it would take the beginning of the conversation. The turns and summaries of a stored chat share a value derived from the chat's key; it cannot be guessed, nor traced to the chat's id. Temporary chats and titles have a random one for each run.
 - Which machines may serve a model is decided by the gateway's signed list of model releases. The gateway holds a model to it only if the list names that model, so the service asks for the list with every check of the gateway, offers only the models that the list enforces, and sends nothing for any other. It relies on the list only if the gateway has confirmed within 24 hours that it is the newest.
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
 - A person is `(issuer, user id)`. The two brands are not merged. The id must be stable: without one the sign-in is refused, and a user name is never used instead.

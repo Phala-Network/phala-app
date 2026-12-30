@@ -9,8 +9,6 @@ mod distribution;
 #[cfg(target_os = "macos")]
 mod dock;
 mod permission;
-#[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
-mod previous;
 #[cfg(target_os = "macos")]
 mod previous;
 mod supervision;
@@ -221,7 +219,7 @@ async fn host() -> Native {
             tracing::warn!("Cannot enable the default Open at Login setting: {error}");
         }
         #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
-        supervision::skip_login_question_on_first_install();
+        previous::login::skip_on_first_install();
         let (send, receive) = oneshot::channel();
         *NOTICE.lock().await = Some(receive);
         let client =
@@ -394,7 +392,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
             runtime()?
                 .spawn(async {
                     let client = host().await.0;
-                    blocking(move || previous::replace(&client)).await
+                    blocking(move || previous::copy::replace(&client)).await
                 })
                 .await
                 .map_err(|_| FAILED)??;
@@ -524,11 +522,13 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
         }
         #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
         "has_previous_app" => {
-            return Ok(json!(blocking(|| Ok(previous::find().is_some())).await?));
+            return Ok(json!(
+                blocking(|| Ok(previous::copy::find().is_some())).await?
+            ));
         }
         #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
         "take_login_question" => {
-            return Ok(json!(blocking(supervision::take_login_question).await?));
+            return Ok(json!(blocking(previous::login::take_question).await?));
         }
         "take_supervision_notice" => {
             if let Some(notice) = NOTICE.lock().await.take() {

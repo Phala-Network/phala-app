@@ -1,4 +1,4 @@
-//! The copy of this app from before its bundle identifier changed. Installing
+//! The copy of this app from before its bundle identifier changed: installing
 //! this version from the disk image leaves `Private AI Proxy.app` beside
 //! `Phala.app`, and its background service keeps this one from starting.
 
@@ -147,11 +147,11 @@ mod tests {
         assert!(!is_previous(&bundle, "ABCDE12345"));
     }
 
-    /// `PAP_PREVIOUS_APP` is the app from the published 0.17.0 disk image.
+    /// `PREVIOUS_APP` is the app from the published 0.17.0 disk image.
     #[test]
     #[ignore = "needs a published release"]
     fn the_published_app_is_ours_only_for_its_team() {
-        let bundle = PathBuf::from(std::env::var_os("PAP_PREVIOUS_APP").unwrap());
+        let bundle = PathBuf::from(std::env::var_os("PREVIOUS_APP").unwrap());
         assert!(is_previous(&bundle, &team(&bundle).unwrap()));
         assert!(!is_previous(&bundle, "ABCDE12345"));
     }

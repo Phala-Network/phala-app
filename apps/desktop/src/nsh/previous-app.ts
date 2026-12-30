@@ -6,8 +6,9 @@ import { api, backendConnected, report } from "./session";
  * Finishes the move to the macOS app's new bundle identifier: offers to remove
  * the previous copy a disk image install leaves, then, once this copy's own
  * service answers, asks about Open at Login, which macOS keeps per identifier.
+ * Goes with ext/pap-host/src/previous.
  */
-export function offerPreviousAppRemoval() {
+export function finishMoveFromPreviousApp() {
   const previous = api.previousApp;
   if (!previous) return;
   const alone = signal(false);

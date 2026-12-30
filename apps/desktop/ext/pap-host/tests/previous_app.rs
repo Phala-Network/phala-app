@@ -2,9 +2,9 @@
 //! the Trash. The test's own executable is that app when it runs from a bundle.
 
 #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
-#[path = "../src/previous.rs"]
+#[path = "../src/previous/copy.rs"]
 #[allow(dead_code, unused_imports)]
-mod previous;
+mod copy;
 
 #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
 fn main() {
@@ -68,7 +68,7 @@ fn main() {
         thread::sleep(Duration::from_millis(100));
     }
 
-    previous::retire(&bundle).unwrap();
+    copy::retire(&bundle).unwrap();
     assert_eq!(running(), 0, "The app is still running");
     assert!(!bundle.exists());
     let trashed = env::home_dir().unwrap().join(".Trash").join(name);

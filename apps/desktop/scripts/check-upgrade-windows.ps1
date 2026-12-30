@@ -8,7 +8,7 @@ $installers = @(Get-ChildItem "$env:PAP_BUNDLE_DIR/nsis/*.exe")
 if ($installers.Count -ne 1) { throw 'Expected one NSIS installer' }
 $previousId = 'org.dstack.private-ai-proxy'
 $schemes = @('com.phala.app', $previousId)
-$installDir = Join-Path $env:RUNNER_TEMP 'PAP Upgrade Check'
+$installDir = Join-Path $env:RUNNER_TEMP 'Phala Upgrade Check'
 $dataDir = Join-Path $env:APPDATA $previousId
 if (Test-Path $installDir) { throw 'The upgrade check directory already exists' }
 $desktop = "$installDir\private-ai-proxy-desktop.exe"
@@ -42,7 +42,7 @@ function Get-Command-For($scheme) {
 $pkg = (Get-Content packaging/linux-repository-url.txt -Raw).Trim()
 $feed = Invoke-RestMethod "$pkg/desktop/stable/latest.json"
 $target = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'windows-aarch64' } else { 'windows-x86_64' }
-$stable = Join-Path $env:RUNNER_TEMP 'pap-stable-setup.exe'
+$stable = Join-Path $env:RUNNER_TEMP 'stable-setup.exe'
 Invoke-WebRequest $feed.platforms.$target.url -OutFile $stable
 try {
   Run-Setup $stable "/S /D=$installDir"

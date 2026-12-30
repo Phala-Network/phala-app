@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { launchdJob, launchdLabel, processExists, waitFor } from "./install-lifecycle.mjs";
 
-const { PAP_UPGRADE_OLD: oldBundles, PAP_UPGRADE_NEW: newBundles, PAP_UPGRADE_TLS: tls, PAP_UPGRADE_SCREENSHOTS: screenshots } = process.env;
+const { UPGRADE_OLD: oldBundles, UPGRADE_NEW: newBundles, UPGRADE_TLS: tls, UPGRADE_SCREENSHOTS: screenshots } = process.env;
 assert.equal(process.env.GITHUB_ACTIONS, "true", "The upgrade test requires a disposable GitHub Actions runner");
 assert.equal(process.platform, "darwin");
 
@@ -159,8 +159,8 @@ try {
   const kept = await assertInstalled(OLD, { version: "0.17.0", id: PREVIOUS_ID });
 
   console.log("Install the new disk image beside 0.17.0");
-  const mount = path.join(process.env.RUNNER_TEMP, "pap-upgrade-dmg");
-  run("hdiutil", "attach", process.env.PAP_UPGRADE_DMG, "-readonly", "-nobrowse", "-mountpoint", mount);
+  const mount = path.join(process.env.RUNNER_TEMP, "upgrade-dmg");
+  run("hdiutil", "attach", process.env.UPGRADE_DMG, "-readonly", "-nobrowse", "-mountpoint", mount);
   try {
     run("ditto", path.join(mount, "Phala.app"), NEW);
   } finally {

@@ -6,8 +6,8 @@ import { aliasLinks, buildLinuxPackages, packagedUnit } from "./package-linux.mj
 
 const root = path.resolve(import.meta.dirname, "..");
 const desktop = "private-ai-proxy-desktop";
-// The app's identifier through 0.17.0. Open at Login entries start the app in
-// its directory, and pinned launchers and default link handlers name its entry.
+// The app's identifier through 0.17.0, which its directory keeps: Open at Login
+// entries start the app there.
 const previous = "org.dstack.private-ai-proxy";
 
 export async function packageLinux({ directory, executable, identifier, version, env, updater, sidecars, output }) {
@@ -23,6 +23,7 @@ Exec=${executable}`)) throw new Error("Unexpected NSH desktop launcher");
 Exec=${executable}`, `
 Exec=${desktop}`);
   await writeFile(launcher, installed);
+  // For launchers pinned and default link handlers chosen in 0.17.0 and earlier.
   // Hidden from menus. Without StartupWMClass, windows belong to the new entry.
   const renamed = path.join(directory, `${previous}.desktop`);
   await writeFile(renamed, `${installed.replace(/^StartupWMClass=.*\n/m, "").trimEnd()}\nNoDisplay=true\n`);

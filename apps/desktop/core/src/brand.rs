@@ -42,7 +42,7 @@ macro_rules! app_identifier {
 pub const APP_IDENTIFIER: &str = app_identifier!();
 /// The app's identifier through 0.17.0. It names what an installation keeps: the
 /// app data and agent directories, the login service, the Windows pipe and
-/// `PAP_DATA_IDENTIFIER` in src-tauri/installer/windows.nsh. The app still opens
+/// `DATA_IDENTIFIER` in src-tauri/installer/windows.nsh. The app still opens
 /// links with it as their scheme. Changing it would lose existing data.
 pub const DATA_IDENTIFIER: &str = "org.dstack.private-ai-proxy";
 
@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(store["identifier"], DATA_IDENTIFIER);
 
         // A Windows checkout ends the lines with CRLF.
-        let define = format!("!define PAP_DATA_IDENTIFIER \"{DATA_IDENTIFIER}\"");
+        let define = format!("!define DATA_IDENTIFIER \"{DATA_IDENTIFIER}\"");
         assert!(include_str!("../../src-tauri/installer/windows.nsh")
             .lines()
             .any(|line| line == define));

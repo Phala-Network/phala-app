@@ -685,9 +685,20 @@ and opens itself there.
 
 Remove the following together, once 0.17.0 and earlier no longer need to update:
 
-- `ext/pap-host/src/previous/` and `tests/update_reopen.rs`
-- `scripts/macos-update.mjs`, its test, and the `darwin-aarch64` package in
-  `scripts/release-artifacts.mjs` and `scripts/stage-and-inspect-macos.sh`
+- macOS app: `ext/pap-host/src/previous/` and its tests `update_reopen.rs` and
+  `previous_app.rs`, `src/nsh/previous-app.ts`, `Client::stop_replaced`, and
+  `path_before_rename` in `core/src/launch.rs` with its callers
+- macOS update package: `scripts/macos-update.mjs`, its test, and the
+  `darwin-aarch64` package in `scripts/release-artifacts.mjs` and
+  `scripts/stage-and-inspect-macos.sh`
+- Linux: the hidden desktop entry in `scripts/nsh-linux.mjs`. Launchers pinned in
+  those versions stop working without it
+- The scheme `org.dstack.private-ai-proxy` in `nsh.json` and
+  `src-tauri/tauri.conf.json`
+- Checks: `desktop-macos-upgrade.yml` and `e2e/macos-upgrade.mjs`
+
+`DATA_IDENTIFIER` stays: it names the data of every installation, not only of
+old ones (see [Application identity](client-architecture.md#application-identity)).
 
 `desktop-macos-upgrade.yml` checks this path: it builds 0.17.0 and the current
 version with a key made for the run, and updates one to the other from a local

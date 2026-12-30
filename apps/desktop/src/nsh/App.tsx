@@ -14,7 +14,7 @@ import { mainWindow } from "./main-window";
 import { DesktopMenus } from "./menus";
 import { followAgents } from "./pages/agents";
 import { cancelConfirmations } from "./confirm";
-import { offerPreviousAppRemoval } from "./previous-app";
+import { finishMoveFromPreviousApp } from "./previous-app";
 import { Overview } from "./Overview";
 import { Models } from "./Models";
 import { Agents } from "./Agents";
@@ -144,7 +144,7 @@ function Workspace(props: { focus?: () => void }) {
     if (backendConnected()) untracked(() => void checkForUpdates());
   });
   cleanup(cancelConfirmations);
-  offerPreviousAppRemoval();
+  finishMoveFromPreviousApp();
   followAgents();
   const usageCache: UsageCache = {};
   const { request, resume, registerPageSheet } = createMenuNavigation();
@@ -184,8 +184,7 @@ function setupDesktopWindow() {
   const focus = () => void mainWindow.focus(win).catch(report);
   cleanup(Application.on("reopen", focus));
   cleanup(UrlScheme.on("open", ({ url }) => {
-    // Links from before the app's identifier changed still open it.
-    if (["com.phala.app", "org.dstack.private-ai-proxy"].some((scheme) => url === `${scheme}://oauth/return`)) focus();
+    if (url.endsWith("://oauth/return")) focus();
   }));
   cleanup(win.on("closePress", () => {
     if (status() === "ready") void api.closeWindow?.().catch(report);

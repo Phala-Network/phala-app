@@ -88,7 +88,7 @@ export function SettingsSheet(props: {
             <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
           </SettingRow>
           <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
-            <Button label={t("common.open")} accessibilityLabel={t("memory.list")} onPress={props.onMemory} />
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} onPress={props.onMemory} />
           </SettingRow>
         </Section>
         <Section title={t("settings.general")}>
@@ -153,7 +153,7 @@ export function SettingsSheet(props: {
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
           <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
-            <Button label={t("common.open")} accessibilityLabel={t("archive.title")} disabled={!store.archived().length} onPress={props.onArchive} />
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} onPress={props.onArchive} />
           </SettingRow>
           <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
             <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />

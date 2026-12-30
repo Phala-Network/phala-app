@@ -100,7 +100,7 @@ test("imported chats are stored and opened like others, and a failure keeps thos
   expect(await engine.importChats([one!, two!], [], new AbortController().signal, (count) => counts.push(count))).toEqual({ imported: 1, refused: [], whole: false });
   expect(counts).toEqual([1]);
   expect((await stored.heads()).map(({ chat }) => chat)).toEqual([one!.id]);
-  expect((await stored.records(two!.id)).length).toBe(0);
+  expect((await stored.records([two!.id])).length).toBe(0);
   engine.dispose();
 
   const again = await started(stored);

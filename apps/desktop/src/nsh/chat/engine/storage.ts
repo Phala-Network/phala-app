@@ -67,8 +67,8 @@ export interface ChatStorage {
    * writes does not have it.
    */
   changes?(): Promise<HeadChange[]>;
-  /** Every record of one chat. Those with no newer revision than the known one may be left out. */
-  records(chat: string, known?: (id: string) => number): Promise<ChatRecord[]>;
+  /** Every record of these chats. Those with no newer revision than the known one may be left out. */
+  records(chats: readonly string[], known?: (id: string) => number): Promise<ChatRecord[]>;
   /**
    * How far this device has read the changes of a chat, by the service's count.
    * Asked before `records`, it says that whatever was deleted up to there is not among them.
@@ -163,7 +163,7 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       for (const { chat } of over) await remove(chat);
       return heads.filter((head) => !over.includes(head));
     },
-    records: async (chat) => readAll((await list()).filter(([owner]) => owner === chat)),
+    records: async (chats) => readAll((await list()).filter(([owner]) => chats.includes(owner))),
     // Here nothing is ever behind.
     readTo: async () => 0,
     record: read,

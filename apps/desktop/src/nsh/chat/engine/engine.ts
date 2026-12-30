@@ -10,7 +10,7 @@ import { BIN, type ChatStorage, type HeadChange, type KeyValues } from "./storag
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
-  type ChatSettings, type FilePart, type Memory, type MessagePart, type Project, type ProjectFile, type WholeProject, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
+  type ChatSettings, type FilePart, type Memory, type Message, type MessagePart, type Project, type ProjectFile, type WholeProject, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
 } from "./types";
 
 export interface EngineOptions {
@@ -225,16 +225,23 @@ export function createChatEngine(options: EngineOptions) {
   const instructionsFor = (conversation: Conversation) =>
     [state.settings.instructions, projectOf(conversation)?.instructions, state.settings.remember && !conversation.temporary && memoryText(state.settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
-  /** Reads a chat's messages, once, and goes on with the runs they still wait for. */
-  const read = (id: string): Promise<void> => {
-    if (!find(id)?.body) return Promise.resolve();
-    const task = reading.get(id) ?? records.messages(id).then(({ messages, compactions }) => {
-      change(id, (conversation) => ({ ...conversation, body: undefined, compactions, messages: messages.map((message) =>
-        message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) }));
-      goOnWith(id);
-    }, () => change(id, (conversation) => ({ ...conversation, body: "failed" }))).finally(() => reading.delete(id));
-    reading.set(id, task);
-    return task;
+  /** Reads the messages of chats, once, and goes on with the runs they still wait for. */
+  const read = async (...ids: string[]): Promise<void> => {
+    const unread = new Set(ids.filter((id) => find(id)?.body && !reading.has(id)));
+    if (unread.size) {
+      const task = records.messages([...unread]).catch(() => undefined).then((found) => {
+        for (const id of unread) reading.delete(id);
+        publish({ ...state, conversations: state.conversations.map((conversation) => {
+          if (!unread.has(conversation.id)) return conversation;
+          const { messages, compactions } = found?.get(conversation.id) ?? {};
+          return messages ? { ...conversation, body: undefined, compactions, messages: messages.map((message) =>
+            message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) } : { ...conversation, body: "failed" };
+        }) });
+        found?.forEach((_, id) => goOnWith(id));
+      });
+      for (const id of unread) reading.set(id, task);
+    }
+    await Promise.all(ids.map((id) => reading.get(id)));
   };
 
   /** Follows the runs that a chat's messages still wait for, and checks the replies that are whole. */
@@ -725,7 +732,16 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Reads the messages of these chats, as for a search or an export. */
     async readAll(ids: readonly string[] = state.conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id)) {
-      await Promise.all(ids.map(read));
+      for (let from = 0; from < ids.length; from += AT_ONCE) await read(...ids.slice(from, from + AT_ONCE));
+    },
+
+    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time. Nothing of it stays here. */
+    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>) => void) {
+      const ids = state.conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
+      for (let from = 0; from < ids.length && !signal.aborted; from += AT_ONCE) {
+        const texts = await records.texts(ids.slice(from, from + AT_ONCE));
+        if (!signal.aborted) onRead(texts);
+      }
     },
 
     reconnect,
@@ -1053,7 +1069,8 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     /** Shows a message wherever it is among the versions. */
-    reveal(id: string, messageId: string) {
+    async reveal(id: string, messageId: string) {
+      await read(id);
       if (!messageOf(id, messageId) || streaming(id)) return;
       change(id, (conversation) => reveal(conversation, messageId));
       save(id);
@@ -1076,6 +1093,8 @@ export function createChatEngine(options: EngineOptions) {
 }
 
 const NO_TITLE = "New chat";
+/** So many chats are read at a time, for a search or an export of all. */
+const AT_ONCE = 200;
 /** So many imported chats come into the list at a time. */
 const LISTED = 50;
 /** Chats of a file that are stored at the same time: the service works on so many requests of a person. What the person does meanwhile takes its turn. */

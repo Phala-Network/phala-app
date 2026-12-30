@@ -1,4 +1,4 @@
-import { type ClipboardItem, computed, signal, Text, View } from "nsh";
+import { type ClipboardItem, computed, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -42,8 +42,8 @@ export interface Version {
   count: number;
 }
 
-function Action(props: { label: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
-  return <IconButton ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
+function Action(props: { ref?: (button: ViewRef) => void; label: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
+  return <IconButton ref={props.ref} ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
 }
 
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
@@ -68,12 +68,19 @@ export const copyReply = (message: AssistantMessage) =>
   copy(message.id, { text: textWithSources(message), html: toHtml(TextView.parse(citeSources(textWithSources(message), sourcesOf(message)))) });
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
+  let earlier: ViewRef | undefined;
+  let later: ViewRef | undefined;
+  const go = (step: number) => {
+    props.actions.switchVersion(props.message, step);
+    // At the first and the last one the button just pressed is off, which would lose the focus.
+    requestAnimationFrame(() => (props.version.index === 1 || (step > 0 && props.version.index < props.version.count) ? later : earlier)?.focus());
+  };
   return (
     <If when={props.version.count > 1}>
       <View class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
-        <Action label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, -1)} />
+        <Action ref={(button) => { earlier = button; }} label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => go(-1)} />
         <Text class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.version.index}/${props.version.count}`}</Text>
-        <Action label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, 1)} />
+        <Action ref={(button) => { later = button; }} label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => go(1)} />
       </View>
     </If>
   );
@@ -191,7 +198,7 @@ export function Reply(props: {
   return (
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
-        <Text role="header" accessibilityLevel={3} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
+        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
         <If when={props.message.verification}>
           {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
         </If>

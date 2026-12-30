@@ -40,7 +40,7 @@ export function ModelList(props: { store: ChatStore; /** The one marked, if not 
   return (
     <Command
       autoFocus
-      items={models().map(({ id, name, description }) => ({ id, label: name, keywords: [id, description ?? ""], checked: id === (props.current ?? store.model()) }))}
+      items={models().map(({ id, name, description, acceptsImages }) => ({ id, label: [name, acceptsImages && t("models.images"), description].filter(Boolean).join(", "), keywords: [id], checked: id === (props.current ?? store.model()) }))}
       placeholder={t("models.search")}
       accessibilityLabel={t("models.title")}
       searchAccessibilityLabel={t("models.search")}
@@ -58,7 +58,7 @@ export function ModelList(props: { store: ChatStore; /** The one marked, if not 
             <ModelMark id={entry.id} />
             <View class="min-w-0 flex-1 gap-0.5">
               <View class="flex-row items-center gap-2">
-                <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{entry.label}</Text>
+                <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{model?.name}</Text>
                 <If when={model?.acceptsImages}>
                   <View class="flex-row items-center gap-1"><Icon source={icons.image} size={12} muted /><Text class="text-xs text-muted-foreground">{t("models.images")}</Text></View>
                 </If>

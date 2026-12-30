@@ -9,6 +9,7 @@ export { Icon } from "./Icon";
 export { icons, type IconSource } from "./icons";
 export { applyPlatform, isMobileApp, isPhone } from "./platform";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
+export { createRows } from "./rows";
 export { Segmented, Select } from "./Selection";
 export { Sheet, SheetFrame, SheetContent } from "./Sheet";
 export { Switch } from "./Switch";

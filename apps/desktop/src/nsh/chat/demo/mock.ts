@@ -66,7 +66,7 @@ const SEEDED = "demo.seeded.";
 export function sampleStorage(account: Account, state: DemoState, values: KeyValues, now: number): ChatStorage {
   if (state === "loading") return { ...memoryStorage(), heads: () => new Promise(() => {}) };
   if (state === "empty") return memoryStorage();
-  if (state === "long") return seeded(memoryValues(), "", now, () => [longChat(now - 60 * 1000), ...sampleChats(now)]);
+  if (state === "long") return seeded(memoryValues(), "", now, () => [longChat(now - 60 * 1000), ...sampleChats(now), ...manyChats(now - 30 * DAY)]);
   return seeded(values, `${CHATS}${account.id}.`, now, () => account.provider === "redpill" ? sampleChats(now) : []);
 }
 
@@ -120,7 +120,11 @@ function sampleChats(now: number): Conversation[] {
 }
 
 const longChat = (at: number) => conversation("long", at,
-  Array.from({ length: 100 }, (_, turn) => [samples.sql, samples.kyoto, samples.quadratic, samples.sourdough][turn % 4]!), { title: "200 messages" });
+  Array.from({ length: 250 }, (_, turn) => [samples.sql, samples.kyoto, samples.quadratic, samples.sourdough][turn % 4]!), { title: "500 messages" });
+
+/** As many as somebody has after some years. */
+const manyChats = (last: number) => Array.from({ length: 2000 }, (_, n) =>
+  conversation(`many-${n}`, last - n * 6 * HOUR, [samples.kyoto, samples.sourdough], { title: `${samples.kyoto.title} ${n + 1}` }));
 
 function sent(id: string, parentId: string | null, createdAt: number, text: string, attachments: readonly Attachment[] = []): UserMessage {
   return { role: "user", id, parentId, createdAt, parts: [...attachments, { type: "text", text }] };

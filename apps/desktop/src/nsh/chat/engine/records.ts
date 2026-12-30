@@ -38,6 +38,17 @@ const roleOf = ({ data }: ChatRecord) => decode<{ role: string }>(data).role;
 const isMessage = (record: ChatRecord) => ["user", "assistant"].includes(roleOf(record));
 const isCompaction = (message: Message): message is AssistantMessage => message.role === "assistant" && Boolean(message.compaction);
 const inOrder = <T extends Message>(messages: readonly T[]) => [...messages].sort((a, b) => a.createdAt - b.createdAt);
+/** The records of messages, and with `summaries` those of summaries, by their chats. */
+function messagesByChat(records: readonly ChatRecord[], summaries = false) {
+  const chats = new Map<string, ChatRecord[]>();
+  for (const record of records) {
+    if (record.id === record.chat || !(isMessage(record) || (summaries && roleOf(record) === "compaction"))) continue;
+    const found = chats.get(record.chat);
+    if (found) found.push(record);
+    else chats.set(record.chat, [record]);
+  }
+  return chats;
+}
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : []);
 
 export function createRecords({ storage, account, find, update, onUnsaved, onStored, shown }: RecordsOptions) {
@@ -224,7 +235,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     // Whoever follows a run also takes over what is stored at its end.
     const writing = new Set(all.flatMap((message) => message.role === "assistant" && message.run.state !== "over" ? message.id : []));
     const revisionOf = (record: string) => revisions.get(place(id, record)) ?? 0;
-    const newer = (await storage.records(id, revisionOf)).filter((record) => record.id !== id && record.revision > revisionOf(record.id)
+    const newer = (await storage.records([id], revisionOf)).filter((record) => record.id !== id && record.revision > revisionOf(record.id)
       && !writing.has(record.id) && (isMessage(record) || roleOf(record) === "compaction"));
     if (!newer.length) return;
     if (id !== shown() && !writing.size && !changed(conversation).length) {
@@ -274,7 +285,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!base) news.added.push(listed(head, stored));
           else {
             const { binnedUntil, deleteAt } = head;
-            update(chat, (current) => ({ ...(isNew ? adopt(current, mergeHead(base, stored, headOf(current))) : current), binnedUntil, deleteAt }));
+            const here = find(chat);
+            if (isNew || here?.binnedUntil !== binnedUntil || here?.deleteAt !== deleteAt) {
+              update(chat, (current) => ({ ...(isNew ? adopt(current, mergeHead(base, stored, headOf(current))) : current), binnedUntil, deleteAt }));
+            }
             await takeMessages(chat);
           }
         } catch {
@@ -313,11 +327,23 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return { conversations, projects: found, unfinished, settings, unreadable };
     },
 
-    /** One chat's messages with their images, oldest first, and the summaries of them. */
-    async messages(chat: string): Promise<{ messages: Message[]; compactions: AssistantMessage[] }> {
-      const records = (await storage.records(chat)).filter((record) => record.id !== chat && (isMessage(record) || roleOf(record) === "compaction"));
-      const found = inOrder(await Promise.all(records.map(open)));
-      return { messages: found.filter((message) => !isCompaction(message)), compactions: found.filter(isCompaction) };
+    /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. */
+    async messages(chats: readonly string[]): Promise<Map<string, { messages: Message[]; compactions: AssistantMessage[] }>> {
+      const records = messagesByChat(await storage.records(chats), true);
+      const read = await Promise.all(chats.map(async (chat) => {
+        try {
+          const found = inOrder(await Promise.all((records.get(chat) ?? []).map(open)));
+          return [[chat, { messages: found.filter((message) => !isCompaction(message)), compactions: found.filter(isCompaction) }] as const];
+        } catch {
+          return [];
+        }
+      }));
+      return new Map(read.flat());
+    },
+
+    /** What is written in these chats, for a search: the messages without their images. */
+    async texts(chats: readonly string[]): Promise<Map<string, Message[]>> {
+      return new Map([...messagesByChat(await storage.records(chats))].map(([chat, found]) => [chat, inOrder(found.map(({ data }) => decodeMessage(data)))]));
     },
 
     /** One message as it is stored now. */
@@ -362,7 +388,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
      */
     compact: <T>(id: string, { id: compactionId, parentId, createdAt }: AssistantMessage, covered: readonly Message[], send: (store: TurnStore) => Promise<T>) => inTurn(async () => {
       const readTo = await storage.readTo(id);
-      const erased = (await storage.records(id)).filter((record) => record.id !== id && isMessage(record) && decodeMessage(record.data).erased);
+      const erased = (await storage.records([id])).filter((record) => record.id !== id && isMessage(record) && decodeMessage(record.data).erased);
       const gone = new Set(erased.map((record) => record.id));
       if (covered.some((message) => !message.erased && gone.has(message.id))) {
         erased.forEach(known);
@@ -419,7 +445,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       for (let tries = 1; ; tries++) {
         // As it is stored now: another device may have written, and it has everything that must go.
         const readTo = await storage.readTo(chat);
-        const stored = (await storage.records(chat)).filter(({ id }) => id !== chat).map((record) => ({ record, message: decodeMessage(record.data) }));
+        const stored = (await storage.records([chat])).filter(({ id }) => id !== chat).map((record) => ({ record, message: decodeMessage(record.data) }));
         const messages = stored.filter(({ record }) => isMessage(record)).map(({ message }) => message);
         const erased = following ? withFollowing(messages, messageId) : messages.filter(({ id }) => id === messageId);
         const ids = new Set(erased.map(({ id }) => id));

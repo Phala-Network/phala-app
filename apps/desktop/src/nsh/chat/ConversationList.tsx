@@ -1,6 +1,6 @@
-import { announce, computed, effect, keymap, Scroll, signal, Text, token, untracked, View } from "nsh";
+import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { Checkbox } from "nsh/base";
-import { ActionArea, ActionMenu, Button, Icon, IconButton, icons, Muted, PressTarget, type IconSource } from "../ui";
+import { ActionArea, ActionMenu, Button, createRows, Icon, IconButton, icons, Muted, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations } from "./dialogs";
 import { groupConversations } from "./engine/history";
@@ -47,19 +47,30 @@ export function ConversationList(props: {
   const chosen = signal<ReadonlySet<string> | undefined>(undefined);
   const chosenChats = () => listed().filter(({ id }) => chosen()?.has(id));
   const toggle = (id: string) => chosen.update((ids) => toggled(ids ?? new Set(), id));
+  const rows = createRows(() => [...store.projects().flatMap((project) => chosen() || opened().has(project.id) ? inProject(project) : []), ...groups().flatMap(({ conversations }) => conversations)].map(({ id }) => id));
+  const endChoice = () => {
+    const [first] = chosenChats();
+    if (first) rows.hold(first.id);
+    chosen.set(undefined);
+  };
   const act = (action: typeof binConversations) => {
     const chats = chosenChats();
-    chosen.set(undefined);
+    endChoice();
     action(store, chats);
   };
-  effect(() => { if (chosen()) keymap.bind("escape", () => chosen.set(undefined), { when: "always" }); });
+  effect(() => { if (chosen()) keymap.bind("escape", endChoice, { when: "always" }); });
   const history = () => store.history();
   const create = (project?: string) => { store.engine.create({ project }); props.onChosen?.(); };
   const entry = (conversation: () => Conversation) => (
-    <If when={!chosen()} else={<Choice title={conversation().title} chosen={Boolean(chosen()?.has(conversation().id))} onToggle={() => toggle(conversation().id)} />}>
-      <Row store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onMove={props.onMove} onChosen={props.onChosen}
-        onSelect={() => { chosen.set(new Set([conversation().id])); announce(t("select.count", { count: 1 })); }} />
+    <If when={!chosen()} else={<Choice ref={rows.ref(() => conversation().id)} title={conversation().title} chosen={Boolean(chosen()?.has(conversation().id))} onToggle={() => toggle(conversation().id)} />}>
+      <Row ref={rows.ref(() => conversation().id)} store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onMove={props.onMove} onChosen={props.onChosen}
+        onLeave={() => rows.hold(conversation().id)}
+        onSelect={() => { rows.hold(conversation().id); chosen.set(new Set([conversation().id])); announce(t("select.count", { count: 1 })); }} />
     </If>
+  );
+  /** Only those near the screen are drawn: there can be thousands. */
+  const chats = (of: () => readonly Conversation[]) => (
+    <List viewport="parent" each={of()} keyExtractor={({ id }) => id} estimatedItemSize={token("height-nav")} contentClass="gap-0.5">{entry}</List>
   );
   return (
     <View class="min-h-0 flex-1">
@@ -67,7 +78,7 @@ export function ConversationList(props: {
         <View role="toolbar" accessibilityLabel={t("select.start")} class="gap-1 px-2 pb-2 pt-3">
           <View class="flex-row items-center gap-1 pl-3">
             <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-sm font-medium text-foreground">{t("select.count", { count: chosenChats().length })}</Text>
-            <IconButton ghost size="sm" label={t("common.cancel")} icon={icons.x} onPress={() => chosen.set(undefined)} />
+            <IconButton ghost size="sm" label={t("common.cancel")} icon={icons.x} onPress={endChoice} />
           </View>
           <View class="flex-row flex-wrap gap-1.5 px-1">
             <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => act(archiveConversations)} />
@@ -107,7 +118,7 @@ export function ConversationList(props: {
                       onToggle={() => fold(project().id)} onCreate={() => create(project().id)} onEdit={() => props.onProject(project())} />
                     <If when={open()}>
                       <View class="gap-0.5 pl-6.5">
-                        <Each of={inProject(project())} key={({ id }) => id}>{entry}</Each>
+                        {chats(() => inProject(project()))}
                         <If when={!inProject(project()).length}><View class="px-3 py-1.5"><Muted text={t("project.empty")} /></View></If>
                       </View>
                     </If>
@@ -120,7 +131,7 @@ export function ConversationList(props: {
             {(group) => (
               <View class="gap-0.5">
                 <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t(`list.${group().id}`)}</Text>
-                <Each of={group().conversations} key={({ id }) => id}>{entry}</Each>
+                {chats(() => group().conversations)}
               </View>
             )}
           </Each>
@@ -138,7 +149,7 @@ export function ConversationList(props: {
 
 function Entry(props: { label: string; icon: IconSource; hint?: string; onPress: () => void }) {
   return (
-    <PressTarget accessibilityLabel={props.label} onPress={props.onPress}
+    <PressTarget onPress={props.onPress}
       class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted active:bg-muted">
       <Icon source={props.icon} />
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.label}</Text>
@@ -166,27 +177,27 @@ function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; 
   );
 }
 
-function Row(props: { store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onChosen?: () => void; onSelect: () => void }) {
+function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onChosen?: () => void; onLeave: () => void; onSelect: () => void }) {
   // On a page of its own the list shows where to go, not where the user is.
   const selected = () => props.wide && props.store.selected().id === props.conversation.id;
   return (
     <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
-      <PressTarget accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
+      <PressTarget ref={props.ref} accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
         class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>
       </PressTarget>
-      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onSelect={props.onSelect}
+      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onLeave={props.onLeave} onSelect={props.onSelect}
         class={props.wide && !selected() ? REVEALED : ""} />
     </View></ActionArea>
   );
 }
 
 /** A row while several chats are chosen. */
-function Choice(props: { title: string; chosen: boolean; onToggle: () => void }) {
+function Choice(props: { ref: (row: ViewRef) => void; title: string; chosen: boolean; onToggle: () => void }) {
   return (
-    <Checkbox checked={props.chosen} onChange={props.onToggle} accessibilityLabel={props.title}
+    <Checkbox ref={props.ref} checked={props.chosen} onChange={props.onToggle} accessibilityLabel={props.title}
       class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted checked:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       indicatorClass="size-4 shrink-0 items-center justify-center rounded border border-muted-foreground checked:border-primary checked:bg-primary"
       indicator={<If when={props.chosen}><Icon source={icons.check} size={12} color={token("primary-foreground")} /></If>}>

@@ -346,6 +346,24 @@ export interface RunEvent {
  * included. No other chat module may open a connection, and none may log
  * content or report analytics.
  */
+/** A recording as the device made it, by its media type. */
+export interface Recording {
+  type: string;
+  data: Uint8Array<ArrayBuffer>;
+}
+
+export interface Transcript {
+  /** Empty when nothing was said. */
+  text: string;
+  /** Without one nothing is proven. */
+  receipt?: Receipt;
+}
+
+/** What the service offers besides models. What is absent is not shown. */
+export interface Features {
+  transcription?: { model: string; maxBytes: number; maxSeconds: number };
+}
+
 export interface ChatTransport {
   /**
    * Makes the checks before anything is encrypted to the service, and reports
@@ -353,6 +371,9 @@ export interface ChatTransport {
    */
   verify(signal: AbortSignal, report: (proof: ChannelProof) => void): Promise<void>;
   listModels(signal: AbortSignal): Promise<ChatModel[]>;
+  features(signal: AbortSignal): Promise<Features>;
+  /** Turns a recording into text in the verified hardware. The service keeps neither. */
+  transcribe(recording: Recording, signal: AbortSignal): Promise<Transcript>;
   /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
   start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
   /**

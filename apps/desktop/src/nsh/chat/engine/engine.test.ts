@@ -84,7 +84,7 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
   const known = (id: string) => runs.find(({ turn }) => turn.id === id);
   const transport: ChatTransport = {
     verify: async (_signal, report) => { await verify(); report(proof); },
-    listModels: async () => [],
+    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }),
     async start(turn) {
       const failure = failures.shift();
       if (failure && failure.kind !== "network") throw failure;

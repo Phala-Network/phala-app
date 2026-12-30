@@ -4,11 +4,13 @@ import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
+import { DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
+import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
@@ -135,6 +137,15 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     for (let number = 2; names.includes(name); number++) name = `${t("paste.name")} ${number}.txt`;
     return name;
   };
+  const dictate = () => void store.dictation.start((spoken, proven) => {
+    if (!spoken) return notify(t("dictation.empty"), "neutral");
+    // Chinese has no spaces between sentences.
+    const value = `${text()}${/[^\s\u3000-\u9fff\uff00-\uffef]$/.test(text()) ? " " : ""}${spoken}`;
+    setText(value);
+    announce(t("dictation.added"));
+    if (!proven) notify(t("dictation.unproven"), "neutral");
+    if (platform.desktop) requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
+  });
   const reading = () => props.editing ? [] : store.unsent.draft().reading;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
@@ -178,6 +189,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
         <Each of={wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
         </Each>
+        <If when={!store.dictation.state()} else={<DictationBar dictation={store.dictation} />}>
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
             <ActionMenu placement="top" label={t("composer.attach")} class="size-9 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
@@ -189,6 +201,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             </ActionMenu>
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
+          <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>
           <If when={store.streaming() && !props.editing?.queued}>
             <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); }} />
           </If>
@@ -196,6 +209,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
           </If>
         </View>
+        </If>
       </View>
     </View>
   );

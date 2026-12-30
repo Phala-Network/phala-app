@@ -111,6 +111,15 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
+    features: async () => ({ transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 } }),
+
+    async transcribe(_recording, signal) {
+      if (state() === "offline") throw new ChatError("network", "You are offline.");
+      await wait(pace * 40, signal);
+      if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
+      return { text: t("demo.dictated"), receipt: { valid: state() !== "unverified" } };
+    },
+
     async start(turn, signal) {
       const { store } = turn;
       if (!store) memoryRuns.add(turn.id);

@@ -6,7 +6,7 @@ import { ChatError, type ChannelProof, CHANNEL_CHECKS, type ChatTransport, type 
 
 const proof: ChannelProof = { at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} };
 const transport: ChatTransport = {
-  verify: async (_signal, report) => report(proof), listModels: async () => [], check: async () => ({ state: "verified" }),
+  verify: async (_signal, report) => report(proof), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
   start: () => Promise.reject(new ChatError("service", "None.")), follow: () => { throw new ChatError("network", "None."); }, cancel: async () => {},
 };
 const chat: Conversation = {

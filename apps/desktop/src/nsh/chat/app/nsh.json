@@ -20,7 +20,7 @@
   "capabilities": {
     "clipboard": true,
     "picker": true,
-    "host": ["asset.url"],
+    "host": ["asset.url", "microphone.start", "microphone.stop", "microphone.cancel"],
     "windows": {
       "kinds": [
         "normal"

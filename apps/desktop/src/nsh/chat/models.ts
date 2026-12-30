@@ -4,40 +4,36 @@ import type { ChatModel } from "./engine/types";
 import type { TextKey } from "./i18n";
 
 /** The models to start with, and why, the default first. One that the service does not offer is left out. */
-const RECOMMENDED = new Map<string, TextKey>([
-  ["deepseek/deepseek-v4.1-flash-1214", "models.why.fast"],
-  ["moonshotai/kimi-k3.1-pro", "models.why.best"],
-  ["qwen/qwen4-35b-a3b", "models.why.cheap"],
+const RECOMMENDED = new Map<string, "fast" | "best" | "cheap">([
+  ["deepseek/deepseek-v4.1-flash-1214", "fast"],
+  ["moonshotai/kimi-k3.1-pro", "best"],
+  ["qwen/qwen4-35b-a3b", "cheap"],
 ]);
 
-export type ModelGroup = "recommended" | "more" | "documents" | "uncensored";
+export type ModelGroup = "recommended" | "more" | "uncensored";
 
 export interface ListedModel {
   model: ChatModel;
   group: ModelGroup;
   /** What sets it apart, in two or three words. */
   note?: TextKey;
+  /** What it is for, in a sentence. The catalog's own says how a model is served. */
+  about?: TextKey;
 }
 
-const groupOf = ({ id, name, uncensored }: ChatModel): ModelGroup =>
-  uncensored ? "uncensored"
-    : RECOMMENDED.has(id) ? "recommended"
-      // The catalog has no field for the small ones that only read a page out.
-      : /OCR/.test(name) ? "documents" : "more";
+function listed(model: ChatModel): ListedModel {
+  const note = model.acceptsImages ? undefined : "models.textOnly";
+  if (model.uncensored) return { model, group: "uncensored", note, about: "models.about.uncensored" };
+  const why = RECOMMENDED.get(model.id);
+  return why ? { model, group: "recommended", note: `models.why.${why}`, about: `models.about.${why}` } : { model, group: "more", note };
+}
 
 /** The models in the order of the picker: the recommended ones, then each group by maker. */
 export function listModels(models: readonly ChatModel[]): ListedModel[] {
-  const listed = models.map((model): ListedModel => {
-    const group = groupOf(model);
-    return { model, group, note: group === "recommended" ? RECOMMENDED.get(model.id) : model.acceptsImages ? undefined : "models.textOnly" };
-  });
-  const of = (group: ModelGroup) => listed.filter((item) => item.group === group);
-  const byMaker = (group: ModelGroup) => of(group).sort((a, b) => (a.model.maker ?? "").localeCompare(b.model.maker ?? ""));
-  const places = [...RECOMMENDED.keys()];
-  return [
-    ...of("recommended").sort((a, b) => places.indexOf(a.model.id) - places.indexOf(b.model.id)),
-    ...byMaker("more"), ...byMaker("documents"), ...byMaker("uncensored"),
-  ];
+  // Those for OCR only read a page out. The catalog has no field for that. A chat that uses one keeps it.
+  const all = models.filter(({ name }) => !name.includes("OCR")).map(listed);
+  const byMaker = (group: ModelGroup) => all.filter((item) => item.group === group).sort((a, b) => (a.model.maker ?? "").localeCompare(b.model.maker ?? ""));
+  return [...[...RECOMMENDED.keys()].flatMap((id) => all.find((item) => item.group === "recommended" && item.model.id === id) ?? []), ...byMaker("more"), ...byMaker("uncensored")];
 }
 
 /** The model of somebody who chose none: never an uncensored one. */

@@ -63,7 +63,17 @@ const leftOut = ({ extent }: FilePart) => !extent || extent.read >= extent.of ? 
     : ` (only the first ${extent.read} of ${extent.of} ${extent.unit}s, the rest was left out)`;
 
 /** The models of the catalog that chat. */
-export const chatModels = (body: unknown): ChatModel[] => isRecord(body) && Array.isArray(body.data) ? body.data.flatMap(chatModel) : [];
+export function chatModels(body: unknown): ChatModel[] {
+  const models = isRecord(body) && Array.isArray(body.data) ? body.data.flatMap(chatModel) : [];
+  return models.map((model) => {
+    const short = withoutRelease(model.fullName);
+    const alone = !models.some(({ id, fullName }) => id !== model.id && withoutRelease(fullName) === short);
+    return alone ? { ...model, name: short } : model;
+  });
+}
+
+/** "Flash 1214" is "Flash", and "Flash 1214 Uncensored" is "Flash Uncensored". */
+const withoutRelease = (name: string) => name.replace(/ \d{4}(?=$| Uncensored)/, "");
 
 function chatModel(value: unknown): ChatModel[] {
   if (!isRecord(value) || typeof value.id !== "string") return [];
@@ -74,7 +84,7 @@ function chatModel(value: unknown): ChatModel[] {
   // "Maker: Model", as on OpenRouter.
   const [, maker, name] = /^(.+?): (.+)$/.exec(String(value.name ?? value.id)) ?? [undefined, undefined, String(value.name ?? value.id)];
   return [{
-    id: value.id, name: name!, maker,
+    id: value.id, name: name!, fullName: name!, maker,
     description: typeof value.description === "string" ? value.description : undefined,
     uncensored: value.uncensored === true,
     price: priceOf(value.pricing),

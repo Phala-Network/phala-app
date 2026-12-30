@@ -187,15 +187,24 @@ for (const width of [360, 1280]) {
   test(`the models show whole names at ${width} px, a normal one first, and one is found and chosen by the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await open(page);
-    await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash 1214" }).click();
+    await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash", exact: true }).click();
     const options = page.getByRole("option");
-    await expect(options.first()).toHaveAccessibleName(/^DeepSeek V4\.1 Flash 1214, Fast/);
+    await expect(options.first()).toHaveAccessibleName(/^DeepSeek V4\.1 Flash, Fast/);
     const cut = await options.evaluateAll((rows) => rows.flatMap((row) => [...row.querySelectorAll("*")])
       .filter((part) => !part.children.length && part.scrollWidth > part.clientWidth + 1).map((part) => part.textContent));
     expect(cut).toEqual([]);
     await expectAccessible(page, "the models");
     const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
-    // By what it is made for, which only its description says.
+    if (width < 720) {
+      await search.press("ArrowDown");
+      await search.press("Tab");
+      await expect(page.getByRole("button", { name: "About Kimi K3.1 Pro" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
+      await expectAccessible(page, "the details of a model");
+      await page.keyboard.press("Shift+Tab");
+    }
+    // By what it is made for, which only the catalog's description says.
     await search.fill("long-running agent");
     await expect(options).toHaveCount(1);
     await search.press("Enter");

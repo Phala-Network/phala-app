@@ -82,8 +82,9 @@ export type MessagePart = TextPart | ReasoningPart | SearchPart | ToolPart | Att
 
 export interface ChatModel {
   id: string;
-  /** Without its maker. */
+  /** Without its maker, and without the release number where nothing else on offer has the same name. */
   name: string;
+  fullName: string;
   maker?: string;
   description?: string;
   /** A variant made to refuse less. */

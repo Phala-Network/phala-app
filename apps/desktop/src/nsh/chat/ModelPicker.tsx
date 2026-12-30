@@ -1,10 +1,9 @@
 import { cleanup, computed, signal, Text, View, windowSize } from "nsh";
 import { Command, Popover } from "nsh/base";
 import { currency, formatCompact } from "../../shared/lib/format";
-import { Icon, icons, isPhone, ModelMark, SheetFrame } from "../ui";
-import type { ChatModel } from "./engine/types";
+import { Icon, IconButton, icons, isPhone, ModelMark, SheetFrame } from "../ui";
 import { t } from "./i18n";
-import { listModels, modelName } from "./models";
+import { type ListedModel, listModels, modelName } from "./models";
 import type { ChatStore } from "./store";
 
 /** The list and the details beside it, with the margins. */
@@ -50,7 +49,7 @@ export function ModelList(props: {
   current?: string;
   /** Leaves out those that read no images. */
   images?: boolean;
-  /** Shows the details beside the list, of the model the pointer or the keys rest on. Without it, each row has a button for them. */
+  /** Shows the details beside the list, of the model the pointer or the keys rest on. Without it, each row has a button for them, and the search one for the keyboard. */
   beside?: boolean;
   onCancel: () => void;
   onSelect: (id: string) => void;
@@ -59,14 +58,16 @@ export function ModelList(props: {
   const listed = computed(() => listModels(store.models().filter(({ acceptsImages }) => acceptsImages || !props.images)));
   const byId = (id?: string) => listed().find(({ model }) => model.id === id);
   const about = signal<string | undefined>(undefined);
+  const highlighted = signal<string | undefined>(undefined);
+  const toggle = (id: string) => about.set(about() === id ? undefined : id);
   const current = () => props.current ?? store.model();
   let resting: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(resting));
-  const rest = (id: string | null) => {
+  const rest = (id?: string) => {
     clearTimeout(resting);
     // The list opens at the current one: nobody asked about it yet.
     if (!about() && id === current()) return;
-    resting = setTimeout(() => about.set(id ?? undefined), about() ? 0 : 400);
+    resting = setTimeout(() => about.set(id), about() ? 0 : 400);
   };
   return (
     <View class="min-h-0 shrink flex-row">
@@ -75,8 +76,7 @@ export function ModelList(props: {
         class={props.beside ? "w-88" : "w-90 max-w-full flex-1"}
         autoFocus={!isPhone}
         items={listed().map(({ model, group, note }) => ({
-          // The buttons for the details are for the eye: here a screen reader hears them with the name.
-          id: model.id, label: [model.name, note && t(note), !props.beside && model.description].filter(Boolean).join(", "),
+          id: model.id, label: [model.name, note && t(note)].filter(Boolean).join(", "),
           keywords: [model.id, model.maker ?? "", model.description ?? ""], group: t(`models.group.${group}`), checked: model.id === current(),
         }))}
         placeholder={t("models.search")}
@@ -84,8 +84,12 @@ export function ModelList(props: {
         searchAccessibilityLabel={t("models.search")}
         onCancel={props.onCancel}
         onSelect={({ id }) => props.onSelect(id)}
-        onHighlightChange={({ highlighted }) => { if (props.beside) rest(highlighted); }}
+        onHighlightChange={(event) => { highlighted.set(event.highlighted ?? undefined); if (props.beside) rest(highlighted()); }}
         searchPrefix={<Icon source={icons.search} muted />}
+        // Nothing in a row can take the focus, so this one button is for the row that the keys are on. It shows once reached.
+        searchSuffix={<If when={props.beside ? undefined : byId(highlighted())}>
+          {(shown) => <View class="-mr-2 opacity-0 focus-within:opacity-100"><IconButton ghost size="sm" icon={icons.info} label={t("models.details", { name: shown().model.name })} onPress={() => toggle(shown().model.id)} /></View>}
+        </If>}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border px-4"
         searchClass="h-(--touch) min-w-0 flex-1 text-sm text-foreground placeholder:text-muted-foreground"
         listClass="max-h-100 p-1.5"
@@ -103,12 +107,12 @@ export function ModelList(props: {
                 <If when={item()?.note}>{(note) => <Text class="shrink-0 text-xs text-muted-foreground">{t(note())}</Text>}</If>
                 <If when={entry.id === current()}><Icon source={icons.check} /></If>
                 <If when={!props.beside}>
-                  <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={t("models.about", { name: item()?.model.name ?? "" })}
-                    onPress={() => about.set(about() === entry.id ? undefined : entry.id)}
+                  <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={t("models.details", { name: item()?.model.name ?? "" })}
+                    onPress={() => toggle(entry.id)}
                     class="size-(--height-button) pointer-coarse:size-(--touch) -my-1.5 -mr-2 pointer-coarse:-ml-2 shrink-0 items-center justify-center rounded-(--radius-control) hover:bg-muted"><Icon source={icons.info} muted /></View>
                 </If>
               </View>
-              <If when={!props.beside && about() === entry.id ? item() : undefined}>{(shown) => <View class="pl-8 pb-2"><Facts model={shown().model} /></View>}</If>
+              <If when={!props.beside && about() === entry.id ? item() : undefined}>{(shown) => <View class="pl-8 pb-2"><Facts of={shown()} /></View>}</If>
             </View>
           );
         }}
@@ -118,7 +122,7 @@ export function ModelList(props: {
         {(shown) => (
           <View accessibilityLiveRegion="polite" class="w-72 gap-3 border-l border-border p-4">
             <Text class="text-sm font-semibold text-foreground">{shown().model.name}</Text>
-            <Facts model={shown().model} />
+            <Facts of={shown()} />
           </View>
         )}
       </If>
@@ -126,9 +130,10 @@ export function ModelList(props: {
   );
 }
 
-function Facts(props: { model: ChatModel }) {
-  const { model } = props;
+function Facts(props: { of: ListedModel }) {
+  const { model, about } = props.of;
   const facts = () => [
+    { term: t("models.fullName"), value: model.fullName !== model.name && model.fullName },
     { term: t("models.maker"), value: model.maker },
     { term: t("models.reads"), value: t(model.acceptsImages ? "models.textAndImages" : "models.textOnly") },
     { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: formatCompact(model.contextLength) }) },
@@ -136,12 +141,12 @@ function Facts(props: { model: ChatModel }) {
   ];
   return (
     <View class="gap-3">
-      <If when={model.description}>{(text) => <Text class="text-xs leading-5 text-muted-foreground">{text()}</Text>}</If>
+      <If when={about}>{(text) => <Text class="text-xs leading-5 text-muted-foreground">{t(text())}</Text>}</If>
       <View class="gap-1.5">
         <Each of={facts().filter(({ value }) => value)} key={({ term }) => term}>
           {(fact) => (
             <View class="flex-row gap-3">
-              <Text class="w-14 shrink-0 text-xs leading-5 text-muted-foreground">{fact().term}</Text>
+              <Text class="w-16 shrink-0 text-xs leading-5 text-muted-foreground">{fact().term}</Text>
               <Text class="min-w-0 flex-1 text-xs leading-5 text-foreground">{fact().value}</Text>
             </View>
           )}

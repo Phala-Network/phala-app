@@ -972,6 +972,6 @@ test("the catalog's text models are listed with their limits", () => {
     { id: "a", name: "Maker: A", input_modalities: ["text", "image"], pricing: { prompt: "0.0000003", completion: "0.0000012" }, context_length: 100, max_output_length: 0, supported_features: ["tools"] },
     { id: "b", supported_endpoints: ["/v1/embeddings"] },
     { id: "c", name: "C", uncensored: true },
-  ] })).toEqual([{ id: "a", name: "A", maker: "Maker", description: undefined, uncensored: false, price: { input: 0.3, output: 1.2 }, acceptsImages: true, takesTools: true, contextLength: 100, maxOutput: undefined },
-  { id: "c", name: "C", maker: undefined, description: undefined, uncensored: true, price: undefined, acceptsImages: false, takesTools: false, contextLength: undefined, maxOutput: undefined }]);
+  ] })).toEqual([{ id: "a", name: "A", fullName: "A", maker: "Maker", description: undefined, uncensored: false, price: { input: 0.3, output: 1.2 }, acceptsImages: true, takesTools: true, contextLength: 100, maxOutput: undefined },
+  { id: "c", name: "C", fullName: "C", maker: undefined, description: undefined, uncensored: true, price: undefined, acceptsImages: false, takesTools: false, contextLength: undefined, maxOutput: undefined }]);
 });

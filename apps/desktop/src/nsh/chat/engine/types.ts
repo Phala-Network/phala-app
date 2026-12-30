@@ -159,8 +159,8 @@ export class ChatError extends Error {
  * proven. Only `verified` lets anything be sent: there is no plaintext fallback.
  */
 export interface Verification {
-  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. */
-  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven";
+  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `imported`: a reply from a file, for good. */
+  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "imported";
   /** Why it failed, in words for the user. */
   detail?: string;
 }
@@ -233,6 +233,8 @@ export interface AssistantMessage extends MessageBase {
   error?: { kind: ChatErrorKind; message: string };
   /** The service's suggestion for the chat's title. */
   title?: string;
+  /** It came from a file, at least its beginning: whatever receipts it gets later do not prove it. */
+  imported?: true;
   /** One for each call of the model for this reply, oldest first. */
   responses: readonly ReplyResponse[];
   /** What this device found when it checked the receipts of all of them. */

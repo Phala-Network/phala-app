@@ -75,13 +75,14 @@ export function endReply(reply: AssistantMessage, status: Exclude<ReplyStatus, "
 }
 
 /** The receipts to check, unless that is done. Every call of the model counts. */
-export function receiptsToCheck({ run, verification, responses }: AssistantMessage): Receipt[] {
-  if (run.state !== "over" || verification?.state === "verified" || verification?.state === "failed") return [];
+export function receiptsToCheck({ run, verification, responses, imported }: AssistantMessage): Receipt[] {
+  if (imported || run.state !== "over" || verification?.state === "verified" || verification?.state === "failed") return [];
   return responses.flatMap(({ receipt }) => receipt ? [receipt] : []);
 }
 
 /** What to tell about a reply. No receipt comes after the end of a run. */
-export function proofOf({ run, verification, parts, responses }: AssistantMessage): Verification | undefined {
+export function proofOf({ run, verification, parts, responses, imported }: AssistantMessage): Verification | undefined {
+  if (imported) return { state: "imported" };
   const lacksReceipt = run.state === "over" && parts.length > 0 && responses.some(({ receipt }) => !receipt);
   return verification ?? (lacksReceipt ? { state: "unproven" } : undefined);
 }

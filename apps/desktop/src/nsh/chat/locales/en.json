@@ -148,6 +148,8 @@
   "settings.enterSends": "%{keys} adds a line.",
   "settings.enterAdds": "%{keys} sends.",
   "ask.title": "Ask in a new chat",
+  "ask.sent": "Asked in a new chat.",
+  "ask.waiting": "Not sent. Your question waits in a new chat.",
   "ask.setting": "Ask from anywhere",
   "ask.about": "%{keys} opens a small window.",
   "ask.refused": "Another app uses %{keys}.",

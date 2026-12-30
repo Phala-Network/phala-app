@@ -1,5 +1,6 @@
 import { announce, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { notify } from "../ui/Notifications";
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
@@ -80,7 +81,12 @@ export function ChatPage(props: {
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
-  takeQuestions((question) => { endEditing(); store.ask(question); navigation.openChat(); });
+  takeQuestions((question) => {
+    const { sent, ends, show } = store.ask(question);
+    const open = () => { endEditing(); show(); navigation.openChat(); };
+    if (!ends) open();
+    else notify(t(sent ? "ask.sent" : "ask.waiting"), sent ? "success" : "neutral", { label: t("common.open"), onPress: open });
+  });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },
     search: () => searching.set(true),

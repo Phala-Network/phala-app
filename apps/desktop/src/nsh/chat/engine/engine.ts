@@ -581,6 +581,13 @@ export function createChatEngine(options: EngineOptions) {
       show([conversation, ...state.conversations], conversation.id);
     },
 
+    /** Adds a new chat without opening it, as opening it would end a temporary one. Without a message it does not stay. */
+    add(): string {
+      const conversation = empty();
+      publish({ ...state, conversations: [conversation, ...state.conversations] });
+      return conversation.id;
+    },
+
     /** Other conversations keep streaming. */
     select(id: string) {
       if (find(id)) show(state.conversations, id);

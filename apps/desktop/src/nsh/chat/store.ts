@@ -112,19 +112,22 @@ export function createChatStore(options: ChatStoreOptions) {
   // A conversation keeps its model. A new one starts with the last choice.
   const preferred = signal(options.model ?? "");
   const picked = signal<Readonly<Record<string, string>>>({});
+  const newModel = computed(() => {
+    const listed = models();
+    return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
+  });
   const model = computed(() => {
     const own = picked()[selected().id];
     if (own) return own;
     const last = messages().findLast((message) => message.role === "assistant" && !message.erased);
-    if (last?.role === "assistant") return last.model;
-    const listed = models();
-    return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
+    return last?.role === "assistant" ? last.model : newModel();
   });
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
+  const open = () => online() && state().channel.state === "verified";
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
-    open: () => online() && state().channel.state === "verified",
+    open,
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
   });
 
@@ -136,7 +139,7 @@ export function createChatStore(options: ChatStoreOptions) {
     temporary = selected().temporary ? id : undefined;
   });
 
-  const ready = computed(() => online() && !selected().body && !selected().binnedUntil && state().channel.state === "verified" && Boolean(selectedModel()));
+  const ready = computed(() => open() && !selected().body && !selected().binnedUntil && Boolean(selectedModel()));
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -159,11 +162,17 @@ export function createChatStore(options: ChatStoreOptions) {
     readPdf: options.host?.readPdf,
     unsent,
     sendDraft: () => unsent.sendDraft(model()),
-    /** Asks in a new chat. What cannot be sent now waits in its message field. */
+    /**
+     * Asks in a new chat. What cannot be sent now waits in its message field.
+     * `show` opens that chat; `ends`: that would end a temporary one with something in it.
+     */
     ask(question: string) {
-      engine.create();
-      if (ready() && unsent.sendText(question, model())) return;
-      unsent.writeDraft((draft) => ({ ...draft, text: [draft.text, question].filter(Boolean).join("\n\n") }));
+      const { text, attachments, reading } = unsent.draft();
+      const ends = Boolean(selected().temporary && (messages().length || text || attachments.length || reading.length));
+      const chat = open() && newModel() ? engine.add() : undefined;
+      const sent = Boolean(chat && unsent.sendFirst(chat, question, newModel()));
+      if (!sent) unsent.addToNew(question);
+      return { sent, ends, show: () => chat && sent ? engine.select(chat) : engine.create() };
     },
     /** Deletes a chat for good, and what was written for it and not sent. */
     remove(id: string) {

@@ -2,23 +2,24 @@
 //! leave, and finds the reply later. A run is claimed in the database before
 //! the model is called, so an id calls it once, whichever instance is asked.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::borrow::Cow;
+use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
-use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout, timeout_at};
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
-use crate::gateway::Exchange;
+use crate::gateway::{Exchange, reply_request};
 use crate::issuer::Issuer;
+use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, ReplyError, ReplyHead, ReplyLog};
 use crate::store::{self, NewRun, RECORD_LIMIT, Run, RunState, Writer};
 use crate::{App, now_ms};
@@ -30,21 +31,29 @@ const STARTS_PER_MINUTE: i64 = 20;
 const ID_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How far a client's clock may be ahead.
 const ID_AHEAD: Duration = Duration::from_secs(5 * 60);
-/// More text than this ends the reply as cut off, so that it fits its record.
-const TEXT_LIMIT: usize = 512 * 1024;
+const MESSAGES: usize = 10_000;
+/// How deep JSON from a client may be nested. Every reader takes this much.
+const DEPTH: usize = 64;
+/// What a run needs besides its request and the reply it continues: the text,
+/// its last events, and the copies made to save it.
+const RUN_BYTES: usize = 4 * 1024 * 1024;
+/// What the reply a run continues may hold in memory.
+const BASE_BYTES: usize = 16 * 1024 * 1024;
 const TITLE_TIME: Duration = Duration::from_secs(60);
 const TITLE_EXCERPT: usize = 2000;
 const TITLE_LENGTH: usize = 100;
 const SAVE_TRIES: u32 = 6;
 
+/// The messages and parts stay in the request's buffer.
 #[derive(Deserialize)]
-pub struct RunStart {
+struct RunStart<'a> {
     model: String,
-    messages: Vec<Box<RawValue>>,
+    #[serde(borrow)]
+    messages: &'a RawValue,
     #[serde(default)]
     title: bool,
-    #[serde(default)]
-    parts: Vec<Value>,
+    #[serde(borrow)]
+    parts: Option<&'a RawValue>,
     store: Option<StoreIn>,
 }
 
@@ -71,7 +80,7 @@ impl Drop for SecretText {
 
 #[derive(Deserialize)]
 pub struct ChatKeyIn {
-    #[serde(deserialize_with = "crate::routes::from_base64")]
+    #[serde(deserialize_with = "crate::routes::wrapped_key")]
     pub wrapped_key: Vec<u8>,
     pub key_version: i32,
 }
@@ -105,34 +114,6 @@ struct ReplyStore {
     size: usize,
 }
 
-/// A run this instance holds, until some time after its end.
-pub struct ActiveRun {
-    pub log: watch::Sender<ReplyLog>,
-    /// Asks the run to end.
-    stop: CancellationToken,
-}
-
-type RunKey = (Uuid, Uuid);
-
-#[derive(Default)]
-pub struct Registry(Mutex<HashMap<RunKey, Arc<ActiveRun>>>);
-
-impl Registry {
-    fn runs(&self) -> MutexGuard<'_, HashMap<RunKey, Arc<ActiveRun>>> {
-        self.0.lock().expect("the registry lock is never poisoned")
-    }
-
-    pub fn get(&self, account: Uuid, id: Uuid) -> Option<Arc<ActiveRun>> {
-        self.runs().get(&(account, id)).cloned()
-    }
-
-    fn unfinished(&self) -> Vec<RunKey> {
-        let runs = self.runs();
-        let open = runs.iter().filter(|(_, run)| !run.log.borrow().ended());
-        open.map(|(key, _)| *key).collect()
-    }
-}
-
 /// Everything a run needs besides its log.
 struct Job {
     app: App,
@@ -140,7 +121,10 @@ struct Job {
     credential: Zeroizing<String>,
     account: Uuid,
     id: Uuid,
-    start: RunStart,
+    model: String,
+    /// The model request, until it is sent.
+    request: Zeroizing<Vec<u8>>,
+    title_prompt: Option<Zeroizing<String>>,
     store: Option<ReplyStore>,
     active: Arc<ActiveRun>,
 }
@@ -157,25 +141,38 @@ pub async fn start(
     credential: Zeroizing<String>,
     account: Uuid,
     id: Uuid,
-    mut start: RunStart,
+    body: Bytes,
 ) -> Result<Started> {
-    check_id(id)?;
-    if start.messages.is_empty() {
-        return Err(ErrorKind::InvalidRequest.into());
+    // A known id is answered whatever else the request holds.
+    if let Some(run) = store::find_run(&app.pool, account, id).await? {
+        return Ok(Started::Before(run));
     }
+    check_id(id)?;
+    let prepared = prepare(&body);
+    if let Ok(mut body) = body.try_into_mut() {
+        body.zeroize();
+    }
+    let Prepared {
+        model,
+        request,
+        title_prompt,
+        parts,
+        store: input,
+    } = prepared?;
+
     let mut writer = Writer::begin(&app.pool, account).await?;
     if let Some(run) = writer.run(id).await? {
         return Ok(Started::Before(run));
     }
-    let target = start
-        .store
+    let target = input
         .as_ref()
         .map(|store| (store.chat_id, store.reply.record_id));
     check_load(&mut writer, target.map(|(chat, _)| chat)).await?;
     // Before the reply is written, because a row in `runs` makes it the service's.
     let mut store = None;
     let mut continued = None;
-    if let Some(input) = start.store.take() {
+    if let Some(input) = input {
+        writer.reserve_reply()?;
         let head = ReplyHead {
             record_id: input.reply.record_id,
             parent_id: input.reply.parent_id,
@@ -197,49 +194,209 @@ pub async fn start(
     let mut log = ReplyLog::new(
         id,
         (run.started_at.unix_timestamp_nanos() / 1_000_000) as i64,
-        start.model.clone(),
+        model.clone(),
         store.as_ref().map(|(_, head)| head),
     );
-    log.continue_parts(std::mem::take(&mut start.parts));
-    if let Some(content) = continued {
-        log.continue_record(&content)
-            .map_err(|_| ErrorKind::InvalidRequest)?;
+    match continued {
+        Some(content) => log
+            .continue_record(&content)
+            .map_err(|_| ErrorKind::InvalidRequest)?,
+        None => log.continue_parts(parts),
     }
+    let content = Zeroizing::new(log.limit().map_err(|_| ErrorKind::TooLarge)?);
+    let base = log.weight();
+    if base > BASE_BYTES {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    let room = app.registry.room(request.len() + base + RUN_BYTES)?;
     let mut store = store.map(|(store, _)| store);
     if let Some(store) = &mut store {
-        // Checked here only: what a run then adds is limited, and always saved.
-        let content = Zeroizing::new(log.record());
-        if content.len() > RECORD_LIMIT {
-            return Err(ErrorKind::TooLarge.into());
-        }
         // From now on every device finds the reply and its run.
         store.write(&mut writer, account, &content).await?;
     }
     writer.commit().await?;
 
-    let active = Arc::new(ActiveRun {
-        log: watch::Sender::new(log),
-        stop: CancellationToken::new(),
-    });
-    app.registry.runs().insert((account, id), active.clone());
+    let active = Arc::new(ActiveRun::new(log, room));
+    app.registry.insert((account, id), active.clone());
     let job = Job {
-        app,
+        app: app.clone(),
         issuer,
         credential,
         account,
         id,
-        start,
+        model,
+        request,
+        title_prompt,
         store,
-        active,
+        active: active.clone(),
     };
-    tokio::spawn(job.run());
+    tokio::spawn(supervise(app, (account, id), active, job.run(base)));
     Ok(Started::Now(run))
+}
+
+/// What a start asks for, checked as far as that needs no database.
+struct Prepared {
+    model: String,
+    request: Zeroizing<Vec<u8>>,
+    title_prompt: Option<Zeroizing<String>>,
+    /// The reply so far of a temporary chat.
+    parts: Vec<Value>,
+    store: Option<StoreIn>,
+}
+
+fn prepare(body: &[u8]) -> Result<Prepared> {
+    #[derive(Deserialize)]
+    struct Message<'a> {
+        #[serde(borrow)]
+        role: Cow<'a, str>,
+        #[serde(borrow)]
+        content: Option<&'a RawValue>,
+    }
+    let invalid = |_| Error::from(ErrorKind::InvalidRequest);
+    let start: RunStart<'_> = serde_json::from_slice(body).map_err(invalid)?;
+    check_list(start.messages, MESSAGES)?;
+    let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
+    if messages.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    let title_prompt = start.title.then(|| {
+        let asked = messages.iter().rev().find(|message| message.role == "user");
+        title_prompt(asked.and_then(|message| message.content))
+    });
+    let mut parts = Vec::new();
+    // A stored reply is continued from its record.
+    if let (Some(input), None) = (start.parts, &start.store) {
+        if input.get().len() > RECORD_LIMIT {
+            return Err(ErrorKind::TooLarge.into());
+        }
+        check_list(input, RECORD_LIMIT)?;
+        parts = serde_json::from_str(input.get()).map_err(invalid)?;
+        if !parts.iter().all(Value::is_object) {
+            return Err(ErrorKind::InvalidRequest.into());
+        }
+    }
+    Ok(Prepared {
+        request: reply_request(&start.model, start.messages)?,
+        model: start.model,
+        title_prompt,
+        parts,
+        store: start.store,
+    })
+}
+
+/// Checks a list before anything is built from it. Its syntax is known to be
+/// valid, but neither its length nor its depth is.
+fn check_list(json: &RawValue, items: usize) -> Result<()> {
+    let (mut depth, mut commas) = (0_usize, 0);
+    let (mut quoted, mut escaped) = (false, false);
+    for byte in json.get().bytes() {
+        if quoted {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => quoted = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > DEPTH {
+                    return Err(ErrorKind::InvalidRequest.into());
+                }
+            }
+            b']' | b'}' => depth -= 1,
+            b',' if depth == 1 => commas += 1,
+            _ => {}
+        }
+    }
+    if commas >= items {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    Ok(())
+}
+
+fn title_prompt(question: Option<&RawValue>) -> Zeroizing<String> {
+    #[derive(Deserialize)]
+    struct Part<'a> {
+        #[serde(borrow)]
+        text: Option<Cow<'a, str>>,
+    }
+    let question = question.map_or("", RawValue::get);
+    let question = match serde_json::from_str::<Cow<'_, str>>(question) {
+        Ok(text) => text.into_owned(),
+        Err(_) => serde_json::from_str::<Vec<Part<'_>>>(question)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|part| part.text)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    let question = Zeroizing::new(question);
+    let excerpt: String = question.chars().take(TITLE_EXCERPT).collect();
+    Zeroizing::new(format!(
+        "Write a title of at most six words for a chat that begins with the message below, \
+         in the language of the message. Answer with the title only.\n\n{excerpt}"
+    ))
+}
+
+/// Carries a run out, and settles it however the work ends.
+async fn supervise(
+    app: App,
+    key: RunKey,
+    active: Arc<ActiveRun>,
+    work: impl Future<Output = ()> + Send + 'static,
+) {
+    // A task of its own, so that a panic ends here.
+    let _ = tokio::spawn(work).await;
+    if !active.log.borrow().ended() {
+        tracing::error!("a run broke off");
+        for attempt in 0..SAVE_TRIES {
+            sleep(Duration::from_millis(500) * attempt * attempt).await;
+            match interrupt(&app, key).await {
+                Err(error) if error.kind == ErrorKind::Service => {}
+                _ => break,
+            }
+        }
+        let event = end_event(EndState::Interrupted, None);
+        active.log.send_modify(|log| log.push(now_ms(), event));
+    }
+    app.registry.finish(key, &active);
+    drop(active);
+    // Whoever comes back soon can still read it.
+    sleep(app.config.timing.log_kept).await;
+    app.registry.remove(key);
+}
+
+async fn interrupt(app: &App, (account, id): RunKey) -> Result<()> {
+    let mut writer = Writer::begin(&app.pool, account).await?;
+    let _ = writer
+        .set_run_state(id, RunState::Interrupted, None)
+        .await?;
+    writer.commit().await
+}
+
+/// Forgets those of these runs whose chat or account was deleted. They stop, and
+/// whoever follows them is told that they are over.
+pub async fn drop_deleted(app: &App, held: &[RunKey]) -> Result<()> {
+    if held.is_empty() {
+        return Ok(());
+    }
+    for key in store::deleted_runs(&app.pool, held).await? {
+        if let Some(run) = app.registry.remove(key) {
+            run.stop.cancel();
+            run.log.send_modify(ReplyLog::wipe);
+        }
+    }
+    Ok(())
 }
 
 /// Stops a run and waits until what arrived is saved. An unknown id is taken,
 /// so that it never starts.
 pub async fn cancel(app: &App, account: Uuid, id: Uuid) -> Result<Run> {
-    if let Some(run) = app.registry.get(account, id) {
+    if let Some(run) = app.registry.get((account, id)) {
         run.stop.cancel();
         let mut log = run.log.subscribe();
         // The run holds the sender until it has ended.
@@ -276,16 +433,17 @@ pub async fn cancel(app: &App, account: Uuid, id: Uuid) -> Result<Run> {
 }
 
 /// Keeps the leases of this instance's runs, and stops those that were ended
-/// elsewhere, such as by deleting their chat.
+/// elsewhere or whose lease ran out.
 pub async fn keep_leases(app: &App) -> Result<()> {
+    drop_deleted(app, &app.registry.held()).await?;
     let held = app.registry.unfinished();
     if held.is_empty() {
         return Ok(());
     }
     let kept = store::renew_leases(&app.pool, &held, app.config.timing.lease.as_secs_f64()).await?;
-    for (account, id) in held {
-        if !kept.contains(&(account, id))
-            && let Some(run) = app.registry.get(account, id)
+    for key in held {
+        if !kept.contains(&key)
+            && let Some(run) = app.registry.get(key)
         {
             run.stop.cancel();
         }
@@ -337,6 +495,7 @@ async fn store_input(
             .create_chat(chat, &new.wrapped_key, new.key_version)
             .await?;
     }
+    writer.require_chat(chat).await?;
     for record in &input.records {
         if record.id == input.reply.record_id {
             return Err(invalid());
@@ -379,13 +538,12 @@ async fn store_input(
 
 impl ReplyStore {
     async fn write(&mut self, writer: &mut Writer, account: Uuid, content: &[u8]) -> Result<()> {
-        let revision = self.revision + 1;
-        let place = RecordPlace::new(account, self.chat, self.record, revision);
+        let place = RecordPlace::new(account, self.chat, self.record, self.revision + 1);
         let sealed = self.key.seal(place, content);
         writer
-            .write_reply(self.chat, self.record, revision, &sealed, self.size)
+            .write_reply(self.chat, self.record, self.revision, &sealed, self.size)
             .await?;
-        self.revision = revision;
+        self.revision += 1;
         self.size = sealed.len();
         Ok(())
     }
@@ -401,9 +559,9 @@ enum Outcome {
 }
 
 impl Job {
-    async fn run(mut self) {
+    async fn run(mut self, base: usize) {
         let deadline = Instant::now() + self.app.config.timing.run_limit;
-        let outcome = self.generate(deadline).await;
+        let outcome = self.generate(deadline, base).await;
         let (state, error) = match outcome {
             Outcome::Done(exchange) => {
                 self.finish(&exchange, deadline).await;
@@ -414,9 +572,6 @@ impl Job {
             Outcome::Failed(kind) => (EndState::Failed, Some(ReplyError::from(kind))),
         };
         self.end(state, error).await;
-        // Whoever holds the log can still read it.
-        sleep(self.app.config.timing.log_kept).await;
-        self.app.registry.runs().remove(&(self.account, self.id));
     }
 
     fn push(&self, event: Event) {
@@ -424,13 +579,20 @@ impl Job {
         self.active.log.send_modify(|log| log.push(at, event));
     }
 
-    async fn generate(&mut self, deadline: Instant) -> Outcome {
+    /// Adds text of the model as far as it has room. False once there is none.
+    fn write(&self, text: String, event: fn(String) -> Event) -> bool {
+        let (text, whole) = self.active.log.borrow().fit(text);
+        if !text.is_empty() {
+            self.push(event(text));
+        }
+        whole
+    }
+
+    async fn generate(&mut self, deadline: Instant, base: usize) -> Outcome {
         let active = self.active.clone();
         let issuer = self.issuer.clone();
-        let request =
-            issuer
-                .gateway
-                .reply(&self.credential, &self.start.model, &self.start.messages);
+        let request = std::mem::take(&mut self.request);
+        let request = issuer.gateway.reply(&self.credential, request);
         let mut reply = tokio::select! {
             biased;
             () = active.stop.cancelled() => return Outcome::Stopped,
@@ -440,6 +602,8 @@ impl Job {
                 Err(_) => return Outcome::Failed(ErrorKind::Timeout),
             },
         };
+        // The request is sent and gone.
+        active.shrink(base + RUN_BYTES);
         let every = self.app.config.timing.save_every;
         let mut save = interval_at(Instant::now() + every, every);
         save.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -480,11 +644,18 @@ impl Job {
             if finished {
                 continue;
             }
-            if let Some(text) = chunk.reasoning {
-                self.push(Event::Reasoning { text });
-            }
-            if let Some(text) = chunk.text {
-                self.push(Event::Text { text });
+            let fits = chunk
+                .reasoning
+                .is_none_or(|text| self.write(text, |text| Event::Reasoning { text }))
+                && chunk
+                    .text
+                    .is_none_or(|text| self.write(text, |text| Event::Text { text }));
+            if !fits {
+                self.push(Event::Finish {
+                    truncated: true,
+                    reason: None,
+                });
+                return Outcome::CutOff;
             }
             if let Some(finish) = chunk.finished {
                 finished = true;
@@ -492,12 +663,6 @@ impl Job {
                     truncated: finish.truncated,
                     reason: finish.reason,
                 });
-            } else if active.log.borrow().text_bytes() > TEXT_LIMIT {
-                self.push(Event::Finish {
-                    truncated: true,
-                    reason: None,
-                });
-                return Outcome::CutOff;
             }
         }
     }
@@ -513,11 +678,10 @@ impl Job {
             }
         };
         let title = async {
-            if !self.start.title {
+            let Some(prompt) = &self.title_prompt else {
                 return;
-            }
-            let prompt = self.title_prompt();
-            let answer = gateway.answer(&self.credential, &self.start.model, &prompt);
+            };
+            let answer = gateway.answer(&self.credential, &self.model, prompt);
             if let Ok(Ok(answer)) = timeout(TITLE_TIME, answer).await
                 && let Some(title) = clean_title(&answer)
             {
@@ -528,37 +692,6 @@ impl Job {
             () = self.active.stop.cancelled() => Ok(()),
             both = timeout_at(deadline, async { tokio::join!(receipt, title); }) => both,
         };
-    }
-
-    fn title_prompt(&self) -> Zeroizing<String> {
-        let question = self.start.messages.iter().rev().find_map(|message| {
-            #[derive(Deserialize)]
-            struct Message {
-                role: String,
-                content: Value,
-            }
-            let message: Message = serde_json::from_str(message.get()).ok()?;
-            if message.role != "user" {
-                return None;
-            }
-            match message.content {
-                Value::String(text) => Some(text),
-                Value::Array(parts) => Some(
-                    parts
-                        .iter()
-                        .filter_map(|part| part["text"].as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-                _ => None,
-            }
-        });
-        let question = question.unwrap_or_default();
-        let excerpt: String = question.chars().take(TITLE_EXCERPT).collect();
-        Zeroizing::new(format!(
-            "Write a title of at most six words for a chat that begins with the message below, \
-             in the language of the message. Answer with the title only.\n\n{excerpt}"
-        ))
     }
 
     /// Saves the reply so far. False when the run was ended elsewhere.
@@ -579,7 +712,7 @@ impl Job {
     }
 
     /// Saves the reply and the end of the run together, then tells followers.
-    async fn end(&mut self, state: EndState, error: Option<ReplyError>) {
+    async fn end(mut self, state: EndState, error: Option<ReplyError>) {
         let at = now_ms();
         let content = Zeroizing::new(self.active.log.borrow().final_record(
             at,
@@ -610,10 +743,6 @@ impl Job {
                 end_event(EndState::Failed, Some(error.kind.into()))
             }
         };
-        // The key and the credential are not needed any more.
-        self.store = None;
-        self.credential.zeroize();
-        self.start.messages.clear();
         self.active.log.send_modify(|log| log.push(at, event));
     }
 
@@ -685,4 +814,75 @@ fn clean_title(answer: &str) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())?;
     Some(line.chars().take(TITLE_LENGTH).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, State, Timing, registry::Registry};
+    use sqlx::PgPool;
+    use tokio::sync::broadcast;
+
+    #[sqlx::test]
+    async fn a_run_whose_work_panics_is_over(pool: PgPool) {
+        let account = store::open_account(&pool, "redpill", "alice")
+            .await
+            .unwrap();
+        let config = Config {
+            instance: "here".into(),
+            issuers: Vec::new(),
+            origins: Vec::new(),
+            timing: Timing {
+                log_kept: Duration::ZERO,
+                ..Timing::default()
+            },
+        };
+        let app = App(Arc::new(State {
+            config,
+            pool: pool.clone(),
+            issuers: Vec::new(),
+            registry: Registry::default(),
+            changed: broadcast::channel(1).0,
+        }));
+        let key = (account.id, Uuid::now_v7());
+        let mut writer = Writer::begin(&pool, key.0).await.unwrap();
+        let run = NewRun {
+            id: key.1,
+            reply: None,
+            instance: "here",
+            state: RunState::Running,
+            lease_seconds: 60.0,
+        };
+        writer.insert_run(run).await.unwrap();
+        writer.commit().await.unwrap();
+        let log = ReplyLog::new(key.1, 0, "model".into(), None);
+        let active = Arc::new(ActiveRun::new(log, app.registry.room(1).unwrap()));
+        app.registry.insert(key, active.clone());
+
+        supervise(app.clone(), key, active.clone(), async {
+            panic!("planned")
+        })
+        .await;
+
+        let stored = store::find_run(&pool, key.0, key.1).await.unwrap().unwrap();
+        assert_eq!(stored.state, RunState::Interrupted);
+        assert!(active.log.borrow().ended());
+        assert!(app.registry.get(key).is_none());
+    }
+
+    #[test]
+    fn a_list_is_checked_before_it_is_built() {
+        let check = |json: String| {
+            let json = RawValue::from_string(json).unwrap();
+            check_list(&json, 3).map_err(|error| error.kind)
+        };
+        let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(check(nested(DEPTH)), Ok(()));
+        assert_eq!(check(nested(DEPTH + 1)), Err(ErrorKind::InvalidRequest));
+        assert_eq!(
+            check(r#"["[[,,\\", "\",,", {"a":[1,2,3,4]}]"#.into()),
+            Ok(())
+        );
+        assert_eq!(check("[1,2,3,4]".into()), Err(ErrorKind::TooLarge));
+    }
 }

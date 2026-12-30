@@ -2,6 +2,8 @@
 //! record that is stored. No clock, network or database, so the same events
 //! always give the same reply (`fixtures/runs.json`).
 
+use std::collections::VecDeque;
+
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -9,8 +11,20 @@ use zeroize::Zeroize;
 
 use crate::error::ErrorKind;
 use crate::gateway::Usage;
+use crate::store::RECORD_CONTENT_LIMIT;
 
 const RECORD_VERSION: u64 = 1;
+/// What a run may add to a reply, counted as it is stored: escaped JSON.
+const TEXT_LIMIT: usize = 512 * 1024;
+/// Less room than this is not worth a model call.
+const LEAST_ROOM: usize = 64 * 1024;
+/// Kept free in the record for the receipt, the title and how the run ended.
+const END_ROOM: usize = 128 * 1024;
+/// More than any part's members besides its text.
+const PART_COST: usize = 64;
+/// Earlier events are forgotten: a snapshot stands for them. Nothing but text
+/// and reasoning is ever that old.
+const EVENTS_KEPT: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,6 +104,24 @@ pub struct ReplyHead {
 #[error("the stored reply cannot be continued")]
 pub struct BaseError;
 
+#[derive(Debug, thiserror::Error)]
+#[error("the reply has no room for more text")]
+pub struct FullError;
+
+/// What a follower that has read up to a cursor gets next.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    Event(RunEvent),
+    /// Nothing yet.
+    Wait,
+    /// It is too far behind. It has to open a new stream.
+    Lost,
+    /// The run is over and nothing is left to read.
+    Over,
+    /// The chat was deleted.
+    Gone,
+}
+
 pub struct ReplyLog {
     run: Uuid,
     started_at: i64,
@@ -98,11 +130,17 @@ pub struct ReplyLog {
     value: Map<String, Value>,
     earlier_responses: Vec<Value>,
     parts: Vec<Value>,
-    events: Vec<RunEvent>,
+    events: VecDeque<RunEvent>,
+    /// How many events came before those in `events`.
+    forgotten: usize,
     /// The cursor of the last text or reasoning.
     written: usize,
-    text_bytes: usize,
+    /// How many more bytes of JSON the text may take.
+    room: usize,
+    /// About what the parts and responses hold in memory.
+    weight: usize,
     usage: Option<Usage>,
+    gone: bool,
 }
 
 impl ReplyLog {
@@ -126,10 +164,13 @@ impl ReplyLog {
             value,
             earlier_responses: Vec::new(),
             parts: Vec::new(),
-            events: Vec::new(),
+            events: VecDeque::new(),
+            forgotten: 0,
             written: 0,
-            text_bytes: 0,
+            room: TEXT_LIMIT,
+            weight: 0,
             usage: None,
+            gone: false,
         }
     }
 
@@ -150,37 +191,82 @@ impl ReplyLog {
                 *into = items;
             }
         }
+        self.weight = weigh_all(&self.parts)
+            + weigh_all(&self.earlier_responses)
+            + value.values().map(weigh).sum::<usize>();
         self.value = value;
         Ok(())
     }
 
     /// Goes on with a reply that is not stored.
     pub fn continue_parts(&mut self, parts: Vec<Value>) {
+        self.weight = weigh_all(&parts);
         self.parts = parts;
     }
 
-    pub fn push(&mut self, at: i64, event: Event) {
-        let previous = self.events.last().map_or(self.started_at, |event| event.at);
-        match &event {
-            Event::Text { text } => self.append("text", text, None),
-            Event::Reasoning { text } => self.append("reasoning", text, Some(at - previous)),
-            _ => {}
+    /// Makes sure that the record stays within its limit, whatever the model
+    /// writes. Returns the record as the run begins.
+    pub fn limit(&mut self) -> Result<Vec<u8>, FullError> {
+        let content = self.record();
+        let room = (RECORD_CONTENT_LIMIT - END_ROOM)
+            .checked_sub(content.len())
+            .filter(|room| *room >= LEAST_ROOM)
+            .ok_or(FullError)?;
+        self.room = room.min(TEXT_LIMIT);
+        Ok(content)
+    }
+
+    /// The beginning of a text that has room, and whether that is all of it.
+    pub fn fit(&self, mut text: String) -> (String, bool) {
+        let mut room = self.room.saturating_sub(PART_COST);
+        let end =
+            text.char_indices()
+                .find_map(|(at, char)| match room.checked_sub(escaped_len(char)) {
+                    Some(left) => {
+                        room = left;
+                        None
+                    }
+                    None => Some(at),
+                });
+        if let Some(end) = end {
+            text.truncate(end);
         }
-        self.events.push(RunEvent {
-            cursor: self.events.len() + 1,
-            at,
-            event,
-        });
-        if matches!(
-            self.events.last().map(|event| &event.event),
-            Some(Event::Text { .. } | Event::Reasoning { .. })
-        ) {
-            self.written = self.events.len();
+        (text, end.is_none())
+    }
+
+    pub fn push(&mut self, at: i64, event: Event) {
+        if self.gone {
+            return;
+        }
+        let previous = self.events.back().map_or(self.started_at, |event| event.at);
+        let writes = match &event {
+            Event::Text { text } => {
+                self.append("text", text, None);
+                true
+            }
+            Event::Reasoning { text } => {
+                self.append("reasoning", text, Some(at - previous));
+                true
+            }
+            _ => false,
+        };
+        let cursor = self.cursor() + 1;
+        self.events.push_back(RunEvent { cursor, at, event });
+        if writes {
+            self.written = cursor;
+        }
+        if self.events.len() > EVENTS_KEPT
+            && let Some(mut old) = self.events.pop_front()
+        {
+            wipe_event(&mut old.event);
+            self.forgotten += 1;
         }
     }
 
     fn append(&mut self, kind: &str, text: &str, ms: Option<i64>) {
-        self.text_bytes += text.len();
+        let cost: usize = text.chars().map(escaped_len).sum();
+        self.room = self.room.saturating_sub(cost);
+        self.weight += text.len();
         if let Some(Value::Object(part)) = self.parts.last_mut()
             && part.get("type").is_some_and(|last| last == kind)
             && let Some(Value::String(last)) = part.get_mut("text")
@@ -196,6 +282,8 @@ impl ReplyLog {
         if let Some(ms) = ms {
             part["ms"] = ms.into();
         }
+        self.room = self.room.saturating_sub(PART_COST);
+        self.weight += PART_COST * 4;
         self.parts.push(part);
     }
 
@@ -207,43 +295,98 @@ impl ReplyLog {
         self.usage
     }
 
-    /// Bytes of text and reasoning this run wrote.
-    pub fn text_bytes(&self) -> usize {
-        self.text_bytes
+    /// About how much memory the log holds.
+    pub fn weight(&self) -> usize {
+        let events: usize = self
+            .events
+            .iter()
+            .map(|event| {
+                size_of::<RunEvent>()
+                    + match &event.event {
+                        Event::Text { text } | Event::Reasoning { text } => text.len(),
+                        Event::Receipt { receipt } => weigh(receipt),
+                        _ => 0,
+                    }
+            })
+            .sum();
+        self.weight + events
     }
 
     pub fn cursor(&self) -> usize {
-        self.events.len()
+        self.forgotten + self.events.len()
     }
 
     pub fn ended(&self) -> bool {
-        matches!(
-            self.events.last(),
-            Some(RunEvent {
-                event: Event::End { .. },
-                ..
-            })
-        )
+        self.gone
+            || matches!(
+                self.events.back(),
+                Some(RunEvent {
+                    event: Event::End { .. },
+                    ..
+                })
+            )
     }
 
-    /// The events after a cursor, as a client that knows those before it needs
-    /// them. `opening` is true for the first ones of a stream.
-    pub fn follow(&self, after: usize, opening: bool) -> Vec<RunEvent> {
-        let mut from = after.min(self.events.len());
-        let mut events = Vec::new();
+    /// The chat was deleted: nothing of it is left here, or comes back.
+    pub fn wipe(&mut self) {
+        self.gone = true;
+        for part in &mut self.parts {
+            if let Some(Value::String(text)) = part.get_mut("text") {
+                text.zeroize();
+            }
+        }
+        for event in &mut self.events {
+            wipe_event(&mut event.event);
+        }
+        self.parts = Vec::new();
+        self.events = VecDeque::new();
+        self.earlier_responses = Vec::new();
+        self.value = Map::new();
+        self.weight = 0;
+    }
+
+    /// The first events of a stream for a client that knows those before this
+    /// cursor.
+    pub fn open(&self, after: usize) -> Vec<RunEvent> {
+        if self.gone {
+            return Vec::new();
+        }
         let missed = self.written.saturating_sub(after);
-        if opening && (missed >= 2 || (after == 0 && missed == 1)) {
+        let mut from = after;
+        let mut events = Vec::new();
+        if missed >= 2 || (after == 0 && missed == 1) {
             events.push(RunEvent {
                 cursor: self.written,
-                at: self.events[self.written - 1].at,
+                at: self
+                    .event(self.written)
+                    .map_or(self.started_at, |event| event.at),
                 event: Event::Snapshot {
                     parts: self.parts.clone(),
                 },
             });
             from = self.written;
         }
-        events.extend_from_slice(&self.events[from..]);
+        let known = from.saturating_sub(self.forgotten);
+        events.extend(self.events.iter().skip(known).cloned());
         events
+    }
+
+    fn event(&self, cursor: usize) -> Option<&RunEvent> {
+        self.events.get(cursor.checked_sub(self.forgotten + 1)?)
+    }
+
+    pub fn next(&self, after: usize) -> Step {
+        if self.gone {
+            Step::Gone
+        } else if after < self.forgotten {
+            Step::Lost
+        } else if let Some(event) = self.event(after + 1) {
+            Step::Event(event.clone())
+        } else if self.ended() {
+            Step::Over
+        } else {
+            Step::Wait
+        }
     }
 
     /// The content of the reply record as of now.
@@ -297,7 +440,7 @@ impl ReplyLog {
         if let Some((_, _, Some(error))) = end {
             value.insert("error".into(), json!(error));
         }
-        let last = self.events.last().map_or(self.started_at, |event| event.at);
+        let last = self.events.back().map_or(self.started_at, |event| event.at);
         let run = json!({
             "id": self.run,
             "cursor": self.cursor() + usize::from(end.is_some()),
@@ -317,17 +460,41 @@ impl ReplyLog {
 /// The text is wiped with the log. Copies made to send or store it are not.
 impl Drop for ReplyLog {
     fn drop(&mut self) {
-        for part in &mut self.parts {
-            if let Some(Value::String(text)) = part.get_mut("text") {
-                text.zeroize();
-            }
-        }
-        for event in &mut self.events {
-            if let Event::Text { text } | Event::Reasoning { text } = &mut event.event {
-                text.zeroize();
-            }
-        }
+        self.wipe();
     }
+}
+
+fn wipe_event(event: &mut Event) {
+    if let Event::Text { text } | Event::Reasoning { text } = event {
+        text.zeroize();
+    }
+}
+
+/// How many bytes a character takes in a JSON string.
+fn escaped_len(char: char) -> usize {
+    match char {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        '\0'..='\u{1f}' => 6,
+        _ => char.len_utf8(),
+    }
+}
+
+/// About how much memory a value holds. The caller has limited its depth.
+fn weigh(value: &Value) -> usize {
+    size_of::<Value>()
+        + match value {
+            Value::String(text) => text.len(),
+            Value::Array(items) => weigh_all(items),
+            Value::Object(members) => members
+                .iter()
+                .map(|(name, value)| size_of::<String>() + name.len() + weigh(value))
+                .sum(),
+            _ => 0,
+        }
+}
+
+fn weigh_all(values: &[Value]) -> usize {
+    values.iter().map(weigh).sum()
 }
 
 #[cfg(test)]
@@ -414,11 +581,57 @@ mod tests {
             for follow in run["follow"].as_array().unwrap() {
                 let after = follow["after"].as_u64().unwrap() as usize;
                 assert_eq!(
-                    json!(log.follow(after, true)),
+                    json!(log.open(after)),
                     follow["events"],
                     "{name} after {after}"
                 );
             }
         }
+    }
+
+    fn text(text: &str) -> Event {
+        Event::Text { text: text.into() }
+    }
+
+    #[test]
+    fn whatever_the_model_writes_fits_the_record() {
+        for piece in ["plain text ", "\u{1}", "\"\\\n", "🙂"] {
+            let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
+            let base = json!({ "type": "later", "kept": "x".repeat(700 * 1024) });
+            log.continue_parts(vec![base]);
+            log.limit().unwrap();
+            loop {
+                let (fitting, whole) = log.fit(piece.repeat(1000));
+                log.push(1, text(&fitting));
+                if !whole {
+                    break;
+                }
+            }
+            let length = log.record().len();
+            assert!(length <= RECORD_CONTENT_LIMIT - END_ROOM, "{length}");
+            assert!(length > RECORD_CONTENT_LIMIT - END_ROOM - 1000, "{length}");
+        }
+        let mut full = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
+        full.continue_parts(vec![json!("x".repeat(900 * 1024))]);
+        assert!(full.limit().is_err());
+    }
+
+    #[test]
+    fn old_events_give_way_to_the_snapshot() {
+        let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
+        for _ in 0..EVENTS_KEPT + 10 {
+            log.push(1, text("a"));
+        }
+        assert_eq!(log.cursor(), EVENTS_KEPT + 10);
+        assert_eq!(log.next(9), Step::Lost);
+        assert!(matches!(log.next(10), Step::Event(event) if event.cursor == 11));
+        assert_eq!(log.next(log.cursor()), Step::Wait);
+        let opened = log.open(5);
+        assert_eq!((opened.len(), opened[0].cursor), (1, log.cursor()));
+        assert_eq!(log.open(log.cursor() - 1).len(), 1);
+        log.wipe();
+        log.push(1, text("late"));
+        assert_eq!(log.next(10), Step::Gone);
+        assert!(log.ended() && !String::from_utf8(log.record()).unwrap().contains("late"));
     }
 }

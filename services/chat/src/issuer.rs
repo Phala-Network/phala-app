@@ -10,9 +10,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::error::{ErrorKind, Result};
-use crate::gateway::Gateway;
+use crate::gateway::{Gateway, read};
 
 const CACHE_TIME: Duration = Duration::from_secs(300);
+const ANSWER_LIMIT: usize = 64 * 1024;
 const CACHE_SIZE: u64 = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,14 +108,16 @@ impl Issuer {
             StatusCode::TOO_MANY_REQUESTS => return Err(ErrorKind::RateLimit),
             _ => return Err(ErrorKind::Service),
         }
+        let answer = read(response, ANSWER_LIMIT).await?;
         let subject = match self.config.kind {
             IssuerKind::Redpill => {
                 let account: RedpillAccount =
-                    response.json().await.map_err(|_| ErrorKind::Service)?;
+                    serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
                 account.user_id
             }
             IssuerKind::Phala => {
-                let answer: PhalaSelf = response.json().await.map_err(|_| ErrorKind::Service)?;
+                let answer: PhalaSelf =
+                    serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
                 // A key made by hand can be shared, so it names nobody.
                 let signed_in = answer
                     .client_id

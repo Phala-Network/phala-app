@@ -7,8 +7,8 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 ## 1. Runs
 
 - `PUT /v1/runs/{id}` starts a run. The id is a client-made UUIDv7. One transaction inserts it (unique per account) with the sealed user message, before the model is called.
-- Repeating an id returns the existing run, on either instance. Ids older than 24 h are refused; rows are purged after 48 h. Model requests are never resent, so a run is billed at most once.
-- `GET …/events?after=<cursor>` follows from an in-memory log. Disconnecting changes nothing.
+- Repeating an id returns the existing run, on either instance, whatever else the request holds. Ids older than 24 h are refused; rows are purged after 48 h. Model requests are never resent, so a run is billed at most once.
+- `GET …/events?after=<cursor>` follows from an in-memory log. Disconnecting changes nothing. Deleting the chat wipes the log on every instance and ends its followers.
 - `POST …/cancel` keeps the partial text; tokens already produced are billed. An unknown id is recorded as stopped, so a late start never runs.
 - A run names the reply revision it builds on. Continuing a reply appends to it. While a run is active, only the service writes that reply.
 - The partial reply is saved every 5 s, sealed with the chat key.
@@ -19,9 +19,9 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 | Sealed partial reply | A crash loses about 5 s of text | Yes |
 | Resume from sealed key and credential | Stores the credential, and bills twice | No |
 
-After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
+A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
-Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request.
+Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Bodies from the gateway and issuers have limits too.
 
 ## 2. Encryption
 
@@ -80,7 +80,7 @@ Titles, models, receipts and settings are ciphertext. openapi.yaml defines the c
 - **Sync:** writes take the next `accounts.seq` under a row lock; clients read changes after a cursor.
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
 - **Deletion** removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
-- **Limits:** record 1 MiB, image 10 MiB, account 2 GiB. Documents store extracted text only.
+- **Limits:** record 1 MiB, image 10 MiB, account 2 GiB, wrapped keys included; 64 key wraps. Documents store extracted text only.
 
 The database is a managed Postgres near the instances, with verified TLS and 7-day recovery.
 

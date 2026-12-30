@@ -11,7 +11,7 @@ use axum::{
     extract::{
         DefaultBodyLimit, FromRequest, FromRequestParts, MatchedPath, Path, Query, Request, State,
     },
-    http::{HeaderMap, StatusCode, header, request::Parts},
+    http::{HeaderMap, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{
         IntoResponse, Response, Sse,
@@ -30,8 +30,9 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
-use crate::reply::{EndState, RunEvent};
-use crate::runs::{self, ActiveRun, ChatKeyIn, RunStart, Started, end_event};
+use crate::registry::{ActiveRun, Follower};
+use crate::reply::{EndState, RunEvent, Step};
+use crate::runs::{self, ChatKeyIn, Started, end_event};
 use crate::store::{
     self, ACCOUNT_LIMIT, BLOB_LIMIT, ChangesFilter, KeyWrap, RECORD_LIMIT, RunState, Writer,
 };
@@ -72,19 +73,33 @@ pub fn router(app: App) -> Router {
 /// The only line written about a request. The route is the pattern, not the
 /// path, so no id is in it.
 async fn log(request: Request, next: Next) -> Response {
-    let method = request.method().clone();
+    let method = method_name(request.method());
     let route = request.extensions().get::<MatchedPath>().cloned();
     let began = Instant::now();
     let response = next.run(request).await;
     tracing::info!(
         request = %Uuid::new_v4(),
-        %method,
+        method,
         route = route.as_ref().map_or("none", MatchedPath::as_str),
         status = response.status().as_u16(),
         ms = began.elapsed().as_millis() as u64,
         "request"
     );
     response
+}
+
+/// A client may send any word as the method. Only known ones are logged.
+fn method_name(method: &Method) -> &'static str {
+    match *method {
+        Method::GET => "GET",
+        Method::HEAD => "HEAD",
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        Method::PATCH => "PATCH",
+        Method::DELETE => "DELETE",
+        Method::OPTIONS => "OPTIONS",
+        _ => "other",
+    }
 }
 
 /// The credential of a request and who it belongs to.
@@ -175,15 +190,24 @@ impl<T: DeserializeOwned> FromRequestParts<App> for Asked<T> {
     }
 }
 
+struct Content(Bytes);
+
+impl FromRequest<App> for Content {
+    type Rejection = Error;
+
+    async fn from_request(request: Request, app: &App) -> Result<Self> {
+        let bytes = Bytes::from_request(request, app).await;
+        Ok(Self(bytes.map_err(|_| ErrorKind::TooLarge)?))
+    }
+}
+
 struct Body<T>(T);
 
 impl<T: DeserializeOwned> FromRequest<App> for Body<T> {
     type Rejection = Error;
 
     async fn from_request(request: Request, app: &App) -> Result<Self> {
-        let bytes = Bytes::from_request(request, app)
-            .await
-            .map_err(|_| ErrorKind::TooLarge)?;
+        let Content(bytes) = Content::from_request(request, app).await?;
         // Its own message could repeat the content.
         let body = serde_json::from_slice(&bytes).map_err(|_| ErrorKind::InvalidRequest)?;
         Ok(Self(body))
@@ -199,12 +223,13 @@ pub fn from_base64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>
     bytes
 }
 
-/// A wrapped key is small; this only keeps nonsense out.
-fn check_wrapped(key: &[u8]) -> Result<()> {
+/// A wrapped key is small; the limit only keeps nonsense out.
+pub fn wrapped_key<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    let key = from_base64(deserializer)?;
     if key.is_empty() || key.len() > 1024 {
-        return Err(ErrorKind::InvalidRequest.into());
+        return Err(serde::de::Error::custom("not a wrapped key"));
     }
-    Ok(())
+    Ok(key)
 }
 
 fn check_wrap(wrap: &KeyWrap) -> Result<()> {
@@ -231,7 +256,7 @@ async fn session(State(app): State<App>, caller: Caller) -> Result<Response> {
 
 async fn delete_account(State(app): State<App>, member: Member) -> Result<StatusCode> {
     store::delete_account(&app.pool, member.account).await?;
-    runs::keep_leases(&app).await?;
+    runs::drop_deleted(&app, &app.registry.held_by(member.account)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -241,21 +266,19 @@ async fn models(caller: Caller) -> Result<Response> {
 }
 
 async fn keys(State(app): State<App>, member: Member) -> Result<Response> {
-    let caller = &member.caller;
-    let account = store::find_account(&app.pool, caller.issuer.name(), &caller.subject).await?;
-    let wraps = store::key_wraps(&app.pool, account.id).await?;
-    Ok(Json(json!({ "version": account.key_version, "wraps": wraps })).into_response())
+    let (version, wraps) = store::keys(&app.pool, member.account).await?;
+    Ok(Json(json!({ "version": version, "wraps": wraps })).into_response())
 }
 
 #[derive(Deserialize)]
 struct SetKey {
     wraps: Vec<KeyWrap>,
-    chat_keys: HashMap<Uuid, Base64>,
+    chat_keys: HashMap<Uuid, WrappedKey>,
 }
 
 #[derive(Deserialize)]
 #[serde(transparent)]
-struct Base64(#[serde(deserialize_with = "from_base64")] Vec<u8>);
+struct WrappedKey(#[serde(deserialize_with = "wrapped_key")] Vec<u8>);
 
 async fn set_key(
     State(app): State<App>,
@@ -263,11 +286,8 @@ async fn set_key(
     Params(version): Params<i32>,
     Body(body): Body<SetKey>,
 ) -> Result<StatusCode> {
-    let mut chat_keys = HashMap::with_capacity(body.chat_keys.len());
-    for (chat, Base64(key)) in body.chat_keys {
-        check_wrapped(&key)?;
-        chat_keys.insert(chat, key);
-    }
+    let chat_keys = body.chat_keys.into_iter();
+    let chat_keys = chat_keys.map(|(chat, key)| (chat, key.0)).collect();
     body.wraps.iter().try_for_each(check_wrap)?;
     let mut writer = Writer::begin(&app.pool, member.account).await?;
     writer.set_key(version, &body.wraps, &chat_keys).await?;
@@ -360,7 +380,6 @@ async fn create_chat(
     Params(chat): Params<Uuid>,
     Body(key): Body<ChatKeyIn>,
 ) -> Result<StatusCode> {
-    check_wrapped(&key.wrapped_key)?;
     let mut writer = Writer::begin(&app.pool, member.account).await?;
     writer
         .create_chat(chat, &key.wrapped_key, key.key_version)
@@ -377,8 +396,8 @@ async fn delete_chat(
     let mut writer = Writer::begin(&app.pool, member.account).await?;
     writer.delete_chat(chat).await?;
     writer.commit().await?;
-    // A run here stops now, one elsewhere when it next renews its lease.
-    runs::keep_leases(&app).await?;
+    // The other instances are told by the commit.
+    runs::drop_deleted(&app, &app.registry.held_by(member.account)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -451,7 +470,7 @@ async fn start_run(
     State(app): State<App>,
     member: Member,
     Params(id): Params<Uuid>,
-    Body(body): Body<RunStart>,
+    Content(body): Content,
 ) -> Result<Response> {
     let Member { caller, account } = member;
     let started = runs::start(app, caller.issuer, caller.credential, account, id, body).await?;
@@ -488,8 +507,14 @@ async fn follow_run(
     Params(id): Params<Uuid>,
     Asked(query): Asked<FollowQuery>,
 ) -> Result<Response> {
-    if let Some(active) = app.registry.get(member.account, id) {
-        return Ok(Sse::new(events(active, query.after))
+    let key = (member.account, id);
+    // Another instance may have deleted the chat a moment ago.
+    if app.registry.get(key).is_some() {
+        runs::drop_deleted(&app, &[key]).await?;
+    }
+    if let Some(active) = app.registry.get(key) {
+        let follower = app.registry.follow(&active)?;
+        return Ok(Sse::new(events(active, follower, query.after))
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
             .into_response());
     }
@@ -520,23 +545,38 @@ async fn follow_run(
     Ok(Sse::new(futures_util::stream::iter([end])).into_response())
 }
 
-fn events(run: Arc<ActiveRun>, after: usize) -> impl Stream<Item = Result<sse::Event, Infallible>> {
+fn events(
+    run: Arc<ActiveRun>,
+    follower: Follower,
+    after: usize,
+) -> impl Stream<Item = Result<sse::Event, Infallible>> {
     async_stream::stream! {
+        let _follower = follower;
         let mut log = run.log.subscribe();
         let mut cursor = after;
-        let mut opening = true;
+        let opening = log.borrow_and_update().open(after);
+        for event in opening {
+            cursor = event.cursor;
+            yield sse_event(&event);
+        }
         loop {
-            let (events, ended) = {
-                let log = log.borrow_and_update();
-                (log.follow(cursor, opening), log.ended())
-            };
-            for event in events {
-                opening = false;
-                cursor = event.cursor;
-                yield sse_event(&event);
-            }
-            if ended || log.changed().await.is_err() {
-                return;
+            let next = log.borrow_and_update().next(cursor);
+            match next {
+                Step::Event(event) => {
+                    cursor = event.cursor;
+                    yield sse_event(&event);
+                }
+                Step::Wait => {
+                    if log.changed().await.is_err() {
+                        return;
+                    }
+                }
+                Step::Lost | Step::Over => return,
+                Step::Gone => {
+                    let event = end_event(EndState::Stopped, None);
+                    yield sse_event(&RunEvent { cursor: cursor + 1, at: now_ms(), event });
+                    return;
+                }
             }
         }
     }

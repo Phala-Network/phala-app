@@ -1,11 +1,12 @@
 //! Calls to the inference gateway. A model request is sent once and never
 //! again, and nothing the gateway says about a failure is passed on or logged.
 
+use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
 use reqwest::{Client, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,12 @@ const SILENCE: Duration = Duration::from_secs(300);
 /// The receipt is issued once the stream is complete.
 const RECEIPT_TRIES: u32 = 5;
 const REASON_LENGTH: usize = 64;
+const MODELS_LIMIT: usize = 4 * 1024 * 1024;
+const ANSWER_LIMIT: usize = 1024 * 1024;
+const RECEIPT_LIMIT: usize = 64 * 1024;
+const ERROR_LIMIT: usize = 64 * 1024;
+/// One event of a streamed reply.
+const FRAME_LIMIT: usize = 1024 * 1024;
 
 type Result<T> = std::result::Result<T, ErrorKind>;
 
@@ -33,6 +40,48 @@ pub fn http_client() -> reqwest::Result<Client> {
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(SILENCE)
         .build()
+}
+
+/// Reads a whole body, unless it is longer than this.
+pub async fn read(mut response: Response, limit: usize) -> Result<Bytes> {
+    let mut body = BytesMut::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| ErrorKind::Service)? {
+        if body.len() + chunk.len() > limit {
+            return Err(ErrorKind::Service);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body.freeze())
+}
+
+/// Ends a stream of events when one of them is too long, before it is collected.
+#[derive(Default)]
+struct FrameLimit {
+    frame: usize,
+    line: usize,
+}
+
+impl FrameLimit {
+    fn admits(&mut self, chunk: &[u8]) -> bool {
+        for byte in chunk {
+            self.frame += 1;
+            match byte {
+                // An empty line ends an event.
+                b'\n' => {
+                    if self.line == 0 {
+                        self.frame = 0;
+                    }
+                    self.line = 0;
+                }
+                b'\r' => {}
+                _ => self.line += 1,
+            }
+            if self.frame > FRAME_LIMIT {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 pub struct Gateway {
@@ -102,30 +151,11 @@ impl Gateway {
             .send()
             .await
             .map_err(|_| ErrorKind::Service)?;
-        accepted(response)
-            .await?
-            .bytes()
-            .await
-            .map_err(|_| ErrorKind::Service)
+        read(accepted(response).await?, MODELS_LIMIT).await
     }
 
     /// Asks the model. Dropping the reply closes the connection, which stops it.
-    pub async fn reply(
-        &self,
-        credential: &str,
-        model: &str,
-        messages: &[Box<RawValue>],
-    ) -> Result<Reply> {
-        let body = Zeroizing::new(
-            serde_json::to_vec(&json!({
-                "model": model,
-                "messages": messages,
-                "stream": true,
-                "stream_options": { "include_usage": true },
-                "provider": { "aci_verified": true },
-            }))
-            .map_err(|_| ErrorKind::InvalidRequest)?,
-        );
+    pub async fn reply(&self, credential: &str, body: Zeroizing<Vec<u8>>) -> Result<Reply> {
         let sent = Sha256::digest(&body[..]).into();
         let response = self.post(credential, body).await?;
         let receipt_id = response
@@ -135,12 +165,16 @@ impl Gateway {
             .map(str::to_owned);
         let received = Arc::new(Mutex::new(Sha256::new()));
         let hash = received.clone();
-        let bytes = response.bytes_stream().inspect(move |chunk| {
-            if let Ok(chunk) = chunk {
-                hash.lock()
-                    .expect("the hash lock is never poisoned")
-                    .update(chunk);
+        let mut limit = FrameLimit::default();
+        let bytes = response.bytes_stream().map(move |chunk| {
+            let chunk = chunk.map_err(io::Error::other)?;
+            if !limit.admits(&chunk) {
+                return Err(io::Error::other("an event is too long"));
             }
+            hash.lock()
+                .expect("the hash lock is never poisoned")
+                .update(&chunk);
+            Ok(chunk)
         });
         Ok(Reply {
             events: Box::pin(SseByteStream::new(bytes)),
@@ -173,7 +207,8 @@ impl Gateway {
         }))
         .map_err(|_| ErrorKind::InvalidRequest)?;
         let response = self.post(credential, Zeroizing::new(body)).await?;
-        let answer: Answer = response.json().await.map_err(|_| ErrorKind::Service)?;
+        let answer = read(response, ANSWER_LIMIT).await?;
+        let answer: Answer = serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
         answer
             .choices
             .into_iter()
@@ -208,13 +243,48 @@ impl Gateway {
                 .await;
             if let Ok(response) = response
                 && response.status() == StatusCode::OK
-                && let Ok(receipt) = response.json::<Value>().await
+                && let Ok(receipt) = read(response, RECEIPT_LIMIT).await
+                && let Ok(receipt) = serde_json::from_slice(&receipt)
             {
                 return matches(&receipt, exchange).then_some(receipt);
             }
         }
         None
     }
+}
+
+/// The body of a request for a streamed reply.
+pub fn reply_request(model: &str, messages: &RawValue) -> Result<Zeroizing<Vec<u8>>> {
+    #[derive(Serialize)]
+    struct Request<'a> {
+        model: &'a str,
+        messages: &'a RawValue,
+        stream: bool,
+        stream_options: StreamOptions,
+        provider: Provider,
+    }
+    #[derive(Serialize)]
+    struct StreamOptions {
+        include_usage: bool,
+    }
+    #[derive(Serialize)]
+    struct Provider {
+        aci_verified: bool,
+    }
+    let request = Request {
+        model,
+        messages,
+        stream: true,
+        stream_options: StreamOptions {
+            include_usage: true,
+        },
+        provider: Provider { aci_verified: true },
+    };
+    // Large enough from the start, so that growing leaves no copy behind.
+    let length = messages.get().len() + 6 * model.len() + 256;
+    let mut body = Zeroizing::new(Vec::with_capacity(length));
+    serde_json::to_writer(&mut *body, &request).map_err(|_| ErrorKind::InvalidRequest)?;
+    Ok(body)
 }
 
 /// Whether a receipt names the bodies sent and received.
@@ -325,7 +395,8 @@ async fn accepted(response: Response) -> Result<Response> {
     if status.is_success() {
         return Ok(response);
     }
-    let body: Value = response.json().await.unwrap_or_default();
+    let body = read(response, ERROR_LIMIT).await.unwrap_or_default();
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
     Err(failure(Some(status), &body["error"]))
 }
 

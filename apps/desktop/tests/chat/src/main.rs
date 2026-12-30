@@ -10,10 +10,11 @@ mod sign_in;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
+    Timing,
 };
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::postgres::PgConnectOptions;
 use test_hardware::{Machine, Vendor};
 use tokio::net::{TcpListener, UnixListener};
 
@@ -27,9 +28,8 @@ async fn main() {
     let (Some(settings), Some(web)) = (arguments.next(), arguments.next()) else {
         panic!("usage: chat-stand-in <settings.json> <web origin>");
     };
-    let pool = PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
-        .await
-        .unwrap();
+    let database = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let database: PgConnectOptions = database.parse().unwrap();
 
     let vendor = Vendor::new();
     let pccs = vendor
@@ -67,7 +67,9 @@ async fn main() {
                 repo_commit: Some("00".into()),
                 ..SourceProvenance::default()
             },
-            releases: vec![GatewayRelease::parse(gateway_release.to_string().as_bytes()).unwrap()],
+            releases: ReleaseSource::Fixed(vec![
+                GatewayRelease::parse(gateway_release.to_string().as_bytes()).unwrap(),
+            ]),
             // Only the service's own check of the gateway. The client checks all.
             quotes: QuoteCheck::Unsigned,
             issuers: vec![
@@ -77,8 +79,8 @@ async fn main() {
             origins: vec![web.parse().unwrap()],
             timing: Timing::default(),
         };
-        let router = chat_service::start(config, pool.clone()).await.unwrap();
-        tokio::spawn(async move { axum::serve(listener, router).await });
+        let router = chat_service::start(config, database.clone()).await.unwrap();
+        tokio::spawn(chat_service::serve(listener, router));
     }
 
     let at = |path: &str| format!("http://{issuers}{path}");

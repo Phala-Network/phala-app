@@ -33,7 +33,6 @@ create table people (
 create table key_wraps (
   vault_id uuid not null references vaults on delete cascade,
   id uuid not null,
-  key_version int not null,
   kind text not null check (kind in ('passkey', 'recovery')),
   wrapped text not null,
   removal_verifier text not null,
@@ -49,10 +48,17 @@ create table chats (
   seq bigint not null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  -- When it is deleted by itself, set by the user's devices.
+  delete_at timestamptz,
+  -- Set while it is in the bin: when it is deleted for good.
+  binned_until timestamptz,
+  -- The last change number of an erasure of messages.
+  erased_seq bigint not null default 0,
   deleted_at timestamptz,
   primary key (vault_id, id),
   check ((wrapped_key is null) = (deleted_at is not null))
 );
+create index chats_due on chats (least(delete_at, binned_until)) where deleted_at is null;
 create index chats_seq on chats (vault_id, seq);
 create index chats_deleted on chats (deleted_at) where deleted_at is not null;
 
@@ -60,11 +66,15 @@ create table records (
   vault_id uuid not null,
   chat_id uuid not null,
   id uuid not null,
-  revision bigint not null,
+  -- A summary of messages. Once removed, it has neither revision nor ciphertext.
+  compaction boolean not null default false,
+  revision bigint,
   seq bigint not null,
-  ciphertext bytea not null,
+  ciphertext bytea,
   updated_at timestamptz not null default now(),
   primary key (vault_id, chat_id, id),
+  check ((revision is null) = (ciphertext is null)),
+  check (compaction or ciphertext is not null),
   foreign key (vault_id, chat_id) references chats on delete cascade
 );
 create index records_seq on records (vault_id, seq);
@@ -82,7 +92,8 @@ create table blobs (
 create table runs (
   vault_id uuid not null references vaults on delete cascade,
   id uuid not null,
-  -- Both unset for a temporary chat.
+  kind text not null check (kind in ('reply', 'compaction')),
+  -- Both unset for a temporary chat. A run whose reply was erased has no record.
   chat_id uuid,
   record_id uuid,
   instance text not null,
@@ -93,6 +104,7 @@ create table runs (
   ended_at timestamptz,
   primary key (vault_id, id)
 );
-create unique index runs_one_per_chat on runs (vault_id, chat_id) where state = 'running';
+create unique index runs_one_per_chat on runs (vault_id, chat_id, kind) where state = 'running';
 create index runs_running on runs (instance) where state = 'running';
 create index runs_created on runs (created_at);
+create index runs_recent on runs (vault_id, created_at);

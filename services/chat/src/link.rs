@@ -10,7 +10,7 @@ use aci_client::aci::tls::{SpkiObservations, host_of, is_pin_mismatch, observing
 use aci_client::aci::types::AttestationReport;
 use aci_client::aci::verifier::{
     AppraisalInputs, ChannelEvidence, CheckId, CheckResult, CustodyEvidence, DEFAULT_PCCS_URL,
-    GatewayRelease, QuoteSource, appraise_report,
+    QuoteSource, appraise_report,
 };
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use serde::Serialize;
@@ -21,6 +21,7 @@ use tokio::time::{Instant, timeout};
 use crate::error::ErrorKind;
 use crate::gateway::{client_builder, read};
 use crate::now_ms;
+use crate::releases::Releases;
 
 /// How long one report is relied on, and one refusal.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
@@ -70,6 +71,8 @@ enum Refusal {
     Check { check: CheckId, detail: String },
     #[error("no client could be made")]
     Client,
+    #[error("no release list holds now")]
+    NoList,
 }
 
 /// A gateway that has proven itself, and a client that reaches only it.
@@ -84,8 +87,7 @@ struct Proven {
 pub struct Link {
     root: Url,
     host: String,
-    /// Those that list this host.
-    releases: Vec<GatewayRelease>,
+    releases: Releases,
     quotes: QuoteCheck,
     /// The last check, and what came of it.
     last: Mutex<Option<(Instant, Result<Proven, ErrorKind>)>>,
@@ -93,17 +95,10 @@ pub struct Link {
 }
 
 impl Link {
-    /// None if the address has no TLS key that a report could attest, or is of
-    /// none of these releases.
-    pub fn new(root: Url, releases: &[GatewayRelease], quotes: QuoteCheck) -> Option<Self> {
+    /// None if the address has no TLS key that a report could attest.
+    pub fn new(root: Url, releases: Releases, quotes: QuoteCheck) -> Option<Self> {
         let host = host_of(root.as_str()).ok()?;
-        // A machine of another release does not answer here, whatever it attests.
-        let releases: Vec<_> = releases
-            .iter()
-            .filter(|release| release.lists(&host))
-            .cloned()
-            .collect();
-        (root.scheme() == "https" && !releases.is_empty()).then(|| Self {
+        (root.scheme() == "https").then(|| Self {
             root,
             host,
             releases,
@@ -169,7 +164,7 @@ impl Link {
     fn refuse(&self, refusal: &Refusal) -> ErrorKind {
         tracing::error!(gateway = self.host, %refusal, "a gateway was not accepted");
         match refusal {
-            Refusal::Check { .. } => ErrorKind::Verification,
+            Refusal::Check { .. } | Refusal::NoList => ErrorKind::Verification,
             Refusal::NoReport | Refusal::Client => ErrorKind::Service,
         }
     }
@@ -207,6 +202,8 @@ impl Link {
         http: &Client,
         seen: &SpkiObservations,
     ) -> Result<(u64, Vec<String>), Refusal> {
+        // A machine of a release that does not list this host does not belong here.
+        let (releases, expires) = self.releases.of(&self.host).ok_or(Refusal::NoList)?;
         let mut nonce = [0; 32];
         getrandom::fill(&mut nonce).map_err(|_| Refusal::Client)?;
         let nonce = hex::encode(nonce);
@@ -240,7 +237,7 @@ impl Link {
                 },
             },
             accepted_composes: &[],
-            accepted_releases: Some(&self.releases),
+            accepted_releases: Some(&releases),
             custody: CustodyEvidence::NotConfigured {
                 reason: "the release names the KMS",
             },
@@ -268,7 +265,7 @@ impl Link {
             nonce,
             report: raw.into(),
         });
-        Ok((identity.keyset.not_after, appraisal.tls_pins))
+        Ok((identity.keyset.not_after.min(expires), appraisal.tls_pins))
     }
 
     fn passed(&self, result: &CheckResult) -> bool {

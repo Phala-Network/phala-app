@@ -5,13 +5,18 @@
 //! after another, on every instance, and are seen in the order of their numbers.
 
 mod chats;
+mod deletion;
 mod runs;
 mod vaults;
 
+use std::time::Duration;
+
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 pub use chats::*;
+pub use deletion::*;
 pub use runs::*;
 pub use vaults::*;
 
@@ -22,11 +27,64 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 /// The channel on which instances tell each other which vault changed.
 pub const CHANGED: &str = "chat_vault_changed";
 
+/// The connections, apart by what they are for, so that nothing waits for what is
+/// less urgent.
+pub struct Database {
+    pub requests: PgPool,
+    /// Saves replies.
+    pub runs: PgPool,
+    /// Keeps the leases of runs, and listens. If these had to wait, replies that
+    /// are being written would be lost.
+    pub leases: PgPool,
+    /// Prepares the tables and removes what is old, and takes its time.
+    pub upkeep: PgPool,
+}
+
+impl Database {
+    pub fn new(options: PgConnectOptions) -> Self {
+        // Whoever keeps others from a row or a connection does so for a short time.
+        let hurried = options
+            .clone()
+            .options([("lock_timeout", "5s"), ("transaction_timeout", "30s")]);
+        let pool = |connections, options| {
+            PgPoolOptions::new()
+                .max_connections(connections)
+                .acquire_timeout(Duration::from_secs(5))
+                .connect_lazy_with(options)
+        };
+        Self {
+            requests: pool(20, hurried.clone()),
+            runs: pool(8, hurried.clone()),
+            leases: pool(3, hurried),
+            upkeep: pool(1, options),
+        }
+    }
+}
+
+/// A deletion may take longer than anything else: half a minute for each GB.
+async fn take_time(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
+    // Only one that is off can be set anew within a transaction.
+    for time in ["0", "10min"] {
+        sqlx::query("select set_config('transaction_timeout', $1, true)")
+            .bind(time)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// What stored bytes count, so that many small ones do not fill the disk.
+pub fn cost(bytes: usize) -> i64 {
+    bytes.max(4096) as i64
+}
+
 /// Removes what is kept for a time only.
 pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_runs(pool).await?;
     purge_vaults(pool).await?;
-    purge_chats(pool).await
+    purge_chats(pool).await?;
+    // Last, because it may take long.
+    delete_due(pool).await
 }
 
 /// A transaction that holds the vault's lock.
@@ -134,4 +192,50 @@ async fn notify_changed(tx: &mut Transaction<'_, Postgres>, vault: Uuid) -> Resu
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test(migrations = false)]
+    async fn requests_are_hurried_and_upkeep_is_not(pool: PgPool) {
+        let options = (*pool.connect_options()).clone();
+        let database = Database::new(options.options([("transaction_timeout", "1min")]));
+        for (pool, time) in [(&database.requests, "30s"), (&database.upkeep, "1min")] {
+            let set: String = sqlx::query_scalar("show transaction_timeout")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            assert_eq!(set, time);
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_deletion_may_take_long(pool: PgPool) {
+        let hurried = PgPoolOptions::new().connect_lazy_with(
+            (*pool.connect_options())
+                .clone()
+                .options([("transaction_timeout", "300ms")]),
+        );
+        let (vault, chat) = (a_vault(&pool).await, Uuid::now_v7());
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        writer.commit().await.unwrap();
+        for statement in [
+            "create function pause() returns trigger language plpgsql as
+             $$ begin perform pg_sleep(0.6); return coalesce(new, old); end $$",
+            "create trigger pause before insert or update on chats for each row execute function pause()",
+            "create trigger pause before delete on vaults for each row execute function pause()",
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        let mut writer = Writer::begin(&hurried, vault).await.unwrap();
+        let slow = writer.create_chat(Uuid::now_v7(), b"wrapped", 1).await;
+        assert_eq!(slow.unwrap_err().kind, ErrorKind::Service);
+        let mut writer = Writer::begin(&hurried, vault).await.unwrap();
+        writer.delete_chat(chat).await.unwrap();
+        writer.commit().await.unwrap();
+        delete_vault(&hurried, vault).await.unwrap();
+    }
 }

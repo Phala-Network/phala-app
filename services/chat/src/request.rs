@@ -2,20 +2,25 @@
 
 use std::borrow::Cow;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, value::RawValue};
+use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::reply_request;
-use crate::registry::{Registry, Room};
+use crate::people::Person;
+use crate::registry::{Registry, RunRoom};
 use crate::reply::ENTRY;
-use crate::store::RECORD_LIMIT;
+use crate::store::{RECORD_LIMIT, RunKind};
 use crate::title;
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
+/// Records a start may write. A client saves long ones before.
+const RECORDS: usize = 32;
 /// How deep JSON from a client may be nested. Every reader takes this much.
 const DEPTH: usize = 64;
 /// What the reply a run continues may hold in memory. A save copies it.
@@ -24,6 +29,8 @@ const BASE_BYTES: usize = 16 * 1024 * 1024;
 /// The messages and parts stay in the request's buffer.
 #[derive(Deserialize)]
 struct RunStart<'a> {
+    #[serde(default)]
+    kind: RunKind,
     model: String,
     #[serde(borrow)]
     messages: &'a RawValue,
@@ -39,9 +46,20 @@ pub struct StoreIn {
     pub chat_id: Uuid,
     pub chat_key: SecretText,
     pub new_chat: Option<ChatKeyIn>,
+    /// Absent, the date stays as it is.
+    #[serde(default, deserialize_with = "present")]
+    pub delete_at: Option<Option<OffsetDateTime>>,
+    /// Up to here the client has read the chat's changes. A compaction has to say.
+    pub read_to: Option<i64>,
     pub reply: ReplyIn,
     #[serde(default)]
     pub records: Vec<RecordIn>,
+}
+
+fn present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<OffsetDateTime>>, D::Error> {
+    time::serde::rfc3339::option::deserialize(deserializer).map(Some)
 }
 
 /// Wiped when dropped.
@@ -81,8 +99,20 @@ pub struct RecordIn {
     pub ciphertext: Vec<u8>,
 }
 
+impl RunStart<'_> {
+    /// A compaction is always a record of its own, from a copy of the chat whose age
+    /// is known.
+    fn may_compact(&self) -> bool {
+        let stored = |store: &StoreIn| {
+            store.read_to.is_some() && store.reply.base_revision == 0 && !store.reply.append
+        };
+        !self.title && self.parts.is_none() && self.store.as_ref().is_none_or(stored)
+    }
+}
+
 /// What a start asks for, checked as far as that needs no database.
 pub struct Prepared {
+    pub kind: RunKind,
     pub model: String,
     pub request: Zeroizing<Vec<u8>>,
     pub title_prompt: Option<Zeroizing<String>>,
@@ -91,7 +121,12 @@ pub struct Prepared {
     pub store: Option<StoreIn>,
 }
 
-pub fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prepared> {
+pub fn prepare(
+    body: &[u8],
+    registry: &Registry,
+    person: &Person,
+    room: &mut RunRoom,
+) -> Result<Prepared> {
     #[derive(Deserialize)]
     struct Message<'a> {
         #[serde(borrow)]
@@ -102,6 +137,17 @@ pub fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prep
     let invalid = |_| Error::from(ErrorKind::InvalidRequest);
     let start: RunStart<'_> = serde_json::from_slice(body).map_err(invalid)?;
     if start.model.len() > MODEL_LENGTH {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    if start
+        .store
+        .as_ref()
+        .is_some_and(|store| store.records.len() > RECORDS)
+    {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    let compaction = start.kind == RunKind::Compaction;
+    if compaction && !start.may_compact() {
         return Err(ErrorKind::InvalidRequest.into());
     }
     check_list(start.messages, MESSAGES)?;
@@ -120,14 +166,16 @@ pub fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prep
             return Err(ErrorKind::TooLarge.into());
         }
         check_list(input, RECORD_LIMIT)?;
-        reserve_base(registry, room, input.get().as_bytes())?;
+        reserve_base(registry, person, room, input.get().as_bytes())?;
         parts = serde_json::from_str(input.get()).map_err(invalid)?;
         if !parts.iter().all(Value::is_object) {
             return Err(ErrorKind::InvalidRequest.into());
         }
     }
+    let added = Vec::from_iter(compaction.then(compaction::message));
     Ok(Prepared {
-        request: reply_request(&start.model, start.messages)?,
+        request: reply_request(&start.model, start.messages, &added)?,
+        kind: start.kind,
         model: start.model,
         title_prompt,
         parts,
@@ -149,12 +197,17 @@ fn check_list(json: &RawValue, items: usize) -> Result<()> {
 }
 
 /// Takes the memory for a reply before it is built, and for the copy of a save.
-pub fn reserve_base(registry: &Registry, room: &mut Room, json: &[u8]) -> Result<()> {
+pub fn reserve_base(
+    registry: &Registry,
+    person: &Person,
+    room: &mut RunRoom,
+    json: &[u8],
+) -> Result<()> {
     let bytes = Shape::of(json).bytes;
     if bytes > BASE_BYTES {
         return Err(ErrorKind::TooLarge.into());
     }
-    room.grow(registry.room(2 * bytes)?);
+    room.grow(registry.room(person, 2 * bytes)?);
     Ok(())
 }
 
@@ -212,13 +265,14 @@ mod tests {
     #[test]
     fn memory_is_taken_before_a_reply_is_built() {
         const MIB: usize = 1024 * 1024;
-        let registry = Registry::with_memory(8 * MIB, 0);
+        let registry = Registry::with_memory(8 * MIB);
+        let person = Person::default();
         let kind = |parts: String| {
             let body = format!(r#"{{"model":"m","messages":[{{"role":"user"}}],"parts":{parts}}}"#);
-            let mut room = registry.room(0).unwrap();
-            let prepared = prepare(body.as_bytes(), &registry, &mut room);
+            let mut room = registry.room(&person, 0).unwrap();
+            let prepared = prepare(body.as_bytes(), &registry, &person, &mut room);
             let parts = prepared.map(|prepared| Value::Array(prepared.parts));
-            let left = registry.room(8 * MIB).is_ok();
+            let left = registry.room(&person, 8 * MIB).is_ok();
             (parts.map_err(|error| error.kind), left)
         };
         let small = |count: usize| format!("[{}{{}}]", r#"{"":0},"#.repeat(count));

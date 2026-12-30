@@ -64,6 +64,16 @@ pub(crate) async fn dispatch(
         Command::CancelAccountLogin { id } => {
             respond::<rpc::CancelAccountLogin, _>(runtime.cancel_account_login(id).await)
         }
+        Command::FinishChatLogin {
+            id,
+            profile,
+            workspace_id,
+        } => respond::<rpc::FinishChatLogin, _>(
+            runtime.finish_chat_login(id, profile, workspace_id).await,
+        ),
+        Command::EndChatKey { provider, key } => {
+            respond::<rpc::EndChatKey, _>(crate::account_login::end_key(provider, &key).await)
+        }
         Command::ActivateProfile { profile_id } => {
             respond_state::<rpc::ActivateProfile, _>(runtime.activate_profile(profile_id))
         }

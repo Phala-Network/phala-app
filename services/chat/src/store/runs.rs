@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::Writer;
 use crate::error::{ErrorKind, Result};
+use crate::reply::EndState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -19,9 +20,45 @@ pub enum RunState {
     Interrupted,
 }
 
+/// What a run writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum RunKind {
+    #[default]
+    Reply,
+    /// A summary of earlier messages.
+    Compaction,
+}
+
+impl RunState {
+    /// How the run ended, if it has.
+    pub fn end(self) -> Option<EndState> {
+        match self {
+            Self::Running => None,
+            Self::Done => Some(EndState::Done),
+            Self::Stopped => Some(EndState::Stopped),
+            Self::Failed => Some(EndState::Failed),
+            Self::Interrupted => Some(EndState::Interrupted),
+        }
+    }
+}
+
+impl From<EndState> for RunState {
+    fn from(state: EndState) -> Self {
+        match state {
+            EndState::Done => Self::Done,
+            EndState::Stopped => Self::Stopped,
+            EndState::Failed => Self::Failed,
+            EndState::Interrupted => Self::Interrupted,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, FromRow)]
 pub struct Run {
     pub id: Uuid,
+    pub kind: RunKind,
     pub instance: String,
     pub state: RunState,
     #[serde(with = "time::serde::timestamp::milliseconds")]
@@ -37,6 +74,7 @@ pub struct Run {
 /// A new run, or an id that must never start.
 pub struct NewRun<'a> {
     pub id: Uuid,
+    pub kind: RunKind,
     /// The chat and the reply record; none for a temporary chat.
     pub reply: Option<(Uuid, Uuid)>,
     pub instance: &'a str,
@@ -44,21 +82,13 @@ pub struct NewRun<'a> {
     pub lease_seconds: f64,
 }
 
-const RUN: &str =
-    "select id, instance, state, created_at as started_at, error, chat_id, record_id from runs";
-
-/// A run whose instance stopped renewing its lease is over.
-async fn expire_runs(pool: &PgPool) -> Result<()> {
-    sqlx::query(
-        "update runs set state = 'interrupted', ended_at = now() where state = 'running' and lease_until < clock_timestamp()",
-    )
-    .execute(pool)
-    .await?;
-    Ok(())
-}
+/// A run whose instance stopped renewing its lease is over, also before the next
+/// change of its vault writes that down.
+const RUN: &str = "select id, kind, instance, error, chat_id, record_id, created_at as started_at,
+    case when state = 'running' and lease_until < clock_timestamp() then 'interrupted' else state end as state
+  from runs";
 
 pub async fn find_run(pool: &PgPool, vault: Uuid, id: Uuid) -> Result<Option<Run>> {
-    expire_runs(pool).await?;
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{RUN} where vault_id = $1 and id = $2"
     )))
@@ -69,9 +99,8 @@ pub async fn find_run(pool: &PgPool, vault: Uuid, id: Uuid) -> Result<Option<Run
 }
 
 pub async fn active_runs(pool: &PgPool, vault: Uuid) -> Result<Vec<Run>> {
-    expire_runs(pool).await?;
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{RUN} where vault_id = $1 and state = 'running' order by created_at"
+        "{RUN} where vault_id = $1 and state = 'running' and lease_until >= clock_timestamp() order by created_at"
     )))
     .bind(vault)
     .fetch_all(pool)
@@ -99,8 +128,9 @@ pub async fn interrupt_instance(pool: &PgPool, instance: &str) -> Result<()> {
     Ok(())
 }
 
-/// Renews the leases of these runs and returns those that are still running. A
-/// lease that ran out is never renewed: someone may have written since.
+/// Renews the leases of these runs and returns those that are lost: ended, or with
+/// a lease that ran out. That is never renewed: someone may have written since. A
+/// run that is being changed right now is left for the next time.
 pub async fn renew_leases(
     pool: &PgPool,
     runs: &[(Uuid, Uuid)],
@@ -108,9 +138,18 @@ pub async fn renew_leases(
 ) -> Result<Vec<(Uuid, Uuid)>> {
     let (vaults, ids): (Vec<_>, Vec<_>) = runs.iter().copied().unzip();
     Ok(sqlx::query_as(
-        "update runs set lease_until = clock_timestamp() + make_interval(secs => $3)
-         where state = 'running' and lease_until >= clock_timestamp() and (vault_id, id) in (select * from unnest($1::uuid[], $2::uuid[]))
-         returning vault_id, id",
+        "with held as (
+           select * from unnest($1::uuid[], $2::uuid[]) as held (vault_id, id)
+         ), free as (
+           select vault_id, id from runs join held using (vault_id, id)
+           where state = 'running' and lease_until >= clock_timestamp()
+           for update of runs skip locked
+         ), renewed as (
+           update runs set lease_until = clock_timestamp() + make_interval(secs => $3)
+           from free where runs.vault_id = free.vault_id and runs.id = free.id
+         )
+         select vault_id, id from held left join runs using (vault_id, id)
+         where runs.state is distinct from 'running' or runs.lease_until < clock_timestamp()",
     )
     .bind(vaults)
     .bind(ids)
@@ -119,7 +158,8 @@ pub async fn renew_leases(
     .await?)
 }
 
-/// Which of these runs belong to a chat or a vault that was deleted.
+/// Which of these runs belong to a chat or a vault that was deleted, or wrote a
+/// message that was erased.
 pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(Uuid, Uuid)>> {
     let (vaults, ids): (Vec<_>, Vec<_>) = runs.iter().copied().unzip();
     Ok(sqlx::query_as(
@@ -128,7 +168,7 @@ pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(U
          left join runs on runs.vault_id = held.vault_id and runs.id = held.id
          left join chats on chats.vault_id = runs.vault_id and chats.id = runs.chat_id
            and chats.deleted_at is null
-         where runs.id is null or (runs.chat_id is not null and chats.id is null)",
+         where runs.id is null or (runs.chat_id is not null and (chats.id is null or runs.record_id is null))",
     )
     .bind(vaults)
     .bind(ids)
@@ -138,7 +178,11 @@ pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(U
 
 /// A run is known for twice as long as its id could start it.
 pub(super) async fn purge_runs(pool: &PgPool) -> Result<()> {
-    expire_runs(pool).await?;
+    sqlx::query(
+        "update runs set state = 'interrupted', ended_at = now() where state = 'running' and lease_until < clock_timestamp()",
+    )
+    .execute(pool)
+    .await?;
     sqlx::query(
         "delete from runs where state <> 'running' and created_at < now() - interval '48 hours'",
     )
@@ -158,30 +202,37 @@ impl Writer {
         .await?)
     }
 
-    /// Runs started in the last minute, and the chats of those still active.
-    pub async fn run_load(&mut self) -> Result<(i64, Vec<Option<Uuid>>)> {
-        let recent = sqlx::query_scalar(
-            "select count(*) from runs where vault_id = $1 and created_at > now() - interval '1 minute'",
+    /// How many runs this vault's owner started in the last minute, in all vaults.
+    pub async fn recent_starts(&mut self) -> Result<i64> {
+        Ok(sqlx::query_scalar(
+            "select count(*) from runs join vaults on vaults.id = runs.vault_id
+             where (issuer, subject) = (select issuer, subject from vaults where id = $1)
+               and runs.created_at > now() - interval '1 minute'",
         )
         .bind(self.vault)
         .fetch_one(&mut *self.tx)
-        .await?;
-        let active = sqlx::query_scalar(
-            "select chat_id from runs where vault_id = $1 and state = 'running'",
+        .await?)
+    }
+
+    /// Whether a run of this kind is active in this chat.
+    pub async fn is_busy(&mut self, chat: Uuid, kind: RunKind) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "select exists (select from runs where vault_id = $1 and chat_id = $2 and kind = $3 and state = 'running')",
         )
         .bind(self.vault)
-        .fetch_all(&mut *self.tx)
-        .await?;
-        Ok((recent, active))
+        .bind(chat)
+        .bind(kind)
+        .fetch_one(&mut *self.tx)
+        .await?)
     }
 
     /// The lease counts from now, however long this transaction has waited.
     pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
         let (chat, record) = run.reply.unzip();
         Ok(sqlx::query_as(
-            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at)
-             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end)
-             returning id, instance, state, created_at as started_at, error, chat_id, record_id",
+            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at, kind)
+             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end, $8)
+             returning id, kind, instance, state, created_at as started_at, error, chat_id, record_id",
         )
         .bind(self.vault)
         .bind(run.id)
@@ -190,6 +241,7 @@ impl Writer {
         .bind(run.instance)
         .bind(run.state)
         .bind(run.lease_seconds)
+        .bind(run.kind)
         .fetch_one(&mut *self.tx)
         .await?)
     }
@@ -243,6 +295,7 @@ mod tests {
         let mut writer = Writer::begin(&pool, vault).await.unwrap();
         let run = NewRun {
             id,
+            kind: RunKind::Reply,
             reply: None,
             instance: "here",
             state: RunState::Running,

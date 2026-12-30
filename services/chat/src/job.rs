@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout, timeout_at};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -14,7 +15,7 @@ use crate::gateway::Exchange;
 use crate::issuer::Issuer;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, ReplyError};
-use crate::store::{self, RunState, Writer};
+use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
 use crate::{App, now_ms};
 
@@ -26,9 +27,10 @@ pub struct ReplyStore {
     pub key: ChatKey,
     pub chat: Uuid,
     pub record: Uuid,
-    /// The last revision written, and its size.
+    pub kind: RunKind,
+    /// The last revision written, and what it counts.
     pub revision: i64,
-    pub size: usize,
+    pub cost: i64,
 }
 
 /// Everything a run needs besides its log.
@@ -44,6 +46,8 @@ pub struct Job {
     pub title_prompt: Option<Zeroizing<String>>,
     pub store: Option<ReplyStore>,
     pub active: Arc<ActiveRun>,
+    /// Counts it among the runs of its person.
+    pub place: OwnedSemaphorePermit,
 }
 
 /// Carries a run out, and settles it however the work ends.
@@ -64,18 +68,18 @@ pub async fn supervise(
                 _ => break,
             }
         }
-        let event = end_event(EndState::Interrupted, None);
+        let event = end_event(EndState::Interrupted, None, None);
         active.log.send_modify(|log| log.push(now_ms(), event));
     }
     app.registry.finish(key, &active);
     drop(active);
     // Whoever comes back soon can still read it.
-    sleep(app.config.timing.log_kept).await;
+    sleep(app.timing.log_kept).await;
     app.registry.release(key);
 }
 
 async fn interrupt(app: &App, (vault, id): RunKey) -> Result<()> {
-    let mut writer = Writer::begin(&app.pool, vault).await?;
+    let mut writer = Writer::begin(&app.database.runs, vault).await?;
     let _ = writer
         .set_run_state(id, RunState::Interrupted, None)
         .await?;
@@ -87,10 +91,15 @@ impl ReplyStore {
         let place = RecordPlace::new(vault, self.chat, self.record, self.revision + 1);
         let sealed = self.key.seal(place, content);
         writer
-            .write_reply(self.chat, self.record, self.revision, &sealed, self.size)
+            .write_reply(
+                (self.chat, self.record, self.kind),
+                self.revision,
+                &sealed,
+                self.cost,
+            )
             .await?;
         self.revision += 1;
-        self.size = sealed.len();
+        self.cost = store::cost(sealed.len());
         Ok(())
     }
 }
@@ -107,7 +116,7 @@ enum Outcome {
 impl Job {
     /// `held` is what the run holds once its request is sent.
     pub async fn run(mut self, held: usize) {
-        let deadline = Instant::now() + self.app.config.timing.run_limit;
+        let deadline = Instant::now() + self.app.timing.run_limit;
         let outcome = self.generate(deadline, held).await;
         let (state, error) = match outcome {
             Outcome::Done(exchange) => {
@@ -137,9 +146,10 @@ impl Job {
 
     /// Whether the run is still this instance's. Asked before every model call.
     async fn renew_lease(&self) -> Result<bool> {
-        let (key, lease) = ((self.vault, self.id), self.app.config.timing.lease);
-        let kept = store::renew_leases(&self.app.pool, &[key], lease.as_secs_f64()).await?;
-        Ok(!kept.is_empty())
+        let (key, lease) = ((self.vault, self.id), self.app.timing.lease);
+        let leases = &self.app.database.leases;
+        let lost = store::renew_leases(leases, &[key], lease.as_secs_f64()).await?;
+        Ok(lost.is_empty())
     }
 
     async fn generate(&mut self, deadline: Instant, held: usize) -> Outcome {
@@ -164,7 +174,7 @@ impl Job {
         };
         // The request is sent and gone.
         active.shrink(held);
-        let every = self.app.config.timing.save_every;
+        let every = self.app.timing.save_every;
         let mut save = interval_at(Instant::now() + every, every);
         save.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut saved = 0;
@@ -262,8 +272,9 @@ impl Job {
         let Some(store) = &mut self.store else {
             return Ok(true);
         };
+        let _turn = self.active.person.saving.lock().await;
         let content = Zeroizing::new(self.active.log.borrow().record());
-        let mut writer = Writer::begin(&self.app.pool, self.vault).await?;
+        let mut writer = Writer::begin(&self.app.database.runs, self.vault).await?;
         let running = writer
             .set_run_state(self.id, RunState::Running, None)
             .await?;
@@ -291,6 +302,8 @@ impl Job {
                 break;
             }
         }
+        // Whoever hears of the end may start the next.
+        drop(self.place);
         let event = match ended {
             Ok(Ok(revision)) => Event::End {
                 state,
@@ -299,11 +312,11 @@ impl Job {
                 usage: self.active.log.borrow().usage(),
             },
             // Ended elsewhere: its chat or vault is gone, or its lease ran out.
-            Ok(Err(RunState::Interrupted)) => end_event(EndState::Interrupted, None),
-            Ok(Err(_)) => end_event(EndState::Stopped, None),
+            Ok(Err(RunState::Interrupted)) => end_event(EndState::Interrupted, None, None),
+            Ok(Err(_)) => end_event(EndState::Stopped, None, None),
             Err(error) => {
                 tracing::error!(kind = ?error.kind, "a reply could not be saved");
-                end_event(EndState::Failed, Some(error.kind.into()))
+                end_event(EndState::Failed, Some(error.kind.into()), None)
             }
         };
         self.active.log.send_modify(|log| log.push(at, event));
@@ -315,20 +328,15 @@ impl Job {
         error: Option<&ReplyError>,
         content: &[u8],
     ) -> Result<Result<Option<i64>, RunState>> {
-        let mut writer = match Writer::begin(&self.app.pool, self.vault).await {
+        let _turn = self.active.person.saving.lock().await;
+        let mut writer = match Writer::begin(&self.app.database.runs, self.vault).await {
             Ok(writer) => writer,
             // The vault is gone, and the run with it.
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(Err(RunState::Stopped)),
             Err(error) => return Err(error),
         };
-        let state = match state {
-            EndState::Done => RunState::Done,
-            EndState::Stopped => RunState::Stopped,
-            EndState::Failed => RunState::Failed,
-            EndState::Interrupted => RunState::Interrupted,
-        };
         let error = error.map(|error| error.kind);
-        if let Err(state) = writer.set_run_state(self.id, state, error).await? {
+        if let Err(state) = writer.set_run_state(self.id, state.into(), error).await? {
             return Ok(Err(state));
         }
         match &mut self.store {
@@ -351,22 +359,22 @@ async fn write_and_commit(
     vault: Uuid,
     content: &[u8],
 ) -> Result<()> {
-    let before = (store.revision, store.size);
+    let before = (store.revision, store.cost);
     let written = match store.write(&mut writer, vault, content).await {
         Ok(()) => writer.commit().await,
         Err(error) => Err(error),
     };
     if written.is_err() {
-        (store.revision, store.size) = before;
+        (store.revision, store.cost) = before;
     }
     written
 }
 
-pub fn end_event(state: EndState, error: Option<ReplyError>) -> Event {
+pub fn end_event(state: EndState, error: Option<ReplyError>, revision: Option<i64>) -> Event {
     Event::End {
         state,
         error,
-        revision: None,
+        revision,
         usage: None,
     }
 }
@@ -376,6 +384,7 @@ mod tests {
     use super::*;
     use crate::Timing;
     use crate::access::Owner;
+    use crate::people::Person;
     use crate::reply::ReplyLog;
     use crate::store::NewRun;
     use sqlx::PgPool;
@@ -392,6 +401,7 @@ mod tests {
         let mut writer = Writer::begin(&pool, key.0).await.unwrap();
         let run = NewRun {
             id: key.1,
+            kind: RunKind::Reply,
             reply: None,
             instance: "here",
             state: RunState::Running,
@@ -400,10 +410,12 @@ mod tests {
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();
         let log = ReplyLog::new(key.1, 0, "model".into(), None);
+        let person = Arc::<Person>::default();
         let active = Arc::new(ActiveRun::new(
             Owner::alice(),
+            person.clone(),
             log,
-            app.registry.room(1).unwrap(),
+            app.registry.room(&person, 1).unwrap(),
         ));
         app.registry.insert(key, active.clone());
 

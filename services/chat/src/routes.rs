@@ -28,16 +28,19 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::access::{AccessSecret, Owner};
+use crate::answer::{self, Asker};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::end_event;
+use crate::people::{Person, Turn};
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::request::ChatKeyIn;
 use crate::runs::{self, Started};
 use crate::store::{
-    self, BLOB_LIMIT, ChangesFilter, KeyWrap, NewVault, RECORD_LIMIT, RunState, Vault, Writer,
+    self, BLOB_LIMIT, ChangesFilter, DeleteDate, Erasure, KeyWrap, NewVault, RECORD_LIMIT, Vault,
+    Writer,
 };
 use crate::{App, now_ms};
 
@@ -46,6 +49,11 @@ pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
 /// Everything but a run and a blob.
 const SMALL_REQUEST_LIMIT: usize = 4 * 1024 * 1024;
 const WAIT_LIMIT: u64 = 50;
+/// What one request may set or erase.
+const DELETE_DATES: usize = 1000;
+const ERASED_MESSAGES: usize = 1000;
+const ERASED_COMPACTIONS: usize = 1000;
+const ERASED_BLOBS: usize = 10_000;
 
 pub fn router(app: App) -> Router {
     Router::new()
@@ -61,6 +69,9 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/changes", get(changes))
         .route("/v1/chats/{chat}", put(create_chat).delete(delete_chat))
+        .route("/v1/chats/delete-at", post(set_delete_dates))
+        .route("/v1/chats/{chat}/bin", put(bin_chat).delete(restore_chat))
+        .route("/v1/chats/{chat}/erase", post(erase))
         .route("/v1/chats/{chat}/records/{record}", put(write_record))
         .route(
             "/v1/chats/{chat}/blobs/{blob}",
@@ -81,6 +92,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/gateway-reports/{digest}", get(gateway_report))
         .fallback(async || Error::from(ErrorKind::NotFound))
         .layer(DefaultBodyLimit::max(SMALL_REQUEST_LIMIT))
+        .layer(middleware::from_fn_with_state(app.clone(), answer::count))
         .layer(middleware::from_fn(log))
         .with_state(app)
 }
@@ -118,13 +130,27 @@ fn method_name(method: &Method) -> &'static str {
 }
 
 /// The credential of a request and who it belongs to.
-struct Caller {
+struct SignIn {
     issuer: Arc<Issuer>,
     subject: Arc<str>,
     credential: Zeroizing<String>,
 }
 
-impl Caller {
+impl SignIn {
+    async fn of(parts: &Parts, app: &App) -> Result<Self> {
+        let headers = &parts.headers;
+        let (Some(issuer), Some(credential)) =
+            (Self::issuer(app, headers), Self::credential(headers))
+        else {
+            return Err(ErrorKind::Unauthorized.into());
+        };
+        Ok(Self {
+            subject: issuer.subject(credential).await?,
+            issuer: issuer.clone(),
+            credential: Zeroizing::new(credential.to_owned()),
+        })
+    }
+
     fn issuer<'a>(app: &'a App, headers: &HeaderMap) -> Option<&'a Arc<Issuer>> {
         let name = headers.get("x-issuer")?.to_str().ok()?;
         app.issuers.iter().find(|issuer| issuer.name() == name)
@@ -136,30 +162,43 @@ impl Caller {
             .strip_prefix("Bearer ")
             .filter(|credential| !credential.is_empty())
     }
+
+    /// Whose limits the request, and what it is answered, count towards.
+    fn person(&self, parts: &Parts, app: &App, unlocked: bool) -> Arc<Person> {
+        let person = app
+            .people
+            .person(self.issuer.name(), &self.subject, unlocked);
+        if let Some(asker) = parts.extensions.get::<Asker>() {
+            asker.is(&person);
+        }
+        person
+    }
+}
+
+/// Somebody with a sign-in key, and what that alone may do.
+struct Caller {
+    sign_in: SignIn,
+    _turn: Turn,
 }
 
 impl FromRequestParts<App> for Caller {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let (Some(issuer), Some(credential)) = (
-            Self::issuer(app, &parts.headers),
-            Self::credential(&parts.headers),
-        ) else {
-            return Err(ErrorKind::Unauthorized.into());
-        };
+        let sign_in = SignIn::of(parts, app).await?;
         Ok(Self {
-            subject: issuer.subject(credential).await?,
-            issuer: issuer.clone(),
-            credential: Zeroizing::new(credential.to_owned()),
+            _turn: sign_in.person(parts, app, false).turn().await?,
+            sign_in,
         })
     }
 }
 
-/// A caller who has unlocked one of their vaults: the access secret says which.
-/// What a sign-in key alone may do takes a `Caller` instead.
+/// Somebody who has unlocked one of their vaults: the access secret says which.
 struct Member {
-    caller: Caller,
+    sign_in: SignIn,
+    person: Arc<Person>,
+    /// None while the request only waits.
+    turn: Option<Turn>,
     owner: Owner,
     secret: AccessSecret,
     vault: Vault,
@@ -169,13 +208,21 @@ impl FromRequestParts<App> for Member {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let caller = Caller::from_request_parts(parts, app).await?;
+        let sign_in = SignIn::of(parts, app).await?;
         let secret = AccessSecret::from_headers(&parts.headers).ok_or(ErrorKind::Locked)?;
-        let issuer = caller.issuer.name();
-        let vault = store::unlock(&app.pool, issuer, &caller.subject, &secret).await?;
+        let (issuer, subject) = (sign_in.issuer.name(), &sign_in.subject);
+        let requests = &app.database.requests;
+        // Without a turn, as it is not known yet whose it would be. It is short, and
+        // waits for no lock.
+        let vault = store::unlock(requests, issuer, subject, &secret).await?;
+        let person = sign_in.person(parts, app, true);
+        let turn = Some(person.turn().await?);
+        store::note_use(requests, &vault).await?;
         Ok(Self {
-            owner: Owner::new(issuer, caller.subject.clone(), &secret),
-            caller,
+            owner: Owner::new(issuer, subject.clone(), &secret),
+            sign_in,
+            person,
+            turn,
             secret,
             vault,
         })
@@ -271,8 +318,14 @@ async fn vaults(
     caller: Caller,
     Asked(query): Asked<VaultsQuery>,
 ) -> Result<Response> {
-    let issuer = caller.issuer.name();
-    let (vaults, more) = store::vaults(&app.pool, issuer, &caller.subject, query.after).await?;
+    let issuer = caller.sign_in.issuer.name();
+    let (vaults, more) = store::vaults(
+        &app.database.requests,
+        issuer,
+        &caller.sign_in.subject,
+        query.after,
+    )
+    .await?;
     Ok(Json(json!({ "vaults": vaults, "more": more })).into_response())
 }
 
@@ -297,7 +350,13 @@ async fn create_vault(
         wraps: &body.wraps,
         seen: &body.seen,
     };
-    store::create_vault(&app.pool, caller.issuer.name(), &caller.subject, new).await?;
+    store::create_vault(
+        &app.database.requests,
+        caller.sign_in.issuer.name(),
+        &caller.sign_in.subject,
+        new,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -306,8 +365,9 @@ async fn ask_deletion(
     caller: Caller,
     Params(id): Params<Uuid>,
 ) -> Result<Response> {
-    let issuer = caller.issuer.name();
-    let day = store::ask_deletion(&app.pool, issuer, &caller.subject, id).await?;
+    let issuer = caller.sign_in.issuer.name();
+    let day =
+        store::ask_deletion(&app.database.requests, issuer, &caller.sign_in.subject, id).await?;
     Ok(Json(json!({ "deletes_on": day })).into_response())
 }
 
@@ -323,18 +383,23 @@ async fn vault(member: Member) -> Response {
 }
 
 async fn delete_vault(State(app): State<App>, member: Member) -> Result<StatusCode> {
-    store::delete_vault(&app.pool, member.vault.id).await?;
+    store::delete_vault(&app.database.requests, member.vault.id).await?;
     runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn models(caller: Caller) -> Result<Response> {
-    let models = caller.issuer.gateway.models(&caller.credential).await?;
+    let models = caller
+        .sign_in
+        .issuer
+        .gateway
+        .models(&caller.sign_in.credential)
+        .await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], models).into_response())
 }
 
 async fn gateway_report(member: Member, Params(digest): Params<String>) -> Result<Response> {
-    let report = member.caller.issuer.gateway.report(&digest);
+    let report = member.sign_in.issuer.gateway.report(&digest);
     Ok(Json(report.ok_or(ErrorKind::NotFound)?).into_response())
 }
 
@@ -359,7 +424,7 @@ async fn rotate_key(
     let chat_keys = body.chat_keys.into_iter();
     let chat_keys = chat_keys.map(|(chat, key)| (chat, key.0)).collect();
     body.wraps.iter().try_for_each(check_wrap)?;
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer
         .rotate_key(
             version,
@@ -383,7 +448,7 @@ async fn add_wrap(
     if wrap.id != id {
         return Err(ErrorKind::InvalidRequest.into());
     }
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer.add_wrap(version, &wrap).await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -401,7 +466,7 @@ async fn remove_wrap(
     Params((version, id)): Params<(i32, Uuid)>,
     Body(body): Body<RemoveWrap>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer
         .remove_wrap(version, id, &body.removal_secret)
         .await?;
@@ -422,7 +487,7 @@ struct ChangesQuery {
 
 async fn changes(
     State(app): State<App>,
-    member: Member,
+    mut member: Member,
     Asked(query): Asked<ChangesQuery>,
 ) -> Result<Response> {
     let filter = ChangesFilter {
@@ -433,11 +498,14 @@ async fn changes(
     // Listen before looking, so that no change falls in between.
     let mut changed = app.changed.subscribe();
     loop {
-        let found = store::changes(&app.pool, member.vault.id, query.after, filter).await?;
+        let found =
+            store::changes(&app.database.requests, member.vault.id, query.after, filter).await?;
         let none = found.chats.is_empty() && found.records.is_empty();
         if !none || tokio::time::Instant::now() >= until {
             return Ok(Json(found).into_response());
         }
+        drop(found);
+        member.turn = None;
         let _ = tokio::time::timeout_at(until, async {
             loop {
                 match changed.recv().await {
@@ -449,6 +517,7 @@ async fn changes(
             }
         })
         .await;
+        member.turn = Some(member.person.turn().await?);
     }
 }
 
@@ -458,7 +527,7 @@ async fn create_chat(
     Params(chat): Params<Uuid>,
     Body(key): Body<ChatKeyIn>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer
         .create_chat(chat, &key.wrapped_key, key.key_version)
         .await?;
@@ -471,8 +540,72 @@ async fn delete_chat(
     member: Member,
     Params(chat): Params<Uuid>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer.delete_chat(chat).await?;
+    writer.commit().await?;
+    // The other instances are told by the commit.
+    runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn bin_chat(
+    State(app): State<App>,
+    member: Member,
+    Params(chat): Params<Uuid>,
+) -> Result<Response> {
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let chat = writer.bin_chat(chat).await?;
+    writer.commit().await?;
+    Ok(Json(chat).into_response())
+}
+
+async fn restore_chat(
+    State(app): State<App>,
+    member: Member,
+    Params(chat): Params<Uuid>,
+) -> Result<Response> {
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let chat = writer.restore_chat(chat).await?;
+    writer.commit().await?;
+    Ok(Json(chat).into_response())
+}
+
+#[derive(Deserialize)]
+struct DeleteDates {
+    chats: Vec<DeleteDate>,
+}
+
+async fn set_delete_dates(
+    State(app): State<App>,
+    member: Member,
+    Body(body): Body<DeleteDates>,
+) -> Result<Response> {
+    if body.chats.len() > DELETE_DATES {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let chats = writer.set_delete_dates(&body.chats).await?;
+    writer.commit().await?;
+    Ok(Json(json!({ "chats": chats })).into_response())
+}
+
+async fn erase(
+    State(app): State<App>,
+    member: Member,
+    Params(chat): Params<Uuid>,
+    Body(erasure): Body<Erasure>,
+) -> Result<StatusCode> {
+    if erasure.messages.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    if erasure.messages.len() > ERASED_MESSAGES
+        || erasure.compactions.len() > ERASED_COMPACTIONS
+        || erasure.blobs.len() > ERASED_BLOBS
+    {
+        return Err(ErrorKind::TooLarge.into());
+    }
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    writer.erase(chat, &erasure).await?;
     writer.commit().await?;
     // The other instances are told by the commit.
     runs::drop_deleted(&app, &app.registry.held_by(member.vault.id)).await?;
@@ -492,7 +625,7 @@ async fn write_record(
     Params((chat, record)): Params<(Uuid, Uuid)>,
     Body(body): Body<RecordWrite>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer
         .write_record(chat, record, body.revision, &body.ciphertext)
         .await?;
@@ -504,12 +637,9 @@ async fn write_blob(
     State(app): State<App>,
     member: Member,
     Params((chat, blob)): Params<(Uuid, Uuid)>,
-    body: Bytes,
+    Content(body): Content,
 ) -> Result<StatusCode> {
-    if body.len() > BLOB_LIMIT + OVERHEAD {
-        return Err(ErrorKind::TooLarge.into());
-    }
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer.write_blob(chat, blob, &body).await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -520,7 +650,7 @@ async fn read_blob(
     member: Member,
     Params((chat, blob)): Params<(Uuid, Uuid)>,
 ) -> Result<Response> {
-    let ciphertext = store::read_blob(&app.pool, member.vault.id, chat, blob).await?;
+    let ciphertext = store::read_blob(&app.database.requests, member.vault.id, chat, blob).await?;
     Ok((
         [(header::CONTENT_TYPE, "application/octet-stream")],
         ciphertext,
@@ -533,14 +663,14 @@ async fn delete_blob(
     member: Member,
     Params((chat, blob)): Params<(Uuid, Uuid)>,
 ) -> Result<StatusCode> {
-    let mut writer = Writer::begin(&app.pool, member.vault.id).await?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer.delete_blob(chat, blob).await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn active_runs(State(app): State<App>, member: Member) -> Result<Response> {
-    let runs = store::active_runs(&app.pool, member.vault.id).await?;
+    let runs = store::active_runs(&app.database.requests, member.vault.id).await?;
     Ok(Json(json!({ "runs": runs })).into_response())
 }
 
@@ -551,15 +681,18 @@ async fn start_run(
     Content(body): Content,
 ) -> Result<Response> {
     let Member {
-        caller,
-        vault,
+        sign_in,
+        person,
+        turn: _turn,
         owner,
+        vault,
         ..
     } = member;
-    let Caller {
+    let SignIn {
         issuer, credential, ..
-    } = caller;
-    let started = runs::start(app, issuer, credential, owner, vault.id, id, body).await?;
+    } = sign_in;
+    let key = (vault.id, id);
+    let started = runs::start(app, issuer, credential, person, owner, key, body).await?;
     Ok(match started {
         Started::Now(run) => (StatusCode::CREATED, Json(run)).into_response(),
         Started::Before(run) => Json(run).into_response(),
@@ -567,7 +700,7 @@ async fn start_run(
 }
 
 async fn run(State(app): State<App>, member: Member, Params(id): Params<Uuid>) -> Result<Response> {
-    let run = store::find_run(&app.pool, member.vault.id, id)
+    let run = store::find_run(&app.database.requests, member.vault.id, id)
         .await?
         .ok_or(ErrorKind::NotFound)?;
     Ok(Json(run).into_response())
@@ -604,29 +737,18 @@ async fn follow_run(
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
             .into_response());
     }
-    let run = store::find_run(&app.pool, member.vault.id, id)
+    let run = store::find_run(&app.database.requests, member.vault.id, id)
         .await?
         .ok_or(ErrorKind::NotFound)?;
-    let state = match run.state {
-        RunState::Running if run.instance == app.config.instance => {
-            // Claimed a moment ago, and not in the registry yet.
-            return Err(Error::from(ErrorKind::Service).retry_after(1));
-        }
-        RunState::Running => return Err(Error::from(ErrorKind::WrongInstance).about(run)),
-        RunState::Done => EndState::Done,
-        RunState::Stopped => EndState::Stopped,
-        RunState::Failed => EndState::Failed,
-        RunState::Interrupted => EndState::Interrupted,
+    let Some(state) = run.state.end() else {
+        return Err(runs::not_here(&app, run));
     };
-    let error = run.error.clone().map(ErrorKind::from_name);
-    let mut event = end_event(state, error.map(Into::into));
-    if let crate::reply::Event::End { revision, .. } = &mut event {
-        *revision = store::reply_revision(&app.pool, member.vault.id, &run).await?;
-    }
+    let revision = store::reply_revision(&app.database.requests, member.vault.id, &run).await?;
+    let error = run.error.map(ErrorKind::from_name);
     let end = sse_event(&RunEvent {
         cursor: query.after + 1,
         at: now_ms(),
-        event,
+        event: end_event(state, error.map(Into::into), revision),
     });
     Ok(Sse::new(futures_util::stream::iter([end])).into_response())
 }
@@ -663,7 +785,7 @@ fn events(
                 }
                 Step::Lost | Step::Over => return,
                 Step::Gone => {
-                    let event = end_event(EndState::Stopped, None);
+                    let event = end_event(EndState::Stopped, None, None);
                     yield sse_event(&RunEvent { cursor: cursor + 1, at: now_ms(), event });
                     return;
                 }
@@ -684,7 +806,7 @@ mod tests {
     use super::*;
     use crate::Timing;
     use crate::reply::{Event, ReplyLog};
-    use crate::store::NewRun;
+    use crate::store::{NewRun, RunKind, RunState};
     use http_body_util::BodyExt;
     use sqlx::PgPool;
 
@@ -697,6 +819,7 @@ mod tests {
         writer.create_chat(chat, b"wrapped", 1).await.unwrap();
         let run = NewRun {
             id,
+            kind: RunKind::Reply,
             reply: Some((chat, Uuid::now_v7())),
             instance: "here",
             state: RunState::Done,
@@ -713,14 +836,16 @@ mod tests {
             Event::Title {
                 title: "PLANTED".into(),
             },
-            end_event(EndState::Done, None),
+            end_event(EndState::Done, None, None),
         ] {
             log.push(1, event);
         }
+        let person = Arc::<Person>::default();
         let active = Arc::new(ActiveRun::new(
             Owner::alice(),
+            person.clone(),
             log,
-            app.registry.room(1).unwrap(),
+            app.registry.room(&person, 1).unwrap(),
         ));
         app.registry.insert((vault, id), active.clone());
         let follower = app.registry.follow(&active).unwrap();

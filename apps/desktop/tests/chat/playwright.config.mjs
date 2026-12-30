@@ -2,6 +2,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: import.meta.dirname,
+  // The other one is for a service on real hardware: machine.sh.
+  testMatch: process.env.CHAT_SETTINGS ? "machine.spec.mjs" : "chat.spec.mjs",
   fullyParallel: true,
   workers: 4,
   timeout: 45_000,

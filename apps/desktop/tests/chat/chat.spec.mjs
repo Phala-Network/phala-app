@@ -526,7 +526,7 @@ test("a withdrawn release stays refused when an older list comes again", async (
     await expect(page.getByText("You said: Before")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Not verified/ }), list).toBeVisible();
     await expect(encrypted(page)).toHaveCount(0);
-    await page.unroute("**/list/**");
+    await page.unrouteAll({ behavior: "wait" });
   }
 });
 
@@ -534,7 +534,7 @@ test("without a list of releases the service is not reached, and with it again i
   await page.route("**/list/**", (route) => route.abort());
   await signIn(page, newUser());
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
-  await page.unroute("**/list/**");
+  await page.unrouteAll({ behavior: "wait" });
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(withCode(page)).toBeVisible();
 });
@@ -551,4 +551,59 @@ test("signing out ends the key, and the chats open again after signing in", asyn
   await signIn(page, user);
   await page.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(page.getByText("You said: Before")).toBeVisible();
+});
+
+test("signing out with a passkey alone offers the recovery code first", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  await addPasskeyDevice(page);
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await askToSignOut(page, user);
+  await expect(page.getByText(/Only your passkey opens them again/)).toBeVisible();
+  await expect(page.getByText(/not sent/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Save your recovery code" }).click();
+  await page.getByRole("button", { name: "Show recovery code" }).click();
+  const code = await recoveryCode(page);
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await signIn(page, user);
+  await unlock(page, code);
+  await expect(encrypted(page)).toBeVisible();
+});
+
+test("an expired sign-in takes nothing from the device, and the same account goes on", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await composer(page).fill("Half a thought");
+  const again = async () => {
+    await page.getByRole("button", { name: "Continue with RedPill" }).click();
+    await page.getByLabel("User").fill(user);
+    await page.getByRole("button", { name: "Agree" }).click();
+  };
+  // The service knows a key for five minutes, so the page gets one that it never took.
+  await page.route("**/redpill/key", (route) => route.request().method() === "POST" ? route.fulfill({ json: { api_key: "sk-expired" }, headers: { "access-control-allow-origin": "*" } }) : route.continue());
+  await page.route("**/redpill/key/activate", (route) => route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
+  // Drafts are written after a short pause.
+  await page.waitForTimeout(1_000);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Switch account").click();
+  await again();
+  await expect(page.getByText("Your sign-in has expired.")).toBeVisible();
+  await expect(page.getByText("You said: Before")).toBeVisible();
+  await expect(composer(page)).toHaveValue("Half a thought");
+
+  await page.unrouteAll({ behavior: "wait" });
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await again();
+  await expect(page.getByText("You said: Before")).toBeVisible();
+  await expect(composer(page)).toHaveValue("Half a thought");
+  await send(page, "After");
+  await expect(page.getByText("You said: After")).toBeVisible();
 });

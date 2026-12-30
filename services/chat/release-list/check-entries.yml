@@ -31,7 +31,7 @@ jobs:
         with:
           toolchain: 1.98.1
       - run: mkdir -p list/targets
-      - run: cargo run --locked -p aci-client --example release_entries -- "$GITHUB_WORKSPACE/list/targets"
+      - run: cargo run --locked -p aci-client --features release-list --example release_entries -- "$GITHUB_WORKSPACE/list/targets"
         working-directory: app/apps/desktop
       - run: |
           shopt -s nullglob

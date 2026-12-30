@@ -17,7 +17,7 @@ stand-ins = []
 
 [dependencies]
 # Proof of the gateway: the verifier of the desktop app.
-aci-client = { path = "../../apps/desktop/aci-client" }
+aci-client = { path = "../../apps/desktop/aci-client", features = ["release-list"] }
 # The service side of OHTTP E2EE, shared with the gateway.
 aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
 async-stream = "0.3"

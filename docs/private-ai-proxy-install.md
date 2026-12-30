@@ -1,10 +1,10 @@
 # Install Phala
 
-Phala ships as the `phala-app` CLI and a desktop app. Install the CLI with
+Phala ships as the `phala-ai` CLI and a desktop app. Install the CLI with
 the native script, Homebrew, npm, GitHub Releases, or the signed APT, RPM, and pacman
 repositories. Install the desktop app from the [Mac App Store](https://apps.apple.com/app/private-ai-proxy/id6814051406),
 the Homebrew cask, GitHub Releases, or the signed APT, RPM, and pacman repositories.
-[The CLI reference](../apps/desktop/docs/cli.md) describes `phala-app` and its [old names](../apps/desktop/docs/cli.md#old-names).
+[The CLI reference](../apps/desktop/docs/cli.md) describes `phala-ai` and its [old names](../apps/desktop/docs/cli.md#old-names).
 
 The desktop app supports macOS 14 or later on Apple silicon, and Windows and Linux
 on arm64 and x64. Linux CLI archives and CLI-only packages are static musl builds and run
@@ -18,12 +18,16 @@ the [standalone CLI](#native-install-recommended) and use the web UI.
 
 **Intel Macs** — 0.16.0 is the last release for Intel Macs, for the desktop app and
 the CLI on every install channel. It keeps working but gets no updates, including
-security fixes. Do not update past it: `phala-app update` can still offer a newer
+security fixes. Do not update past it: `phala-ai update` can still offer a newer
 version, which fails to install or, with npm, does not run. Get 0.16.0 from its
 [release page](https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/desktop-v0.16.0),
 with `--version 0.16.0` on the install script, or with
 `npm install --global private-ai-proxy@0.16.0`. If you run the Intel build on
 an Apple silicon Mac, reinstall to get the arm64 build.
+
+**Command name** — This guide uses `phala-ai`, which the first release after
+0.17.0 adds. In 0.17.0 and earlier, on every install channel, type `pap`
+instead.
 
 Install commands default to the stable release. The update and uninstall
 instructions apply to 0.12.0 and later. If you are upgrading from 0.1 or an
@@ -208,7 +212,8 @@ Trust for an item installed by its fully qualified name persists, so later
 upgrades continue to work. Older Homebrew versions do not have tap trust; the
 fully qualified one-line commands still work there.
 
-Homebrew owns upgrades
+The Formula installs the command as `pap` and has no `phala-ai`. With Homebrew,
+type `pap` wherever this guide says `phala-ai`. Homebrew owns upgrades
 and removal for both the Formula and Cask installations.
 
 The tap carries stable releases only and can trail GitHub Releases while a
@@ -219,12 +224,12 @@ or when you need a release the tap does not have yet.
 
 ```sh
 npm install --global private-ai-proxy
-phala-app --help
+phala-ai --help   # pap --help in 0.17.0 and earlier
 ```
 
 npm installs the native executables for the current operating system and CPU
 architecture as an optional dependency. Do not install with `--omit=optional`
-or `--no-optional`: without that dependency, `phala-app` only prints the reinstall
+or `--no-optional`: without that dependency, `phala-ai` only prints the reinstall
 command.
 
 Install `private-ai-proxy` for the stable release, `private-ai-proxy@beta` for
@@ -233,7 +238,7 @@ version. Prerelease ranges can resolve to a platform-specific version such as
 `<version>-linux-x64`.
 
 npm installs the same static Linux CLI on glibc and musl distributions. If
-`phala-app` reports that the native package is missing, upgrade npm and reinstall
+`phala-ai` reports that the native package is missing, upgrade npm and reinstall
 without `--omit=optional` or `--no-optional`.
 
 ## APT on Debian and Ubuntu
@@ -284,7 +289,7 @@ sudo install -m 0644 private-ai-proxy-beta.sources /etc/apt/sources.list.d/
 sudo apt update
 ```
 
-Run `phala-app update` for the APT upgrade command, or upgrade during your regular
+Run `phala-ai update` for the APT upgrade command, or upgrade during your regular
 system updates. The keyring in `/etc/apt/keyrings` remains available after
 uninstalling the package. Repeat the key setup when the repository certificate
 is rotated.
@@ -333,7 +338,7 @@ sudo zypper install private-ai-proxy
 
 For the CLI without the desktop app, install `private-ai-proxy-cli`. For
 betas, enable both repositories by repeating the repository setup with
-`private-ai-proxy-beta.repo`. Run `phala-app update` for the DNF or Zypper upgrade
+`private-ai-proxy-beta.repo`. Run `phala-ai update` for the DNF or Zypper upgrade
 command. Remove or disable the beta repository to return to stable. Your
 package manager will upgrade when a newer stable version is available.
 
@@ -359,7 +364,7 @@ sudo pacman-key --add key.asc &&
   { printf '\n'; cat private-ai-proxy.conf; } | sudo tee -a /etc/pacman.conf
 ```
 
-To install the desktop app, which includes `phala-app`, run the following command.
+To install the desktop app, which includes `phala-ai`, run the following command.
 
 ```sh
 sudo pacman -Syu private-ai-proxy
@@ -442,7 +447,7 @@ verification.
 
 ## Update
 
-For direct releases, `phala-app update` verifies the target release's OpenPGP-signed
+For direct releases, `phala-ai update` verifies the target release's OpenPGP-signed
 `SHA256SUMS` and the installer or package before stopping the background service. The
 updater has its own verifier. The verified installer checks its archive against
 the same list. The target release must publish signed checksums.
@@ -451,19 +456,19 @@ The install scripts automatically write or refresh `.private-ai-proxy-receipt`
 next to the executable on each normal upgrade. Only Unix script installs last
 laid down by an older installer without receipt support need a one-time rerun
 with their original install and bin directories. Linux native packages and the
-Homebrew formula are detected through their package managers. `phala-app update`
+Homebrew formula are detected through their package managers. `phala-ai update`
 recognizes both automatic and manual repository setups when the source is enabled.
 
 | Installation | How to update |
 | --- | --- |
-| macOS or Linux install script | Run `phala-app update`, or use **Install Update** in Settings > About of the web UI. If a managed command link is missing from PATH, rerun the [installer](#macos-and-linux) with the original directories. |
-| Linux DEB package | The signed repository is enabled by default. Run `sudo apt update && sudo apt upgrade`. If you opted out, use Settings > About or `phala-app update` for direct updates. |
-| Linux RPM package | DNF enables the package repository by default. Run `sudo dnf upgrade`. On openSUSE, [add the repository manually](#dnf-and-zypper) and run `sudo zypper update`. Without a repository, use Settings > About or `phala-app update` for direct updates. Older desktop RPMs may need a [manual upgrade](#verify-linux-packages) first. |
+| macOS or Linux install script | Run `phala-ai update`, or use **Install Update** in Settings > About of the web UI. If a managed command link is missing from PATH, rerun the [installer](#macos-and-linux) with the original directories. |
+| Linux DEB package | The signed repository is enabled by default. Run `sudo apt update && sudo apt upgrade`. If you opted out, use Settings > About or `phala-ai update` for direct updates. |
+| Linux RPM package | DNF enables the package repository by default. Run `sudo dnf upgrade`. On openSUSE, [add the repository manually](#dnf-and-zypper) and run `sudo zypper update`. Without a repository, use Settings > About or `phala-ai update` for direct updates. Older desktop RPMs may need a [manual upgrade](#verify-linux-packages) first. |
 | Arch package with the pacman repository | Run `sudo pacman -Syu`. |
-| Arch package without the pacman repository | Run `phala-app update` for both desktop and CLI-only installs. For manual installation, follow [Verify Linux packages](#verify-linux-packages). |
-| npm, pnpm, Bun, or Yarn Classic | Run `phala-app update` and follow the command for your package manager. The npm command uses the prefix where this copy is installed. On Windows, stop the background service with the first command before running the package manager to unlock the executable. |
-| Homebrew | For the CLI, run `phala-app update` to see the formula upgrade command. For the app, run `brew upgrade --cask dstack-tee/private-ai/private-ai-proxy`. |
-| Windows PowerShell installer | Run `phala-app update`. After the CLI exits, the verified installer replaces it in its existing installation directory. |
+| Arch package without the pacman repository | Run `phala-ai update` for both desktop and CLI-only installs. For manual installation, follow [Verify Linux packages](#verify-linux-packages). |
+| npm, pnpm, Bun, or Yarn Classic | Run `phala-ai update` and follow the command for your package manager. The npm command uses the prefix where this copy is installed. On Windows, stop the background service with the first command before running the package manager to unlock the executable. |
+| Homebrew | For the CLI, run `pap update` to see the formula upgrade command. For the app, run `brew upgrade --cask dstack-tee/private-ai/private-ai-proxy`. |
+| Windows PowerShell installer | Run `phala-ai update`. After the CLI exits, the verified installer replaces it in its existing installation directory. |
 | Desktop app | Check for updates in Settings > About. For Mac App Store installs, use the App Store. |
 
 Starting with 0.14.0, APT, RPM and Arch package upgrades queue a graceful
@@ -474,16 +479,16 @@ or when a first DEB install finds a running systemd user service from the
 install script. A stopped service stays stopped. The upgrade can finish while
 the service is still draining. Pacman prints a reminder to reopen the app for
 desktop packages. If you left the 0.13.0 desktop app open during the upgrade, it
-still shows the old `phala-app service start` message. Quit and reopen the app. From
+still shows the old `phala-ai service start` message. Quit and reopen the app. From
 0.14.0 onward, an app left open during an upgrade shows **Restart required**
 with a **Restart App** button. If the backend runs outside systemd or your version
-of systemd lacks cross-user access, run `phala-app service restart` to switch a running
+of systemd lacks cross-user access, run `phala-ai service restart` to switch a running
 backend to the new version.
 
 Switching between the desktop and CLI packages with APT or DNF runs the
 outgoing package's uninstall cleanup. This stops protection and restores the
 agent settings managed by Phala, including removing provider entries
-it created. After installing the other package, run `phala-app start` as your usual
+it created. After installing the other package, run `phala-ai start` as your usual
 user, or open the desktop app and choose **Start Protection** if protection
 is off. Reconnect any agents you want to use with protection.
 
@@ -512,20 +517,20 @@ app if open and run the following as the user who ran Phala. If
 login supervision is unavailable, continue with the stop and offline restore.
 
 ```sh
-phala-app --yes service disable --for-uninstall
-phala-app --yes service stop
-phala-app --yes stop --offline --for-uninstall
+phala-ai --yes service disable --for-uninstall
+phala-ai --yes service stop
+phala-ai --yes stop --offline --for-uninstall
 ```
 
 | Installation | How to remove it |
 | --- | --- |
-| macOS or Linux install script | Delete the `phala-app`, `pap`, `private-ai-proxy`, and `aci` links from the [installer's bin directory](#macos-and-linux) and remove its versioned installation directory. |
+| macOS or Linux install script | Delete the `phala-ai`, `pap`, `private-ai-proxy`, and `aci` links from the [installer's bin directory](#macos-and-linux) and remove its versioned installation directory. |
 | Linux DEB or RPM package | Remove `private-ai-proxy-cli` or `private-ai-proxy` with the package manager. Current packages attempt the cleanup above automatically while preserving the login preference. |
 | Arch package | Run `sudo pacman -R private-ai-proxy-cli` or `sudo pacman -R private-ai-proxy`. See [pacman on Arch Linux](#pacman-on-arch-linux) to remove the repository and its key. |
 | npm | Run `npm uninstall --global private-ai-proxy`. |
 | Homebrew | Run `brew uninstall dstack-tee/private-ai/private-ai-proxy` for the CLI or add `--cask` for the app. |
-| WinGet CLI | Run `phala-app service stop` before `winget uninstall --id DstackTEE.PrivateAIProxy.CLI --exact`. The running background service keeps its executable open and prevents WinGet from removing the package. |
-| Windows PowerShell installer | Run `phala-app --yes cli uninstall` to remove its PATH registration, then delete the [CLI install directory](#windows). |
+| WinGet CLI | Run `phala-ai service stop` before `winget uninstall --id DstackTEE.PrivateAIProxy.CLI --exact`. The running background service keeps its executable open and prevents WinGet from removing the package. |
+| Windows PowerShell installer | Run `phala-ai --yes cli uninstall` to remove its PATH registration, then delete the [CLI install directory](#windows). |
 | Desktop app | On Windows, use **Settings > Apps > Installed apps**. On macOS, choose **Stop Background Service and Quit**, turn off login supervision as described in [CLI distribution](../apps/desktop/docs/cli-distribution.md) if enabled, then move the app to Trash. |
 
 Linux package removal continues if a cleanup step fails. Package switches may
@@ -534,7 +539,7 @@ replacement reported as `in-favour` of the other Phala package skips
 cleanup.
 
 If you already removed the CLI and an agent still points to the Local API,
-reinstall the same package or use another `phala-app` installation to retry
-`phala-app stop --offline --for-uninstall` with the original user data. If you explicitly disabled
-login supervision before uninstalling, `phala-app service enable` turns it back on
+reinstall the same package or use another `phala-ai` installation to retry
+`phala-ai stop --offline --for-uninstall` with the original user data. If you explicitly disabled
+login supervision before uninstalling, `phala-ai service enable` turns it back on
 after reinstalling.

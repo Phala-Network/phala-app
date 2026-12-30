@@ -49,7 +49,7 @@ fn sanitize(value: &str, multiline: bool) -> String {
 }
 
 /// Write command output without panicking when a downstream consumer closes
-/// stdout (for example, `phala-app verify ... | head`).
+/// stdout (for example, `phala-ai verify ... | head`).
 pub fn write_stdout(bytes: &[u8]) -> Result<bool, String> {
     let mut stdout = io::stdout().lock();
     match stdout.write_all(bytes).and_then(|()| stdout.flush()) {

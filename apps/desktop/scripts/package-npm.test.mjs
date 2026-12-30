@@ -95,7 +95,7 @@ test("packs a thin wrapper and a native package that execute together", {
     );
     assert.deepEqual(
       tarballFiles(wrapperTarball).sort(),
-      ["package/LICENSE", "package/README.md", "package/bin/aci.cjs", "package/bin/phala-app.cjs", "package/bin/private-ai-proxy.cjs", "package/package.json"],
+      ["package/LICENSE", "package/README.md", "package/bin/aci.cjs", "package/bin/phala-ai.cjs", "package/bin/private-ai-proxy.cjs", "package/package.json"],
     );
 
     // A wrapper installed with --omit=optional has no platform version.
@@ -121,7 +121,7 @@ test("packs a thin wrapper and a native package that execute together", {
     await symlink(process.execPath, native);
     const argv0 = (entry) => execFileSync(process.execPath, [path.join(wrapperDirectory, "bin", entry), "-p", "process.argv0"], { encoding: "utf8" });
     assert.equal(argv0("aci.cjs"), "aci\n");
-    assert.equal(argv0("phala-app.cjs"), "phala-app\n");
+    assert.equal(argv0("phala-ai.cjs"), "phala-ai\n");
     assert.equal(argv0("private-ai-proxy.cjs"), "private-ai-proxy\n");
 
     // A platform version left behind by an incomplete update must not run.

@@ -7,9 +7,9 @@ Status: implemented.
 | Component | Responsibility | Implementation |
 | --- | --- | --- |
 | Private AI Gateway | Remote attested inference service and signed receipts | `src/aggregator`, `src/middleware` |
-| Phala | Desktop app, `phala-app` CLI and backend service: profiles, agent connections, verification and usage | `apps/desktop` |
+| Phala | Desktop app, `phala-ai` CLI and backend service: profiles, agent connections, verification and usage | `apps/desktop` |
 | Local backend | Sessions, configuration transactions, local API and verifier task ownership | `apps/desktop/runtime`, `apps/desktop/agent-bridge` |
-| `private-ai-proxy` | The `phala-app` CLI: management and ACI protocol commands | `apps/desktop/cli` |
+| `private-ai-proxy` | The `phala-ai` CLI: management and ACI protocol commands | `apps/desktop/cli` |
 | `private-ai-proxy-service` | Per-user backend entry point | `apps/desktop/cli/service.rs` |
 
 ## Project boundary
@@ -40,9 +40,9 @@ mechanisms (report binding, dstack event-log replay and KMS custody chain,
 declared TLS selection). Each project keeps its own appraisal, trust anchors,
 and DCAP quote verification, and retains its own workspace and lockfile.
 
-`phala-app start/stop` retain managed profiles, user-session continuity and reversible
+`phala-ai start/stop` retain managed profiles, user-session continuity and reversible
 agent configuration. The backend runs the same verifier implementation as
-`phala-app serve` as an owned Tokio task (see [Verifier execution](#verifier-execution)).
+`phala-ai serve` as an owned Tokio task (see [Verifier execution](#verifier-execution)).
 [CLI distribution](cli-distribution.md) lists the executables each package
 ships.
 
@@ -50,7 +50,7 @@ ships.
 
 | Crate | Package | Responsibility |
 | --- | --- | --- |
-| `cli` | `private-ai-proxy` | Every command-line surface, the ACI verifier, `phala-app serve`, and the `private-ai-proxy-service` entry point that injects the verifier into the backend |
+| `cli` | `private-ai-proxy` | Every command-line surface, the ACI verifier, `phala-ai serve`, and the `private-ai-proxy-service` entry point that injects the verifier into the backend |
 | `core` | `private-ai-proxy-core` | Client side shared by every process: renderer contracts, the management API (command table, typed errors) and its HTTP client, the local endpoint, backend launch, shared UI API, release-channel update checks, the `config.toml` model, its validation and JSON Schema, app paths, locks and owner-only file primitives |
 | `runtime` | `private-ai-proxy-runtime` | The backend: controller, the settings files (`config.toml`, `credentials.toml`: in-place edits and live reload), device-local secrets (`local_state`), the management API server and command dispatch, verifier session state machine (`verifier_session`), usage store, account login, web UI, wake monitoring |
 | `agent-bridge` | `private-ai-proxy-agent-bridge` | Loopback Local API proxy, agent tokens, verified catalog, reversible agent configuration, and `private-ai-proxy-helper` |
@@ -137,7 +137,7 @@ once per backend version.
   a background service reports when it first answers are history; only later ones alert.
   The system permission is requested the first time the app sees protection
   running, however it started (the window, the tray, Protect on launch, a
-  resumed session or `phala-app start`), not at launch. Desktop notifications cannot
+  resumed session or `phala-ai start`), not at launch. Desktop notifications cannot
   open a page when clicked (the notification plugin ignores actions on
   desktop), so a protection alert says its cause and the others name where to look.
 - The desktop shell starts the backend in the background; until it answers,
@@ -208,7 +208,7 @@ recording continues.
 
 The verifier runs as a task owned by the backend, so it shares the backend's
 lifetime and has no separately reachable port; stopping or losing the backend
-drops its only request path. Standalone `phala-app serve` runs the same verifier
+drops its only request path. Standalone `phala-ai serve` runs the same verifier
 behind its own listeners, described in
 [Local verifying proxy](cli.md#local-verifying-proxy).
 
@@ -274,7 +274,7 @@ admission and dispatch as the local endpoint, and its state stream is fed from
 the controller's state channel. Mac App Store builds omit it.
 Browsers may also start an update where the notice allows it
 (`core/src/updates/install.rs`). As Tailscale's daemon does, the service runs
-its own CLI's `phala-app update` in a transient systemd user unit, or in its own session
+its own CLI's `phala-ai update` in a transient systemd user unit, or in its own session
 without systemd, so the updater survives the service it stops. The request
 carries no parameters, and it is answered only while the service keeps running;
 otherwise the page compares the version and instance that come back.

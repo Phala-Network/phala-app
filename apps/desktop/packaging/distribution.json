@@ -4,7 +4,7 @@
     "private-ai-proxy-service": "private-ai-proxy",
     "private-ai-proxy-helper": "private-ai-proxy-agent-bridge"
   },
-  "aliases": ["pap", "aci", "phala-app"],
+  "aliases": ["pap", "aci", "phala-ai"],
   "targets": [
     { "platform": "macos", "arch": "arm64", "runner": "xcode-27", "rustTarget": "aarch64-apple-darwin" },
     { "platform": "windows", "arch": "x64", "runner": "windows-2025" },

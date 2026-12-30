@@ -141,7 +141,7 @@ jobs:
           done
           wrapper="npm-packages/private-ai-proxy-${VERSION}.tgz"
           diff -u \
-            <(printf '%s\n' package/LICENSE package/README.md package/bin/aci.cjs package/bin/phala-app.cjs package/bin/private-ai-proxy.cjs package/package.json | sort) \
+            <(printf '%s\n' package/LICENSE package/README.md package/bin/aci.cjs package/bin/phala-ai.cjs package/bin/private-ai-proxy.cjs package/package.json | sort) \
             <(tar -tzf "$wrapper" | sort)
       - name: Smoke-test a global npm installation
         env:
@@ -153,7 +153,7 @@ jobs:
             "private-ai-proxy-linux-x64@file:$GITHUB_WORKSPACE/npm-packages/private-ai-proxy-${VERSION}-linux-x64.tgz" \
             "file:$GITHUB_WORKSPACE/npm-packages/private-ai-proxy-${VERSION}.tgz"
           test "$("$prefix/bin/private-ai-proxy" --version)" = "private-ai-proxy $VERSION"
-          test "$("$prefix/bin/phala-app" --version)" = "phala-app $VERSION"
+          test "$("$prefix/bin/phala-ai" --version)" = "phala-ai $VERSION"
           test "$("$prefix/bin/pap" --version)" = "private-ai-proxy $VERSION"
           test "$("$prefix/bin/aci" --version)" = "private-ai-proxy $VERSION"
           "$prefix/bin/pap" app open --help | grep -F -- '--web'

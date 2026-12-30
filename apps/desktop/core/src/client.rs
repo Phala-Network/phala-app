@@ -66,7 +66,7 @@ const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_LIMIT: usize = 4;
 const SUPERVISION_RECHECK: Duration = Duration::from_secs(10);
 const STARTUP_IN_PROGRESS: &str = "Background service startup or an update is already in progress.";
-const OTHER_BUILD: &str = "A background service of another Phala version is running. Run phala-app service start to replace it.";
+const OTHER_BUILD: &str = "A background service of another Phala version is running. Run phala-ai service start to replace it.";
 const OTHER_INSTALLATION: &str = "The running background service belongs to another installation. Update it through its owning package manager.";
 /// A package manager updated this installation while an older client was
 /// open: the newer backend stays, and only restarting the client catches up.
@@ -316,10 +316,10 @@ impl Client {
                 return Err(match diagnostic {
                     Some(diagnostic) => {
                         format!(
-                            "Background service readiness timed out: {diagnostic}. Run phala-app doctor."
+                            "Background service readiness timed out: {diagnostic}. Run phala-ai doctor."
                         )
                     }
-                    None => "Background service readiness timed out. Run phala-app doctor.".into(),
+                    None => "Background service readiness timed out. Run phala-ai doctor.".into(),
                 });
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -1190,11 +1190,11 @@ fn http_error(error: hyper::Error) -> io::Error {
 
 pub fn agent_environment_hint(name: &str, supervised: bool) -> String {
     if supervised && cfg!(target_os = "linux") {
-        format!("Match {name} in the systemd user environment (environment.d), then run phala-app service restart.")
+        format!("Match {name} in the systemd user environment (environment.d), then run phala-ai service restart.")
     } else if supervised && cfg!(target_os = "macos") {
-        format!("Match {name} in the launchd environment, then run phala-app service restart. launchctl setenv lasts only for the current login.")
+        format!("Match {name} in the launchd environment, then run phala-ai service restart. launchctl setenv lasts only for the current login.")
     } else {
-        format!("Run phala-app service restart from a shell with the desired {name} setting, then retry.")
+        format!("Run phala-ai service restart from a shell with the desired {name} setting, then retry.")
     }
 }
 
@@ -1292,7 +1292,7 @@ fn connection_error(error: io::Error) -> String {
     }
     match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-            "Background service is not running. Run phala-app service start.".into()
+            "Background service is not running. Run phala-ai service start.".into()
         }
         io::ErrorKind::PermissionDenied => {
             "Management endpoint access denied. Use the same OS user as the background service.".into()
@@ -1305,7 +1305,7 @@ fn connection_error(error: io::Error) -> String {
             "Incompatible or invalid management protocol. Update the client and background service together."
                 .into()
         }
-        _ => "Management connection failed. Run phala-app doctor; do not automatically retry mutations."
+        _ => "Management connection failed. Run phala-ai doctor; do not automatically retry mutations."
             .into(),
     }
 }

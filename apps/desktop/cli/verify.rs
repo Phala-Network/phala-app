@@ -1,4 +1,4 @@
-//! `phala-app verify`: run the spec 9.1 identity checks against a live service.
+//! `phala-ai verify`: run the spec 9.1 identity checks against a live service.
 //!
 //! Fetches the attestation report with a fresh nonce over a TLS channel
 //! whose leaf SPKI is recorded, then checks online: DCAP collateral
@@ -46,7 +46,7 @@ impl From<VerifyError> for String {
     }
 }
 
-/// Everything `phala-app send` and `phala-app serve` need after a full online
+/// Everything `phala-ai send` and `phala-ai serve` need after a full online
 /// verify: the transcript, the report, and the client that observed the
 /// channel (ready to have the attested SPKI pinned).
 pub struct ServiceVerification {

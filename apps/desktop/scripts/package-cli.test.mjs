@@ -39,7 +39,7 @@ test("stages the three sibling CLI executables and portable aliases", async () =
       assert.equal(await readFile(path.join(portable, name), "utf8"), name);
     }
 
-    for (const alias of ["phala-app", "pap", "aci"]) {
+    for (const alias of ["phala-ai", "pap", "aci"]) {
       assert.equal(await readlink(path.join(portable, alias)), "private-ai-proxy");
     }
     const windows = path.join(root, "windows");
@@ -50,7 +50,7 @@ test("stages the three sibling CLI executables and portable aliases", async () =
     await assert.rejects(stagePortable(windowsOptions), /Missing staged CLI binary .*private-ai-proxy-x86_64-pc-windows-msvc\.exe/);
     await stagePortable({ ...windowsOptions, targetSuffixed: false });
     const shim = await readFile(new URL("../cli/manage/alias.cmd", import.meta.url), "utf8");
-    for (const alias of ["phala-app", "pap", "aci"]) {
+    for (const alias of ["phala-ai", "pap", "aci"]) {
       assert.equal(await readFile(path.join(windows, `${alias}.cmd`), "utf8"), shim);
     }
 

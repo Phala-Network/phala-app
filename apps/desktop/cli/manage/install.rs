@@ -1,4 +1,4 @@
-//! `phala-app cli status|install|uninstall`: registers this executable on PATH.
+//! `phala-ai cli status|install|uninstall`: registers this executable on PATH.
 
 use std::path::PathBuf;
 
@@ -15,13 +15,23 @@ fn current_executable() -> Result<PathBuf, String> {
     Ok(executable)
 }
 
+/// `phala-ai`, unless another program has that name.
+fn shown_command(phala_ai_taken: bool) -> String {
+    if phala_ai_taken {
+        desktop_core::distribution::CLI
+    } else {
+        desktop_core::distribution::PHALA_AI
+    }
+    .into()
+}
+
 #[cfg(any(windows, test))]
 mod windows_alias {
     use std::fs::{self, OpenOptions};
     use std::io::{self, Write};
     use std::path::Path;
 
-    use desktop_core::distribution::PHALA_APP;
+    use desktop_core::distribution::PHALA_AI;
 
     /// A `.cmd` shim cannot set the executable's `argv[0]`, so it names the
     /// alias it runs as (`%~n0`) in the environment instead, as the npm
@@ -36,7 +46,7 @@ mod windows_alias {
             match install_one(executable, name) {
                 Ok(true) => created.push(name),
                 Ok(false) => {}
-                Err(_) if name == PHALA_APP => {}
+                Err(_) if name == PHALA_AI => {}
                 Err(error) => {
                     for name in created {
                         let _ = fs::remove_file(alias_path(executable, name, "cmd"));
@@ -77,7 +87,7 @@ mod windows_alias {
         for name in desktop_core::distribution::aliases() {
             let alias = alias_path(executable, name, "cmd");
             match fs::symlink_metadata(&alias) {
-                Ok(_) if name == PHALA_APP && !matches(&alias).unwrap_or(false) => {}
+                Ok(_) if name == PHALA_AI && !matches(&alias).unwrap_or(false) => {}
                 Ok(_) if matches(&alias)? => existing.push((name, alias)),
                 Ok(_) => return Err(format!("Refusing to remove an unrelated {name}.cmd")),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -110,12 +120,20 @@ mod windows_alias {
     #[cfg(windows)]
     pub(super) fn all_match(executable: &Path) -> bool {
         required().all(|name| matches(&alias_path(executable, name, "cmd")).unwrap_or(false))
-            && alias_path(executable, PHALA_APP, "cmd").exists()
+            && alias_path(executable, PHALA_AI, "cmd").exists()
+    }
+
+    /// Whether another program's file runs as `phala-ai` from this directory.
+    #[cfg(any(windows, test))]
+    pub(super) fn phala_ai_taken(executable: &Path) -> bool {
+        let shim = alias_path(executable, PHALA_AI, "cmd");
+        alias_path(executable, PHALA_AI, "exe").exists()
+            || (shim.exists() && !matches(&shim).unwrap_or(false))
     }
 
     /// The aliases that another program's command conflicts with.
     pub(super) fn required() -> impl Iterator<Item = &'static str> {
-        desktop_core::distribution::aliases().filter(|&name| name != PHALA_APP)
+        desktop_core::distribution::aliases().filter(|&name| name != PHALA_AI)
     }
 
     fn alias_path(executable: &Path, name: &str, extension: &str) -> std::path::PathBuf {
@@ -154,9 +172,11 @@ mod windows_alias {
             }
             assert!(executable.exists());
 
-            let unrelated = root.path().join("phala-app.cmd");
+            let unrelated = root.path().join("phala-ai.cmd");
+            assert!(!phala_ai_taken(&executable));
             fs::write(&unrelated, b"other").unwrap();
             install(&executable).unwrap();
+            assert!(phala_ai_taken(&executable));
             assert_eq!(fs::read(root.path().join("pap.cmd")).unwrap(), SCRIPT);
             uninstall(&executable).unwrap();
             assert!(!root.path().join("pap.cmd").exists());
@@ -184,7 +204,7 @@ mod platform {
     use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, PermissionsExt};
     use std::path::{Component, Path, PathBuf};
 
-    use super::{current_executable, CommandRegistration};
+    use super::{current_executable, shown_command, CommandRegistration};
 
     #[derive(Debug)]
     enum CommandState {
@@ -193,7 +213,7 @@ mod platform {
         /// Names the path this app had before an update renamed it.
         RenamedLink,
         Executable,
-        /// Another program's `phala-app`.
+        /// Another program's `phala-ai`.
         Unrelated,
     }
 
@@ -238,7 +258,7 @@ mod platform {
         let executable = current_executable()?;
         if directory.is_none() && managed_system_directory(&executable).is_some() {
             return Err(
-                "The phala-app command is owned by a system package; uninstall the package to remove it"
+                "The phala-ai command is owned by a system package; uninstall the package to remove it"
                     .to_string(),
             );
         }
@@ -260,15 +280,18 @@ mod platform {
         system_managed: bool,
     ) -> Result<CommandRegistration, String> {
         let command_path = directory.join("private-ai-proxy");
-        let installed = command_states(executable, directory)?
+        let states = command_states(executable, directory)?;
+        let installed = states.iter().all(|(_, state)| {
+            matches!(
+                state,
+                CommandState::ManagedLink | CommandState::Executable | CommandState::Unrelated
+            )
+        });
+        let taken = states
             .iter()
-            .all(|(_, state)| {
-                matches!(
-                    state,
-                    CommandState::ManagedLink | CommandState::Executable | CommandState::Unrelated
-                )
-            });
+            .any(|(_, state)| matches!(state, CommandState::Unrelated));
         Ok(CommandRegistration {
+            command: shown_command(taken),
             executable: executable.to_path_buf(),
             command_path,
             installed,
@@ -285,7 +308,7 @@ mod platform {
             .map(|name| {
                 let path = directory.join(name);
                 match command_state(executable, &path) {
-                    Err(_) if name == desktop_core::distribution::PHALA_APP => {
+                    Err(_) if name == desktop_core::distribution::PHALA_AI => {
                         Ok((path, CommandState::Unrelated))
                     }
                     state => state.map(|state| (path, state)),
@@ -412,7 +435,7 @@ mod platform {
                 .any(|part| part == Component::ParentDir)
         {
             return Err(
-                "The phala-app command directory must be an absolute normalized path".to_string(),
+                "The phala-ai command directory must be an absolute normalized path".to_string(),
             );
         }
         let directory = validate_owned_directory(&directory)?;
@@ -422,10 +445,7 @@ mod platform {
         if directory.starts_with(&home) || allowed_system_directory(&directory) {
             Ok(directory)
         } else {
-            Err(
-                "The phala-app command directory must be inside the current user's home"
-                    .to_string(),
-            )
+            Err("The phala-ai command directory must be inside the current user's home".to_string())
         }
     }
 
@@ -607,7 +627,7 @@ mod platform {
         }
 
         #[test]
-        fn an_existing_registration_gains_phala_app_unless_another_program_has_it() {
+        fn an_existing_registration_gains_phala_ai_unless_another_program_has_it() {
             let root = tempdir().unwrap();
             let executable = executable(root.path());
             for taken in [false, true] {
@@ -616,9 +636,9 @@ mod platform {
                 for name in ["private-ai-proxy", "pap", "aci"] {
                     std::os::unix::fs::symlink(&executable, directory.join(name)).unwrap();
                 }
-                let phala_app = directory.join("phala-app");
+                let phala_ai = directory.join("phala-ai");
                 if taken {
-                    fs::write(&phala_app, b"other").unwrap();
+                    fs::write(&phala_ai, b"other").unwrap();
                 }
                 let installed = || {
                     inspect(&executable, &directory, None, false)
@@ -628,14 +648,24 @@ mod platform {
                 assert_eq!(installed(), taken);
                 register_commands(&executable, &directory).unwrap();
                 assert!(installed());
+                assert_eq!(
+                    inspect(&executable, &directory, None, false)
+                        .unwrap()
+                        .command,
+                    if taken {
+                        "private-ai-proxy"
+                    } else {
+                        "phala-ai"
+                    }
+                );
                 if taken {
-                    assert_eq!(fs::read(&phala_app).unwrap(), b"other");
+                    assert_eq!(fs::read(&phala_ai).unwrap(), b"other");
                 } else {
-                    assert_eq!(phala_app.canonicalize().unwrap(), executable);
+                    assert_eq!(phala_ai.canonicalize().unwrap(), executable);
                 }
                 unregister_commands(&executable, &directory).unwrap();
                 assert!(!directory.join("pap").exists());
-                assert_eq!(phala_app.exists(), taken);
+                assert_eq!(phala_ai.exists(), taken);
             }
         }
 
@@ -678,7 +708,7 @@ mod platform {
         },
     };
 
-    use super::{current_executable, windows_alias, CommandRegistration};
+    use super::{current_executable, shown_command, windows_alias, CommandRegistration};
 
     const ENVIRONMENT_KEY: &str = "Environment";
     const PATH_VALUE: &str = "Path";
@@ -722,7 +752,7 @@ mod platform {
         write_user_path(&updated, value_type)?;
         if let Err(error) = write_ownership(&directory_text) {
             write_user_path(&path_value, value_type).map_err(|_| {
-                "Cannot record or roll back phala-app PATH registration ownership".to_string()
+                "Cannot record or roll back phala-ai PATH registration ownership".to_string()
             })?;
             return Err(error);
         }
@@ -752,7 +782,7 @@ mod platform {
             write_user_path(&updated, value_type)?;
             if let Err(error) = delete_ownership() {
                 write_user_path(&path_value, value_type).map_err(|_| {
-                    "Cannot remove or roll back phala-app PATH registration ownership".to_string()
+                    "Cannot remove or roll back phala-ai PATH registration ownership".to_string()
                 })?;
                 return Err(error);
             }
@@ -775,7 +805,10 @@ mod platform {
             .iter()
             .any(|entry| same_path_text(entry, &directory))
             && windows_alias::all_match(&executable);
+        let taken = windows_alias::phala_ai_taken(&executable)
+            || reject_alias_conflict(&executable, desktop_core::distribution::PHALA_AI).is_err();
         Ok(CommandRegistration {
+            command: shown_command(taken),
             executable: PathBuf::from(path_text(&executable)?),
             command_path: PathBuf::from(path_text(&command_path)?),
             installed,
@@ -827,26 +860,31 @@ mod platform {
             }
         }
         for alias in windows_alias::required() {
-            if let Some(found) = first_process_path_command(&format!("{alias}.exe")) {
-                if found.parent().and_then(|path| path.canonicalize().ok())
-                    != executable.parent().map(Path::to_path_buf)
-                {
-                    return Err(format!(
-                        "An unrelated {alias}.exe is already on PATH at {}",
-                        found.display()
-                    ));
-                }
+            reject_alias_conflict(executable, alias)?;
+        }
+        Ok(())
+    }
+
+    fn reject_alias_conflict(executable: &Path, alias: &str) -> Result<(), String> {
+        if let Some(found) = first_process_path_command(&format!("{alias}.exe")) {
+            if found.parent().and_then(|path| path.canonicalize().ok())
+                != executable.parent().map(Path::to_path_buf)
+            {
+                return Err(format!(
+                    "An unrelated {alias}.exe is already on PATH at {}",
+                    found.display()
+                ));
             }
-            if let Some(found) = first_process_path_command(&format!("{alias}.cmd")) {
-                if found.parent().and_then(|path| path.canonicalize().ok())
-                    != executable.parent().map(Path::to_path_buf)
-                    || !windows_alias::matches(&found)?
-                {
-                    return Err(format!(
-                        "An unrelated {alias}.cmd is already on PATH at {}",
-                        found.display()
-                    ));
-                }
+        }
+        if let Some(found) = first_process_path_command(&format!("{alias}.cmd")) {
+            if found.parent().and_then(|path| path.canonicalize().ok())
+                != executable.parent().map(Path::to_path_buf)
+                || !windows_alias::matches(&found)?
+            {
+                return Err(format!(
+                    "An unrelated {alias}.cmd is already on PATH at {}",
+                    found.display()
+                ));
             }
         }
         Ok(())
@@ -887,21 +925,21 @@ mod platform {
         let key = match CURRENT_USER.open(sub_key) {
             Ok(key) => key,
             Err(error) if missing_key_allowed && not_found(&error) => return Ok(None),
-            Err(_) => return Err("Cannot open phala-app registration settings".to_string()),
+            Err(_) => return Err("Cannot open phala-ai registration settings".to_string()),
         };
         let value = match key.get_value(value_name) {
             Ok(value) => value,
             Err(error) if not_found(&error) => return Ok(None),
-            Err(_) => return Err("Cannot read phala-app registration settings".to_string()),
+            Err(_) => return Err("Cannot read phala-ai registration settings".to_string()),
         };
         let value_type = value.ty();
         if !matches!(value_type, Type::String | Type::ExpandString) {
             return Err(
-                "A phala-app registration setting has an unsupported registry type".to_string(),
+                "A phala-ai registration setting has an unsupported registry type".to_string(),
             );
         }
         let text = String::try_from(value)
-            .map_err(|_| "Cannot read phala-app registration settings".to_string())?;
+            .map_err(|_| "Cannot read phala-ai registration settings".to_string())?;
         Ok(Some((text, value_type)))
     }
 
@@ -912,7 +950,7 @@ mod platform {
 
     fn write_ownership(value: &str) -> Result<(), String> {
         write_registry_string(OWNERSHIP_KEY, OWNERSHIP_VALUE, value, Type::String, true)
-            .map_err(|_| "Cannot record phala-app PATH registration ownership".to_string())
+            .map_err(|_| "Cannot record phala-ai PATH registration ownership".to_string())
     }
 
     fn write_registry_string(
@@ -942,7 +980,7 @@ mod platform {
             .and_then(|key| key.remove_value(OWNERSHIP_VALUE));
         match removed {
             Err(error) if !not_found(&error) => {
-                Err("Cannot remove phala-app PATH registration ownership".to_string())
+                Err("Cannot remove phala-ai PATH registration ownership".to_string())
             }
             _ => Ok(()),
         }

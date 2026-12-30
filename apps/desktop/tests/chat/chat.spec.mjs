@@ -713,6 +713,18 @@ test("a sign-in that the service refuses at the start is told as that, and signi
   await expect(withCode(page)).toBeVisible();
 });
 
+test("an account that the provider does not identify is told that chat is not available, and not to sign in again", async ({ page }) => {
+  await signIn(page, `nameless-${newUser()}`, "Phala");
+  await expect(page.getByRole("heading", { name: "Chat is not available for this account yet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Chat is not available for this account yet" })).toBeVisible();
+  // The way to another account.
+  await signOut(page).click();
+  await signOut(page).last().click();
+  await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
+});
+
 test("an expired sign-in takes nothing from the device, and the same account goes on", async ({ page }) => {
   const user = newUser();
   await setUp(page, user);

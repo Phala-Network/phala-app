@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use super::{Writer, notify_changed};
+use super::{Writer, notify_changed, take_time};
 use crate::access::AccessSecret;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -79,7 +79,7 @@ pub struct NewVault<'a> {
     pub seen: &'a [Uuid],
 }
 
-/// The user's vault that this secret opens. Opening it is a use of it.
+/// The user's vault that this secret opens.
 pub async fn unlock(
     pool: &PgPool,
     issuer: &str,
@@ -97,7 +97,11 @@ pub async fn unlock(
     .bind(&verifier[..])
     .fetch_optional(pool)
     .await?;
-    let vault = vault.ok_or(ErrorKind::Locked)?;
+    vault.ok_or_else(|| ErrorKind::Locked.into())
+}
+
+/// Opening a vault is a use of it.
+pub async fn note_use(pool: &PgPool, vault: &Vault) -> Result<()> {
     if vault.first_use {
         sqlx::query(
             "update vaults set used_on = (now() at time zone 'utc')::date, deletion_asked_on = null where id = $1",
@@ -106,10 +110,10 @@ pub async fn unlock(
         .execute(pool)
         .await?;
     }
-    Ok(vault)
+    Ok(())
 }
 
-/// A user's vaults after this one, the oldest first, and whether there are more.
+/// A user's vaults after this one, by their ids, and whether there are more.
 pub async fn vaults(
     pool: &PgPool,
     issuer: &str,
@@ -126,8 +130,7 @@ pub async fn vaults(
            to_char(used_on, 'YYYY-MM-DD') as used_on, key_version,
            to_char(deletion_asked_on + $5, 'YYYY-MM-DD') as deletes_on
          from vaults where issuer = $1 and subject = $2
-           and ($3::uuid is null or (created_at, id) > (select created_at, id from vaults where id = $3 and issuer = $1 and subject = $2))
-         order by vaults.created_at, id limit $4",
+           and ($3::uuid is null or id > $3) order by id limit $4",
     )
     .bind(issuer)
     .bind(subject)
@@ -252,6 +255,7 @@ pub async fn ask_deletion(
 
 pub async fn delete_vault(pool: &PgPool, vault: Uuid) -> Result<()> {
     let mut tx = pool.begin().await?;
+    take_time(&mut tx).await?;
     // Its runs go with it: their instances are told, find no row and stop.
     sqlx::query("delete from vaults where id = $1")
         .bind(vault)
@@ -362,17 +366,21 @@ impl Writer {
         for wrap in wraps {
             self.insert_wrap(wrap).await?;
         }
-        for chat in chats {
-            let seq = self.next_seq();
-            sqlx::query("update chats set wrapped_key = $3, key_version = $4, seq = $5, updated_at = now() where vault_id = $1 and id = $2")
-                .bind(self.vault)
-                .bind(chat)
-                .bind(&chat_keys[&chat])
-                .bind(version)
-                .bind(seq)
-                .execute(&mut *self.tx)
-                .await?;
-        }
+        let keys: Vec<&[u8]> = chats.iter().map(|chat| &chat_keys[chat][..]).collect();
+        let before = self.seq;
+        self.seq += chats.len() as i64;
+        sqlx::query(
+            "update chats set wrapped_key = new.key, key_version = $4, seq = $5 + new.place, updated_at = now()
+             from unnest($2::uuid[], $3::bytea[]) with ordinality as new (id, key, place)
+             where vault_id = $1 and chats.id = new.id",
+        )
+        .bind(self.vault)
+        .bind(chats)
+        .bind(keys)
+        .bind(version)
+        .bind(before)
+        .execute(&mut *self.tx)
+        .await?;
         Ok(())
     }
 
@@ -435,11 +443,10 @@ impl Writer {
         }
         self.store_bytes(wrap.wrapped.len() as i64)?;
         sqlx::query(
-            "insert into key_wraps (vault_id, id, key_version, kind, wrapped, removal_verifier) values ($1, $2, $3, $4, $5, $6)",
+            "insert into key_wraps (vault_id, id, kind, wrapped, removal_verifier) values ($1, $2, $3, $4, $5)",
         )
         .bind(self.vault)
         .bind(wrap.id)
-        .bind(self.key_version)
         .bind(wrap.kind)
         .bind(&wrap.wrapped)
         .bind(&wrap.removal_verifier)
@@ -525,7 +532,13 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(listed, made);
+        let mut by_id = made.clone();
+        by_id.sort_unstable();
+        assert_eq!(listed, by_id);
+        // The rest is found although the last one listed is gone.
+        let after = Some(Uuid::max());
+        let rest = vaults(&pool, "redpill", "alice", after).await.unwrap();
+        assert!(rest.0.is_empty() && !rest.1);
         assert_eq!(unusual_people(&pool).await.unwrap(), (1, 0));
 
         sqlx::query("update vaults set limit_bytes = $1 where id <> all($2)")

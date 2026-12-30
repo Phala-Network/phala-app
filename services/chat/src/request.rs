@@ -9,13 +9,16 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::reply_request;
-use crate::registry::{Registry, Room};
+use crate::people::Person;
+use crate::registry::{Registry, RunRoom};
 use crate::reply::ENTRY;
 use crate::store::RECORD_LIMIT;
 use crate::title;
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
+/// Records a start may write. A client saves long ones before.
+const RECORDS: usize = 32;
 /// How deep JSON from a client may be nested. Every reader takes this much.
 const DEPTH: usize = 64;
 /// What the reply a run continues may hold in memory. A save copies it.
@@ -91,7 +94,12 @@ pub struct Prepared {
     pub store: Option<StoreIn>,
 }
 
-pub fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prepared> {
+pub fn prepare(
+    body: &[u8],
+    registry: &Registry,
+    person: &Person,
+    room: &mut RunRoom,
+) -> Result<Prepared> {
     #[derive(Deserialize)]
     struct Message<'a> {
         #[serde(borrow)]
@@ -103,6 +111,13 @@ pub fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prep
     let start: RunStart<'_> = serde_json::from_slice(body).map_err(invalid)?;
     if start.model.len() > MODEL_LENGTH {
         return Err(ErrorKind::InvalidRequest.into());
+    }
+    if start
+        .store
+        .as_ref()
+        .is_some_and(|store| store.records.len() > RECORDS)
+    {
+        return Err(ErrorKind::TooLarge.into());
     }
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
@@ -120,7 +135,7 @@ pub fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prep
             return Err(ErrorKind::TooLarge.into());
         }
         check_list(input, RECORD_LIMIT)?;
-        reserve_base(registry, room, input.get().as_bytes())?;
+        reserve_base(registry, person, room, input.get().as_bytes())?;
         parts = serde_json::from_str(input.get()).map_err(invalid)?;
         if !parts.iter().all(Value::is_object) {
             return Err(ErrorKind::InvalidRequest.into());
@@ -149,12 +164,17 @@ fn check_list(json: &RawValue, items: usize) -> Result<()> {
 }
 
 /// Takes the memory for a reply before it is built, and for the copy of a save.
-pub fn reserve_base(registry: &Registry, room: &mut Room, json: &[u8]) -> Result<()> {
+pub fn reserve_base(
+    registry: &Registry,
+    person: &Person,
+    room: &mut RunRoom,
+    json: &[u8],
+) -> Result<()> {
     let bytes = Shape::of(json).bytes;
     if bytes > BASE_BYTES {
         return Err(ErrorKind::TooLarge.into());
     }
-    room.grow(registry.room(2 * bytes)?);
+    room.grow(registry.room(person, 2 * bytes)?);
     Ok(())
 }
 
@@ -212,13 +232,14 @@ mod tests {
     #[test]
     fn memory_is_taken_before_a_reply_is_built() {
         const MIB: usize = 1024 * 1024;
-        let registry = Registry::with_memory(8 * MIB, 0);
+        let registry = Registry::with_memory(8 * MIB);
+        let person = Person::default();
         let kind = |parts: String| {
             let body = format!(r#"{{"model":"m","messages":[{{"role":"user"}}],"parts":{parts}}}"#);
-            let mut room = registry.room(0).unwrap();
-            let prepared = prepare(body.as_bytes(), &registry, &mut room);
+            let mut room = registry.room(&person, 0).unwrap();
+            let prepared = prepare(body.as_bytes(), &registry, &person, &mut room);
             let parts = prepared.map(|prepared| Value::Array(prepared.parts));
-            let left = registry.room(8 * MIB).is_ok();
+            let left = registry.room(&person, 8 * MIB).is_ok();
             (parts.map_err(|error| error.kind), left)
         };
         let small = |count: usize| format!("[{}{{}}]", r#"{"":0},"#.repeat(count));

@@ -31,6 +31,8 @@ getrandom = "0.4"
 hex = { version = "0.4", features = ["serde"] }
 http-body-util = "0.1"
 httpdate = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server", "service", "tokio"] }
 moka = { version = "0.12", features = ["future"] }
 reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "query", "rustls", "stream"] }
 rmp-serde = "1"
@@ -44,6 +46,7 @@ sse-stream = "0.3"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "serde"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-io-timeout = "1.2"
 tokio-util = "0.7"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors"] }

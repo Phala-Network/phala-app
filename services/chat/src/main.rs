@@ -15,7 +15,6 @@ use chat_service::{
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::net::TcpListener;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
@@ -100,9 +99,6 @@ async fn serve() -> Result<(), Failure> {
     if !settings.test_machine {
         database = database.ssl_mode(PgSslMode::VerifyFull);
     }
-    let pool = PgPool::connect_with(database)
-        .await
-        .map_err(|_| "the database could not be reached, or did not prove itself")?;
     let releases = match settings.gateway_releases {
         Accepted::List { url, root, state } => ReleaseSource::List(ReleaseList {
             url,
@@ -145,8 +141,8 @@ async fn serve() -> Result<(), Failure> {
             .collect::<Result<_, _>>()?,
         timing: Timing::default(),
     };
-    let router = chat_service::start(config, pool).await?;
+    let router = chat_service::start(config, database).await?;
     let listener = TcpListener::bind(settings.listen).await?;
-    axum::serve(listener, router).await?;
+    chat_service::serve(listener, router).await;
     Ok(())
 }

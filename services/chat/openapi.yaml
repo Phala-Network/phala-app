@@ -30,6 +30,10 @@ info:
     account key can make, and which says which vault is meant. The exceptions are
     marked with `account` alone. Without the secret of one of the user's vaults
     the answer is `locked`.
+
+    A person has three requests at work at a time. More of them wait, and get
+    `rateLimit` after 10 seconds. A request that waits for changes, or follows a
+    run, does not count. An answer with `retry_after` may be asked again.
 servers:
   - url: https://{instance}
     description: One instance. `GET /v1/instances` lists them.
@@ -79,6 +83,7 @@ paths:
       tags: [outer]
       security: []
       summary: The ACI attestation report for a nonce
+      description: Served outside and inside the sealed channel. A client asks inside, before it trusts the key.
       parameters:
         - {name: nonce, in: query, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
       responses:
@@ -119,7 +124,7 @@ paths:
       security: [{account: []}]
       summary: The user's vaults, to unlock one
       description: |
-        The oldest first. The client tries the user's passkey or recovery code on
+        In the order of their ids; the client sorts them. It tries the user's passkey or recovery code on
         the wraps. A key that opens one is right only if the service then accepts
         its access secret for that vault: whoever has the sign-in key can make
         vaults, and can copy into them wraps they have read here.
@@ -697,8 +702,10 @@ paths:
 
         Refused before the model is called: `notFound` when `store` names a chat that
         is deleted or was never made; `storageFull` when less than 1 MiB is free for
-        the reply; `tooLarge` when the reply it continues leaves less than 64 KiB of
-        its record, or `parts` is over 1 MiB; `invalidRequest` when a message is no
+        the reply; `busy` when a reply is being written in this chat, or the person
+        has 4 runs on this instance in any vault; `rateLimit` for more than 20 starts
+        in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
+        its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
         object with a `role`, or JSON is nested more than 64 levels deep.
 
         A reply that fills its record ends with `finish` and `truncated`.
@@ -726,7 +733,7 @@ paths:
           `append`, a `base_revision` or `title` is `invalidRequest`.
         - It does not take the chat's place for a reply: a chat may have one active
           run of each kind, so the user can go on writing. It counts among the
-          vault's active runs.
+          person's active runs.
         - Without `store`, for a temporary chat, the summary is only in the events.
 
         **Web search.** With `search` the service offers the model one tool: a search
@@ -753,8 +760,8 @@ paths:
           with `search` is `invalidRequest`, and so is `search` when
           `GET /v1/features` has none.
 
-        When to ask for a compaction: after a reply whose `usage` (input and output) is over three
-        quarters of the model's `context_length`, for all but the last two questions
+        When to ask for a compaction: after a reply whose last call's `usage` (input and output,
+        the last of `responses`) is over three quarters of the model's `context_length`, for all but the last two questions
         and their replies. The next message then never has to wait. After
         `contextTooLong`, for example with a smaller model, the client compacts a
         part that fits and then sends again.
@@ -803,7 +810,7 @@ paths:
         A stream may end without `end`, for example when its reader is far behind.
         The client then follows again after its cursor.
 
-        The events stay for up to 10 minutes after `end`, less when the vault has
+        The events stay for up to 10 minutes after `end`, less when the person has
         many finished runs or the instance needs the memory. Deleting the chat
         removes them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
         instance, a run that is over is answered with `end` alone, numbered
@@ -815,7 +822,7 @@ paths:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
       responses:
         "429":
-          description: The run has 16 followers already.
+          description: The run has 16 followers already, or this person uses all the memory they may.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: The instance has no memory free. `retry_after` says when to ask again.
@@ -1062,6 +1069,7 @@ components:
                     to its parts and responses. Otherwise the run replaces them.
             records:
               type: array
+              maxItems: 32
               description: Records the client sealed, such as the user's message.
               items:
                 allOf:
@@ -1097,14 +1105,22 @@ components:
             since the event before it, or since `started_at` for the first.
         event: {$ref: "#/components/schemas/ReplyEvent"}
     ReplyEvent:
-      description: Clients skip kinds they do not know, such as later tool events.
+      description: |
+        Clients skip kinds they do not know, such as later tool events.
+
+        **Calls of the model.** `responses` of the reply has one entry for each call. A
+        run begins with one, the current call, and each `sources` adds the next. A
+        `receipt` and a `usage` always belong to the current call, so a client that
+        applies the events in order has the same `responses` as the stored reply, and
+        sees which call has no receipt.
       oneOf:
         - type: object
-          description: The whole reply so far, a continued one's earlier parts included. Replaces what the client has.
-          required: [type, parts]
+          description: The whole reply so far, a continued one's earlier parts included, and all calls of this run. Replaces what the client has of both; `responses` of earlier runs stay.
+          required: [type, parts, responses]
           properties:
             type: {const: snapshot}
             parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+            responses: {type: array, items: {$ref: "#/components/schemas/ModelResponse"}, description: The last one is the current call. A `receipt` or `usage` in it may come again in an event.}
         - type: object
           description: Appends to the last part if that is text, else starts one.
           required: [type, text]
@@ -1114,11 +1130,15 @@ components:
           required: [type, text]
           properties: {type: {const: reasoning}, text: {type: string}}
         - type: object
-          description: A query leaves for the search provider. Starts a `search` part.
+          description: The current call of the model ended with a query, which leaves for the search provider. Starts a `search` part.
           required: [type, query]
-          properties: {type: {const: search}, query: {type: string}, shortened: {type: boolean}}
+          properties:
+            type: {const: search}
+            query: {type: string}
+            shortened: {type: boolean}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
         - type: object
-          description: The search is over. Completes the last part, which is a `search`.
+          description: "The search is over, however it went. Completes the last part, which is a `search`. The model is called again: the next call begins here."
           required: [type]
           properties:
             type: {const: sources}
@@ -1132,7 +1152,7 @@ components:
             truncated: {type: boolean, description: The model reached its output limit.}
             reason: {type: string, description: "The model's own word for any other end but the usual one, such as `content_filter`. Clients accept words they do not know."}
         - type: object
-          description: A receipt of the model's. The client checks it and shows the result; without one a reply is not proven. A run with searches has one for each time the model was called.
+          description: "The receipt of the current call of the model. The client checks it and shows the result; without one for every call a reply is not proven."
           required: [type, receipt]
           properties: {type: {const: receipt}, receipt: {$ref: "#/components/schemas/Receipt"}}
         - type: object
@@ -1146,7 +1166,7 @@ components:
             state: {type: string, enum: [done, stopped, failed, interrupted]}
             error: {$ref: "#/components/schemas/ReplyError", description: Only with `failed`.}
             revision: {type: integer, description: The stored reply's revision. Absent for a temporary chat or when nothing is stored.}
-            usage: {$ref: "#/components/schemas/Usage", description: What this run used, all its calls together. Absent when the model did not say or the events are gone.}
+            usage: {$ref: "#/components/schemas/Usage", description: Of the run's last call. Absent when the model did not say or the events are gone.}
     Receipt:
       type: object
       description: The gateway's signed receipt, unchanged. Its `workload_keyset_digest` names the report to fetch.
@@ -1220,15 +1240,8 @@ components:
         title: {type: string, description: A suggestion for the chat. The summary's own title wins when `renamed`.}
         responses:
           type: array
-          description: One per call of the model for this reply, oldest first. A run with searches has several, with the same `runId`. The reply is proven only if each has a valid receipt.
-          items:
-            type: object
-            required: [runId, model]
-            properties:
-              runId: {$ref: "#/components/schemas/Id"}
-              model: {type: string}
-              receipt: {$ref: "#/components/schemas/Receipt"}
-              usage: {$ref: "#/components/schemas/Usage"}
+          description: One per call of the model for this reply, oldest first. A run with searches has several, with the same `runId`. A call whose receipt is missing has its entry too, without `receipt`. The reply is proven only if each has a valid receipt.
+          items: {$ref: "#/components/schemas/ModelResponse"}
         verification:
           type: object
           description: What a client found when it checked the receipts. Never written by the service.
@@ -1245,6 +1258,15 @@ components:
             cursor: {type: integer, minimum: 0}
             at: {type: integer, description: The time of that event.}
             state: {type: string, enum: [open, over]}
+    ModelResponse:
+      type: object
+      description: One call of the model, for whichever run.
+      required: [runId, model]
+      properties:
+        runId: {$ref: "#/components/schemas/Id"}
+        model: {type: string}
+        receipt: {$ref: "#/components/schemas/Receipt"}
+        usage: {$ref: "#/components/schemas/Usage"}
     ErasedMessage:
       description: >-
         What is left of a deleted message. It has the `role`, `id`, `parentId` and
@@ -1273,12 +1295,18 @@ components:
         newest `createdAt` counts. Another version of an earlier message has another
         path, and so is not affected.
 
-        **In a request.** The covered messages are left out. The text of the first
-        message after them, which is the user's, then begins with
+        **In a request** (`fixtures/summaries.json`). The covered messages are left
+        out, and erased ones as always. If the next message that is sent is the user's,
+        its text then begins with
 
         `Summary of the earlier conversation:⏎⏎<summary>⏎⏎The conversation goes on with this message:⏎⏎`
 
-        where ⏎ is a newline. Instructions stay in their own message, unchanged.
+        where ⏎ is a newline. If it is a reply, because the question before it was
+        erased, a user message of its own comes before it:
+
+        `Summary of the earlier conversation:⏎⏎<summary>`
+
+        Instructions stay in their own message, unchanged.
 
         **On the screen.** All messages stay. Under the message `parentId` stands a
         divider, "Earlier messages summarised", that opens to show the text and what it

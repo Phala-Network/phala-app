@@ -36,7 +36,7 @@ use rcgen::PublicKeyData;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::PgConnectOptions;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, rustls::ServerConfig, server::TlsStream};
 use uuid::Uuid;
@@ -320,11 +320,20 @@ pub fn quick_timing() -> Timing {
     }
 }
 
+/// An instance makes its own connections.
+pub fn database(pool: &PgPool) -> PgConnectOptions {
+    (*pool.connect_options()).clone()
+}
+
 /// Starts an instance on this listener and returns its address.
-pub async fn serve(listener: TcpListener, config: Config, pool: PgPool) -> SocketAddr {
+pub async fn serve(
+    listener: TcpListener,
+    config: Config,
+    database: PgConnectOptions,
+) -> SocketAddr {
     let address = listener.local_addr().unwrap();
-    let router = chat_service::start(config, pool).await.unwrap();
-    tokio::spawn(async move { axum::serve(listener, router).await });
+    let router = chat_service::start(config, database).await.unwrap();
+    tokio::spawn(chat_service::serve(listener, router));
     address
 }
 
@@ -381,7 +390,7 @@ impl Instance {
         pool: &PgPool,
         change: impl FnOnce(&mut Config) + Send + 'static,
     ) -> Self {
-        let options = (*pool.connect_options()).clone();
+        let database = database(pool);
         let upstream = upstream.clone();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -390,16 +399,11 @@ impl Instance {
             .unwrap();
         let address = runtime
             .spawn(async move {
-                let pool = PgPoolOptions::new()
-                    .max_connections(5)
-                    .connect_with(options)
-                    .await
-                    .unwrap();
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let address = listener.local_addr().unwrap();
                 let mut config = config(address, &upstream, quick_timing());
                 change(&mut config);
-                serve(listener, config, pool).await
+                serve(listener, config, database).await
             })
             .await
             .unwrap();
@@ -590,6 +594,13 @@ impl Device {
             message.put_header("x-access-secret", BASE64.encode(secret));
         }
         message.write_content(body);
+        self.seal_message(&message).await
+    }
+
+    pub async fn seal_message(
+        &self,
+        message: &bhttp::Message,
+    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
         let mut plain = Vec::new();
         message
             .write_bhttp(bhttp::Mode::KnownLength, &mut plain)

@@ -10,43 +10,34 @@ use uuid::Uuid;
 
 use crate::access::Owner;
 use crate::error::{Error, ErrorKind, Result};
+use crate::people::{Budget, Person, Room};
 use crate::reply::ReplyLog;
 
 /// What runs and their followers may hold on this instance.
 const INSTANCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
-/// What requests may hold while they arrive, before anyone knows from whom. It
-/// comes on top.
-const UPLOAD_BYTES: usize = INSTANCE_BYTES / 4;
-/// What the finished runs of one vault may hold. The oldest go first.
-const VAULT_BYTES: usize = 16 * 1024 * 1024;
+/// What one person's finished runs may hold. The oldest go first.
+const FINISHED_BYTES: usize = 16 * 1024 * 1024;
 const FOLLOWERS: usize = 16;
-/// Memory is counted in these units.
-const UNIT: usize = 1024;
 
 pub type RunKey = (Uuid, Uuid);
 
-/// A share of the instance's memory, given back when dropped.
-pub struct Room(OwnedSemaphorePermit);
+/// Memory of a run: a person's part, and as much of the instance's.
+pub struct RunRoom {
+    own: Room,
+    shared: Room,
+}
 
-impl Room {
-    pub fn grow(&mut self, more: Room) {
-        self.0.merge(more.0);
-    }
-
-    /// What it lacks to hold this much.
-    pub fn missing(&self, bytes: usize) -> usize {
-        bytes.saturating_sub(self.0.num_permits() * UNIT)
+impl RunRoom {
+    pub fn grow(&mut self, more: RunRoom) {
+        self.own.grow(more.own);
+        self.shared.grow(more.shared);
     }
 
     /// Keeps this much and gives the rest back.
     pub fn shrink(&mut self, bytes: usize) {
-        let spare = self.0.num_permits().saturating_sub(units(bytes));
-        drop(self.0.split(spare));
+        self.own.shrink(bytes);
+        self.shared.shrink(bytes);
     }
-}
-
-fn units(bytes: usize) -> usize {
-    bytes.div_ceil(UNIT)
 }
 
 /// A run this instance holds, until some time after its end.
@@ -54,23 +45,25 @@ pub struct ActiveRun {
     /// Who started it. The database says where a run belongs, and may be made to
     /// say anything, so nobody else gets to see or stop it.
     owner: Owner,
+    pub person: Arc<Person>,
     pub log: watch::Sender<ReplyLog>,
     /// Asks the run to end.
     pub stop: CancellationToken,
-    room: Mutex<Room>,
+    room: Mutex<RunRoom>,
     followers: Arc<Semaphore>,
 }
 
 /// Held by whoever follows a run.
 pub struct Follower {
     _place: OwnedSemaphorePermit,
-    _room: Room,
+    _room: RunRoom,
 }
 
 impl ActiveRun {
-    pub fn new(owner: Owner, log: ReplyLog, room: Room) -> Self {
+    pub fn new(owner: Owner, person: Arc<Person>, log: ReplyLog, room: RunRoom) -> Self {
         Self {
             owner,
+            person,
             log: watch::Sender::new(log),
             stop: CancellationToken::new(),
             room: Mutex::new(room),
@@ -87,6 +80,7 @@ impl ActiveRun {
 
 /// What the registry itself knows of a run, so that it never asks the log.
 struct Held {
+    person: Arc<Person>,
     /// Whoever follows a run keeps its log alive, so a deletion has to find it
     /// for as long.
     run: Weak<ActiveRun>,
@@ -101,22 +95,20 @@ struct Held {
 /// written under `runs`. The lock of a run's room is held for `shrink` alone.
 pub struct Registry {
     runs: Mutex<HashMap<RunKey, Held>>,
-    memory: Arc<Semaphore>,
-    uploads: Arc<Semaphore>,
+    memory: Budget,
 }
 
 impl Default for Registry {
     fn default() -> Self {
-        Self::with_memory(INSTANCE_BYTES, UPLOAD_BYTES)
+        Self::with_memory(INSTANCE_BYTES)
     }
 }
 
 impl Registry {
-    pub fn with_memory(bytes: usize, uploads: usize) -> Self {
+    pub fn with_memory(bytes: usize) -> Self {
         Self {
             runs: Mutex::default(),
-            memory: Arc::new(Semaphore::new(bytes / UNIT)),
-            uploads: Arc::new(Semaphore::new(uploads / UNIT)),
+            memory: Budget::new(bytes),
         }
     }
 
@@ -140,6 +132,7 @@ impl Registry {
 
     pub fn insert(&self, key: RunKey, run: Arc<ActiveRun>) {
         let held = Held {
+            person: run.person.clone(),
             run: Arc::downgrade(&run),
             kept: Some(run),
             finished: None,
@@ -176,30 +169,22 @@ impl Registry {
         open.map(|(key, _)| *key).collect()
     }
 
-    /// Takes a share of what is there for requests that arrive.
-    pub fn upload(&self, bytes: usize) -> Result<Room> {
-        let wanted = u32::try_from(units(bytes)).ok();
-        let permit =
-            wanted.and_then(|wanted| self.uploads.clone().try_acquire_many_owned(wanted).ok());
-        permit
-            .map(Room)
-            .ok_or_else(|| Error::from(ErrorKind::Service).retry_after(5))
-    }
-
-    /// Takes a share of the memory. Finished runs give way, the oldest first.
-    pub fn room(&self, bytes: usize) -> Result<Room> {
-        let full = || Error::from(ErrorKind::Service).retry_after(5);
-        let wanted = u32::try_from(units(bytes)).map_err(|_| full())?;
+    /// Takes a share of the memory, and of what this person may have of it.
+    /// Finished runs give way, the oldest first.
+    pub fn room(&self, person: &Person, bytes: usize) -> Result<RunRoom> {
+        let full = |kind| Error::from(kind).retry_after(5);
+        let own = person.run_bytes.take(bytes);
+        let own = own.ok_or_else(|| full(ErrorKind::RateLimit))?;
         loop {
-            if let Ok(permit) = self.memory.clone().try_acquire_many_owned(wanted) {
-                return Ok(Room(permit));
+            if let Some(shared) = self.memory.take(bytes) {
+                return Ok(RunRoom { own, shared });
             }
             let mut runs = self.runs();
             let oldest = runs
                 .values_mut()
                 .filter(|held| held.kept.is_some() && held.finished.is_some())
                 .min_by_key(|held| held.finished);
-            oldest.ok_or_else(full)?.kept = None;
+            oldest.ok_or_else(|| full(ErrorKind::Service))?.kept = None;
         }
     }
 
@@ -211,14 +196,14 @@ impl Registry {
             .map_err(|_| Error::from(ErrorKind::RateLimit).retry_after(5))?;
         // It is sent a copy of the reply so far.
         let weight = run.log.borrow().weight();
-        let room = self.room(weight)?;
+        let room = self.room(&run.person, weight)?;
         Ok(Follower {
             _place: place,
             _room: room,
         })
     }
 
-    /// The run is over. Its log stays for a while, if the vault has room.
+    /// The run is over. Its log stays for a while, if its person has room.
     pub fn finish(&self, key: RunKey, run: &ActiveRun) {
         let weight = run.log.borrow().weight();
         run.shrink(weight);
@@ -228,14 +213,14 @@ impl Registry {
         }
         let mut finished: Vec<_> = runs
             .iter_mut()
-            .filter(|(other, held)| other.0 == key.0 && held.kept.is_some())
+            .filter(|(_, held)| Arc::ptr_eq(&held.person, &run.person) && held.kept.is_some())
             .filter_map(|(_, held)| Some((held.finished?, held)))
             .collect();
         finished.sort_unstable_by_key(|(finished, _)| *finished);
         let mut bytes = 0;
         for ((_, weight), held) in finished.into_iter().rev() {
             bytes += weight;
-            if bytes > VAULT_BYTES {
+            if bytes > FINISHED_BYTES {
                 held.kept = None;
             }
         }
@@ -248,16 +233,21 @@ mod tests {
 
     const MIB: usize = 1024 * 1024;
 
-    fn hold(registry: &Registry, vault: Uuid, text: usize) -> Result<(RunKey, Arc<ActiveRun>)> {
+    fn hold(
+        registry: &Registry,
+        person: &Arc<Person>,
+        text: usize,
+    ) -> Result<(RunKey, Arc<ActiveRun>)> {
         let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
         log.continue_parts(vec![
             serde_json::json!({ "type": "text", "text": "x".repeat(text) }),
         ]);
-        let key = (vault, Uuid::new_v4());
+        let key = (Uuid::new_v4(), Uuid::new_v4());
         let run = Arc::new(ActiveRun::new(
             Owner::alice(),
+            person.clone(),
             log,
-            registry.room(text + MIB)?,
+            registry.room(person, text + MIB)?,
         ));
         registry.insert(key, run.clone());
         Ok((key, run))
@@ -265,45 +255,66 @@ mod tests {
 
     #[test]
     fn finished_runs_give_way_and_running_ones_do_not() {
-        let registry = Registry::with_memory(8 * MIB, 0);
-        let vault = Uuid::new_v4();
-        let (first, run) = hold(&registry, vault, MIB).unwrap();
+        let registry = Registry::with_memory(8 * MIB);
+        let person = Arc::<Person>::default();
+        let (first, run) = hold(&registry, &person, MIB).unwrap();
         registry.finish(first, &run);
         drop(run);
         let running: Vec<_> = (0..3)
-            .map(|_| hold(&registry, vault, MIB).unwrap().0)
+            .map(|_| hold(&registry, &person, MIB).unwrap().0)
             .collect();
         assert!(registry.get(first).is_some());
-        let (last, _) = hold(&registry, vault, MIB).unwrap();
+        let (last, _) = hold(&registry, &person, MIB).unwrap();
         assert!(registry.get(first).is_none(), "the finished run gave way");
-        let refused = hold(&registry, vault, MIB).err().unwrap();
+        let refused = hold(&registry, &person, MIB).err().unwrap();
         assert_eq!(refused.kind, ErrorKind::Service);
         assert!(running.iter().all(|key| registry.get(*key).is_some()));
         // What ends gives its memory back.
         registry.remove(last);
-        assert!(hold(&registry, vault, MIB).is_ok());
+        assert!(hold(&registry, &person, MIB).is_ok());
     }
 
     #[test]
-    fn a_vault_keeps_its_newest_finished_runs() {
+    fn a_person_keeps_their_newest_finished_runs() {
         let registry = Registry::default();
-        let (vault, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (person, other) = (Arc::<Person>::default(), Arc::<Person>::default());
         let mut keys = Vec::new();
-        for vault in [other].into_iter().chain([vault; 20]) {
-            let (key, run) = hold(&registry, vault, MIB).unwrap();
+        // Each is in another vault.
+        for person in [&other].into_iter().chain([&person; 20]) {
+            let (key, run) = hold(&registry, person, MIB).unwrap();
             registry.finish(key, &run);
             keys.push(key);
         }
-        let kept = registry.held_by(vault).len();
-        assert!((10..=16).contains(&kept), "{kept}");
-        assert!(registry.get(keys[1]).is_none() && registry.get(keys[20]).is_some());
-        assert_eq!(registry.held_by(other).len(), 1);
+        let kept: Vec<_> = keys
+            .iter()
+            .map(|key| registry.get(*key).is_some())
+            .collect();
+        assert!(kept[0], "another person's");
+        let count = kept[1..].iter().filter(|kept| **kept).count();
+        assert!((10..=16).contains(&count), "{count}");
+        assert!(!kept[1] && kept[20]);
+    }
+
+    #[test]
+    fn one_person_cannot_fill_the_instance() {
+        let registry = Registry::with_memory(INSTANCE_BYTES);
+        let (thief, other) = (Person::default(), Person::default());
+        let mut taken = Vec::new();
+        let refused = loop {
+            match registry.room(&thief, 64 * MIB) {
+                Ok(room) => taken.push(room),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(refused.kind, ErrorKind::RateLimit);
+        assert_eq!(taken.len(), 8);
+        assert!(registry.room(&other, 512 * MIB).is_ok());
     }
 
     #[test]
     fn a_run_has_a_limited_number_of_followers() {
         let registry = Registry::default();
-        let (_, run) = hold(&registry, Uuid::new_v4(), 1).unwrap();
+        let (_, run) = hold(&registry, &Arc::default(), 1).unwrap();
         let mut followers: Vec<_> = (0..FOLLOWERS)
             .map(|_| registry.follow(&run).unwrap())
             .collect();
@@ -326,10 +337,10 @@ mod tests {
 
     #[test]
     fn the_registry_and_a_log_never_wait_for_each_other() {
-        let registry = Arc::new(Registry::with_memory(4 * MIB, 0));
-        let vault = Uuid::new_v4();
-        let (_, written) = hold(&registry, vault, MIB).unwrap();
-        let (other, run) = hold(&registry, vault, MIB).unwrap();
+        let registry = Arc::new(Registry::with_memory(4 * MIB));
+        let person = Arc::<Person>::default();
+        let (_, written) = hold(&registry, &person, MIB).unwrap();
+        let (other, run) = hold(&registry, &person, MIB).unwrap();
         // Memory is full, so who asks to follow needs the registry. While that is
         // busy, the log is written.
         let runs = registry.runs();

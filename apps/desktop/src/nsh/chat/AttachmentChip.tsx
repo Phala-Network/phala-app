@@ -18,9 +18,9 @@ function extentOf(file: FilePart): string {
 /** A file on its way into the composer. */
 export function ReadingChip(props: { reading: Reading }) {
   return (
-    <View class="h-16 max-w-60 flex-row items-center gap-2.5 rounded-xl border border-border bg-card pl-3 pr-1.5">
+    <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-xl border border-border bg-card pl-3 pr-1.5">
       <View class="animate-spin motion-reduce:animate-none"><Icon source={icons.loaderCircle} size={20} muted /></View>
-      <View class="min-w-0 shrink gap-0.5">
+      <View class="min-w-0 shrink gap-0.5 py-1.5">
         <Text class="truncate text-sm font-medium text-foreground">{props.reading.name}</Text>
         <Text class="text-xs text-muted-foreground">{props.reading.pages ? t("attach.readingPage", props.reading.pages) : t("attach.reading")}</Text>
       </View>
@@ -43,9 +43,9 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
       </View>
     }>
       {(item) => (
-        <View class="h-16 max-w-60 flex-row items-center gap-2.5 rounded-xl border border-border bg-card pl-3" classList={{ "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove }}>
+        <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-xl border border-border bg-card pl-3" classList={{ "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove }}>
           <Icon source={icons.fileText} size={20} muted />
-          <View class="min-w-0 shrink gap-0.5">
+          <View class="min-w-0 shrink gap-0.5 py-1.5">
             <Text class="truncate text-sm font-medium text-foreground">{item().name}</Text>
             <If when={props.onInsert && item().mediaType === "text/plain" && !item().extent} else={
               <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(item()), "text-warning": incomplete(item()) }}>{extentOf(item())}</Text>

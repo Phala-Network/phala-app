@@ -1,9 +1,10 @@
 // Web search: turning it on for a chat, and what a reply shows of each one.
-import { openUrl, Storage, Text, View } from "nsh";
+import { Storage, Text, View } from "nsh";
 import { Icon, icons, PressTarget } from "../ui";
 import { choose } from "../ui/alert";
 import type { SearchPart, Source } from "./engine/types";
 import { t } from "./i18n";
+import { openLink } from "./open-link";
 import type { ChatStore } from "./store";
 
 const TOLD = "chat.searchTold";
@@ -58,7 +59,7 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
 function SourceLink(props: { source: Source }) {
   const site = () => /^https?:\/\/(?:www\.)?([^/:?#]+)/i.exec(props.source.url)?.[1];
   return (
-    <PressTarget role="link" disabled={!site()} accessibilityLabel={`${props.source.n}. ${props.source.title}, ${site() ?? ""}`} onPress={() => void openUrl(props.source.url)}
+    <PressTarget role="link" disabled={!site()} accessibilityLabel={`${props.source.n}. ${props.source.title}, ${site() ?? ""}`} onPress={() => openLink(props.source.url)}
       class="group min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-2 rounded-(--radius-control)">
       <Text class="w-5 shrink-0 text-right text-sm tabular-nums text-muted-foreground">{props.source.n}</Text>
       <Text class="min-w-0 shrink truncate text-sm text-success group-hover:underline">{props.source.title || props.source.url}</Text>

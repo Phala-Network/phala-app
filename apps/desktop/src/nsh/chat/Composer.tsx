@@ -1,4 +1,4 @@
-import { announce, platform, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
+import { announce, keyboardFrame, platform, Scroll, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
@@ -20,6 +20,8 @@ import type { ComposerDraft } from "./unsent";
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
 const LONG_PASTE = 4000;
 const UNKEPT = "chat.draftsUnkept";
+/** The height that the field needs beside files and notes: header, one row of files, field, buttons. */
+const ROOMY = 280;
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
 export interface Incoming {
@@ -150,12 +152,16 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
   const canSearch = () => store.searches(store.model());
   const searches = () => Boolean(store.selected().search) && canSearch();
   const reading = () => props.editing ? [] : store.unsent.draft().reading;
+  /** A phone on its side with the keyboard up has room for the field alone. The rest is back when the keyboard goes. */
+  const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pb-3 pt-1">
-      <Blocker store={store} attachments={attachments()} />
-      <Queue store={store} />
+      <If when={!cramped()}>
+        <Blocker store={store} attachments={attachments()} />
+        <Queue store={store} />
+      </If>
       <View class="gap-1 rounded-3xl border border-input bg-card p-1.5 shadow-xs" classList={{ "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
@@ -163,14 +169,14 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
-        <If when={attachments().length + reading().length}>
-          <View class="flex-row flex-wrap gap-2 px-2 pt-2">
+        <If when={!cramped() && attachments().length + reading().length}>
+          <Scroll horizontal keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => remove(item().id)}
                 onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />}
             </Each>
             <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
-          </View>
+          </Scroll>
         </If>
         <MessageInput
           ref={input}

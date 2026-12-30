@@ -154,6 +154,18 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   );
 }
 
+export type Unfolded = ReturnType<typeof createUnfolded>;
+
+/** Which thoughts and searches are shown whole, by message and place among its parts. List cells are reused, so it is kept outside of them. */
+export function createUnfolded() {
+  const keys = signal<Readonly<Record<string, boolean>>>({});
+  const key = (message: string, index: number) => `${message} ${index}`;
+  return {
+    has: (message: string, index = 0) => Boolean(keys()[key(message, index)]),
+    toggle: (message: string, index = 0) => keys.update((all) => ({ ...all, [key(message, index)]: !all[key(message, index)] })),
+  };
+}
+
 export const modelName = (models: readonly ChatModel[], id: string) => models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
 /** Whether its earlier messages are being summarised. */
@@ -174,9 +186,7 @@ export function Reply(props: {
   temporary: boolean;
   saveFile?: SaveFile;
   sample?: string;
-  /** Whether the reasoning or the search at this place among the parts is open. */
-  partOpen: (index: number) => boolean;
-  onTogglePart: (index: number) => void;
+  unfolded: Unfolded;
   folds?: CodeFolds;
   /** What was found in the part at this place. */
   found?: (index: number) => Found | undefined;
@@ -217,7 +227,7 @@ export function Reply(props: {
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.partOpen(index())} onToggle={() => props.onTogglePart(index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
       </Each>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>

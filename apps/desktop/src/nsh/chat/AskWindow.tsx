@@ -7,7 +7,7 @@ import { askKeys, choosing } from "./ask-keys";
 import { activePath, textOf } from "./engine/tree";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
-import { makingRoom, modelName, Reply } from "./Messages";
+import { createUnfolded, makingRoom, modelName, Reply } from "./Messages";
 import type { ChatStore } from "./store";
 
 const ID = "ask";
@@ -74,8 +74,7 @@ function AskWindow(props: Page & { show: () => void }) {
   const reply = computed(() => { const last = messages().at(-1); return last?.role === "assistant" ? last : undefined; });
   const asked = () => { const last = messages().at(-2); return last && textOf(last); };
   const writing = () => reply()?.status === "streaming";
-  /** The thoughts and searches that are unfolded. */
-  const opened = signal<Readonly<Record<string, boolean>>>({});
+  const unfolded = createUnfolded();
   const refused = signal(false);
   const open = signal(true);
   cleanup(() => open.set(false));
@@ -123,9 +122,7 @@ function AskWindow(props: Page & { show: () => void }) {
               <Text class="select-text line-clamp-3 text-sm leading-5 text-muted-foreground">{asked()}</Text>
               <Reply message={answer()} version={{ index: 1, count: 1 }} asked last modelName={modelName(store.models(), answer().model)} temporary={false} sample={props.sample} saveFile={store.saveFile}
                 reconnecting={store.reconnecting().includes(answer().id)} makingRoom={makingRoom(conversation())} onProof={openPage}
-                aloud={store.aloud} shown={(id) => open() && reply()?.id === id}
-                partOpen={(index) => Boolean(opened()[`${answer().id} ${index}`])}
-                onTogglePart={(index) => opened.update((all) => ({ ...all, [`${answer().id} ${index}`]: !all[`${answer().id} ${index}`] }))} />
+                aloud={store.aloud} shown={(id) => open() && reply()?.id === id} unfolded={unfolded} />
             </Scroll>
             <View class="flex-row justify-end px-1.5 pt-1.5"><Button label={t("ask.open")} onPress={openPage} /></View>
           </View>

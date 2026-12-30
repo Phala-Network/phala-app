@@ -41,7 +41,7 @@ const projectSize = (store: ChatStore) => textSizeOf(store.project() ?? { files:
 const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length + reading.length;
 
 /** Adds the files that `choose` gives to the draft of the chat that is open now. */
-export async function addAttachments(store: ChatStore, choose: (limit: number) => Promise<Source[]>) {
+async function addAttachments(store: ChatStore, choose: (limit: number) => Promise<Source[]>) {
   problems.set([]);
   const add = (problem: string) => problems.update((all) => [...all, problem]);
   try {

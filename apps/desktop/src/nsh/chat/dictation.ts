@@ -148,7 +148,6 @@ export function createDictation(options: {
     }
   };
 
-
   return {
     state,
     /** Whether this device writes the text itself. Else the service does. */

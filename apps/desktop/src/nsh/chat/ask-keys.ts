@@ -1,4 +1,4 @@
-// The keys that open the ask window from anywhere: which, and whether the system gave them to us.
+// The keys that open the ask window from anywhere: which they are, and what can be one.
 import { type KeyEvent, platform, signal, Storage } from "nsh";
 
 /** The keys of Claude's. On a Mac those change the keyboard layout, and ⌥Space is ChatGPT's. */

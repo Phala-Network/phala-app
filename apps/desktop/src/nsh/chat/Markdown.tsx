@@ -1,8 +1,12 @@
 import { Clipboard, openUrl, signal, Text, View, type JSX } from "nsh";
-import { TextView, type TextViewCodeBlock } from "nsh/base";
-import { Button, Icon, icons } from "../ui";
+import { TextView, type TextViewCodeBlock, type TextViewTable } from "nsh/base";
+import { ActionMenu, Button, Icon, icons } from "../ui";
+import { notify } from "../ui/Notifications";
+import { copyItem } from "./clipboard";
 import { displayMath } from "./engine/markdown";
+import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
+import type { SaveFile } from "./save-file";
 
 /** Coloring takes about 4 ms for each line, all at once when the block comes into view. */
 const FOLD_OVER = 40;
@@ -20,11 +24,12 @@ export interface CodeFolds {
  * tell their host who reads the reply, and a prompt could smuggle text out in
  * the address. The address shows instead, and opens only when the user asks.
  */
-export function Markdown(props: { text: string; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds }): JSX.Element {
+export function Markdown(props: { text: string; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile }): JSX.Element {
   return (
     <TextView
       selectable
       renderCodeBlock={props.folds && ((block) => <CodeBlock block={block} folds={props.folds!} />)}
+      renderTableActions={(table) => <TableMenu table={table} saveFile={props.saveFile} />}
       links="open"
       markdown={displayMath(props.text)}
       options={{ streaming: props.streaming }}
@@ -70,6 +75,29 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
           <Button size="xs" variant="ghost" icon={open() ? icons.chevronUp : icons.chevronDown} label={open() ? t("message.codeLess") : t("message.codeAll", { count: lines.length })} onPress={() => props.folds.toggle(code)} />
         </View>
       </If>
+    </View>
+  );
+}
+
+/** Copying gives a table to documents and cells to spreadsheets. */
+function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
+  const save = async (saveFile: SaveFile) => {
+    try {
+      await saveFile("table.csv", toCsv(props.table));
+    } catch {
+      notify(t("export.failed"), "danger");
+    }
+  };
+  return (
+    <View class="flex-row justify-end">
+      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+        sections={[{ actions: [
+          { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },
+          ...(props.saveFile ? [{ label: t("table.save"), icon: icons.download, symbol: "square.and.arrow.down", onSelect: () => void save(props.saveFile!) }]
+            : [{ label: t("table.copyCsv"), icon: icons.copy, symbol: "tablecells", onSelect: () => void copyItem({ text: toCsv(props.table).slice(1) }) }]),
+        ] }]}>
+        <Icon source={icons.ellipsis} size={14} muted />
+      </ActionMenu>
     </View>
   );
 }

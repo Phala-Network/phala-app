@@ -1,12 +1,14 @@
-import { announce, Clipboard, signal, Text, View } from "nsh";
+import { type ClipboardItem, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
+import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
+import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
 import { Caret, type CodeFolds, Markdown } from "./Markdown";
 import type { SaveFile } from "./save-file";
@@ -51,16 +53,17 @@ function MessageMenu(props: { label: string; icon: IconSource; disabled: boolean
 
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
 const copied = signal("");
-async function copy(id: string, text: string) {
-  await Clipboard.writeText(text);
-  announce(t("common.copied"));
+async function copy(id: string, item: ClipboardItem) {
+  if (!await copyItem(item)) return;
   copied.set(id);
   setTimeout(() => { if (copied() === id) copied.set(""); }, 1600);
 }
 
-/** A reply without its Markdown marks. */
-const plainText = (message: AssistantMessage) => TextView.plainText(TextView.parse(textOf(message)));
-export const copyReply = (message: AssistantMessage) => copy(message.id, plainText(message));
+/** Apps that take formatting get it, others the text without its Markdown marks. */
+export function copyReply(message: AssistantMessage) {
+  const document = TextView.parse(textOf(message));
+  return copy(message.id, { text: TextView.plainText(document), html: toHtml(document) });
+}
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
@@ -79,8 +82,10 @@ function More(props: { message: Message; actions: MessageActions }) {
   const sections = (): ActionSection[] => {
     const { message, actions: { branch, remove } } = props;
     return [
-      ...(branch && message.role === "assistant" && textOf(message)
-        ? [{ actions: [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) }] }] : []),
+      ...(message.role === "assistant" && textOf(message) ? [{ actions: [
+        { label: t("message.copyMarkdown"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copy(message.id, { text: textOf(message) }) },
+        ...(branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) }] : []),
+      ] }] : []),
       { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => remove(message) }] },
     ];
   };
@@ -122,7 +127,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
-            onPress={() => void copy(props.message.id, text())} />
+            onPress={() => void copy(props.message.id, { text: text() })} />
         </If>
         <Action label={t("message.edit")} icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.edit(props.message)} />
         <More message={props.message} actions={props.actions} />
@@ -170,7 +175,7 @@ export function Reply(props: {
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} />}
+        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} saveFile={props.saveFile} />}
       </Each>
       <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -242,11 +247,11 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds }) {
+function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   return (
-    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} />}</If>}>
+    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} saveFile={props.saveFile} />}</If>}>
       {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

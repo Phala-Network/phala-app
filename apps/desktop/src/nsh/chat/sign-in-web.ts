@@ -31,17 +31,21 @@ interface Leaving {
 interface Kept {
   account: Account;
   key: string;
+  /** RedPill drops a new key that nobody says is kept. */
+  unconfirmed?: true;
 }
 
 const LEAVING = "chat.sign-in";
 /** Where the kept account is in the device's storage. */
 const PLACE = ["sign-in", "account"] as const;
 
-async function answer(address: string, init: RequestInit): Promise<any> {
+async function ask(address: string, init: RequestInit): Promise<Response> {
   const response = await fetch(address, { credentials: "omit", ...init });
   if (!response.ok) throw new Error(`The sign-in was refused (HTTP ${response.status}).`);
-  return response.json();
+  return response;
 }
+
+const answer = async (address: string, init: RequestInit): Promise<any> => (await ask(address, init)).json();
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
@@ -66,7 +70,7 @@ async function redpill({ account, key }: Registration, token: string): Promise<K
     body: JSON.stringify({ installation_id: crypto.randomUUID(), name: "Phala Chat", workspace_id: workspace.id }),
   });
   return {
-    key: api_key,
+    key: api_key, unconfirmed: true,
     account: {
       id: `redpill-${found.user_id}`, provider: "redpill", name: found.user_name,
       workspace: workspace.name,
@@ -101,7 +105,12 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     const device = await storage;
     await device.remove(PLACE[0]);
     await device.writeBlob(...PLACE, JSON.stringify(next));
-    return next.account;
+  };
+  const confirm = async ({ unconfirmed, ...confirmed }: Kept) => {
+    const { key } = config[confirmed.account.provider];
+    if (!unconfirmed || !key) return;
+    await ask(`${key}/activate`, { method: "POST", headers: bearer(confirmed.key) });
+    await keep(confirmed);
   };
 
   return {
@@ -111,9 +120,13 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     },
     async restore() {
       const back = await comeBack();
-      if (back) return keep(back);
-      const saved = await (await storage).readBlob(...PLACE);
-      kept = saved ? JSON.parse(saved) : undefined;
+      if (back) await keep(back);
+      else {
+        const saved = await (await storage).readBlob(...PLACE);
+        kept = saved ? JSON.parse(saved) : undefined;
+      }
+      // Without an answer it is tried again with the next start.
+      if (kept) await confirm(kept).catch(() => {});
       return kept?.account;
     },
     async signIn(provider, signal) {
@@ -132,8 +145,12 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
     },
     async signOut() {
+      const left = kept;
       await (await storage).remove(PLACE[0]);
       kept = undefined;
+      const { key } = left ? config[left.account.provider] : {};
+      // The user is out in any case. A key that stays can be deleted at the provider.
+      if (left && key) await ask(key, { method: "DELETE", headers: bearer(left.key) }).catch(() => {});
     },
     async openBilling() {
       window.open(kept?.account.provider === "phala" ? "https://cloud.phala.com" : "https://redpill.ai", "_blank", "noopener");

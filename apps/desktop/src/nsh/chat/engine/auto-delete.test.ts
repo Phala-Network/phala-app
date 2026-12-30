@@ -28,7 +28,7 @@ async function saved() {
         turns.push(turn);
         const { chat, records, deleteAt } = turn.store!;
         for (const record of records) await storage.write(record);
-        await storage.setDeleteDates([{ chat, deleteAt }]);
+        await storage.setDeleteDates([{ chat, deleteAt: deleteAt! }]);
         return { startedAt: time, created: true };
       },
       follow: () => { throw new ChatError("notFound", "None."); }, cancel: async () => {},

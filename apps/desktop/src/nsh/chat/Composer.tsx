@@ -248,9 +248,6 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }
     if (state === "verified" && props.attachments.length && roomFor(props.attachments, store.selectedModel()) < 0) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }
-    if (state === "verified" && store.nearlyFull()) {
-      return { tone: "warning", icon: icons.triangleAlert, text: t("composer.nearlyFull") };
-    }
     if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };
     return undefined;
   };

@@ -7,28 +7,36 @@ import { SettingRow } from "./SettingRow";
 import type { ChatSet, VaultStore } from "./vault-store";
 
 /** The service counts days in UTC. */
-const dayOf = (day: string) => new Date(day).toLocaleDateString(t("language.tag"), { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+const dayOf = (day: string) => new Date(day).toLocaleDateString(t("language.tag"), { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 
 export function VaultError(props: { vault: VaultStore }) {
   return <If when={props.vault.error()}>{(error) => <Text role="alert" class="text-center text-sm text-destructive">{t(`vault.error.${error()}`)}</Text>}</If>;
 }
 
-export function ChatSetRow(props: { vault: VaultStore; set: ChatSet; last: boolean }) {
-  const remove = async () => {
-    const { id, current } = props.set;
+export const madeOn = ({ createdOn }: ChatSet) => t("vault.made", { date: dayOf(createdOn) });
+export const lastDay = ({ deletesOn, usedOn }: ChatSet) => deletesOn ? t("vault.deletes", { date: dayOf(deletesOn) }) : t("vault.used", { date: dayOf(usedOn) });
+
+/** All the user's chats at the service, each set with a way to delete it. */
+export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[] }) {
+  const { vault } = props;
+  const remove = async ({ id, current }: ChatSet) => {
     const cancel = t("common.cancel");
     if (current) {
-      if (await confirmed({ title: t("vault.deleteTitle"), description: t("vault.deleteAbout"), confirm: t("vault.deleteConfirm"), cancel })) void props.vault.deleteAll();
-    } else if (await confirmed({ title: t("vault.askTitle"), description: t("vault.askAbout"), confirm: t("common.delete"), cancel })) void props.vault.askDeletion(id);
+      if (await confirmed({ title: t("vault.deleteTitle"), description: t("vault.deleteAbout"), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll();
+    } else if (await confirmed({ title: t("vault.askTitle"), description: t("vault.askAbout"), confirm: t("common.delete"), cancel })) void vault.askDeletion(id);
   };
-  const title = () => t("vault.made", { date: dayOf(props.set.createdOn) });
-  const about = () => props.set.deletesOn ? t("vault.deletes", { date: dayOf(props.set.deletesOn) }) : t("vault.used", { date: dayOf(props.set.usedOn) });
   return (
-    <SettingRow title={title()} description={props.set.current ? `${t("vault.current")} · ${about()}` : about()} last={props.last}>
-      <If when={!props.set.deletesOn}>
-        <Button variant="danger" label={t("common.delete")} accessibilityLabel={`${t("common.delete")}: ${title()}`} disabled={props.vault.busy()} onPress={() => void remove()} />
-      </If>
-    </SettingRow>
+    <Section title={t("vault.saved")}>
+      <Each of={props.sets} key={({ id }) => id}>
+        {(set, index) => (
+          <SettingRow title={madeOn(set())} description={set().current ? `${t("vault.current")} · ${lastDay(set())}` : lastDay(set())} last={index() === props.sets.length - 1}>
+            <If when={!set().deletesOn}>
+              <Button variant="danger" label={t("common.delete")} accessibilityLabel={`${t("common.delete")}: ${madeOn(set())}`} disabled={vault.busy()} onPress={() => void remove(set())} />
+            </If>
+          </SettingRow>
+        )}
+      </Each>
+    </Section>
   );
 }
 
@@ -39,11 +47,7 @@ export function VaultSettings(props: { vault: VaultStore }) {
   };
   return (
     <View class="gap-2">
-      <Section title={t("vault.saved")}>
-        <Each of={sets()} key={({ id }) => id}>
-          {(set, index) => <ChatSetRow vault={props.vault} set={set()} last={index() === sets().length - 1} />}
-        </Each>
-      </Section>
+      <ChatSets vault={props.vault} sets={sets()} />
       <Text class="px-0.5 text-xs leading-4 text-muted-foreground">{t(sets().length ? "vault.others" : "vault.offline")}</Text>
       <VaultError vault={props.vault} />
     </View>

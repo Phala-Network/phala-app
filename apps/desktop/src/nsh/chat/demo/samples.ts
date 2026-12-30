@@ -131,6 +131,10 @@ export const samples = {
     title: "润色周报",
     text: "**修改后：**\n\n> 新版登录页已完成主要开发，预计下周上线。\n\n删掉了“开展了一系列相关工作”“整体进展较为顺利”这类没有信息量的说法。如果有具体数字（例如修复了几个问题），加上会更有说服力。",
   },
+  summary: {
+    prompt: "", title: "",
+    text: "**Asked so far**\n\n- Heat pump or gas boiler for an old house: the heat pump costs more to buy and less to run; get the insulation checked first.\n- Why the sourdough comes out flat: the starter was probably not active enough.",
+  },
   heatPump: {
     prompt: "Heat pump or gas boiler for a small old house?",
     title: "Heat pump or gas boiler",

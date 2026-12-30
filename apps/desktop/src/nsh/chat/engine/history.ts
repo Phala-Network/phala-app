@@ -1,6 +1,6 @@
 // Finding, grouping and exporting conversations. All of it runs on this device.
 import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
-import type { ChatModel, Conversation, Message } from "./types";
+import type { Conversation } from "./types";
 
 export interface ConversationGroup {
   id: "pinned" | "today" | "yesterday" | "week" | "older";
@@ -57,22 +57,6 @@ function snippet(text: string, word: string): string {
   const line = text.replace(/[|*#`]+|-{3,}:?/g, " ").replace(/\s+/g, " ").trim();
   const at = Math.max(0, line.toLowerCase().indexOf(word) - LEAD);
   return `${at ? "…" : ""}${line.slice(at, at + 160)}`;
-}
-
-/** Kept free for the next message and its reply, as OpenCode does before it shortens a session. */
-const RESERVE_SHARE = 0.15;
-const RESERVE = 16_000;
-
-/**
- * Whether the next message may not fit. It goes by what the model counted for
- * the last reply: without that count, or without a limit in the catalog, there
- * is nothing to say.
- */
-export function nearlyFull(path: readonly Message[], model: ChatModel | undefined): boolean {
-  const usage = path.flatMap((message) => message.role === "assistant" ? message.responses.at(-1)?.usage ?? [] : []).at(-1);
-  if (!usage || !model?.contextLength) return false;
-  const reserve = Math.max(model.contextLength * RESERVE_SHARE, Math.min(model.maxOutput ?? RESERVE, RESERVE));
-  return usage.inputTokens + usage.outputTokens > model.contextLength - reserve;
 }
 
 export interface ExportWords {

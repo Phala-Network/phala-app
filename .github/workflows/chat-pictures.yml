@@ -17,7 +17,8 @@ permissions:
 
 concurrency:
   group: chat-pictures-${{ github.ref }}
-  cancel-in-progress: true
+  # It builds for most of an hour: a push waits for it instead of starting it over.
+  cancel-in-progress: false
 
 jobs:
   windows:

@@ -92,7 +92,7 @@ def composing():
 
 
 def start(package):
-    activity = shell(f"cmd package resolve-activity --brief {package}").split()[-1]
+    activity = shell(f"cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {package}").split()[-1]
     shell(f"am force-stop {package}")
     return shell(f"am start -W -n {activity}")
 
@@ -175,6 +175,7 @@ def scroll():
 
 shell("settings put secure show_ime_with_hard_keyboard 1")
 print("device", shell("getprop ro.build.version.release").strip(), shell("wm size").strip(), shell("wm density").strip())
+print("installed", [line for line in shell("pm list packages").split() if "dstack" in line])
 print("keyboard", shell("settings get secure default_input_method").strip())
 for name, action in (("probe", probe), ("composer", composer), ("stream", stream), ("scroll", scroll)):
     step(name, action)

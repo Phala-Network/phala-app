@@ -447,7 +447,7 @@ async fn transcribe(
         recording,
     )?;
     let credential = &member.sign_in.credential;
-    let transcript = transcription::transcribe(&app.gateway, credential, form).await?;
+    let transcript = transcription::transcribe(&app.gateway, credential, form, member.turn).await?;
     Ok(Json(transcript))
 }
 

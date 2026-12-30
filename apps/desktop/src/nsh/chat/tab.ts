@@ -10,6 +10,8 @@ const tab = typeof sessionStorage !== "undefined" ? sessionStorage : {
 
 export const lastSelected = () => tab.getItem(SELECTED) ?? undefined;
 
+export const forgetSelected = () => void tab.removeItem(SELECTED);
+
 export const rememberSelected = (store: ChatStore) => effect(() => {
   const { id, temporary, messages: { length } } = store.selected();
   if (store.history().state !== "ready") return;

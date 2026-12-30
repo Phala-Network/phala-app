@@ -3,7 +3,7 @@
 import { host } from "nsh";
 import type { ChannelCheckId, ChannelProof } from "../engine/types";
 import type { KeyValues } from "../engine/storage";
-import { channelError, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
+import { answerTime, channelError, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
 import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import type { Transcript } from "./web/verifier.js";
 import wasm from "./web/records.wasm?url";
@@ -38,8 +38,19 @@ function proofOf({ lines, composeHash, verification, report, nonce }: Transcript
   };
 }
 
+/** Gives up when the first byte of the answer is late. The rest of it may take longer. */
+async function inTime(address: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const late = new AbortController();
+  const limit = setTimeout(() => late.abort(), answerTime((init.body as Uint8Array | undefined)?.byteLength));
+  try {
+    return await fetch(address, { ...init, signal: init.signal ? AbortSignal.any([init.signal, late.signal]) : late.signal });
+  } finally {
+    clearTimeout(limit);
+  }
+}
+
 function openChannel(origin: string, releases: Releases, credential: () => Credential): SealedChannel {
-  const client = verifier().then(({ createOhttpFetch }) => createOhttpFetch({ gateway: origin, acceptedReleases: releases.service }));
+  const client = verifier().then(({ createOhttpFetch }) => createOhttpFetch({ gateway: origin, acceptedReleases: releases.service, fetch: inTime }));
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {
     const { OhttpError } = await verifier();
     if (!(error instanceof OhttpError)) throw channelError({ message: "" });

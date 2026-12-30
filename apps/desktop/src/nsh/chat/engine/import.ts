@@ -4,7 +4,7 @@
 import { MAX_MEMORY } from "./memory";
 import { cleanTitle } from "./reply";
 import { reveal, textOf } from "./tree";
-import { type AssistantMessage, type Conversation, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type WholeProject } from "./types";
+import { type AssistantMessage, type Conversation, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
 
@@ -121,7 +121,10 @@ function ownProject({ id, name, instructions, files, createdAt }: Row): WholePro
   }];
 }
 
-/** With new ids, as nothing may be stored twice under one. What a check of its receipts found is found again here. */
+/**
+ * With new ids, as nothing may be stored twice under one. Receipts stay behind: nothing here can
+ * tell whether one belongs to the text beside it. Nor does a file decide what a chat may do.
+ */
 function ownChat(chat: Row, { newId, now }: ImportOptions): Conversation | undefined {
   const id = words(chat.id);
   const found = rows(chat.messages).filter((message) => words(message.id) && (message.role === "user" || message.role === "assistant"));
@@ -133,17 +136,17 @@ function ownChat(chat: Row, { newId, now }: ImportOptions): Conversation | undef
       parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" || part.type === "file" ? { ...part, id: newId() } : part),
     };
     if (message.role === "user") return { role: "user", ...base };
-    const { model, status, truncated, finishReason, error, responses } = message as unknown as AssistantMessage;
+    const { model, status, truncated, finishReason, error } = message as unknown as AssistantMessage;
     return {
-      role: "assistant", ...base, model: words(model) ?? "", status: status === "streaming" ? "interrupted" : status, truncated, finishReason, error,
-      responses: rows(responses) as unknown as AssistantMessage["responses"], run: { id: newId(), cursor: 0, at: base.createdAt, state: "over" },
+      role: "assistant", imported: true, ...base, model: words(model) ?? "", status: status === "streaming" ? "interrupted" : status, truncated, finishReason, error,
+      responses: [], run: { id: newId(), cursor: 0, at: base.createdAt, state: "over" },
     };
   });
-  const { title, renamed, pinned, archived, search, project } = chat as Partial<Conversation>;
+  const { title, renamed, pinned, archived, project } = chat as Partial<Conversation>;
   const createdAt = Number(chat.createdAt) || now;
   const origin = row(chat.imported);
   return {
-    id: newId(), title: words(title) ?? "", renamed, pinned, archived, search, project, createdAt, updatedAt: Number(chat.updatedAt) || createdAt, messages,
+    id: newId(), title: words(title) ?? "", renamed, pinned, archived, project, createdAt, updatedAt: Number(chat.updatedAt) || createdAt, messages,
     imported: { ...(words(origin.from) && words(origin.id) ? { from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },
     chosen: Object.fromEntries(Object.entries(row(chat.chosen)).flatMap(([parent, child]) => ids.has(child) && (!parent || ids.has(parent)) ? [[ids.get(parent) ?? "", ids.get(child)!]] : [])),
   };
@@ -154,8 +157,12 @@ const isPart = (part: Row): part is Row & MessagePart => {
   if (part.type === "text" || part.type === "reasoning") return typeof part.text === "string";
   if (part.type === "image") return typeof part.dataUrl === "string" && part.dataUrl.startsWith("data:image/") && typeof part.name === "string";
   if (part.type === "file") return typeof part.text === "string" && typeof part.name === "string";
+  if (part.type === "search") return typeof part.query === "string" && (part.error === undefined || SEARCH_ERRORS.has(part.error)) && (part.sources === undefined || Array.isArray(part.sources) && part.sources.every(isSource));
   return typeof part.type === "string";
 };
+
+const SEARCH_ERRORS: ReadonlySet<unknown> = new Set<SearchPart["error"]>(["limit", "empty", "unreachable"]);
+const isSource = (value: unknown) => isRow(value) && Number.isSafeInteger(value.n) && typeof value.title === "string" && typeof value.url === "string" && /^https?:\/\//i.test(value.url);
 
 function chatGpt(chat: Row, { now, missing }: ImportOptions): Exported | undefined {
   const id = words(chat.conversation_id) ?? words(chat.id);
@@ -288,7 +295,7 @@ function chatOf({ nodes, current, id, title, ...about }: Exported, source: Impor
         const { role, createdAt, parts, model } = node;
         const base = { id: newId(), parentId, createdAt, parts };
         messages.push(role === "user" ? { role, ...base }
-          : { role, ...base, model, status: "done", responses: [], run: { id: newId(), cursor: 0, at: createdAt, state: "over" } });
+          : { role, imported: true, ...base, model, status: "done", responses: [], run: { id: newId(), cursor: 0, at: createdAt, state: "over" } });
         open = { role, parts };
         parentId = base.id;
       }

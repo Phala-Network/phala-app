@@ -1,6 +1,6 @@
 // The ways to the account key that no page offers yet, against the service as it is.
 // Shows "Passed", or what went wrong.
-import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases } from "chat-host";
+import { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases } from "chat-host";
 import { mount, signal, Text } from "nsh";
 import { nativeVaultDevice, type SealedValues } from "./src/nsh/chat/device-native";
 import { randomBytes } from "./src/nsh/chat/service/bytes";
@@ -9,7 +9,7 @@ import { nativePlatform, nativeReleases } from "./src/nsh/chat/service/platform-
 import { createVaultStore, type Passkeys, type VaultState, type VaultStore } from "./src/nsh/chat/vault-store";
 import service from "./service.json";
 
-const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
+const host = { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
 const device = () => {
   const kept = new Map<string, string>();
   const files: SealedValues = {
@@ -26,10 +26,13 @@ const wrapping = { secret, info: "test", removalInfo: "test" };
 const passkeys: Passkeys = {
   usable: async () => true,
   has: (vaults) => vaults.some(({ wraps }) => wraps.some(({ kind }) => kind === "passkey")),
-  ask: async () => async ({ wraps }) => {
-    for (const { kind, wrapped } of wraps) if (kind === "passkey") return unwrapAccountKey(wrapping, JSON.parse(wrapped));
-    return undefined;
-  },
+  ask: async () => ({
+    async open({ wraps }) {
+      for (const { kind, wrapped } of wraps) if (kind === "passkey") return unwrapAccountKey(wrapping, JSON.parse(wrapped));
+      return undefined;
+    },
+    next: async () => false,
+  }),
   wrap: async (_, __, raw): Promise<KeyWrap> => {
     const { removalVerifier, ...wrapped } = await wrapAccountKey(wrapping, raw);
     return { id: crypto.randomUUID(), kind: "passkey", wrapped: JSON.stringify(wrapped), removal_verifier: removalVerifier };

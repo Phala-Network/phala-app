@@ -139,6 +139,10 @@ pub async fn start(
         // From now on every device finds the reply and its run.
         store.write(&mut writer, vault, &content).await?;
     }
+    // It may have waited long. Whoever ends the instance counts its runs.
+    if !app.is_open() {
+        return Err(Error::from(ErrorKind::Service).retry_after(1));
+    }
     writer.commit().await?;
 
     let active = Arc::new(ActiveRun::new(owner, allowance, log, room));
@@ -166,7 +170,7 @@ pub async fn drop_deleted(app: &App, held: &[RunKey]) -> Result<()> {
     if held.is_empty() {
         return Ok(());
     }
-    for key in store::deleted_runs(&app.database.runs, held).await? {
+    for key in store::deleted_runs(&app.database.requests, held).await? {
         if let Some(run) = app.registry.remove(key) {
             run.stop.cancel();
             run.log.send_modify(ReplyLog::wipe);
@@ -231,12 +235,12 @@ pub async fn keep_leases(app: &App) -> Result<()> {
             run.stop.cancel();
         }
     }
-    drop_deleted(app, &app.registry.held()).await?;
+    let dropped = drop_deleted(app, &app.registry.held()).await;
     // Counted only once nothing new starts, so that 0 means it is empty.
     let unfinished = (!app.is_open()).then(|| app.registry.unfinished().len() as i32);
     let drains = store::drains(&app.database.leases, &app.instance, unfinished).await?;
     app.enter(if drains { Stage::Draining } else { Stage::Open });
-    Ok(())
+    dropped
 }
 
 /// A client-made UUIDv7 from the last 24 hours.
@@ -330,6 +334,7 @@ async fn store_input(
         kind,
         revision,
         cost,
+        unsure: None,
     };
     Ok((store, base))
 }

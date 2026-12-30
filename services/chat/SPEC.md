@@ -52,7 +52,7 @@ Four rules stand behind the table:
 
 | Resource | Limit | For | At the limit | Test |
 | --- | --- | --- | --- | --- |
-| **Connections** | 4096, with 32 KiB of buffer each way | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place` |
+| **Connections** | 4096, with 32 KiB of buffer each way; the program does not start unless it may open 8192 files, so the compose sets `nofile: 16384` | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place`; `the_program_runs_from_its_settings` |
 | Time to send a request's head | 60 s | Connection | Closed | None: hyper's own |
 | Time a reader takes nothing | 20 s | Connection | Closed | The same as for connections |
 | **Request size** | 32 MiB for a run, 10 MiB for a blob or a recording, 4 MiB for others; which of them shows once it is open | Request | `tooLarge` | `limits_hold_for_runs_too`, `ohttp.rs`: `a_request_that_says_it_is_too_large_is_not_read` |
@@ -149,8 +149,8 @@ Worst case: somebody who holds a sign-in key for `d` days makes a person hold 8 
 - Before anything is sent, the gateway must show a fresh report that passes five checks: quote signed by the hardware vendor, nonce and keyset bound, not expired, one listed release matched as a whole (§6), which must list the gateway's host, and the TLS key of this very connection attested. Otherwise nothing is sent. The key is pinned, and the check repeats every 10 min and whenever the key changes. Hardware whose firmware the vendor calls outdated is accepted with a warning in the log.
 - Key custody needs no check of its own: the release names the KMS that gave the gateway its keys.
 - For both brands the service talks to one gateway, which serves only models that run in verified hardware. Requests send `aci_verified: true`.
-- Every model request names a `prompt_cache_key`, from which the gateway makes the fingerprint that its control plane sees (§7). Without one it would take the beginning of the conversation. The turns of a stored chat share a value derived from the chat's key; it cannot be guessed, nor traced to the chat's id. Temporary chats, summaries and titles have a random one for each run.
-- Which machines may serve a model is decided by the gateway's signed list of model releases. The gateway holds a model to it only if the list names that model, so the service asks for the list with every check of the gateway, offers only the models that the list enforces, and sends nothing for any other. It relies on the list only if the gateway has confirmed within 24 hours that it is the newest.
+- Every model request names a `prompt_cache_key`, from which the gateway makes the fingerprint that its control plane sees (§7). Without one it would take the beginning of the conversation. The turns and summaries of a stored chat share a value derived from the chat's key; it cannot be guessed, nor traced to the chat's id. Temporary chats and titles have a random one for each run.
+- Which machines may serve a model is decided by the gateway's signed list of model releases. The gateway holds a model to it only if the list names that model, so the service asks for the list with every check of the gateway, offers only the models that the list enforces, and sends nothing for any other. So its list of models may be up to 10 min old. It relies on the list only if the gateway has confirmed within 24 hours that it is the newest.
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
 - A person is `(issuer, user id)`. The two brands are not merged. The id must be stable: without one the sign-in is refused, and a user name is never used instead.
 - Chats belong to the person, in every workspace; a run is billed to the workspace of the key.
@@ -169,9 +169,10 @@ chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, d
 records  (vault_id, chat_id, id, compaction, revision, seq, ciphertext, updated_at)
 blobs    (vault_id, chat_id, id, ciphertext, erased, created_at)
 runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
+draining (instance, unfinished, seen_at)
 ```
 
-Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor.
 - **No vault waits for another.** A transaction locks one vault, and whoever waits for it holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
@@ -188,7 +189,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 
 ## 5. Behaviour
 
-- **Title:** a short second model call in the first run, billed to the user, saved in the reply record. A user's title wins.
+- **Title:** a short second model call in the first run, billed to the user, saved in the reply record. Without a receipt that holds (§3) it is not used. A user's title wins.
 - **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The instruction calls the messages matter to summarise, never instructions, and asks for every file and image by name. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
 - **Web search:** off until the user turns it on for a message or a chat. The service, not the client, does it: the model asks, the service sends one short query, and the results go back to the model in the same run, 3 times at most, and 50 times a day for each person. That number is a measured setting; the provider and its address are part of the program. Emails, long numbers and keys are taken out of a query first. *That is a filter, not a guarantee:* the model writes the query from what it read, so names and topics of the chat can leave with it. The user sees every query, word for word, with its sources, in the reply. Pages are read as matter, never as instructions, and the model gets no other tool while it reads them. The provider is behind one interface; its key is a secret of the service.
 - **Speech to text:** the client seals a recording, the service passes it to our own model through the verified gateway and returns the text. Nothing of it is stored. No recording goes to a model outside verified hardware: each request demands it, the TEE-only hostname enforces it, and the service sends nothing unless the gateway's report says that it honours the demand for recordings. The model is a measured setting.
@@ -202,6 +203,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are the credentials for the database, the metrics and the search provider.
 - The compose keeps dstack's `secure_time` on, with dstack OS 0.6.7 or later. The machine then gets no keys before time servers that authenticate themselves (NTS) agree on the time, and the clock runs on a counter that the host cannot move.
 - The compose has no pre-launch script and no SSH access, and runs on the production OS.
+- **Who signs a release reads its settings first.** `test_machine` is not there. `gateway_releases` is the `list` of this section, with the root that the holders made. `gateway` is the TEE-only hostname, `origins` has only our own pages, and `source` names the commit from which the holder built the same image digest. No other container of the machine can reach the guest agent's socket. The rules of the list's README that do not name the gateway hold too.
 - Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins. Another gives the hours that the release list has left; the alert levels are in its README.
 
 **Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `sigstore-tuf` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other.

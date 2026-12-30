@@ -1,4 +1,23 @@
-# A test on real hardware
+# Deployment
+
+## Operating an instance
+
+- **Memory:** at least 8 GiB for each machine. The limits of one instance add up to about 6 GiB ([SPEC](../SPEC.md) §1).
+- **Open files:** the compose must set `nofile: 16384`. The usual default of 1024 is reached by 500 replies with a reader each; below 8192 the service refuses to start.
+- **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is.
+- **Stopping:** only by the platform's graceful shutdown or by an update. Both ask the service to end, and it has 75 s for the replies under way; a longer one is kept up to its last save and marked as interrupted. A hard stop cuts the power: every reply under way breaks off, and what came after its last save is lost.
+
+Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning:
+
+| | |
+|---|---|
+| New machine until it runs | about 70 s |
+| Update until the service answers again, with nothing to finish | 75 to 100 s |
+| The same with replies under way | about 155 s |
+| Start after a shutdown until the service answers | about 55 s |
+| 507 replies at once with a reader each, the most that one instance took | 275 MiB of memory, 2 CPUs |
+
+## A test on real hardware
 
 For a throwaway machine that is deleted afterwards. No production secret, no real chat and no published image is involved.
 

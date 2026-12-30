@@ -1,7 +1,9 @@
 import { expect, test } from "nsh/test";
-import { openNativeDevice, type SealedValues } from "./device-native";
+import { nativeVaultDevice, openNativeDevice, type SealedValues } from "./device-native";
 import { KeyLost } from "./engine/sealed";
 import { createDrafts } from "./engine/drafts";
+import { holdKey, newAccountKey } from "./service/keys";
+import type { ChatHostModule } from "./service/platform-native";
 
 /** Stands in for the host: what `sealed_values.rs` answers, without a key store. */
 function host(state = "ready") {
@@ -39,4 +41,31 @@ test("without the system's key nothing is opened or written", async () => {
     // Only a key that is gone may be started over, and nothing does so by itself.
     expect([failed instanceof Error, failed instanceof KeyLost, saved.size, cleared]).toEqual([true, state === "keyMissing", 0, []]);
   }
+});
+
+test("signing out leaves nothing of the account: no key, copy or draft, and no late write", async () => {
+  const { files, saved } = host();
+  const copies = new Map<string, string>();
+  class ChatCopy {
+    get = async (key: string) => copies.get(key);
+    set = async (key: string, value: string) => { await null; copies.set(key, value); };
+    remove = async (key: string) => void copies.delete(key);
+    keys = async () => [...copies.keys()];
+  }
+  const device = nativeVaultDevice(files, { ChatCopy, ChatCopies: { clear: async () => copies.clear() } } as unknown as ChatHostModule);
+  const raw = newAccountKey();
+  for (const account of ["alice", "bob"]) await device.writeKey(account, await holdKey(raw, { vault: "v", version: 1 }), raw);
+  const copy = device.openCopy("alice", "v");
+  await copy.setItem("cursor/", "1");
+  const drafts = await device.openDrafts("alice", "v");
+  const draft = { chat: "new", id: "new", revision: 1, data: "half a thought" };
+  await drafts.write(draft);
+  expect((await (await device.openDrafts("alice", "other")).heads()).length).toBe(0);
+
+  const late = copy.setItem("cursor/", "2");
+  await device.forget("alice");
+  await late.catch(() => {});
+  expect([copies.size, [...saved.keys()], await device.readKey("alice")]).toEqual([0, ["vault.bob"], undefined]);
+  expect(await copy.setItem("cursor/", "3").then(() => true, () => false)).toBe(false);
+  expect(copies.size).toBe(0);
 });

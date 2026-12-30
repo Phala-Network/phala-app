@@ -17,9 +17,10 @@ export interface SealedReply {
 
 /**
  * One instance of the service. A key is used only after its report passed every
- * check. Nothing is ever sent outside the seal, and nothing that may have
- * arrived is sent again. Methods throw `ChatError`: `verification` when a check
- * fails, `network` or `interrupted` when the outcome is not known.
+ * check. Nothing is ever sent outside the seal, and the channel sends nothing
+ * twice that may have arrived. Methods throw `ChatError`: `verification` when a
+ * check fails, `Unanswered` when no byte of an answer came within `answerTime`,
+ * other ones of `network` or `interrupted` when the outcome is not known.
  */
 export interface SealedChannel {
   /** Checks the instance now. `report` gets the results, those of a failed check too. */
@@ -72,9 +73,21 @@ export interface ReleaseList {
 export interface ServicePlatform {
   openChannel(origin: string): SealedChannel;
   cipher: RecordCipher;
-  /** Why the receipt proves nothing: its signature, or the hardware and release behind the key. Nothing when it does. */
+  /** Why nobody can go by what the receipt says: its signature, or the hardware and release behind the key. Nothing when one can. */
   refuteReceipt(receipt: Receipt, gateway: GatewayReport): Promise<string | undefined>;
 }
+
+/** No byte of an answer came: the request may not have arrived. */
+export class Unanswered extends ChatError {
+  constructor() {
+    super("network", "The service could not be reached.");
+  }
+}
+
+/** How long the first byte of an answer may take in milliseconds: the service sends it once it has the whole request. chat-channel has the same. */
+export const answerTime = (sent = 0) => 15_000 + sent / SLOWEST;
+/** Bytes a millisecond. */
+const SLOWEST = 100;
 
 /** The service could not be verified, so nothing was sent. */
 export class NotVerified extends ChatError {
@@ -111,6 +124,6 @@ export function channelError({ code, status, message }: { code?: unknown; status
     case "invalid-response":
       return new ChatError("interrupted", message);
     default:
-      return new ChatError("network", "The service could not be reached.");
+      return new Unanswered();
   }
 }

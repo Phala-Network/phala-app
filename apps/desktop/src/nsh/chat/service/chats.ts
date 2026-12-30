@@ -284,7 +284,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       if (here !== null) sealed = fromBase64(here);
       else {
         try {
-          sealed = await readAll((await send({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}` })).body);
+          sealed = await readAll((await service.open({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}` })).body);
         } catch (error) {
           if (refusedWith(error, "notFound")) return undefined;
           throw error;

@@ -183,9 +183,11 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
     };
     let url = database_url(&pool).await;
     let file = std::env::temp_dir().join(format!("{}.json", Uuid::new_v4()));
-    let start = |settings: Value| {
+    let start_with = |open_files: &str, settings: Value| {
         std::fs::write(&file, settings.to_string()).unwrap();
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_phala-chat-service"))
+        tokio::process::Command::new("sh")
+            .args(["-c", "ulimit -n $0 && exec \"$@\"", open_files])
+            .arg(env!("CARGO_BIN_EXE_phala-chat-service"))
             .arg(&file)
             .env_clear()
             .env("DATABASE_URL", &url)
@@ -195,6 +197,11 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
             .spawn()
             .unwrap()
     };
+    let start = |settings| start_with("8192", settings);
+    let ended = start_with("8191", settings("/nowhere.sock"));
+    let said = ended.wait_with_output().await.unwrap().stderr;
+    let said = String::from_utf8(said).unwrap();
+    assert!(said.contains("raise nofile"), "{said}");
     let mut unknown = settings("/nowhere.sock");
     unknown["unknown"] = true.into();
     for wrong in [settings("/nowhere.sock"), unknown] {

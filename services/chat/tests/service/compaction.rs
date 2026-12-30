@@ -86,6 +86,9 @@ async fn a_long_chat_is_summarised_while_the_user_goes_on(pool: PgPool) {
     let asked = asked["messages"].as_array().unwrap();
     assert_eq!(asked[..2], start["messages"].as_array().unwrap()[..]);
     assert_eq!((asked.len(), &asked[2]["role"]), (3, &json!("user")));
+    // The model server still has the chat's beginning.
+    let keys = calls.iter().map(|call| &call["prompt_cache_key"]);
+    assert_eq!(keys.collect::<std::collections::HashSet<_>>().len(), 1);
 
     // A summary is no reply, and is not written anew.
     question["store"]["records"] = json!([]);

@@ -49,11 +49,11 @@ function SignInChoices(props: { account: AccountStore; onDone?: () => void }) {
   );
 }
 
-/** Signs in to another account. The one in use stays until that is done. */
-function SwitchAccountSheet(props: { account: AccountStore; onClose: () => void }) {
+/** Signs in again, or to another account. The one in use stays until that is done. */
+export function SignInSheet(props: { account: AccountStore; title: string; description: string; onClose: () => void }) {
   const close = () => { props.account.cancel(); props.onClose(); };
   return (
-    <Sheet open title={t("account.switch")} description={t("account.switchAbout")} onClose={close} footer={<Button label={t("common.cancel")} onPress={close} />}>
+    <Sheet open title={props.title} description={props.description} onClose={close} footer={<Button label={t("common.cancel")} onPress={close} />}>
       <SignInChoices account={props.account} onDone={props.onClose} />
     </Sheet>
   );
@@ -64,7 +64,7 @@ export function AccountAvatar(props: { account: Account }) {
     fallbackClass="items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground" />;
 }
 
-export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onShortcuts?: () => void }) {
+export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
   const { store } = props;
   const switching = signal(false);
   const sections = () => [
@@ -74,7 +74,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
       { label: t("common.billing"), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
       { label: t("account.switch"), icon: icons.users, symbol: "person.2", onSelect: () => switching.set(true) },
-      { label: t("common.signOut"), icon: icons.logOut, symbol: "rectangle.portrait.and.arrow.right", onSelect: () => void store.signOut() },
+      { label: t("common.signOut"), icon: icons.logOut, symbol: "rectangle.portrait.and.arrow.right", onSelect: props.onSignOut },
     ] },
   ];
   return (
@@ -88,7 +88,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
         </View>
         <Icon source={icons.chevronsUpDown} muted />
       </ActionMenu>
-      <If when={switching()}><SwitchAccountSheet account={store} onClose={() => switching.set(false)} /></If>
+      <If when={switching()}><SignInSheet account={store} title={t("account.switch")} description={t("account.switchAbout")} onClose={() => switching.set(false)} /></If>
     </View>
   );
 }

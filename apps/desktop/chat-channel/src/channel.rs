@@ -47,7 +47,6 @@ const SUITE: SymmetricSuite = SymmetricSuite::new(Kdf::HkdfSha256, Aead::Aes256G
 /// The 300-second window of the service plus one second for rounding.
 const CLOCK_BEHIND: i64 = 301_000;
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The service breaks every silence after 15 seconds, so a longer one is a dead connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(40);
 const MAX_KEYS: usize = 64 * 1024;
@@ -193,12 +192,8 @@ impl Channel {
 
     /// Asks for a report through the key itself, and without a credential.
     async fn confirm_key(&self) -> Result<ConfirmedKey, ChannelError> {
-        let keys = self
-            .http
-            .get(self.gateway.clone())
-            .send()
-            .await
-            .map_err(|_| ChannelError::Network)?;
+        let keys = self.http.get(self.gateway.clone());
+        let keys = answer(keys, 0).await?;
         if !keys.status().is_success() {
             return Err(ChannelError::Refused(keys.status().as_u16()));
         }
@@ -269,16 +264,15 @@ impl Channel {
         date: i64,
     ) -> Result<Reply, ChannelError> {
         let plain = encode(request, &self.authority, credential, date)?;
-        let (sealed, answer, opened) = seal(key, &plain).await?;
-        let response = self
+        let (sealed, arrived, opened) = seal(key, &plain).await?;
+        let length = sealed.len();
+        let request = self
             .http
             .post(self.gateway.clone())
             .header(header::CONTENT_TYPE, "message/ohttp-chunked-req")
             .header("incremental", "?1")
-            .body(sealed)
-            .send()
-            .await
-            .map_err(|_| ChannelError::Network)?;
+            .body(sealed);
+        let response = answer(request, length).await?;
         let status = response.status().as_u16();
         let media = media_type(
             response
@@ -298,7 +292,7 @@ impl Channel {
             });
         }
         // The receiver is `opened`, which is alive.
-        let _ = answer.send(response.bytes_stream().map_err(io::Error::other).boxed());
+        let _ = arrived.send(response.bytes_stream().map_err(io::Error::other).boxed());
         Reply::open(opened).await
     }
 }
@@ -492,6 +486,20 @@ fn usable_key(list: &[u8]) -> Result<Vec<u8>, ChannelError> {
         .ok_or_else(|| ChannelError::Attestation("the service lists no usable key".to_owned()))
 }
 
+/// How long the first byte of an answer may take: the service sends it once it
+/// has the whole request, of `sent` bytes. `answerTime` of the app is the same.
+fn answer_time(sent: usize) -> Duration {
+    Duration::from_millis(15_000 + sent as u64 / 100)
+}
+
+/// Sends a request of `length` bytes and waits for the beginning of its answer.
+async fn answer(request: reqwest::RequestBuilder, length: usize) -> Result<Response, ChannelError> {
+    match tokio::time::timeout(answer_time(length), request.send()).await {
+        Ok(Ok(response)) => Ok(response),
+        _ => Err(ChannelError::Network),
+    }
+}
+
 async fn read_plain(mut response: Response, limit: usize) -> Result<Vec<u8>, ChannelError> {
     let mut all = Vec::new();
     while let Some(piece) = response.chunk().await.map_err(|_| ChannelError::Network)? {
@@ -577,7 +585,6 @@ fn http_client() -> Result<reqwest::Client, ChannelError> {
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .referer(false)
-        .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
         .build()
         .map_err(|_| ChannelError::Network)

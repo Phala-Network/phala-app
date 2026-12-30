@@ -96,7 +96,7 @@ export async function binAll(store: ChatStore) {
     title: t("delete.allTitle"), description: t("delete.all", { date: dayOf(Date.now() + BIN) }), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
-  if (answer === "bin") store.engine.binAll();
+  if (answer === "bin") store.binAll();
   else if (answer === "now") store.removeAll();
 }
 

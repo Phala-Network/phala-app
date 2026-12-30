@@ -1,7 +1,7 @@
 import { announce, cleanup, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
 import { noticeAbove, noticeField } from "../ui/Notifications";
-import { AccountMenu } from "./Account";
+import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
 import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
@@ -24,6 +24,7 @@ import { SearchDialog } from "./SearchDialog";
 import { ImportSheet } from "./ImportSheet";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
+import { askSignOut } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { type Places, Transcript } from "./Transcript";
@@ -117,6 +118,9 @@ export function ChatPage(props: {
   }, () => props.active?.() !== false);
 
   const savingCode = signal(false);
+  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: store.unsent.any(), onSaveCode: () => savingCode.set(true) });
+  /** The sign-in has expired: everything here stays for the next one. */
+  const signingIn = signal(false);
   if (props.vault) {
     tellDeletionStopped(props.vault);
     offerCodeInTime(props.vault, () => savingCode.set(true));
@@ -129,7 +133,7 @@ export function ChatPage(props: {
   const list = () => <>
     <ConversationList store={store} wide={wide()} onRename={rename} onMove={moving.set} onProject={(chosen) => project.set({ project: chosen })}
       onSearch={() => searching.set(true)} onChosen={() => { endEditing(); navigation.openChat(); }} />
-    <AccountMenu store={props.accounts} account={props.account} onSettings={() => settings.set(true)}
+    <AccountMenu store={props.accounts} account={props.account} onSettings={() => settings.set(true)} onSignOut={signOut}
       onShortcuts={hasKeyboard() ? () => shortcuts.set(true) : undefined} />
   </>;
 
@@ -189,6 +193,7 @@ export function ChatPage(props: {
               },
               remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) { endEditing(); backToMessage(); } }),
               openBilling: () => void props.accounts.openBilling(),
+              signIn: () => signingIn.set(true),
             }} />
             </If>
           </If>
@@ -196,7 +201,7 @@ export function ChatPage(props: {
       </Each>
       {/* A draft belongs to its conversation, or to the message being edited. */}
       <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-        {() => <View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}><Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
+        {() => <View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}><Composer store={store} onSignIn={() => signingIn.set(true)} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
       </Each>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -210,6 +215,9 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <ChatLayout wide={wide()} navigation={navigation} title={title()} unread={store.unread()} list={list} chat={chat} heading={heading} trailing={trailing} />
+      <If when={signingIn()}>
+        <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
+      </If>
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
@@ -232,9 +240,9 @@ export function ChatPage(props: {
         )}
       </If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
-      <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} onClose={() => savingCode.set(false)} />}</If>
+      <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onSignOut={signOut} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

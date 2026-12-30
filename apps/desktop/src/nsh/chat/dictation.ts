@@ -51,10 +51,10 @@ export function createDictation(options: {
   speech?: Speech;
   /** The language of the app, for speech that the device itself writes down. */
   language: () => string;
-  /** Whether the service turns recordings into text now. */
-  offered: () => boolean;
+  /** The model at the service that turns recordings into text, while there is one. */
+  model: () => string | undefined;
   transcribe: (recording: Recording, signal: AbortSignal) => Promise<Transcript>;
-  check: (receipt: Receipt, signal: AbortSignal) => Promise<Verification>;
+  check: (receipt: Receipt, model: string, signal: AbortSignal) => Promise<Verification>;
   now?: () => number;
 }) {
   const { speech } = options;
@@ -94,8 +94,9 @@ export function createDictation(options: {
     const send = async (recording: Recording) => {
       state.set({ step: "writing" });
       try {
+        const model = options.model();
         const { text, receipt } = await options.transcribe(recording, over);
-        const proof = receipt && await options.check(receipt, over).catch(() => undefined);
+        const proof = receipt && model ? await options.check(receipt, model, over).catch(() => undefined) : undefined;
         done(text, proof?.state === "verified");
       } catch (error) {
         fail(error, () => void send(recording));
@@ -131,11 +132,11 @@ export function createDictation(options: {
       // The service does it until the system has the language.
       if (found === "missing") {
         const prepared = speech.local!.prepare(options.language());
-        if (options.offered()) prepared.catch(() => {});
+        if (options.model()) prepared.catch(() => {});
         else await prepared;
       }
       if (over.aborted) return;
-      const here = found === "ready" || (found === "missing" && !options.offered());
+      const here = found === "ready" || (found === "missing" && !options.model());
       local.set(here);
       const begun = here ? await speech.local!.transcribe(options.language(), on) : await speech.record(on);
       if (over.aborted) return begun.cancel();
@@ -152,7 +153,7 @@ export function createDictation(options: {
     state,
     /** Whether this device writes the text itself. Else the service does. */
     local: () => local(),
-    available: () => Boolean(speech) && (capable() || options.offered()),
+    available: () => Boolean(speech) && (capable() || Boolean(options.model())),
     start,
     /** Ends the recording and turns it into text. */
     stop: () => finish(),

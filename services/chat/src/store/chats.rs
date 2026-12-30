@@ -331,6 +331,28 @@ impl Writer {
             .await
     }
 
+    /// What this revision of a reply counts, if its ciphertext begins like this.
+    pub async fn reply_that_begins(
+        &mut self,
+        (chat, id, revision): (Uuid, Uuid, i64),
+        begins: &[u8],
+    ) -> Result<Option<i64>> {
+        let size: Option<i32> = sqlx::query_scalar(
+            "select octet_length(ciphertext) from records
+             where vault_id = $1 and chat_id = $2 and id = $3 and revision = $4
+               and substring(ciphertext for $5) = $6",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(id)
+        .bind(revision)
+        .bind(begins.len() as i32)
+        .bind(begins)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        Ok(size.map(|size| cost(size as usize)))
+    }
+
     /// Writes a record over the revision before this one, and no other. The kind
     /// counts for a new one.
     async fn put_record(

@@ -236,18 +236,21 @@ impl ReplyLog {
         self.responses.push(response);
     }
 
-    /// Adds to the call that is under way.
+    /// Sets a member of the call that is under way. What it replaces makes room.
     fn set_response(&mut self, member: &str, value: Value) {
-        self.take_room(&value);
         if let Some(Value::Object(response)) = self.responses.last_mut() {
+            if let Some(old) = response.remove(member) {
+                self.weight -= ENTRY + member.len() + weigh(&old);
+                self.room += room_of(&old);
+            }
             self.weight += ENTRY + member.len() + weigh(&value);
+            self.room = self.room.saturating_sub(room_of(&value));
             response.insert(member.into(), value);
         }
     }
 
     fn take_room(&mut self, value: &Value) {
-        let cost = value.to_string().len() + PART_COST;
-        self.room = self.room.saturating_sub(cost);
+        self.room = self.room.saturating_sub(room_of(value));
     }
 
     /// Goes on with the reply in this stored record.
@@ -598,6 +601,11 @@ impl Drop for ReplyLog {
     }
 }
 
+/// What a value takes of a record.
+fn room_of(value: &Value) -> usize {
+    value.to_string().len() + PART_COST
+}
+
 fn wipe_event(event: &mut Event) {
     if let Event::Text { text } | Event::Reasoning { text } | Event::Search { query: text, .. } =
         event
@@ -644,6 +652,21 @@ fn weigh_members(members: &Map<String, Value>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_with_every_piece_takes_no_room_from_the_text() {
+        let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
+        let usage = |tokens| {
+            let usage = json!({ "inputTokens": 9, "outputTokens": tokens });
+            serde_json::from_value(usage).unwrap()
+        };
+        log.set_usage(usage(10_000));
+        let before = (log.room, log.weight);
+        for tokens in 10_000..60_000 {
+            log.set_usage(usage(tokens));
+        }
+        assert_eq!((log.room, log.weight), before);
+    }
 
     /// Reads an event of the fixtures; the service itself never needs to.
     fn event(value: &Value) -> Event {

@@ -47,6 +47,10 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
         : next === "tampered" ? { state: "tampered" } : locked());
     },
     state, error, busy, canPasskey: signal(true),
+    wayBack: () => {
+      const current = state();
+      return current.state !== "open" ? "unknown" : current.codeMissing ? "passkey" : "code";
+    },
     hasPasskey: () => state().state === "locked",
     retry: () => void state.set(locked()),
     create: make, startNew: make,

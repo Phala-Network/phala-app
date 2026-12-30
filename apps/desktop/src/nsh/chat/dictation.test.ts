@@ -19,7 +19,7 @@ function setup(options: { offered?: boolean; local?: "ready" | "missing" | "unav
   const answers = options.answers ?? [{ text: " said there ", receipt: {} }];
   const landed: [string, boolean][] = [];
   const dictation = createDictation({
-    speech, language: () => "en", offered: () => options.offered ?? true, now: () => time,
+    speech, language: () => "en", model: () => options.offered ?? true ? "speech" : undefined, now: () => time,
     transcribe: async () => { log.push("send"); const answer = answers.shift()!; if (answer instanceof Error) throw answer; return answer; },
     check: async () => ({ state: "verified" }),
   });

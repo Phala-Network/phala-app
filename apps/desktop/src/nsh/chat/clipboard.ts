@@ -3,6 +3,15 @@ import { Haptics } from "nsh/mobile";
 import { notify } from "../ui/Notifications";
 import { t } from "./i18n";
 
+/** Copies a secret, by the way of the platform if there is one. Tells the user when it failed. */
+export async function copySecret(text: string, copy?: (text: string) => Promise<void>): Promise<boolean> {
+  if (!copy) return copyItem({ text });
+  const copied = await copy(text).then(() => true, () => false);
+  if (copied) announce(t("common.copied"));
+  else notify(t("common.copyFailed"), "danger");
+  return copied;
+}
+
 /** Tells whether it is on the clipboard, as far as the platform says, and the user when it is not. */
 export async function copyItem(item: ClipboardItem): Promise<boolean> {
   const failed = await Clipboard.write(item).then((result) => result === "failed", () => true);

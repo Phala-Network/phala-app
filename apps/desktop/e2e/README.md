@@ -3,7 +3,7 @@
 Tests a Linux x64 desktop package against the live RedPill service
 with every supported coding agent: Claude Code, Codex, DeepSeek Harness,
 OpenCode, Pi, Oh My Pi, OpenClaw and Hermes. `Desktop live E2E` (`.github/workflows/desktop-e2e.yml`)
-runs it nightly and before tagging any beta or stable release
+runs it by hand, before tagging any beta or stable release
 ([Live end-to-end test](../docs/distribution.md#live-end-to-end-test)).
 
 `run.sh` verifies the package against the release's `SHA256SUMS` and starts a

@@ -22,16 +22,6 @@ on:
       - '.github/workflows/private-ai-proxy-npm.yml'
       - '.github/actions/desktop-node/**'
       - 'apps/desktop/**'
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/desktop-native.yml'
-      - '.github/workflows/desktop-package.yml'
-      - '.github/workflows/desktop-update-feed.yml'
-      - '.github/workflows/private-ai-proxy-npm.yml'
-      - '.github/actions/desktop-node/**'
-      - 'apps/desktop/**'
 
 permissions:
   contents: read
@@ -159,7 +149,9 @@ jobs:
   # differ from x86_64, and nothing else runs these crates' tests on arm64.
   verify-linux-arm64:
     name: Verify libraries (linux-arm64)
-    if: ${{ inputs.package_only != true }}
+    # A pull request runs the Linux x64 checks. Run this workflow by hand for the
+    # other platforms; every release runs them.
+    if: ${{ github.event_name != 'pull_request' && inputs.package_only != true }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -179,7 +171,9 @@ jobs:
   # it; the windows-arm64 package job runs the same tests on arm64.
   verify-windows-x64:
     name: Verify libraries (windows-x64)
-    if: ${{ inputs.package_only != true }}
+    # A pull request runs the Linux x64 checks. Run this workflow by hand for the
+    # other platforms; every release runs them.
+    if: ${{ github.event_name != 'pull_request' && inputs.package_only != true }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:

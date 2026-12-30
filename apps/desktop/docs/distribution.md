@@ -214,7 +214,7 @@ version, and `<next-patch>` the patch version after `<version>`.
 
 #### Checking and restoring the package-host feeds
 
-The **Resolve the published stable desktop release** job in the nightly
+The **Resolve the published stable desktop release** job in the manual
 **Desktop live E2E** workflow checks both `latest.json` and `latest-version`
 on each channel. The stable files must match the latest published stable
 desktop release. The beta files must be at least as new as the greater of the
@@ -251,7 +251,7 @@ agent jobs, Linux systemd installs, macOS DMG installs, Windows NSIS installs
 and the Windows script rows. Record the run and its head SHA. Run the gate again if
 `main` advances before the release PR is merged.
 
-The nightly and manual no-tag runs report independently failing published
+Manual runs without a tag report independently failing published
 channels under `published stable <version> channel check`. Read **Release
 gate** for the candidate verdict and the channel jobs for the published
 version's results. Check the upgrade logs for the previous stable version.

@@ -19,18 +19,6 @@ on:
       build_number:
         description: Uploaded App Store CFBundleVersion
         value: ${{ jobs.package.outputs.build_number }}
-  pull_request:
-    paths:
-      - '.github/workflows/desktop-mac-app-store.yml'
-      - '.github/actions/desktop-node/**'
-      - 'apps/desktop/**'
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/desktop-mac-app-store.yml'
-      - '.github/actions/desktop-node/**'
-      - 'apps/desktop/**'
   workflow_dispatch:
     inputs:
       validate_package:

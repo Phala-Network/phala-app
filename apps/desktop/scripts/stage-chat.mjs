@@ -39,12 +39,12 @@ await writeFile(path.join(app, "tsconfig.json"), JSON.stringify({
 const chat = path.join(app, "src/nsh/chat");
 if (service) {
   const settings = JSON.parse(await readFile(service, "utf8"));
-  // The page may reach nothing else: the service, the sign-ins, and Intel for what proves the hardware.
+  // The page may reach nothing else: the service, the sign-ins, and the certificates that the verifier checks the hardware with.
   const reached = [settings.address, ...Object.values(settings.signIn).flatMap(({ token, account, key }) => key ? [token, account, key] : [token, account])];
   const manifest = path.join(app, "nsh.json");
   const declared = JSON.parse(await readFile(manifest, "utf8"));
   declared.capabilities.network = {
-    http: [...new Set([...reached.map((address) => new URL(address).origin), "https://api.trustedservices.intel.com", "https://certificates.trustedservices.intel.com"])]
+    http: [...new Set([...reached.map((address) => new URL(address).origin), "https://pccs.phala.network"])]
       .map((origin) => new URL(origin)).map(({ protocol, hostname }) => ({ host: hostname, schemes: [protocol.slice(0, -1)] })),
   };
   await writeFile(manifest, JSON.stringify(declared));

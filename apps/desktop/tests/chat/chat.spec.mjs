@@ -11,7 +11,7 @@ const reply = (page, state) => page.getByRole("button", { name: `${state}. About
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
 const outside = (url) => url.hostname === "127.0.0.1";
-const { service: { address, releases }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
+const { service: { address }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 test.beforeEach(({ context }) => {
   errors.length = 0;
@@ -472,18 +472,47 @@ test("a long chat is summarised, and the next question carries the summary", asy
   await expect(read("Summary of the earlier conversation")).toBeVisible();
 });
 
+/** The page gets the list on which another release has taken the place of the running one. */
+const withdraw = (page) => page.route("**/list/**", async (route) =>
+  route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/list/", "/list/withdrawn/") }) }));
+const notReleased = "This is not a version that Phala has released, so nothing was sent.";
+
 test("nothing is sent to a service that is not the released one", async ({ page }) => {
-  const expected = releases.service[0].app.compose_hash;
-  await page.route("**/*.js", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, body: (await response.text()).replaceAll(expected, "00".repeat(32)) });
-  });
+  await withdraw(page);
   const sealed = [];
   page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/ohttp-gateway")) sealed.push(request); });
   await signIn(page, newUser());
-  await expect(page.getByText("This is not a version that Phala has released, so nothing was sent.")).toBeVisible();
+  await expect(page.getByText(notReleased)).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
+});
+
+test("a withdrawn release stays refused when an older list comes again", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await withdraw(page);
+  for (const list of ["the newer one", "the older one"]) {
+    const read = page.waitForResponse("**/list/metadata/timestamp.json");
+    await page.reload();
+    await read;
+    // What is on this device can still be read.
+    await page.getByRole("button", { name: "A title from the model" }).first().click();
+    await expect(page.getByText("You said: Before")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Not verified/ }), list).toBeVisible();
+    await expect(encrypted(page)).toHaveCount(0);
+    await page.unroute("**/list/**");
+  }
+});
+
+test("without a list of releases the service is not reached, and with it again it is", async ({ page }) => {
+  await page.route("**/list/**", (route) => route.abort());
+  await signIn(page, newUser());
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.unroute("**/list/**");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(withCode(page)).toBeVisible();
 });
 
 test("signing out ends the key, and the chats open again after signing in", async ({ page }) => {

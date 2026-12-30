@@ -40,9 +40,10 @@ await writeFile(path.join(app, "tsconfig.json"), JSON.stringify({
 const chat = path.join(app, "src/nsh/chat");
 if (service) {
   const settings = JSON.parse(await readFile(service, "utf8"));
-  // The page may reach nothing else: the service, the sign-ins, and the certificates that the verifier checks the hardware with.
+  // The page may reach nothing else: the service, the list of releases, the sign-ins, and the certificates that the verifier checks the hardware with.
   const { instances = [], ...real } = settings;
-  const reached = [real.address, ...Object.values(real.signIn).flatMap(({ token, account, key }) => key ? [token, account, key] : [token, account])];
+  const { releases } = real;
+  const reached = [real.address, ...(releases.url ? [releases.url] : []), ...Object.values(real.signIn).flatMap(({ token, account, key }) => key ? [token, account, key] : [token, account])];
   const manifest = path.join(app, "nsh.json");
   const declared = JSON.parse(await readFile(manifest, "utf8"));
   declared.capabilities.network = {

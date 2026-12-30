@@ -19,6 +19,12 @@ declare module "*/web/verifier.js" {
     readonly transcript?: Transcript;
   }
   export function reportTranscript(report: object, nonce: string, options: { now?: number; acceptedReleases: readonly object[] }): Promise<Transcript>;
+  export function readReleaseList(list: { url: string; root: object }, values: {
+    getItem(key: string): Promise<string | null>;
+    setItem(key: string, value: string): Promise<void>;
+    removeItem(key: string): Promise<void>;
+    keys(): Promise<string[]>;
+  }): Promise<{ service: object[]; gateway: object[]; expires: number }>;
   export function verifyReceipt(receipt: object, keyset: object, digest: string): Promise<{ ok: boolean; checks: { name: string; ok: boolean; detail?: string }[] }>;
 }
 declare module "*/web/records.js" {

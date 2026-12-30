@@ -58,6 +58,17 @@ export interface Releases {
   gateway: readonly object[];
 }
 
+/** What the signed list says, until it expires. */
+export interface ListedReleases extends Releases {
+  expires: number;
+}
+
+/** Where the list is, and the root metadata that makes it believable. */
+export interface ReleaseList {
+  url: string;
+  root: object;
+}
+
 export interface ServicePlatform {
   openChannel(origin: string): SealedChannel;
   cipher: RecordCipher;
@@ -75,6 +86,11 @@ export class NotVerified extends ChatError {
     this.check = checks.find(({ passed }) => !passed)?.id;
   }
 }
+
+/** There is no list of releases that holds. */
+export const unreadableList = (reason: string, unreachable: boolean) => unreachable
+  ? new ChatError("network", "The signed list of releases could not be reached.")
+  : new NotVerified(`The signed list of releases cannot be used: ${reason}`);
 
 /** What an error of the channel leaves open: whether the request arrived. The web's verifier and the native module name them alike. */
 export function channelError({ code, status, message }: { code?: unknown; status?: unknown; message: string }, proof?: Pick<ChannelProof, "checks">): ChatError {

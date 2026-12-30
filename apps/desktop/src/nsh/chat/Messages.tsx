@@ -78,6 +78,8 @@ export function Reply(props: {
   version: Version;
   /** Nothing follows it, so it can go on. */
   last: boolean;
+  /** Its stream is lost for now. */
+  reconnecting: boolean;
   modelName: string;
   sample?: string;
   reasoningOpen: boolean;
@@ -87,6 +89,9 @@ export function Reply(props: {
   const streaming = () => props.message.status === "streaming";
   const text = () => textOf(props.message);
   const reasoning = () => props.message.parts.find((part): part is ReasoningPart => part.type === "reasoning");
+  /** Why the reply ends early, when it can go on from there. */
+  const early = () => props.message.truncated ? "The reply reached the model's length limit."
+    : props.message.status === "interrupted" ? "The service lost this reply before it was finished." : undefined;
   const plain = () => TextView.plainText(TextView.parse(text()));
   return (
     <View class="gap-2 py-2">
@@ -97,14 +102,15 @@ export function Reply(props: {
         </If>
       </View>
       <If when={reasoning()}>
-        <Reasoning part={reasoning()!} streaming={streaming()} open={props.reasoningOpen} onToggle={props.onToggleReasoning} />
+        <Reasoning part={reasoning()!} active={streaming() && !text()} open={props.reasoningOpen} onToggle={props.onToggleReasoning} />
       </If>
       <If when={text()} else={<If when={streaming() && !reasoning()}><View class="h-6 justify-center"><Caret /></View></If>}>
         <Markdown text={text()} streaming={streaming()} />
       </If>
-      <If when={props.message.truncated}>
+      <If when={streaming() && props.reconnecting}><Note text="Reconnecting. The reply continues in the meantime." /></If>
+      <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
-          <Note text="The reply reached the model's length limit." />
+          <Note text={early()!} />
           <If when={props.last}><Button size="xs" label="Continue" disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.resume(props.message)} /></If>
         </View>
       </If>
@@ -145,11 +151,10 @@ function Note(props: { text: string }) {
   return <Text class="text-xs text-muted-foreground">{props.text}</Text>;
 }
 
-function Reasoning(props: { part: ReasoningPart; streaming: boolean; open: boolean; onToggle: () => void }) {
+function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
-    if (ms !== undefined) return `Thought for ${Math.max(1, Math.round(ms / 1000))} s`;
-    return props.streaming ? "Thinking…" : "Thought";
+    return props.active ? "Thinking…" : `Thought for ${Math.max(1, Math.round(ms / 1000))} s`;
   };
   return (
     <View class="gap-2">

@@ -9,6 +9,8 @@ const RECENT = 20;
 /** Finds a chat by its title or by what was said in it. */
 export function SearchDialog(props: { store: ChatStore; onClose: () => void }) {
   const query = signal("");
+  // Results fill in as the chats not opened yet are read.
+  void props.store.engine.readAll();
   const results = computed(() => {
     const conversations = props.store.conversations();
     if (query().trim()) return searchConversations(conversations, query());

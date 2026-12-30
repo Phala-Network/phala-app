@@ -12,6 +12,8 @@ export function Transcript(props: {
   conversation: Conversation;
   /** The path of the conversation that is shown. */
   messages: readonly Message[];
+  /** Replies whose stream is lost for now. */
+  reconnecting: readonly string[];
   models: readonly ChatModel[];
   sample?: string;
   actions: MessageActions;
@@ -54,6 +56,7 @@ export function Transcript(props: {
                     message={message() as AssistantMessage}
                     version={version(message())}
                     last={props.messages.at(-1)?.id === message().id}
+                    reconnecting={props.reconnecting.includes(message().id)}
                     modelName={modelName((message() as AssistantMessage).model)}
                     sample={props.sample}
                     reasoningOpen={Boolean(reasoning()[message().id])}

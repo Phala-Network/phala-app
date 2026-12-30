@@ -10,6 +10,8 @@ export interface ChatStoreOptions {
   /** The model chosen last, for a new chat. */
   model?: string;
   onModelChange?: (id: string) => void;
+  /** The chat to open first, once the saved ones are read. */
+  selected?: string;
   /** Whether the device has a connection. */
   online?: () => boolean;
 }
@@ -54,10 +56,16 @@ export function createChatStore(options: ChatStoreOptions) {
       // The picker keeps what it had; checking again reads them again.
     }
   };
-  void engine.load();
+  void engine.load().then(() => {
+    const { conversations, selectedId } = engine.state();
+    const untouched = conversations.some(({ id, messages: { length }, body }) => id === selectedId && !length && !body);
+    if (options.selected && untouched) engine.select(options.selected);
+  });
   // At the start, and when the connection comes back.
   effect(() => {
-    if (online() && engine.state().channel.state !== "verified") void connect();
+    if (!online()) return;
+    if (engine.state().channel.state === "verified") engine.reconnect();
+    else void connect();
   });
 
   const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
@@ -79,13 +87,13 @@ export function createChatStore(options: ChatStoreOptions) {
   // Chats not written in share one draft, as only one of them is kept.
   const drafts = signal<Readonly<Record<string, ComposerDraft>>>({});
   const draftKey = () => {
-    const { id, messages: { length }, temporary } = selected();
-    return length || temporary ? id : "new";
+    const { id, messages: { length }, body, temporary } = selected();
+    return length || body || temporary ? id : "new";
   };
 
   return {
     engine, connect, online, models, model, selected, messages, selectedModel,
-    conversations: computed(() => state().conversations.filter(({ temporary, messages: { length } }) => !temporary && length)),
+    conversations: computed(() => state().conversations.filter(({ temporary, messages: { length }, body }) => !temporary && (body || length))),
     channel: () => state().channel,
     settings: () => state().settings,
     history: () => state().history,
@@ -103,7 +111,10 @@ export function createChatStore(options: ChatStoreOptions) {
       return (update: (draft: ComposerDraft) => ComposerDraft) =>
         drafts.update((all) => ({ ...all, [key]: update(all[key] ?? NO_DRAFT) }));
     },
+    reconnecting: () => state().reconnecting,
+    /** Whether a reply ended in a chat that is not open. */
+    unread: computed(() => state().conversations.some(({ unread }) => unread)),
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
-    ready: computed(() => online() && state().channel.state === "verified" && Boolean(selectedModel())),
+    ready: computed(() => online() && !selected().body && state().channel.state === "verified" && Boolean(selectedModel())),
   };
 }

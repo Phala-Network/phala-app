@@ -1,7 +1,7 @@
 // The channel for browsers and phones: each request is sealed on this device to
 // the attested key of the secure hardware. There is no plaintext fallback.
-import { completionsTransport, type Fetch, httpError } from "../engine/completions";
-import { ChatError, type ChatTransport } from "../engine/types";
+import { completionsClient, type CompletionsClient, type Fetch, httpError } from "../engine/completions";
+import { ChatError } from "../engine/types";
 
 /** What `createOhttpFetch` of `@phala/aci-verifier/ohttp` returns. */
 export interface SealedChannel {
@@ -10,13 +10,13 @@ export interface SealedChannel {
   confirm(): Promise<unknown>;
 }
 
-export function ohttpTransport(options: {
+export function ohttpClient(options: {
   baseUrl: string;
   channel: SealedChannel;
   headers?: () => Record<string, string>;
-}): ChatTransport {
+}): CompletionsClient {
   const { baseUrl, channel, headers } = options;
-  return completionsTransport({
+  return completionsClient({
     baseUrl, headers, channelError, fetch: channel.fetch, verify: async () => { await channel.confirm(); },
   });
 }

@@ -23,7 +23,7 @@ export function ConversationMenu(props: {
     }>
       <MenuItem label="Rename" icon={icons.pencil} onSelect={() => props.onRename(props.conversation)} />
       <MenuItem label={pinned() ? "Unpin" : "Pin"} icon={pinned() ? icons.pinOff : icons.pin} onSelect={() => store.engine.pin(props.conversation.id, !pinned())} />
-      <MenuItem label="Export" icon={icons.download} onSelect={() => exportConversation(store, props.conversation)} />
+      <MenuItem label="Export" icon={icons.download} onSelect={() => void exportConversation(store, props.conversation)} />
       <MenuSeparator />
       <MenuItem destructive label="Delete" icon={icons.trash} onSelect={() => void deleteConversation(store, props.conversation)} />
     </Menu>

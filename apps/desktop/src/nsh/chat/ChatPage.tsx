@@ -5,7 +5,7 @@ import { Notifications } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { Composer, receive } from "./Composer";
-import { ConversationList } from "./ConversationList";
+import { ConversationList, UnreadDot } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
 import { RenameSheet } from "./dialogs";
 import { EncryptionLock } from "./Encryption";
@@ -40,7 +40,7 @@ export function ChatPage(props: {
   const settings = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
-  const written = () => store.messages().length > 0;
+  const written = () => store.messages().length > 0 || Boolean(selected().body);
   const title = () => selected().temporary ? "Temporary chat" : selected().title || "New chat";
 
   keymap.bind("mod+k", () => { drawer.set(false); searching.set(true); });
@@ -62,7 +62,10 @@ export function ChatPage(props: {
           onFileDrop={({ files, uris }) => { dropping.set(false); if (!editing()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
           <View class="h-12 flex-row items-center gap-1 border-b border-border px-2">
             <If when={!wide()}>
-              <IconButton ghost label="Conversations" icon={icons.panelLeft} onPress={() => drawer.set(true)} />
+              <View>
+                <IconButton ghost label={store.unread() ? "Conversations, new reply" : "Conversations"} icon={icons.panelLeft} onPress={() => drawer.set(true)} />
+                <If when={store.unread()}><UnreadDot class="absolute right-1 top-1" /></If>
+              </View>
             </If>
             <View class="min-w-0 flex-1 flex-row items-center gap-1.5 pl-2">
               <If when={selected().temporary}><Icon source={icons.messageCircleDashed} muted /></If>
@@ -84,7 +87,8 @@ export function ChatPage(props: {
           <Each of={[selected().id]}>
             {() => (
               <If when={written()} else={<Welcome store={store} suggestions={props.suggestions ?? []} />}>
-                <Transcript conversation={selected()} messages={store.messages()} models={store.models()} sample={props.sample} actions={{
+                <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
+                <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} actions={{
                   busy: store.streaming,
                   ready: store.ready,
                   edit: editing.set,
@@ -93,6 +97,7 @@ export function ChatPage(props: {
                   switchVersion: (message, step) => { editing.set(undefined); store.engine.switchVersion(message.id, step); },
                   openBilling: () => void props.accounts.openBilling(),
                 }} />
+                </If>
               </If>
             )}
           </Each>
@@ -118,6 +123,18 @@ export function ChatPage(props: {
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onClose={() => settings.set(false)} />
       </If>
       <Notifications />
+    </View>
+  );
+}
+
+/** In place of messages that are not read yet, or cannot be. */
+function Unread(props: { failed: boolean; onRetry: () => void }) {
+  return (
+    <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
+      <If when={props.failed}>
+        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">This chat could not be read. It may be damaged, or saved by another version of this app.</Text>
+        <Button label="Try again" icon={icons.rotateCw} onPress={props.onRetry} />
+      </If>
     </View>
   );
 }

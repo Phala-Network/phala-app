@@ -1,11 +1,20 @@
 import { sseData } from "./sse";
 import { attachmentsOf, textOf } from "./tree";
 import {
-  ChatError, type ChatErrorKind, type ChatModel, type ChatTransport, type CompletionRequest, type Message,
-  type ReplyEvent, type Verification,
+  ChatError, type ChatErrorKind, type ChatModel, type Message, type ReplyEvent, type Turn, type Verification,
 } from "./types";
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Plain request and response: the reply ends with its stream. */
+export interface CompletionsClient {
+  verify(signal: AbortSignal): Promise<void>;
+  listModels(signal: AbortSignal): Promise<ChatModel[]>;
+  /** Streams one reply. It ends normally only after a `finish` event. */
+  reply(request: CompletionRequest, signal: AbortSignal): AsyncIterable<ReplyEvent>;
+}
+
+export type CompletionRequest = Pick<Turn, "model" | "messages" | "instructions" | "resume">;
 
 export interface CompletionsOptions {
   /** The API root, such as `http://127.0.0.1:8787/v1`. */
@@ -22,7 +31,7 @@ export interface CompletionsOptions {
 }
 
 /** Streaming Chat Completions over any `fetch`. */
-export function completionsTransport(options: CompletionsOptions): ChatTransport {
+export function completionsClient(options: CompletionsOptions): CompletionsClient {
   const request = async (path: string, init: RequestInit): Promise<Response> => {
     let response: Response;
     try {
@@ -83,17 +92,15 @@ export function completionsTransport(options: CompletionsOptions): ChatTransport
   };
 }
 
-const TITLE = "Write a title of at most six words for this conversation, in the language of the user's message. Reply with the title only.";
 const RESUME = "Your last reply was cut off. Go on exactly where it ended, without repeating anything or commenting on it.";
 
-function completionBody({ model, messages, instructions, resume, purpose }: CompletionRequest) {
-  const ask = purpose === "title" ? TITLE : resume ? RESUME : undefined;
+function completionBody({ model, messages, instructions, resume }: CompletionRequest) {
   return {
     model, stream: true,
     messages: [
       ...(instructions ? [{ role: "system" as const, content: instructions }] : []),
       ...messages.flatMap(wireMessage),
-      ...(ask ? [{ role: "user" as const, content: ask }] : []),
+      ...(resume ? [{ role: "user" as const, content: RESUME }] : []),
     ],
   };
 }

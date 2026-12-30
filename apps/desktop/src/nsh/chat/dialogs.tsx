@@ -36,14 +36,21 @@ async function save(name: string, content: string, type: string) {
   }
 }
 
-export function exportConversation(store: ChatStore, conversation: Conversation) {
+export async function exportConversation(store: ChatStore, { id }: Conversation) {
+  await store.engine.readAll([id]);
+  const conversation = store.conversations().find((current) => current.id === id);
+  if (!conversation) return;
+  if (conversation.body) return notify("This chat could not be read.", "danger");
   const modelName = (id: string) => store.models().find((model) => model.id === id)?.name ?? id;
-  void save(fileName(conversation.title, "md"), toMarkdown(conversation, modelName), "text/markdown");
+  await save(fileName(conversation.title, "md"), toMarkdown(conversation, modelName), "text/markdown");
 }
 
-export function exportAll(store: ChatStore) {
+export async function exportAll(store: ChatStore) {
+  await store.engine.readAll();
+  // A backup that silently misses a chat is worse than none.
+  if (store.conversations().some(({ body }) => body)) return notify("Some chats could not be read, so nothing was exported.", "danger");
   const now = Date.now();
-  void save(`chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), now), "application/json");
+  await save(`chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), now), "application/json");
 }
 
 export function RenameSheet(props: { store: ChatStore; conversation: Conversation; onClose: () => void }) {

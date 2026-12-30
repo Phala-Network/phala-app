@@ -71,15 +71,21 @@ function Row(props: { store: ChatStore; conversation: Conversation; wide: boolea
   const selected = () => props.store.selected().id === props.conversation.id;
   return (
     <View class="group h-(--height-nav) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
-      <PressTarget accessibilityLabel={props.conversation.title} accessibilityState={{ selected: selected() }}
+      <PressTarget accessibilityLabel={props.conversation.unread ? `${props.conversation.title}, new reply` : props.conversation.title} accessibilityState={{ selected: selected() }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
-        class="h-full min-w-0 flex-1 justify-center rounded-(--radius-nav) pl-3">
-        <Text class="truncate text-sm text-foreground" classList={{ "font-medium": selected() }}>{props.conversation.title}</Text>
+        class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">
+        <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
+        <If when={props.conversation.unread}><UnreadDot /></If>
       </PressTarget>
       <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename}
         class={props.wide && !selected() ? "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100" : ""} />
     </View>
   );
+}
+
+/** A reply ended while another chat was open. The label beside it says so in words. */
+export function UnreadDot(props: { class?: string }) {
+  return <View class={`size-2 shrink-0 rounded-full bg-primary ${props.class ?? ""}`} style={{ pointerEvents: "none" }} />;
 }
 
 function Skeleton() {

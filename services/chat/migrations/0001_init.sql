@@ -8,9 +8,25 @@ create table accounts (
   -- The highest change number of a deletion marker that is gone.
   purged_seq bigint not null default 0,
   key_version int not null default 0,
+  -- SHA-256 of the access secret, which only a holder of the account key has.
+  access_verifier bytea,
+  -- Set when its user started fresh. Then it is hidden, and removed after 7 days.
+  replaced_at timestamptz,
   stored_bytes bigint not null default 0,
   created_at timestamptz not null default now(),
-  unique (issuer, subject)
+  check ((key_version = 0) = (access_verifier is null))
+);
+create unique index accounts_current on accounts (issuer, subject) where replaced_at is null;
+create index accounts_user on accounts (issuer, subject);
+
+-- What limits starting fresh. Apart from the accounts, so that restoring or
+-- deleting one resets nothing.
+create table people (
+  issuer text not null,
+  subject text not null,
+  fresh_starts timestamptz[] not null default '{}',
+  restored_at timestamptz,
+  primary key (issuer, subject)
 );
 
 create table key_wraps (

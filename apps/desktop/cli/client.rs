@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+pub use crate::aci::tls::host_of;
 use crate::aci::tls::{error_chain, error_chain_message, observing_spki_client, SpkiObservations};
 use desktop_core::endpoint;
 use futures_util::StreamExt;
@@ -37,27 +38,6 @@ pub fn attestation_url(base_url: &str, nonce: &str) -> Result<Url, String> {
     let mut url = endpoint(base_url, &["v1", "aci", "attestation"])?;
     url.query_pairs_mut().append_pair("nonce", nonce);
     Ok(url)
-}
-
-/// The URL's host in the form the TLS verifier keys pins and observations
-/// by (a rustls `ServerName`): a lowercase DNS name, or an IP address without
-/// the brackets an IPv6 literal carries in a URL.
-pub fn host_of(url: &str) -> Result<String, String> {
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(
-            "base URL must not contain credentials; use an API key input instead".to_string(),
-        );
-    }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err("base URL must not contain a query or fragment".to_string());
-    }
-    match parsed.host() {
-        Some(url::Host::Domain(domain)) => Ok(domain.to_ascii_lowercase()),
-        Some(url::Host::Ipv4(ip)) => Ok(ip.to_string()),
-        Some(url::Host::Ipv6(ip)) => Ok(ip.to_string()),
-        None => Err("URL has no host".to_string()),
-    }
 }
 
 /// The largest receipt document read. A §7.3 receipt is a few fixed members

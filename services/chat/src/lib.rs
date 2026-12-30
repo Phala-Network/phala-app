@@ -1,15 +1,21 @@
 //! The chat service: it runs model calls for clients that may leave, and keeps
 //! their chats as ciphertext. `SPEC.md` has the design, `openapi.yaml` the API.
 //!
-//! There is no server binary yet. One that serves people must first prove its
-//! hardware to them and check the gateway's; until then `examples/local.rs`
-//! runs the service against stand-ins.
+//! An instance starts only on hardware that can prove itself, and sends nothing
+//! to a gateway that did not. `examples/local.rs` runs it against stand-ins.
 
+#[cfg(all(feature = "stand-ins", not(debug_assertions)))]
+compile_error!("`stand-ins` skips a check of the hardware: it is for tests only");
+
+mod access;
 mod crypto;
 mod error;
 mod gateway;
+mod guest;
 mod issuer;
+mod link;
 mod ohttp;
+mod proof;
 mod registry;
 mod reply;
 mod routes;
@@ -19,6 +25,9 @@ mod store;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aci_client::aci::types::KeyedPublicKey;
+pub use aci_client::aci::types::SourceProvenance;
+pub use aci_client::aci::verifier::GatewayRelease;
 use aci_ohttp::OhttpGatewayKey;
 use axum::{Router, http::HeaderValue};
 use sqlx::{PgPool, postgres::PgListener};
@@ -28,11 +37,22 @@ use tokio::time::{MissedTickBehavior, interval, sleep};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+pub use guest::GuestError;
 pub use issuer::{IssuerConfig, IssuerKind};
+pub use link::QuoteCheck;
 
 pub struct Config {
     /// This instance's public address. One process at a time uses it.
     pub instance: String,
+    /// The addresses of all instances, for clients to choose from.
+    pub instances: Vec<String>,
+    /// Where dstack's guest agent listens.
+    pub guest: String,
+    /// The source this program was built from.
+    pub source: SourceProvenance,
+    /// The gateway releases that may see prompts.
+    pub releases: Vec<GatewayRelease>,
+    pub quotes: QuoteCheck,
     pub issuers: Vec<IssuerConfig>,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
@@ -70,6 +90,12 @@ pub enum StartError {
     Database(#[from] sqlx::Error),
     #[error("the HTTP client could not be made")]
     Http(#[from] reqwest::Error),
+    #[error("this machine cannot prove itself: {0}")]
+    Guest(#[from] GuestError),
+    #[error("the source is not named, or no gateway release is accepted")]
+    Incomplete,
+    #[error("a gateway's address cannot be checked, or no accepted release lists it")]
+    Gateway,
     #[error("no randomness for the sealing key")]
     Random,
     #[error(transparent)]
@@ -98,9 +124,36 @@ impl std::ops::Deref for App {
     }
 }
 
+#[cfg(test)]
+impl App {
+    /// An instance without issuers, HTTP or background work.
+    fn idle(pool: PgPool, timing: Timing) -> Self {
+        Self(Arc::new(State {
+            config: Config {
+                instance: "here".into(),
+                instances: Vec::new(),
+                guest: String::new(),
+                source: SourceProvenance::default(),
+                releases: Vec::new(),
+                quotes: QuoteCheck::default(),
+                issuers: Vec::new(),
+                origins: Vec::new(),
+                timing,
+            },
+            pool,
+            issuers: Vec::new(),
+            registry: registry::Registry::default(),
+            changed: broadcast::channel(1).0,
+        }))
+    }
+}
+
 /// Starts an instance and returns its router. The sealing key is made here, is
 /// held in memory only, and is gone with the process.
 pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartError> {
+    if config.source.is_unknown() || config.releases.is_empty() {
+        return Err(StartError::Incomplete);
+    }
     store::MIGRATOR.run(&pool).await?;
     store::interrupt_instance(&pool, &config.instance)
         .await
@@ -108,11 +161,26 @@ pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartErro
     let mut seed = Zeroizing::new([0; 32]);
     getrandom::fill(&mut seed[..]).map_err(|_| StartError::Random)?;
     let key = OhttpGatewayKey::derive("chat-e2ee", &seed)?;
-    let http = gateway::http_client()?;
+    let guest = guest::Guest::connect(&config.guest).await?;
+    let public = key.keyed_public_key();
+    let public = KeyedPublicKey {
+        key_id: public.key_id,
+        algo: public.algo,
+        public_key_hex: public.public_key_hex,
+    };
+    let proof = proof::Proof::new(guest, public, std::mem::take(&mut config.source));
+    // Whoever cannot prove itself serves nobody.
+    proof.try_out().await?;
+    let http = gateway::client_builder().build()?;
+    let releases = std::mem::take(&mut config.releases);
     let issuers = std::mem::take(&mut config.issuers)
         .into_iter()
-        .map(|issuer| Arc::new(issuer::Issuer::new(issuer, http.clone())))
-        .collect();
+        .map(|issuer| {
+            issuer::Issuer::new(issuer, http.clone(), &releases, config.quotes).map(Arc::new)
+        })
+        .collect::<Option<_>>()
+        .ok_or(StartError::Gateway)?;
+    let instances = std::mem::take(&mut config.instances);
     let origins = std::mem::take(&mut config.origins);
     let app = App(Arc::new(State {
         config,
@@ -126,7 +194,7 @@ pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartErro
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
     tokio::spawn(purge(app.clone()));
-    Ok(ohttp::router(key, routes::router(app), origins))
+    Ok(ohttp::router(key, proof, instances, app, origins))
 }
 
 /// Service time in Unix milliseconds.

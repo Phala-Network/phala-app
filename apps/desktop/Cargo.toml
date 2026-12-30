@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "aci-client",
     "agent-bridge",
     "cli",
     "core",

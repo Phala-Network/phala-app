@@ -40,6 +40,11 @@
         {
           "type": "toml",
           "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'aci-client')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'private-ai-proxy')].version"
         },
         {
@@ -76,6 +81,11 @@
           "type": "toml",
           "path": "ext/pap-host/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'private-ai-proxy-core')].version"
+        },
+        {
+          "type": "toml",
+          "path": "/services/chat/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'aci-client')].version"
         }
       ]
     }

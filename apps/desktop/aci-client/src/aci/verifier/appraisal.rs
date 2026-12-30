@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::dstack::verify_dstack_kms_receipt_custody;
 use super::policy::CustodyPolicy;
 use super::quote::{parse_quote_evidence, verify_quote_to_root, QuoteStepError};
+use super::release::{matching_release, GatewayRelease};
 use super::{dcap_report_data, verify_dstack_event_log};
 use crate::aci::types::{AttestationReport, SourceProvenance, WorkloadKeyset};
 
@@ -125,6 +126,10 @@ pub struct AppraisalInputs<'a> {
     pub quote: QuoteSource<'a>,
     /// Compose hashes this verifier accepts; empty verifies without pinning.
     pub accepted_composes: &'a [String],
+    /// Gateway releases this verifier accepts. If given, the machine must match
+    /// one of them whole: compose, key service, OS, boot registers and shape.
+    /// With an empty list nothing passes.
+    pub accepted_releases: Option<&'a [GatewayRelease]>,
     pub custody: CustodyEvidence<'a>,
     pub channel: ChannelEvidence<'a>,
     pub explain: bool,
@@ -431,6 +436,22 @@ async fn appraise_provenance(
     let explain = inputs
         .explain
         .then(|| format!("sha256(app_compose) = measured compose-hash = {measured}; RTMR3 replay matched the quote"));
+    let release = inputs
+        .accepted_releases
+        .map(|releases| matching_release(releases, evidence, quote_report, &events, &measured))
+        .transpose();
+    let release = match release {
+        Ok(release) => release.map_or(String::new(), |release| {
+            format!("; boot measurements are those of {}", release.name())
+        }),
+        Err(detail) => {
+            let failure = FailureCause::Policy(detail.clone());
+            return (
+                failed_with(CheckId::Provenance, failure, detail).with_explain(explain),
+                app_id,
+            );
+        }
+    };
     // The measured compose is the corroborated value (§4.1), so it is what an
     // allowlist pins; the provenance fields ride along unpinned.
     let result = if !inputs.accepted_composes.is_empty()
@@ -449,7 +470,7 @@ async fn appraise_provenance(
         pass(
             CheckId::Provenance,
             format!(
-                "compose-hash={measured} measured into RTMR3; {declared} (published, not rebuilt)"
+                "compose-hash={measured} measured into RTMR3; {declared} (published, not rebuilt){release}"
             ),
         )
     };
@@ -599,6 +620,7 @@ mod tests {
                 reason: "not under test",
             },
             accepted_composes: &[],
+            accepted_releases: None,
             custody,
             channel: ChannelEvidence::Unobservable {
                 reason: "not under test",

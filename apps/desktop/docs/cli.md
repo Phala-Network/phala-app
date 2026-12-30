@@ -165,6 +165,7 @@ policy flags:
 | Flag | Meaning |
 | --- | --- |
 | `--accept-compose <hex>` | Compose hash to accept; repeatable. Without it the compose measurement is verified and reported, and you appraise its provenance yourself. |
+| `--accept-measurements <file>` | `measurements.json` of a [gateway release](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md) to accept; repeatable. Compose hash, app-id, KMS, OS image, boot registers and VM shape must all match one file (check id-4). |
 | `--accept-subject app-id:0x<hex>` | Measured dstack app-id to accept for key custody; repeatable. |
 | `--accept-dstack-kms-root-public-key <hex>` | dstack KMS secp256k1 (k256) root public key the key-custody chain must end at, compressed hex; repeatable. This is not the KMS CA public key. |
 
@@ -179,10 +180,9 @@ anchor: nothing measured corroborates it (spec 4.1), so any app under the same
 KMS root could claim it. Without the custody flags id-5 is an honest skip; no
 trust anchors are built in.
 
-Clients do not check whether the gateway runs a production or development dstack
-OS image. A development image permits operator access to the gateway. Users who
-need assurance about the OS image should verify the quote, event log, and VM
-configuration with an independent dstack verifier.
+Without `--accept-measurements`, clients do not check which dstack OS image the
+gateway runs. A development image permits operator access to the gateway. During
+a gateway rollout replicas of both releases answer, so pass both files.
 
 ### Offline audit
 

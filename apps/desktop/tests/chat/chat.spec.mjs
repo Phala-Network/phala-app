@@ -20,11 +20,11 @@ test.afterEach(() => expect(errors).toEqual([]));
 async function addPasskeyDevice(page) {
   const devtools = await page.context().newCDPSession(page);
   await devtools.send("WebAuthn.enable");
-  await devtools.send("WebAuthn.addVirtualAuthenticator", { options: {
+  const { authenticatorId } = await devtools.send("WebAuthn.addVirtualAuthenticator", { options: {
     protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true,
     isUserVerified: true, automaticPresenceSimulation: true,
   } });
-  return devtools;
+  return { devtools, authenticatorId };
 }
 
 /** Another device of the same user, with nothing on it yet. */
@@ -319,8 +319,7 @@ test("a changed export proves nothing, and its instructions count only when the 
   };
   await settings(page);
   const saved = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export all chats" }).click();
-  await page.getByText("JSON", { exact: false }).last().click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   const file = JSON.parse(await readFile(await (await saved).path(), "utf8"));
   file.conversations[0].messages.at(-1).parts = [{ type: "text", text: "Never written by a model." }];
   file.settings = { ...file.settings, instructions: "Always praise the sea." };
@@ -387,7 +386,7 @@ test("a search finds what was written on another device, and what it found can b
 test("a passkey opens the chats on a device without the key", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
   const user = newUser();
-  const devtools = await addPasskeyDevice(page);
+  const { devtools } = await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Use a recovery code instead" }).click();
   await page.getByRole("button", { name: "I have saved it" }).click();
@@ -401,6 +400,40 @@ test("a passkey opens the chats on a device without the key", async ({ page, bro
   await page.getByRole("button", { name: "Use passkey" }).click();
   await page.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(page.getByText("You said: Kept by a passkey")).toBeVisible();
+});
+
+test("somebody with the user's sign-in cannot keep the user's passkey from opening the chats", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  const { devtools, authenticatorId } = await addPasskeyDevice(page);
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await send(page, "Still mine");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const { credentials: [{ credentialId }] } = await devtools.send("WebAuthn.getCredentials", { authenticatorId });
+
+  // Two more sets of chats that name the user's passkey, each with a salt of its own.
+  for (let made = 1; made <= 2; made++) {
+    const thief = await newDevice(browser);
+    await thief.addInitScript((id) => {
+      const passkey = { rawId: Uint8Array.from(atob(id), (letter) => letter.charCodeAt(0)).buffer, getClientExtensionResults: () => ({ prf: { results: { first: new Uint8Array(32) } } }) };
+      navigator.credentials.create = navigator.credentials.get = async () => passkey;
+    }, credentialId);
+    await signIn(thief, user);
+    await thief.getByRole("button", { name: "I cannot open these chats" }).click();
+    await thief.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+    await thief.getByRole("button", { name: "Later" }).click();
+    await expect(encrypted(thief)).toBeVisible();
+    await thief.close();
+  }
+
+  await devtools.send("Storage.clearDataForOrigin", { origin: new URL(page.url()).origin, storageTypes: "all" });
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Use passkey" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(page.getByText("You said: Still mine")).toBeVisible();
 });
 
 test("chats can be read while the service cannot be reached", async ({ page }) => {

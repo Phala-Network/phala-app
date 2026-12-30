@@ -30,7 +30,7 @@ export interface Passkeys {
   usable(): Promise<boolean>;
   has(vaults: readonly Vault[]): boolean;
   /** Asks the user once. Throws `PasskeyRefused` or `PasskeyUnfit`. */
-  ask(vaults: readonly Vault[]): Promise<(vault: Vault) => Promise<Bytes | undefined>>;
+  ask(vaults: readonly Vault[]): Promise<PasskeyOpener>;
   /** Makes a passkey, and has the user use it once. Throws like `ask`. */
   wrap(vault: string, name: string, raw: Bytes): Promise<Vault["wraps"][number]>;
 }
@@ -254,6 +254,14 @@ export function createVaultStore({ account, name, address, platform, device, pas
     createWithPasskey: () => act(async () => {
       const made = newKey();
       const wrap = await withPasskey(passkeys!.wrap(made.id, name, made.raw));
+  /** Asks for a passkey of these vaults, until what it gives is enough for `attempt`. */
+  const askPasskeys = <T>(asked: readonly Vault[], attempt: (open: PasskeyOpener["open"]) => Promise<T | undefined>) => withPasskey((async () => {
+    const opener = await passkeys!.ask(asked);
+    for (;;) {
+      const found = await attempt(opener.open);
+      if (found || !await opener.next()) return found;
+    }
+  })());
       if ("trouble" in wrap) return wrap.trouble;
       return start(made, wrap.given, true);
     }),
@@ -264,9 +272,9 @@ export function createVaultStore({ account, name, address, platform, device, pas
       if (atHand) return amend({ code: newRecoveryCode() });
       const vault = vaults.filter(({ id }) => id === current.session.vault);
       if (!usable() || !passkeys!.has(vault)) return "noPasskey";
-      const opener = await withPasskey(passkeys!.ask(vault));
-      if ("trouble" in opener) return opener.trouble;
-      atHand = await opener.given(vault[0]!);
+      const found = await askPasskeys(vault, (open) => open(vault[0]!));
+      if ("trouble" in found) return found.trouble;
+      atHand = found.given;
       if (!atHand) return "noPasskey";
       amend({ code: newRecoveryCode() });
     }),
@@ -323,8 +331,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
       return code ? tryUnlock(({ id, wraps }) => openWithCode(code, id, wraps), "wrongCode") : "wrongCode";
     }),
     unlockWithPasskey: () => act(async () => {
-      const opener = await withPasskey(passkeys!.ask(vaults));
-      return "trouble" in opener ? opener.trouble : tryUnlock(opener.given, "noPasskey", true);
+      const found = await askPasskeys(vaults, (open) => unlock(service, vaults, open));
+      if ("trouble" in found) return found.trouble;
+      if (!found.given) return "noPasskey";
+      await unlocked(found.given.key, found.given.raw, true);
     }),
     /** Needs `canAddPasskey`. */
     addPasskey: () => act(async () => {

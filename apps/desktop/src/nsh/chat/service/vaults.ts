@@ -1,4 +1,5 @@
 // A user's vaults at the service. SPEC.md §2 "Vaults" has the rules a client keeps.
+import { ChatError } from "../engine/types";
 import type { Bytes } from "./bytes";
 import { type AccountKey, accessSecret, holdKey, type KeyWrap } from "./keys";
 import { refusedWith, type Service } from "./service";
@@ -57,14 +58,21 @@ export async function accepts(service: Service, key: AccountKey): Promise<boolea
   }
 }
 
-/** The first vault that `open` gets a key out of and the service then accepts. */
+/** The first vault that `open` gets a key out of and the service then accepts. One that fails does not keep the others from being tried. */
 export async function unlock(service: Service, vaults: readonly Vault[], open: (vault: Vault) => Promise<Bytes | undefined>): Promise<{ key: AccountKey; raw: Bytes } | undefined> {
+  let failure: ChatError | undefined;
   for (const vault of vaults) {
     const raw = await open(vault);
     if (!raw) continue;
     const key = await holdKey(raw, { vault: vault.id, version: vault.keyVersion });
-    if (await accepts(service, key)) return { key, raw };
+    try {
+      if (await accepts(service, key)) return { key, raw };
+    } catch (error) {
+      if (!(error instanceof ChatError)) throw error;
+      failure ??= error;
+    }
   }
+  if (failure) throw failure;
   return undefined;
 }
 

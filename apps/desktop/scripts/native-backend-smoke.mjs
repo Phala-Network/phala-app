@@ -90,10 +90,10 @@ try {
   for (let count = 0; count < 150; count++) {
     assert.equal(ui.exitCode, null, `UI exited before creating a window: ${ui.diagnostic}`);
     windows = (await exec("xwininfo", ["-root", "-tree"], { env, timeout: 5_000 })).stdout;
-    if (windows.includes("Private AI Proxy")) break;
+    if (windows.includes("Phala")) break;
     await delay(100);
   }
-  assert.match(windows, /Private AI Proxy/, ui.diagnostic);
+  assert.match(windows, /Phala/, ui.diagnostic);
   if (update.length > 0) {
     await exec(update[0], update.slice(1), { timeout: 120_000 });
     assert.equal(ui.exitCode, null, `UI exited during the update: ${ui.diagnostic}`);

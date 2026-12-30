@@ -613,7 +613,7 @@ fn winget_cli_identifier() -> String {
     format!(
         "{}.{}.CLI",
         compact(crate::brand::ORGANIZATION_NAME),
-        compact(crate::brand::PRODUCT_NAME)
+        compact(crate::brand::INSTALL_NAME)
     )
 }
 

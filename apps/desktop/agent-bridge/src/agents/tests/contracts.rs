@@ -328,7 +328,7 @@ fn opencode_process_overrides_follow_official_merge_order() {
 fn opencode_policies_use_the_last_matching_provider_rule() {
     let sandbox = sandbox("opencode-policies");
     let provider = serde_json::json!({
-        "private-ai-proxy": {"name": PRODUCT_NAME}
+        "private-ai-proxy": {"name": INSTALL_NAME}
     });
     let config = |policies| {
         ConfigDoc::Json(serde_json::json!({"provider": provider, "policies": policies}).to_string())

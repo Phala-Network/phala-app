@@ -60,7 +60,7 @@ Working on it:
 | `agent-bridge` | Coding-agent bridge: Local API proxy, agent tokens, catalog, reversible agent configuration, and the `private-ai-proxy-helper` binary |
 | [`aci-protocol`](https://github.com/Dstack-TEE/private-ai-gateway/tree/main/crates/aci-protocol) | Shared ACI wire types and deterministic encoding rules |
 | [`aci-verify`](https://github.com/Dstack-TEE/private-ai-gateway/tree/main/crates/aci-verify) | Shared policy-neutral ACI verification mechanisms: report binding, dstack event-log replay and KMS custody chain, declared TLS selection |
-| [`brand`](brand/dstack/README.md) | Source branding and icon assets |
+| [`brand`](brand/phala/README.md) | Source branding and icon assets |
 | [`npm`](npm/README.md) | npm packaging of the CLI |
 | `scripts` | Reproducible build, packaging, and release tooling |
 
@@ -320,15 +320,17 @@ Product identity is committed where each consumer reads it:
 - `nsh.json` names the app, window title, identifier and URL scheme. Keep
   `src-tauri/tauri.conf.json` in sync for the installer metadata, publisher,
   artwork and DMG layout. `core/src/brand.rs` defines the product name,
-  identifier and publisher for Rust, and its unit test fails when
-  they differ from the config. The identifier names the data directory and
+  install name, identifier and publisher for Rust, and its unit test fails when
+  they differ from the manifests. The app is shown as "Phala"
+  (`PRODUCT_NAME`). `productName` in the installer config stays "Private AI
+  Proxy" (`INSTALL_NAME`): it keys the installed app, so changing it would
+  install a second copy beside the first. The identifier names the data directory and
   credential namespace, so a mismatch would split user data.
-- `core/src/brand.rs` also holds the byline and the support link, and derives
+- `core/src/brand.rs` also holds the tagline and the support link, and derives
   the default service from `ServiceProvider::DEFAULT`; the renderer receives
-  the byline and the providers as generated contracts. Prose and the byline
-  write the brand as upstream does, lowercase `dstack` ("by dstack TEE", as in
-  the installer wordmark); "Dstack TEE" appears only as the publisher and
-  copyright holder, the organization's registered name.
+  the tagline and the providers as generated contracts. The tagline is "Private
+  AI", as in the installer wordmark; "Dstack TEE" appears only as the publisher
+  and copyright holder.
 - `package.json` `bugs.email`: the support contact, used as the Linux package
   maintainer address.
 - Images: `src-tauri/icons/` (from `tauri icon`, plus the Icon Composer project
@@ -343,12 +345,12 @@ Product identity is committed where each consumer reads it:
   (164×314, the NSIS sizes) and `brand-dmg-background.png` (660×440, matching
   `bundle.macOS.dmg`).
 
-Source artwork and its provenance are in [`brand/dstack`](brand/dstack/README.md).
+Source artwork and its provenance are in [`brand/phala`](brand/phala/README.md).
 Regenerate the desktop icons with Tauri's icon command, then commit the files
 that `bundle.icon` lists:
 
 ```bash
-npm exec tauri icon brand/dstack/icon/app-icon.png -- -o /tmp/icons
+npm exec tauri icon brand/phala/icon/app-icon.png -- -o /tmp/icons
 ```
 
 A second brand updates the manifest, installer config, `brand.rs`, app assets

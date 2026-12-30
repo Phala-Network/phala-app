@@ -291,7 +291,8 @@ on an unattended machine needs no unlocked OS keychain.
 
 ## Application identity
 
-The display name is Private AI Proxy, with by dstack TEE attribution.
+The app is shown as Phala, with the tagline Private AI. Its installed name is
+still Private AI Proxy (see "Branding" in the [README](../README.md#branding)).
 The application identifier is `org.dstack.private-ai-proxy`; storage and
 credential services use the new identity. The local client key is `sk-pap-`
 followed by 64 lowercase hexadecimal characters; it authenticates local

@@ -21,7 +21,7 @@ mod platform {
             return Err("Cannot locate the user home directory".into());
         }
         let path = std::env::current_exe().map_err(|_| "Cannot locate the application")?;
-        build(desktop_core::brand::PRODUCT_NAME, &path)
+        build(desktop_core::brand::INSTALL_NAME, &path)
             .map_err(|_| "Open at Login is unavailable".into())
     }
     pub fn is_enabled() -> Result<bool, String> {
@@ -45,7 +45,7 @@ mod platform {
         let install_dir = windows_registry::CURRENT_USER
             .open(format!(
                 "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{}",
-                desktop_core::brand::PRODUCT_NAME
+                desktop_core::brand::INSTALL_NAME
             ))
             .and_then(|key| key.get_string("InstallLocation"))
             .ok();

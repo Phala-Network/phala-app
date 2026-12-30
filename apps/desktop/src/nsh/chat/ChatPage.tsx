@@ -77,7 +77,7 @@ function Welcome(props: { store: ChatStore; suggestions: readonly string[] }) {
       <View class="w-full items-center gap-4 px-4 py-6">
       <View class="items-center gap-2">
         <Text role="header" class="text-center text-xl font-semibold text-foreground">What can I help with?</Text>
-        <Text class="max-w-sm text-center text-sm leading-5 text-muted-foreground">Your messages are encrypted on this device before they are sent.</Text>
+        <Text class="max-w-lg text-pretty text-center text-sm leading-5 text-muted-foreground">Your messages are encrypted on this device before they are sent.</Text>
       </View>
       <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">
         <Each of={props.suggestions}>

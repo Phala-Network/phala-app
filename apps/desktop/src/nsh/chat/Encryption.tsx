@@ -15,7 +15,7 @@ const STATES: Record<Verification["state"], { label: string; title: string; text
   verified: {
     label: "Encrypted",
     title: "End-to-end encrypted",
-    text: "Encrypted on this device. Opened only inside verified secure hardware that runs the model service. Phala staff cannot read it.",
+    text: "Encrypted on this device. Opened only inside verified secure hardware that runs the model service.",
     icon: icons.lock,
     tone: "success",
   },

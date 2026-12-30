@@ -80,7 +80,7 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
   };
   return (
     <If when={props.version.count > 1}>
-      <View class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
+      <View role="group" class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
         <Action ref={(button) => { earlier = button; }} label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => go(-1)} />
         <Text class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.version.index}/${props.version.count}`}</Text>
         <Action ref={(button) => { later = button; }} label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => go(1)} />

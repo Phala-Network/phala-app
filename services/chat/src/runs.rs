@@ -588,7 +588,20 @@ impl Job {
         whole
     }
 
+    /// Whether the run is still this instance's. Asked before every model call.
+    async fn renew_lease(&self) -> Result<bool> {
+        let (key, lease) = ((self.account, self.id), self.app.config.timing.lease);
+        let kept = store::renew_leases(&self.app.pool, &[key], lease.as_secs_f64()).await?;
+        Ok(!kept.is_empty())
+    }
+
     async fn generate(&mut self, deadline: Instant, base: usize) -> Outcome {
+        // The start may have waited long, or the run was ended since.
+        match self.renew_lease().await {
+            Ok(true) => {}
+            Ok(false) => return Outcome::Stopped,
+            Err(error) => return Outcome::Failed(error.kind),
+        }
         let active = self.active.clone();
         let issuer = self.issuer.clone();
         let request = std::mem::take(&mut self.request);
@@ -681,6 +694,9 @@ impl Job {
             let Some(prompt) = &self.title_prompt else {
                 return;
             };
+            if !matches!(self.renew_lease().await, Ok(true)) {
+                return;
+            }
             let answer = gateway.answer(&self.credential, &self.model, prompt);
             if let Ok(Ok(answer)) = timeout(TITLE_TIME, answer).await
                 && let Some(title) = clean_title(&answer)

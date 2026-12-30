@@ -12,8 +12,8 @@ mod web_search;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig,
-    SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
+    Timing,
 };
 use serde_json::json;
 use sqlx::{PgPool, postgres::PgConnectOptions};
@@ -56,11 +56,7 @@ async fn main() {
         .iter()
         .map(|listener| format!("http://{}", listener.local_addr().unwrap()))
         .collect();
-    let issuer = |kind, identity: &str| IssuerConfig {
-        kind,
-        identity: format!("http://{issuers}{identity}").parse().unwrap(),
-        gateway: format!("https://{gateway}/v1").parse().unwrap(),
-    };
+    let identity = |path: &str| format!("http://{issuers}{path}").parse().unwrap();
     for (listener, instance) in listeners.into_iter().zip(&instances) {
         let config = Config {
             instance: instance.clone(),
@@ -76,9 +72,10 @@ async fn main() {
             ]),
             // Only the service's own check of the gateway. The client checks all.
             quotes: QuoteCheck::Unsigned,
+            gateway: format!("https://{gateway}/v1").parse().unwrap(),
             issuers: vec![
-                issuer(IssuerKind::Redpill, "/redpill/account"),
-                issuer(IssuerKind::Phala, "/phala/self"),
+                (IssuerKind::Redpill, identity("/redpill/account")),
+                (IssuerKind::Phala, identity("/phala/self")),
             ],
             transcription_model: Some("speech".into()),
             search: Some(SearchConfig {

@@ -159,8 +159,8 @@ export class ChatError extends Error {
  * proven. Only `verified` lets anything be sent: there is no plaintext fallback.
  */
 export interface Verification {
-  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. */
-  state: "verifying" | "verified" | "failed" | "unreachable";
+  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. */
+  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven";
   /** Why it failed, in words for the user. */
   detail?: string;
 }

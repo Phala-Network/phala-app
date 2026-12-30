@@ -3,7 +3,7 @@ import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { toMarkdown } from "./history";
 import { citeSources } from "./markdown";
-import { applyEvent, beginRun, receiptsToCheck, weakest } from "./reply";
+import { applyEvent, beginRun, proofOf, receiptsToCheck, weakest } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode } from "./stored";
 import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type Conversation, type ReplyEvent, type Source, type Turn } from "./types";
@@ -32,6 +32,9 @@ test("a reply keeps each query with what came of it, and a receipt for each call
 test("a reply with a call that has no receipt is not proven", () => {
   const reply = replyOf(...searched, ...written, { type: "end", state: "done" });
   expect(weakest(reply.responses, [{ state: "verified" }])).toBe(undefined);
+  expect(proofOf(reply)?.state).toBe("unproven");
+  // Its receipt may still come.
+  expect(proofOf(replyOf(...searched, ...written))).toBe(undefined);
 });
 
 test("a snapshot stands for the receipts before it as well", () => {

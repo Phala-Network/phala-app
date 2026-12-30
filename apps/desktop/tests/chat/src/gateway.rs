@@ -72,6 +72,7 @@ pub async fn serve(vendor: &Vendor) -> (SocketAddr, Value) {
         .route("/v1/aci/attestation", get(attestation))
         .route("/v1/aci/receipts/{id}", get(receipt))
         .route("/v1/models", get(models))
+        .route("/v1/accepted-releases", get(accepted_releases))
         .route("/v1/chat/completions", post(completions))
         .route("/v1/audio/transcriptions", post(transcriptions))
         .layer(axum::extract::DefaultBodyLimit::disable())
@@ -136,6 +137,20 @@ async fn receipt(State(gateway): State<Gateway>, Path(id): Path<String>) -> Resp
     }
 }
 
+/// The list of releases that it holds its models to: all of them but `loose`.
+async fn accepted_releases() -> Json<Value> {
+    let models = [
+        "echo", "slow", "long", "forged", "unproven", "poor", "small", "curious", "speech",
+    ];
+    Json(json!({
+        "verified_at": now(),
+        "list": {
+            "schema": "accepted-releases/v1",
+            "workloads": { "scripts": { "models": models, "enforce": true } },
+        },
+    }))
+}
+
 async fn models() -> Json<Value> {
     let sized = |id: &str, name: &str, size: u32| json!({ "id": id, "name": name, "input_modalities": ["text", "image"], "context_length": size });
     let model = |id, name| sized(id, name, 100_000);
@@ -146,7 +161,9 @@ async fn models() -> Json<Value> {
         model("slow", "Slow"),
         model("long", "Long"),
         model("forged", "Forged receipt"),
+        model("unproven", "No receipt"),
         model("poor", "No credit"),
+        model("loose", "Any machine"),
         sized("small", "Small", 1_000),
         curious,
     ] }))
@@ -165,6 +182,8 @@ impl Gateway {
             "served_at": now(),
             "event_log": [
                 { "type": "request.received", "body_hash": hash(sent) },
+                { "type": "route.selected", "target_route_id": format!("stand-in:{model}") },
+                { "type": "upstream.verified", "result": "verified", "required": true },
                 { "type": "response.returned", "body_hash": hash(received) },
             ],
             "key_id": "receipts",
@@ -184,7 +203,7 @@ impl Gateway {
 
 /// `echo` repeats the last message at once, `slow` counts to 60 in twelve seconds
 /// and `long` to 60 in four minutes, with a pause of 80 seconds after 30.
-/// `forged` signs its receipt wrongly and `poor` has no credit. For `small` a character
+/// `forged` signs its receipt wrongly, `unproven` gives none and `poor` has no credit. For `small` a character
 /// is a token, and it tells how the first question it reads begins. `curious` searches
 /// for the question if it may, and then repeats what it found.
 async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
@@ -269,7 +288,9 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         yield event(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }).to_string());
         yield event(json!({ "choices": [], "usage": { "prompt_tokens": used, "completion_tokens": 7 } }).to_string());
         let done = event("[DONE]".into());
-        gateway.sign(receipt_id, "/v1/chat/completions", &model, &body, &received);
+        if model != "unproven" {
+            gateway.sign(receipt_id, "/v1/chat/completions", &model, &body, &received);
+        }
         yield done;
     };
     let headers = [

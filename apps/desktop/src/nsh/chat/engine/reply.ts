@@ -80,6 +80,12 @@ export function receiptsToCheck({ run, verification, responses }: AssistantMessa
   return responses.flatMap(({ receipt }) => receipt ? [receipt] : []);
 }
 
+/** What to tell about a reply. No receipt comes after the end of a run. */
+export function proofOf({ run, verification, parts, responses }: AssistantMessage): Verification | undefined {
+  const lacksReceipt = run.state === "over" && parts.length > 0 && responses.some(({ receipt }) => !receipt);
+  return verification ?? (lacksReceipt ? { state: "unproven" } : undefined);
+}
+
 /** A reply is as proven as the weakest of the model's calls, and not at all when one of them has no receipt. */
 export function weakest(responses: readonly ReplyResponse[], found: readonly Verification[]): Verification | undefined {
   return found.find(({ state }) => state === "failed") ?? found.find(({ state }) => state === "unreachable")

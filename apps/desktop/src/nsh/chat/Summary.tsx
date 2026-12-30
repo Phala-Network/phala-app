@@ -1,6 +1,7 @@
 // The place in a chat down to which models read a summary.
 import { Text, View } from "nsh";
 import { Icon, icons, PressTarget } from "../ui";
+import { proofOf } from "./engine/reply";
 import { textOf } from "./engine/tree";
 import type { AssistantMessage } from "./engine/types";
 import { ReplyLock } from "./Encryption";
@@ -31,7 +32,7 @@ export function Summary(props: { compaction: AssistantMessage; modelName: string
           <Markdown text={textOf(props.compaction)} streaming={false} saveFile={props.saveFile} />
           <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
             <Text class="text-xs text-muted-foreground">{props.modelName}</Text>
-            <If when={props.compaction.verification}>
+            <If when={proofOf(props.compaction)}>
               {(verification) => <ReplyLock message={props.compaction} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
             </If>
             <If when={tokens()}><Text class="text-xs text-muted-foreground">{t("compact.cost", { count: tokens().toLocaleString(t("language.tag")) })}</Text></If>

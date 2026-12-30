@@ -198,12 +198,19 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
   await expect(page.getByText(/\bn60\b/)).toHaveCount(1);
 });
 
-test("a receipt with a wrong signature is told, and so is missing credit", async ({ page }) => {
+test("a receipt with a wrong signature is told, and so are a missing one and missing credit", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Forged receipt");
   await send(page, "Hello");
   await expect(reply(page, "Not verified")).toBeVisible();
-  await useModel(page, "No credit");
+  await useModel(page, "No receipt");
+  await send(page, "Hello");
+  await expect(reply(page, "Not proven")).toBeVisible();
+  // The service offers only models that the gateway holds to its list of releases.
+  await page.getByRole("button", { name: /^Model: / }).click();
+  await expect(page.getByRole("option", { name: "Echo" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Any machine" })).toHaveCount(0);
+  await page.getByRole("option", { name: "No credit" }).click();
   await send(page, "Hello again");
   await expect(page.getByText("Your credit or plan allowance is used up.")).toBeVisible();
 });

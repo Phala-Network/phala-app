@@ -6,7 +6,7 @@ import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
 import { errorText, t } from "./i18n";
-import { Caret, Markdown } from "./Markdown";
+import { Caret, type CodeFolds, Markdown } from "./Markdown";
 import type { SaveFile } from "./save-file";
 
 export interface MessageActions {
@@ -94,6 +94,7 @@ export function Reply(props: {
   /** Whether the reasoning at this place among the parts is open. */
   reasoningOpen: (index: number) => boolean;
   onToggleReasoning: (index: number) => void;
+  folds?: CodeFolds;
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
@@ -116,7 +117,7 @@ export function Reply(props: {
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} />}
+        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} />}
       </Each>
       <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -165,11 +166,11 @@ export function Reply(props: {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void }) {
+function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   return (
-    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} />}</If>}>
+    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} />}</If>}>
       {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

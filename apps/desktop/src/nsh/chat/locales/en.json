@@ -141,6 +141,8 @@
   "message.edit": "Edit message",
   "message.copyReply": "Copy reply",
   "message.copyCode": "Copy code",
+  "message.codeAll": "Show all %{count} lines",
+  "message.codeLess": "Show fewer lines",
   "message.regenerate": "Regenerate",
   "message.continue": "Continue",
   "message.truncated": "The reply reached the model's length limit.",

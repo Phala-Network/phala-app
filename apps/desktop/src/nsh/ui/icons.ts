@@ -13,6 +13,7 @@ import check from "./icons/check.svg";
 import chevronDown from "./icons/chevron-down.svg";
 import chevronLeft from "./icons/chevron-left.svg";
 import chevronRight from "./icons/chevron-right.svg";
+import chevronUp from "./icons/chevron-up.svg";
 import chevronsUpDown from "./icons/chevrons-up-down.svg";
 import circleStop from "./icons/circle-stop.svg";
 import copy from "./icons/copy.svg";
@@ -77,6 +78,7 @@ export const icons = {
   chevronDown,
   chevronLeft,
   chevronRight,
+  chevronUp,
   chevronsUpDown,
   circleStop,
   copy,

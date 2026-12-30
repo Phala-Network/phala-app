@@ -141,6 +141,8 @@
   "message.edit": "编辑消息",
   "message.copyReply": "复制回复",
   "message.copyCode": "复制代码",
+  "message.codeAll": "显示全部 %{count} 行",
+  "message.codeLess": "收起",
   "message.regenerate": "重新生成",
   "message.continue": "继续",
   "message.truncated": "回复达到了模型的长度上限。",

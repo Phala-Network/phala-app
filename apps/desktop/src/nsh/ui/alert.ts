@@ -1,6 +1,7 @@
 // Questions in the platform's own alert.
 import { platform } from "nsh";
 import { AlertDialog, type AlertDialogAction } from "nsh/base";
+import { askChoice } from "./Choices";
 
 /** Asks before something that cannot be undone. Return and Escape never choose it. */
 export async function confirmed({ confirm, ...question }: { title: string; description: string; confirm: string; cancel: string }): Promise<boolean> {
@@ -10,6 +11,10 @@ export async function confirmed({ confirm, ...question }: { title: string; descr
 /** Asks which of several actions, or none: `undefined`. Return and Escape choose none. */
 export async function choice<Id extends string>(question: { title: string; description: string; actions: readonly (AlertDialogAction & { id: Id })[]; cancel: string }): Promise<Id | undefined> {
   const { actions } = question;
+  if (platform.os === "web" && actions.length > 1) {
+    const chosen = await askChoice(question);
+    return actions.find(({ id }) => id === chosen)?.id;
+  }
   const cancel: AlertDialogAction = { label: question.cancel, role: "cancel", id: "cancel" };
   const { action } = await AlertDialog.show({
     title: question.title, description: question.description,

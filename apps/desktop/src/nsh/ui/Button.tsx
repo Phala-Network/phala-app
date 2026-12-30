@@ -1,5 +1,5 @@
 // NSH handles input, focus and accessibility. The theme supplies the visuals.
-import { Text, token, View, type ImageAsset, type JSX } from "nsh";
+import { Text, token, View, type ImageAsset, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps } from "nsh/base";
 import { BrandMark } from "./Marks";
 import { Icon } from "./Icon";
@@ -56,6 +56,9 @@ export function Button(props: {
   icon?: IconSource;
   mark?: ImageAsset;
   trailingIcon?: IconSource;
+  /** As wide as what it is in, for buttons below each other. */
+  wide?: boolean;
+  ref?: (node: ViewRef) => void;
 }): JSX.Element {
   const variant = () => props.variant ?? "outline";
   const size = () => props.size ?? "sm";
@@ -63,11 +66,12 @@ export function Button(props: {
   const iconColor = () => token(ICON_COLOR[variant()]);
   return (
     <BaseButton
+      ref={props.ref}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       disabled={props.disabled || props.loading}
       busy={props.loading}
       onPress={() => props.onPress()}
-      class={`group min-w-0 max-w-full shrink-0 flex-row items-center justify-center rounded-(--radius-control) border border-transparent disabled:opacity-50 ${FOCUS} ${SIZE[size()]} ${VARIANT[variant()]}`}
+      class={`group min-w-0 max-w-full ${props.wide ? "w-full" : ""} shrink-0 flex-row items-center justify-center rounded-(--radius-control) border border-transparent disabled:opacity-50 ${FOCUS} ${SIZE[size()]} ${VARIANT[variant()]}`}
     >
       <If when={props.loading} else={<>
         <If when={props.mark}>{(mark) => <BrandMark source={mark()} />}</If>

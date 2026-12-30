@@ -140,6 +140,8 @@ export function createChatStore(options: ChatStoreOptions) {
     saveFile: options.host?.saveFile ?? downloadFile,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
+    /** The archived chats, the newest first. */
+    archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),
     /** The chats in the bin, the last one put there first. */
     bin: computed(() => state().conversations.filter(({ binnedUntil }) => binnedUntil).sort((a, b) => b.binnedUntil! - a.binnedUntil!)),
     channel: () => state().channel,
@@ -172,7 +174,7 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
-    unread: computed(() => state().conversations.some(({ unread, binnedUntil }) => unread && !binnedUntil)),
+    unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),
     /** Whether the next message may be more than the model reads. */
     nearlyFull: computed(() => nearlyFull(messages(), selectedModel())),
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),

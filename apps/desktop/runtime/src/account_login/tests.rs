@@ -594,6 +594,10 @@ fn workspace_and_balance_responses_are_validated() {
     );
 }
 
+fn valid() -> SystemTime {
+    SystemTime::now() + Duration::from_secs(900)
+}
+
 fn broken_answer() -> axum::response::Response {
     axum::response::Response::new(axum::body::Body::from_stream(futures_util::stream::once(
         async { Err::<String, _>(std::io::Error::other("broken")) },
@@ -602,7 +606,8 @@ fn broken_answer() -> axum::response::Response {
 
 /// A Phala device authorization mock whose token endpoint answers `errors`
 /// in order (`detail.error`, as Phala nests them), then issues a key. At
-/// `"broken"` the connection ends during the answer.
+/// `"broken"` the connection ends during the answer; a status is a server error
+/// without JSON that asks for a pause of 45 seconds.
 async fn phala_mock(
     errors: &'static [&'static str],
 ) -> (
@@ -624,6 +629,12 @@ async fn phala_mock(
             );
             match errors.get(calls.fetch_add(1, Ordering::SeqCst)) {
                 Some(&"broken") => broken_answer(),
+                Some(status) if status.parse::<StatusCode>().is_ok() => (
+                    status.parse::<StatusCode>().unwrap(),
+                    [("retry-after", "45")],
+                    "<html>",
+                )
+                    .into_response(),
                 Some(error) => (
                     StatusCode::BAD_REQUEST,
                     Json(json!({"detail":{"error":error}})),
@@ -657,7 +668,7 @@ async fn phala_mock(
 #[tokio::test]
 async fn phala_polling_uses_the_device_authorization_contract() {
     let (base, calls, _server) = phala_mock(&["authorization_pending"]).await;
-    let credential = phala_at(client().unwrap(), "test-device".into(), 0, 900, &base)
+    let credential = phala_at(client().unwrap(), "test-device".into(), 0, valid(), &base)
         .await
         .unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -672,7 +683,7 @@ async fn phala_polling_uses_the_device_authorization_contract() {
 async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     let (base, calls, _server) = phala_mock(&["slow_down", "access_denied"]).await;
     let started = Instant::now();
-    let error = phala_at(Client::new(), "test-device".into(), 0, 900, &base)
+    let error = phala_at(Client::new(), "test-device".into(), 0, valid(), &base)
         .await
         .err()
         .unwrap();
@@ -688,7 +699,7 @@ async fn phala_slow_down_adds_five_seconds_to_later_polls() {
 #[tokio::test]
 async fn phala_sign_in_survives_broken_connections() {
     let (base, calls, _server) = phala_mock(&["broken", "authorization_pending", "broken"]).await;
-    phala_at(client().unwrap(), "test-device".into(), 0, 900, &base)
+    phala_at(client().unwrap(), "test-device".into(), 0, valid(), &base)
         .await
         .unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
@@ -699,7 +710,7 @@ async fn phala_pauses_grow_while_connections_break() {
     let (base, _, _server) =
         phala_mock(&["broken", "broken", "broken", "broken", "access_denied"]).await;
     let started = Instant::now();
-    let error = phala_at(Client::new(), "test-device".into(), 5, 900, &base)
+    let error = phala_at(Client::new(), "test-device".into(), 5, valid(), &base)
         .await
         .err()
         .unwrap();
@@ -710,24 +721,34 @@ async fn phala_pauses_grow_while_connections_break() {
     assert_eq!(started.elapsed().as_secs(), 5 + 10 + 20 + 30 + 30);
 }
 
+#[tokio::test(start_paused = true)]
+async fn phala_asks_again_only_after_temporary_server_errors() {
+    let (base, _, _server) = phala_mock(&["503", "temporarily_unavailable", "500"]).await;
+    let started = Instant::now();
+    let error = phala_at(Client::new(), "test-device".into(), 5, valid(), &base)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("HTTP 500"), "{error}");
+    // `Retry-After`, then the doubled interval's next step.
+    assert_eq!(started.elapsed().as_secs(), 5 + 45 + 20);
+}
+
 #[tokio::test]
 async fn phala_names_a_key_whose_answer_was_lost() {
+    let lost = "Account: Sign-in was approved, but the answer was lost.";
     for (answers, expires, message) in [
+        (&["broken", "expired_token"][..], valid(), lost),
+        // Pending while the poll whose answer was lost still made the key.
         (
-            &["broken", "expired_token"][..],
-            900,
-            "Account: Sign-in was approved, but the answer was lost.",
+            &["broken", "authorization_pending", "expired_token"],
+            valid(),
+            lost,
         ),
         // The code can have expired while the computer slept.
         (
             &["broken", "expired_token"],
-            0,
-            "Account: Authorization expired",
-        ),
-        // The code was still unused after the broken connection.
-        (
-            &["broken", "authorization_pending", "expired_token"],
-            900,
+            SystemTime::now(),
             "Account: Authorization expired",
         ),
     ] {
@@ -743,10 +764,16 @@ async fn phala_names_a_key_whose_answer_was_lost() {
 #[tokio::test]
 async fn phala_stops_asking_at_expiry_and_on_cancel() {
     let (base, calls, _server) = phala_mock(&["broken"; 100]).await;
-    let error = phala(client().unwrap(), "test-device".into(), 1, 2, &base)
-        .await
-        .err()
-        .unwrap();
+    let error = phala(
+        client().unwrap(),
+        "test-device".into(),
+        1,
+        SystemTime::now() + Duration::from_secs(2),
+        &base,
+    )
+    .await
+    .err()
+    .unwrap();
     assert_eq!(
         error,
         crate::Error::account("Account: Authorization expired; sign in again.")
@@ -754,7 +781,7 @@ async fn phala_stops_asking_at_expiry_and_on_cancel() {
     let asked = calls.load(std::sync::atomic::Ordering::SeqCst);
 
     let worker = tokio::spawn(async move {
-        phala(client()?, "test-device".into(), 1, 900, &base)
+        phala(client()?, "test-device".into(), 1, valid(), &base)
             .await
             .map(Authorization::Inference)
     });

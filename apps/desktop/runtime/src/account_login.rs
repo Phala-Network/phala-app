@@ -12,9 +12,9 @@ use phala::*;
 pub(crate) use redpill::transition_credential;
 use redpill::*;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use reqwest::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -345,6 +345,7 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
     let id = Uuid::new_v4().to_string();
     let (url, user_code, worker) = match profile.provider {
         ServiceProvider::Phala => {
+            let requested = SystemTime::now();
             let data = response(
                 client
                     .post(desktop_core::endpoint(
@@ -362,7 +363,7 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
                 .or_else(|| data.get("verification_uri").and_then(Value::as_str))
                 .ok_or("Missing verification URL")?;
             let url = trusted_url(url, "https://cloud.phala.com")?.to_string();
-            let expires = seconds(&data, "expires_in", 900)?;
+            let expires = requested + Duration::from_secs(seconds(&data, "expires_in", 900)?);
             let interval = seconds(&data, "interval", 30)?;
             let worker = tokio::spawn(async move {
                 phala(client, device, interval, expires, PHALA_API)

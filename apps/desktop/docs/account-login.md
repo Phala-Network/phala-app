@@ -19,11 +19,12 @@ receives presentation and non-secret account metadata.
 Phala uses device authorization at `cloud-api.phala.com`, with
 `client_id=private-ai-proxy` and `scope=redpill:api-key`.
 Polling honors pending, slowdown (five more seconds for every later request,
-RFC 8628 §3.5) and expiry. After a timeout or broken connection it asks again,
-with pauses that double up to 30 seconds, until the code expires or the user
-cancels; loading the account metadata does the same. Phala reports a used code
-as expired, so when that follows a lost answer while the code should still be
-valid, the app says that a key was issued but not received. The endpoints take JSON bodies and nest errors under
+RFC 8628 §3.5) and expiry. After a timeout, a broken connection, HTTP 502, 503 or 504,
+or `temporarily_unavailable` it asks again until the code expires or the user
+cancels, with pauses that double up to 30 seconds and are at least the
+`Retry-After`; loading the account metadata does the same. Phala reports a used
+code as expired, so when that follows a lost answer while the code should still
+be valid, the app says that a key was issued but not received. The endpoints take JSON bodies and nest errors under
 `detail`, as Phala's own CLI expects, so this polling is not the `oauth2`
 crate's form-encoded RFC 8628 client. Its returned token is an inference
 key. Account metadata must load successfully before the authorization is ready.

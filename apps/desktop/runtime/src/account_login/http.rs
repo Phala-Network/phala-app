@@ -24,23 +24,32 @@ impl From<RequestError> for Error {
     }
 }
 
-pub(super) async fn request_json(
+pub(super) async fn receive(
     request: reqwest::RequestBuilder,
-) -> Result<(StatusCode, Value), RequestError> {
-    let result = request
+) -> Result<(StatusCode, HeaderMap, Vec<u8>), RequestError> {
+    let response = request
         .send()
         .await
         .map_err(|_| RequestError::Unanswered("Account service could not be reached"))?;
-    let status = result.status();
-    let bytes = body(result).await?;
-    let data = serde_json::from_slice(&bytes).map_err(|_| {
-        RequestError::Rejected(if status.is_success() {
+    let (status, headers) = (response.status(), response.headers().clone());
+    Ok((status, headers, body(response).await?))
+}
+
+pub(super) fn decode(status: StatusCode, bytes: &[u8]) -> Result<Value, Error> {
+    serde_json::from_slice(bytes).map_err(|_| {
+        if status.is_success() {
             "Invalid account response".into()
         } else {
             rejected(status)
-        })
-    })?;
-    Ok((status, data))
+        }
+    })
+}
+
+pub(super) async fn request_json(
+    request: reqwest::RequestBuilder,
+) -> Result<(StatusCode, Value), Error> {
+    let (status, _, bytes) = receive(request).await?;
+    Ok((status, decode(status, &bytes)?))
 }
 
 /// Bound untrusted account responses and never include bodies, tokens or URLs in errors.

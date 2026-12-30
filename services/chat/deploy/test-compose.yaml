@@ -21,6 +21,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     ulimits:
       core: 0
+    # More than the service needs to let its replies finish.
+    stop_grace_period: 80s
     depends_on:
       database:
         condition: service_healthy

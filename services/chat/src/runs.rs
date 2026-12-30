@@ -54,6 +54,9 @@ pub async fn start(
     if let Some(run) = store::find_run(&app.database.requests, vault, id).await? {
         return Ok(Started::Before(run));
     }
+    if app.leaving.is_cancelled() {
+        return Err(Error::from(ErrorKind::Service).retry_after(1));
+    }
     check_id(id)?;
     let place = allowance.run()?;
     // Before anything is built from what the client sent.

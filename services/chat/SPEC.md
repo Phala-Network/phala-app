@@ -16,11 +16,13 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 | On restart | Result | Choice |
 | --- | --- | --- |
-| Drain | Planned updates lose nothing | Yes: refuse new runs, wait up to 30 min |
+| Drain | An update interrupts only replies that need more than 75 s to finish | Yes |
 | Sealed partial reply | A crash loses about 5 s of text | Yes |
 | Resume from sealed key and credential | Stores the credential, and bills twice | No |
 
-A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
+A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. On SIGTERM an instance says `accepting: false` and refuses new runs; clients take another instance. It answers everything else until its runs and their followers are done, then it exits. After 75 s it marks the runs that are left as interrupted, with the text of their last save, and exits. More time is not to be had: the guest of dstack gives all containers 90 s together (systemd's default, for its `app-compose` service), however long the platform waits for the machine. So a reply may take 30 minutes, but not across an update. The finished reply of a temporary chat is in memory only, and gone after an update if nobody read it.
+
+After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
 ### Limits
 
@@ -253,7 +255,7 @@ Web and desktop with text, images and everything above; not Web Push, phones or 
 | 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |
 | 5. Release list | Expired, rolled-back and under-signed lists are refused |
 | 6. Client unlock, real transport | Real passkeys on the §2 matrix; recovery on every client |
-| 7. Production | Graceful stop: on SIGTERM an instance says `accepting: false`, starts no run and lets the others finish; an update during an active reply loses nothing; log scan finds no planted text; image rebuild matches |
+| 7. Production | Graceful stop: on SIGTERM an instance says `accepting: false`, starts no run and lets the others finish; an update during a reply of a minute loses nothing; log scan finds no planted text; image rebuild matches |
 
 Needed from outside:
 

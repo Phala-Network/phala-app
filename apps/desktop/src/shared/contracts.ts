@@ -76,6 +76,8 @@ export interface DesktopApi {
   saveDiagnosticsExport(): Promise<void>;
   /** Saves a text where the user chooses, unless they cancel; desktop only. */
   saveFile: ((name: string, content: string) => Promise<void>) | undefined;
+  /** The pages of a PDF as JSON, for `documents/pdf-native.ts`; desktop only. */
+  readPdf: ((file: Uint8Array, room: number) => Promise<string>) | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;
   requestNotificationPermission(): Promise<NotificationPermissionStatus>;

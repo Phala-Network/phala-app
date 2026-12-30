@@ -9,6 +9,7 @@ mod clipboard;
 mod distribution;
 #[cfg(target_os = "macos")]
 mod dock;
+mod pdf;
 mod permission;
 mod supervision;
 mod tray;
@@ -85,6 +86,15 @@ impl PapHost {
             Err(error) => json!({ "error": error }),
         };
         Ok(reply.to_string())
+    }
+
+    /// The pages of a PDF as a JSON array of reports, until their text is longer than `room` bytes.
+    pub async fn read_pdf(file: Vec<u8>, room: u32) -> Result<String, String> {
+        let (send, receive) = oneshot::channel();
+        runtime()?.spawn(async move {
+            let _ = send.send(pdf::read(file, room).await);
+        });
+        receive.await.map_err(|_| FAILED)?
     }
 
     /// Returns queued events for the desktop session as a JSON array.

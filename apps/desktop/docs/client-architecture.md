@@ -84,8 +84,12 @@ once per backend version.
   contain Chat and no proxy code. `npm run check:features` builds all four and fails when a
   bundle contains a module of a feature it does not list.
 - Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
-  sends only the text. PDFs are parsed apart from the chat: in the browser by
-  pdf.js in a worker. Word, PowerPoint and Excel files are zipped XML, read by
+  sends only the text. PDFs are parsed apart from the chat, by pdf.js in
+  a worker of the browser and by `ext/pdf-reader` elsewhere: on the desktop a
+  program of its own with limits on memory and time that gives up files and
+  network (Linux and macOS; Windows has no such call), on phones a thread that
+  refuses files over 20 MB or 500 pages. `npm run dev:chat` builds the program;
+  releases do not contain it. Word, PowerPoint and Excel files are zipped XML, read by
   `office.ts` with limits on their entries and unpacked size.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC

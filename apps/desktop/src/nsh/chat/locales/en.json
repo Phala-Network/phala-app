@@ -115,6 +115,7 @@
   "attach.tooMany": "A message takes up to %{count} attachments.",
   "attach.password": "%{name} is protected with a password. Remove the password, then add it again.",
   "attach.unpacked": "%{name} is too large to open on this device.",
+  "attach.phoneLimit": "%{name} is too large to read on a phone. The limit is 20 MB and 500 pages.",
   "attach.damaged": "%{name} is damaged and could not be read.",
   "attach.tooSlow": "Reading %{name} took too long. Save it with fewer pages, or paste its text.",
   "attach.noText": "%{name} holds no text. If it is a scan, add its pages as images.",

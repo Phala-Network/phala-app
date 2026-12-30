@@ -15,7 +15,7 @@ const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? und
 const STAGED = ".nsh/chat-pilot/";
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 
-execFileSync(process.execPath, ["scripts/stage-chat-pilot.mjs"], { cwd: root, stdio: "ignore" });
+execFileSync(process.execPath, ["scripts/stage-chat-pilot.mjs", "--phone"], { cwd: root, stdio: "ignore" });
 const failures = [];
 const { entry: released } = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 if (released !== targets.desktop.entry) failures.push(`releases build ${released}, not the entry checked here`);
@@ -37,7 +37,7 @@ for (const [target, { entry, features }] of Object.entries(targets)) {
       const word = PROXY_WORDS.exec(await readFile(path.join(out, "bundle.js"), "utf8"));
       if (word) failures.push(`${target}: the bundle says "${word[0]}"`);
       const manifest = JSON.parse(await readFile(path.join(root, path.dirname(entry), "nsh.json"), "utf8"));
-      if (manifest.dependencies) failures.push(`${target}: native modules are linked`);
+      if (Object.keys(manifest.dependencies ?? {}).some((name) => name !== "pdf-reader")) failures.push(`${target}: other native modules are linked`);
     }
     console.log(`${target}: ${features.join(", ")} (${modules.length} modules)`);
   } finally {

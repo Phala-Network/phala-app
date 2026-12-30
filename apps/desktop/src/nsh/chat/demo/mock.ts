@@ -1,6 +1,6 @@
 import type { Account, AccountProvider, AccountService } from "../account-store";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "../engine/storage";
-import { recordsOf } from "../engine/stored";
+import { encode, recordsOf, type StoredProject } from "../engine/stored";
 import type { AssistantMessage, Attachment, ChatModel, Conversation, Message, UserMessage } from "../engine/types";
 import { t } from "../i18n";
 import { wait } from "./runs";
@@ -55,7 +55,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 /** Raise the number when the records change: a demo keeps no old ones. */
-const CHATS = "demo.chats3.";
+const CHATS = "demo.chats4.";
 const SEEDED = "demo.seeded.";
 
 /**
@@ -66,16 +66,27 @@ const SEEDED = "demo.seeded.";
 export function sampleStorage(account: Account, state: DemoState, values: KeyValues, now: number): ChatStorage {
   if (state === "loading") return { ...memoryStorage(), heads: () => new Promise(() => {}) };
   if (state === "empty") return memoryStorage();
-  if (state === "long") return seeded(memoryValues(), "", () => [longChat(now - 60 * 1000), ...sampleChats(now)]);
-  return seeded(values, `${CHATS}${account.id}.`, () => account.provider === "redpill" ? sampleChats(now) : []);
+  if (state === "long") return seeded(memoryValues(), "", now, () => [longChat(now - 60 * 1000), ...sampleChats(now)]);
+  return seeded(values, `${CHATS}${account.id}.`, now, () => account.provider === "redpill" ? sampleChats(now) : []);
 }
 
+const PROJECT = "sample-project";
+const PLAN = { id: "sample-plan", name: "floor-plan.pdf", mediaType: "application/pdf", size: 184_320, textSize: 2100, extent: { unit: "page", read: 3, of: 3 } } as const;
+
 /** Writes the chats when nothing was kept here before. */
-function seeded(values: KeyValues, prefix: string, chats: () => Conversation[]): ChatStorage {
+function seeded(values: KeyValues, prefix: string, now: number, chats: () => Conversation[]): ChatStorage {
   const storage = plainStorage(values, prefix);
   const seed = async () => {
     if (await values.getItem(SEEDED + prefix)) return;
-    for (const record of chats().flatMap(recordsOf)) await storage.write(record);
+    const found = chats();
+    if (found.length) {
+      const { textSize } = PLAN;
+      await storage.writeBlob(PROJECT, PLAN.id, "x".repeat(textSize));
+      await storage.write({ chat: PROJECT, id: PROJECT, revision: 1, data: encode<StoredProject>({
+        kind: "project", name: t("demo.project"), instructions: t("demo.projectInstructions"), files: [PLAN], createdAt: now,
+      }) });
+    }
+    for (const record of found.flatMap(recordsOf)) await storage.write(record);
     await values.setItem(SEEDED + prefix, "1");
   };
   return { ...storage, heads: async () => { await seed(); return storage.heads(); } };
@@ -103,7 +114,7 @@ function sampleChats(now: number): Conversation[] {
     conversation("quadratic", noon - DAY, [samples.quadratic]),
     conversation("report", noon - 3 * DAY, [samples.report]),
     conversation("sourdough", noon - 4 * DAY, [samples.sourdough], { model: KIMI }),
-    conversation("heatPump", noon - 12 * DAY, [samples.heatPump]),
+    { ...conversation("heatPump", noon - 12 * DAY, [samples.heatPump]), project: PROJECT },
     conversation("picture", noon - 20 * DAY, [samples.picture]),
   ];
 }

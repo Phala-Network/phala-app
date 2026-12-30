@@ -261,6 +261,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       await copy.setItem(blobAt(chat, id), toBase64(sealed));
     },
+    async removeBlob(chat, id) {
+      await send({ method: "DELETE", path: `/v1/chats/${chat}/blobs/${id}` });
+      await copy.removeItem(blobAt(chat, id));
+    },
     async erase(chat, { readTo, messages, images, compactions }) {
       const key = await keyFor(chat);
       const shells = await Promise.all(messages.map(async (message) => ({ id: message.id, ...await seal(key, message) })));

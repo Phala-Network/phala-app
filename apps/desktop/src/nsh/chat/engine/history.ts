@@ -1,6 +1,6 @@
 // Finding, grouping and exporting conversations. All of it runs on this device.
 import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
-import type { Conversation } from "./types";
+import type { Conversation, Project } from "./types";
 
 export interface ConversationGroup {
   id: "pinned" | "today" | "yesterday" | "week" | "older";
@@ -77,10 +77,11 @@ export function toMarkdown(conversation: Conversation, { modelName, you, attache
 }
 
 /** Every saved conversation with all its versions, for a backup or another app. */
-export function toJson(conversations: readonly Conversation[], now: number): string {
+export function toJson(conversations: readonly Conversation[], projects: readonly Project[], now: number): string {
   return `${JSON.stringify({
     version: 1,
     exportedAt: new Date(now).toISOString(),
+    projects,
     conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length),
   }, null, 2)}\n`;
 }

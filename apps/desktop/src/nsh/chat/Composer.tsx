@@ -12,6 +12,7 @@ import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
+import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
 import { turnSearchOn } from "./WebSearch";
@@ -35,6 +36,8 @@ const problems = signal<readonly string[]>([]);
 /** One file at a time, so that each knows the room that is left and only one is unpacked in memory. */
 let queue = Promise.resolve();
 
+const projectSize = (store: ChatStore) => textSizeOf(store.project() ?? { files: [] });
+
 const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length + reading.length;
 
 /** Adds the files that `choose` gives to the draft of the chat that is open now. */
@@ -54,7 +57,7 @@ export async function addAttachments(store: ChatStore, choose: (limit: number) =
       queue = queue.then(async () => {
         if (abort.signal.aborted) return;
         const result = await readSource(source, {
-          signal: abort.signal, room: roomFor(store.unsent.draft().attachments, store.selectedModel()), readPdf: store.readPdf,
+          signal: abort.signal, room: roomFor(store.unsent.draft().attachments, store.selectedModel(), projectSize(store)), readPdf: store.readPdf,
           onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
         });
         if (typeof result === "string") { end(); add(result); }
@@ -251,7 +254,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone") };
     }
     // The files were cut for the model chosen when they were added. Another may read less.
-    if (state === "verified" && props.attachments.length && roomFor(props.attachments, store.selectedModel()) < 0) {
+    if (state === "verified" && (props.attachments.length || projectSize(store)) && roomFor(props.attachments, store.selectedModel(), projectSize(store)) < 0) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }
     if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };

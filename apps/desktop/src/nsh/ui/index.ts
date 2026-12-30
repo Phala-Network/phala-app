@@ -3,7 +3,7 @@ export { Button, IconButton, PressTarget, type ButtonSize, type ButtonVariant } 
 export { Card, CardHeader, Section, SURFACE } from "./Card";
 export { Badge, Detail, Divider, Empty, Label, Muted, StateLabel, Stat, TONE_TEXT, toneColor, Value } from "./Display";
 export { Disclosure } from "./Disclosure";
-export { Field } from "./Field";
+export { Field, TextArea } from "./Field";
 export { AgentMark, BrandMark, ModelMark, providerMark } from "./Marks";
 export { Icon } from "./Icon";
 export { icons, type IconSource } from "./icons";

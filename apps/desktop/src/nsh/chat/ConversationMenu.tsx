@@ -7,12 +7,14 @@ import type { ChatStore } from "./store";
 interface Extra {
   /** For the chat that is open. */
   onFind?: () => void;
+  /** Asks for the project to put it in. */
+  onMove?: (conversation: Conversation) => void;
   /** Starts choosing several chats, where there is a list. */
   onSelect?: () => void;
 }
 
 /** What can be done with one chat. */
-export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, { onFind, onSelect }: Extra = {}): readonly ActionSection[] {
+export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, { onFind, onMove, onSelect }: Extra = {}): readonly ActionSection[] {
   const pinned = Boolean(conversation.pinned);
   const archived = Boolean(conversation.archived);
   return [
@@ -20,6 +22,7 @@ export function conversationActions(store: ChatStore, conversation: Conversation
       ...(onFind ? [{ label: t("find.title"), icon: icons.search, symbol: "magnifyingglass", onSelect: onFind }] : []),
       { label: t("common.rename"), icon: icons.pencil, symbol: "pencil", onSelect: () => onRename(conversation) },
       ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => store.engine.pin(conversation.id, !pinned) }]),
+      ...(onMove && store.projects().length ? [{ label: t("project.move"), icon: icons.folder, symbol: "folder", onSelect: () => onMove(conversation) }] : []),
       ...(onFind && store.saveFile ? [{ label: t("common.export"), icon: icons.download, symbol: "square.and.arrow.up", onSelect: () => void exportConversation(store, conversation) }] : []),
       ...(onSelect ? [{ label: t("select.start"), icon: icons.listChecks, symbol: "checklist", onSelect }] : []),
     ] },
@@ -31,6 +34,9 @@ export function conversationActions(store: ChatStore, conversation: Conversation
   ];
 }
 
+/** The look of a "…" button in a list. */
+export const MORE = "size-8 pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-full hover:bg-border focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-border";
+
 /** The same behind a "…" button. */
 export function ConversationMenu(props: Extra & {
   store: ChatStore;
@@ -41,7 +47,7 @@ export function ConversationMenu(props: Extra & {
 }) {
   return (
     <ActionMenu align="end" label={t("list.options", { title: props.conversation.title })} sections={conversationActions(props.store, props.conversation, props.onRename, props)}
-      class={`size-8 pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-full hover:bg-border focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-border ${props.class ?? ""}`}>
+      class={`${MORE} ${props.class ?? ""}`}>
       <Icon source={icons.ellipsis} />
     </ActionMenu>
   );

@@ -1,12 +1,22 @@
-import { announce, computed, effect, keymap, Scroll, signal, Text, token, View } from "nsh";
+import { announce, computed, effect, keymap, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Checkbox } from "nsh/base";
-import { ActionArea, Button, Icon, IconButton, icons, Muted, PressTarget, type IconSource } from "../ui";
-import { conversationActions, ConversationMenu } from "./ConversationMenu";
+import { ActionArea, ActionMenu, Button, Icon, IconButton, icons, Muted, PressTarget, type IconSource } from "../ui";
+import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations } from "./dialogs";
 import { groupConversations } from "./engine/history";
-import type { Conversation } from "./engine/types";
+import type { Conversation, Project } from "./engine/types";
 import { t } from "./i18n";
+import { projectActions } from "./Projects";
 import type { ChatStore } from "./store";
+
+/** A row's menu, where the pointer shows it. */
+const REVEALED = "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100";
+
+function toggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(ids);
+  if (!next.delete(id)) next.add(id);
+  return next;
+}
 
 export function ConversationList(props: {
   store: ChatStore;
@@ -14,19 +24,29 @@ export function ConversationList(props: {
   wide: boolean;
   onSearch: () => void;
   onRename: (conversation: Conversation) => void;
+  onMove: (conversation: Conversation) => void;
+  /** Opens a project to change it, or a new one. */
+  onProject: (project?: Project) => void;
   onChosen?: () => void;
 }) {
   const { store } = props;
   const listed = computed(() => store.conversations().filter(({ archived }) => !archived));
-  const groups = computed(() => groupConversations(listed(), Date.now()));
+  const inProject = ({ id }: Project) => listed().filter(({ project }) => project === id).sort((a, b) => b.updatedAt - a.updatedAt);
+  const groups = computed(() => {
+    const projects = new Set(store.projects().map(({ id }) => id));
+    return groupConversations(listed().filter(({ project }) => !project || !projects.has(project)), Date.now());
+  });
+  /** The projects whose chats show, the one of the open chat at first. */
+  const opened = signal<ReadonlySet<string>>(new Set());
+  effect(() => {
+    const project = store.project()?.id;
+    if (project) untracked(() => opened.set(new Set([...opened(), project])));
+  });
+  const fold = (id: string) => opened.update((ids) => toggled(ids, id));
   /** The chats chosen to do something with together. */
   const chosen = signal<ReadonlySet<string> | undefined>(undefined);
   const chosenChats = () => listed().filter(({ id }) => chosen()?.has(id));
-  const toggle = (id: string) => chosen.update((ids) => {
-    const next = new Set(ids);
-    if (!next.delete(id)) next.add(id);
-    return next;
-  });
+  const toggle = (id: string) => chosen.update((ids) => toggled(ids ?? new Set(), id));
   const act = (action: typeof binConversations) => {
     const chats = chosenChats();
     chosen.set(undefined);
@@ -34,6 +54,13 @@ export function ConversationList(props: {
   };
   effect(() => { if (chosen()) keymap.bind("escape", () => chosen.set(undefined), { when: "always" }); });
   const history = () => store.history();
+  const create = (project?: string) => { store.engine.create({ project }); props.onChosen?.(); };
+  const entry = (conversation: () => Conversation) => (
+    <If when={!chosen()} else={<Choice title={conversation().title} chosen={Boolean(chosen()?.has(conversation().id))} onToggle={() => toggle(conversation().id)} />}>
+      <Row store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onMove={props.onMove} onChosen={props.onChosen}
+        onSelect={() => { chosen.set(new Set([conversation().id])); announce(t("select.count", { count: 1 })); }} />
+    </If>
+  );
   return (
     <View class="min-h-0 flex-1">
       <If when={!chosen()} else={
@@ -50,10 +77,11 @@ export function ConversationList(props: {
         </View>
       }>
       <View class="gap-0.5 px-2 pb-2 pt-3">
-        <Entry label={t("page.newChat")} icon={icons.squarePen} onPress={() => { store.engine.create(); props.onChosen?.(); }} />
+        <Entry label={t("page.newChat")} icon={icons.squarePen} onPress={() => create()} />
         {/* It is in no list, so the way back to it is here. */}
         <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
         <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
+        <If when={history().state === "ready"}><Entry label={t("project.new")} icon={icons.folderPlus} onPress={() => props.onProject()} /></If>
       </View>
       </If>
       <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3">
@@ -64,22 +92,35 @@ export function ConversationList(props: {
             <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.engine.load()} />
           </View>
         </If>
-        <If when={history().state === "ready" && !groups().length}>
+        <If when={history().state === "ready" && !groups().length && !store.projects().length}>
           <View class="px-3 py-2"><Muted text={t("list.empty")} /></View>
         </If>
         <View accessibilityLabel={t("list.chats")} class="gap-3">
+          <If when={store.projects().length}>
+            <View class="gap-0.5">
+              <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t("project.title")}</Text>
+              <Each of={store.projects()} key={({ id }) => id}>
+                {(project) => {
+                  const open = () => Boolean(chosen()) || opened().has(project().id);
+                  return <>
+                    <ProjectRow store={store} project={project()} open={open()} unread={inProject(project()).some(({ unread }) => unread)} wide={props.wide}
+                      onToggle={() => fold(project().id)} onCreate={() => create(project().id)} onEdit={() => props.onProject(project())} />
+                    <If when={open()}>
+                      <View class="gap-0.5 pl-6.5">
+                        <Each of={inProject(project())} key={({ id }) => id}>{entry}</Each>
+                        <If when={!inProject(project()).length}><View class="px-3 py-1.5"><Muted text={t("project.empty")} /></View></If>
+                      </View>
+                    </If>
+                  </>;
+                }}
+              </Each>
+            </View>
+          </If>
           <Each of={groups()} key={({ id }) => id}>
             {(group) => (
               <View class="gap-0.5">
                 <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t(`list.${group().id}`)}</Text>
-                <Each of={group().conversations} key={({ id }) => id}>
-                  {(conversation) => (
-                    <If when={!chosen()} else={<Choice title={conversation().title} chosen={Boolean(chosen()?.has(conversation().id))} onToggle={() => toggle(conversation().id)} />}>
-                      <Row store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onChosen={props.onChosen}
-                        onSelect={() => { chosen.set(new Set([conversation().id])); announce(t("select.count", { count: 1 })); }} />
-                    </If>
-                  )}
-                </Each>
+                <Each of={group().conversations} key={({ id }) => id}>{entry}</Each>
               </View>
             )}
           </Each>
@@ -106,7 +147,26 @@ function Entry(props: { label: string; icon: IconSource; hint?: string; onPress:
   );
 }
 
-function Row(props: { store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onChosen?: () => void; onSelect: () => void }) {
+/** Shows or hides the project's chats. */
+function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; unread: boolean; wide: boolean; onToggle: () => void; onCreate: () => void; onEdit: () => void }) {
+  const actions = () => projectActions(props.store, props.project, props);
+  return (
+    <ActionArea sections={actions()}><View class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5 hover:bg-muted">
+      <PressTarget accessibilityLabel={props.unread && !props.open ? t("list.unreadChat", { title: props.project.name }) : props.project.name} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
+        class="h-full min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius-nav) pl-3">
+        <Icon source={icons.folder} />
+        <Text class="min-w-0 shrink truncate text-sm text-foreground">{props.project.name}</Text>
+        <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={12} muted />
+        <If when={props.unread && !props.open}><UnreadDot /></If>
+      </PressTarget>
+      <ActionMenu align="end" label={t("list.options", { title: props.project.name })} sections={actions()} class={`${MORE} ${props.wide ? REVEALED : ""}`}>
+        <Icon source={icons.ellipsis} />
+      </ActionMenu>
+    </View></ActionArea>
+  );
+}
+
+function Row(props: { store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onChosen?: () => void; onSelect: () => void }) {
   // On a page of its own the list shows where to go, not where the user is.
   const selected = () => props.wide && props.store.selected().id === props.conversation.id;
   return (
@@ -117,8 +177,8 @@ function Row(props: { store: ChatStore; conversation: Conversation; wide: boolea
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>
       </PressTarget>
-      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onSelect={props.onSelect}
-        class={props.wide && !selected() ? "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100" : ""} />
+      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onSelect={props.onSelect}
+        class={props.wide && !selected() ? REVEALED : ""} />
     </View></ActionArea>
   );
 }

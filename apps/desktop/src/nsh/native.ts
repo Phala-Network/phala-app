@@ -92,12 +92,6 @@ export async function createBackend(): Promise<Backend> {
     saveFile: (name, content) => invoke("save_file", { name, content }),
     readPdf: (file, room) => PapHost.readPdf(file, room),
     microphone: Microphone,
-    sealedValues: {
-      open: (account) => invoke("sealed_values_open", { account }),
-      set: (account, key, data) => invoke("sealed_values_set", { account, key, data }),
-      remove: (account, key) => invoke("sealed_values_remove", { account, key }),
-      clear: (account) => invoke("sealed_values_clear", { account }),
-    },
     chatSignIn: {
       finish: (id, profile, workspaceId) => invoke("chat_sign_in", { id, profile, workspaceId }),
       signOut: () => invoke("chat_sign_out"),

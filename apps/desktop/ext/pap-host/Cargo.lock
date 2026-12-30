@@ -837,12 +837,19 @@ dependencies = [
 name = "chat-host"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "chat-channel",
  "chat-records",
+ "hex",
+ "keyring-core",
  "nsh-core",
+ "private-fs",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-util",
+ "tracing",
  "uuid",
 ]
 
@@ -3882,7 +3889,6 @@ dependencies = [
  "auto-launch",
  "base64 0.23.1",
  "block2",
- "chacha20poly1305",
  "chat-host",
  "chat-recorder",
  "hex",
@@ -4291,6 +4297,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "pgp",
+ "private-fs",
  "reqwest",
  "schemars",
  "semver",
@@ -4311,6 +4318,17 @@ dependencies = [
  "ts-rs",
  "url",
  "uuid",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "private-fs"
+version = "0.17.0"
+dependencies = [
+ "backon",
+ "libc",
+ "tempfile",
+ "thiserror 2.0.24",
  "windows-sys 0.101.0",
 ]
 

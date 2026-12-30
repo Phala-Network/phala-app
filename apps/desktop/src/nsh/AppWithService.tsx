@@ -2,7 +2,7 @@
 // `App.tsx`. scripts/chat-entry.mjs writes the entry that calls it.
 import { askEntry } from "./chat/AskWindow";
 import { Chat } from "./chat/Chat";
-import { nativeVaultDevice, openNativeDevice } from "./chat/device-native";
+import { deviceValues, nativeVaultDevice, openNativeDevice } from "./chat/device-native";
 import { pdfReader } from "./chat/documents/pdf-native";
 import { restorePreferences } from "./chat/preferences";
 import type { Releases } from "./chat/service/channel";
@@ -14,14 +14,15 @@ import { start } from "./shell";
 
 export async function startWithService({ address, releases }: { address: string; releases: Releases }) {
   const [host] = await Promise.all([import("chat-host"), restorePreferences()]);
+  const values = deviceValues(host.ChatValues);
   // `api` is there once the window opens.
   const setup = () => {
-    const { chatSignIn, readPdf, saveFile, sealedValues } = api;
-    if (!chatSignIn || !sealedValues) throw new Error("The chat needs the desktop app.");
+    const { chatSignIn, readPdf, saveFile } = api;
+    if (!chatSignIn) throw new Error("The chat needs the desktop app.");
     return {
-      address, platform: nativePlatform(host, releases), device: nativeVaultDevice(sealedValues, host),
-      accounts: nativeSignIn({ ...api, ...chatSignIn }, sealedValues),
-      host: { saveFile, readPdf: readPdf && pdfReader(readPdf), openDevice: openNativeDevice(sealedValues) },
+      address, platform: nativePlatform(host, releases), device: nativeVaultDevice(values, host),
+      accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
+      host: { saveFile, readPdf: readPdf && pdfReader(readPdf), openDevice: openNativeDevice(values) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, view: (props) => (

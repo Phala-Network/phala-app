@@ -119,4 +119,4 @@ jobs:
         with: { name: desktop-pictures, path: "${{ runner.temp }}/desktop", if-no-files-found: ignore }
       - name: Keep a key in the Mac's own Keychain
         if: ${{ !cancelled() }}
-        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib sealed_values::tests::the_system_credential_store_keeps_a_key -- --ignored --exact
+        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact

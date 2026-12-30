@@ -11,7 +11,6 @@ mod distribution;
 mod dock;
 mod pdf;
 mod permission;
-mod sealed_values;
 mod supervision;
 mod tray;
 mod update;
@@ -33,7 +32,6 @@ use nsh_core::{
     file_dialog::{FileFilter, OpenDialog, SaveDialog},
     prelude::*,
 };
-use sealed_values::{credential_store, SealedValues};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
@@ -48,7 +46,7 @@ fn native(registry: &mut Registry) {
     // executable before Restart App. Linux then reports its path as "(deleted)".
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     nsh_core::restart::remember_program();
-    chat_host::sign_in_with(chat::sign_in);
+    chat_host::keep_values_with(chat::values);
     registry.module::<PapHost>();
     #[cfg(not(target_os = "macos"))]
     registry.module::<Microphone>();
@@ -539,49 +537,8 @@ async fn save(dialog: SaveDialog, content: String) -> Result<(), String> {
     }
     Ok(())
 }
-fn values() -> Result<&'static SealedValues, String> {
-    static VALUES: OnceLock<SealedValues> = OnceLock::new();
-    if let Some(values) = VALUES.get() {
-        return Ok(values);
-    }
-    let dir = desktop_core::paths::app_data_dir()?.join("chats");
-    Ok(VALUES.get_or_init(|| SealedValues::new(dir, credential_store())))
-}
-/// The sealed values of one account, for the chat's own storage.
-async fn sealed_values(name: &str, params: &Value) -> Result<Value, String> {
-    let name = name.to_owned();
-    let account: String = field(params, "account")?;
-    let key: Option<String> = field(params, "key")?;
-    let data: Option<String> = field(params, "data")?;
-    // The credential store may ask the user, so nothing else waits for it.
-    blocking(move || {
-        let values = values()?;
-        if account == chat::SIGN_IN {
-            return Err(INVALID.into());
-        }
-        let done = match (name.as_str(), key, data) {
-            ("sealed_values_open", None, None) => values.open(&account).map(|opened| json!(opened)),
-            ("sealed_values_set", Some(key), Some(data)) => {
-                values.set(&account, &key, &data).map(|()| Value::Null)
-            }
-            ("sealed_values_remove", Some(key), None) => {
-                values.remove(&account, &key).map(|()| Value::Null)
-            }
-            ("sealed_values_clear", None, None) => values.clear(&account).map(|()| Value::Null),
-            _ => return Err(INVALID.into()),
-        };
-        done.map_err(|error| {
-            tracing::warn!("Sealed values: {error}");
-            "What the chat keeps on this device could not be read or saved.".into()
-        })
-    })
-    .await
-}
 
 async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
-    if name.starts_with("sealed_values_") {
-        return Ok(sealed_values(name, &params).await?);
-    }
     let host = host().await;
     let client = host.0.clone();
     match name {

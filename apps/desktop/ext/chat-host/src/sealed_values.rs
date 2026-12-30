@@ -25,8 +25,8 @@ use chacha20poly1305::{
     aead::{Aead, Generate, Payload},
     Key, KeyInit, XChaCha20Poly1305, XNonce,
 };
-use desktop_core::private_fs::{create_or_repair_private_dir, publish, Publish};
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
+use private_fs::{create_or_repair_private_dir, publish, Publish};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -49,7 +49,7 @@ struct Item<'a> {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
-pub(crate) enum Opened {
+pub enum Opened {
     Ready {
         items: Vec<(String, String)>,
         /// Files that do not open: damaged, sealed with another key, or
@@ -66,34 +66,48 @@ pub(crate) enum Opened {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum KeyError {
+enum KeyError {
     Unavailable,
     Locked,
     Missing,
 }
 
-pub(crate) struct SealedValues {
+type OpenStore = Box<dyn Fn() -> Option<Arc<CredentialStore>> + Send + Sync>;
+
+pub struct SealedValues {
     dir: PathBuf,
+    open_store: OpenStore,
+    /// The lock also orders the writes.
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Opened with the first use, and again after a failure.
     store: Option<Arc<CredentialStore>>,
-    /// The keys of the accounts opened so far. The lock also orders the writes.
-    ciphers: Mutex<HashMap<String, XChaCha20Poly1305>>,
+    /// The keys of the accounts opened so far.
+    ciphers: HashMap<String, XChaCha20Poly1305>,
 }
 
 impl SealedValues {
-    pub(crate) fn new(dir: PathBuf, store: Option<Arc<CredentialStore>>) -> Self {
+    /// `open_store` gives the system's credential store, or nothing where there is none.
+    pub fn new(
+        dir: PathBuf,
+        open_store: impl Fn() -> Option<Arc<CredentialStore>> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             dir,
-            store,
-            ciphers: Mutex::default(),
+            open_store: Box::new(open_store),
+            state: Mutex::default(),
         }
     }
 
     /// Reads everything saved for an account, with a new key on its first use.
-    pub(crate) fn open(&self, account: &str) -> io::Result<Opened> {
-        let mut ciphers = self.lock();
+    pub fn open(&self, account: &str) -> io::Result<Opened> {
+        let mut state = self.lock();
         let dir = self.account_dir(account);
         let files = files(&dir)?;
-        let cipher = match self.cipher(account, files.is_empty()) {
+        let cipher = match self.cipher(&mut state, account, files.is_empty()) {
             Ok(cipher) => cipher,
             Err(KeyError::Unavailable) => return Ok(Opened::StoreUnavailable),
             Err(KeyError::Locked) => return Ok(Opened::Locked),
@@ -107,14 +121,14 @@ impl SealedValues {
                 None => unreadable += 1,
             }
         }
-        ciphers.insert(account.into(), cipher);
+        state.ciphers.insert(account.into(), cipher);
         Ok(Opened::Ready { items, unreadable })
     }
 
     /// Replaces an item in one step: a crash leaves the old one or the new one.
-    pub(crate) fn set(&self, account: &str, key: &str, data: &str) -> io::Result<()> {
-        let ciphers = self.lock();
-        let cipher = ciphers.get(account).ok_or_else(not_open)?;
+    pub fn set(&self, account: &str, key: &str, data: &str) -> io::Result<()> {
+        let state = self.lock();
+        let cipher = state.ciphers.get(account).ok_or_else(not_open)?;
         let dir = self.account_dir(account);
         create_or_repair_private_dir(&self.dir)?;
         create_or_repair_private_dir(&dir)?;
@@ -125,17 +139,17 @@ impl SealedValues {
         })
     }
 
-    pub(crate) fn remove(&self, account: &str, key: &str) -> io::Result<()> {
+    pub fn remove(&self, account: &str, key: &str) -> io::Result<()> {
         let _order = self.lock();
         remove(&self.account_dir(account).join(file_name(key)))
     }
 
     /// Deletes everything saved for an account, what does not open included.
     /// The key goes first: whatever remains of the files stays unreadable.
-    pub(crate) fn clear(&self, account: &str) -> io::Result<()> {
-        let mut ciphers = self.lock();
-        ciphers.remove(account);
-        if let Some(entry) = self.entry(account) {
+    pub fn clear(&self, account: &str) -> io::Result<()> {
+        let mut state = self.lock();
+        state.ciphers.remove(account);
+        if let Some(entry) = self.entry(&mut state, account) {
             match entry.delete_credential() {
                 Ok(()) | Err(KeyringError::NoEntry) => {}
                 Err(error) => tracing::warn!("Cannot delete the key of the sealed values: {error}"),
@@ -147,8 +161,8 @@ impl SealedValues {
         Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, XChaCha20Poly1305>> {
-        self.ciphers.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Named by a hash, as an account id may hold any character.
@@ -156,21 +170,41 @@ impl SealedValues {
         self.dir.join(digest(account))
     }
 
-    fn entry(&self, account: &str) -> Option<Entry> {
-        self.store
-            .as_ref()?
-            .build(SERVICE, &digest(account), None)
-            .ok()
+    fn entry(&self, state: &mut State, account: &str) -> Option<Entry> {
+        if state.store.is_none() {
+            state.store = (self.open_store)();
+        }
+        // In no backup and on no other device.
+        #[cfg(target_os = "ios")]
+        let modifiers = HashMap::from([("access-policy", "after-first-unlock-this-device-only")]);
+        #[cfg(target_os = "ios")]
+        let modifiers = Some(&modifiers);
+        #[cfg(not(target_os = "ios"))]
+        let modifiers = None;
+        let store = state.store.as_ref()?;
+        store.build(SERVICE, &digest(account), modifiers).ok()
     }
 
-    fn cipher(&self, account: &str, first_use: bool) -> Result<XChaCha20Poly1305, KeyError> {
-        let entry = self.entry(account).ok_or(KeyError::Unavailable)?;
+    fn cipher(
+        &self,
+        state: &mut State,
+        account: &str,
+        first_use: bool,
+    ) -> Result<XChaCha20Poly1305, KeyError> {
+        let entry = self.entry(state, account).ok_or(KeyError::Unavailable)?;
         let unavailable = |error: KeyringError| {
             tracing::warn!("Cannot use the system's credential store: {error}");
             KeyError::Unavailable
         };
         // Kept as text: KDE Wallet holds no binary secrets.
         let secret = match entry.get_password() {
+            // Android reports a Keystore that failed once as damaged data.
+            Err(KeyringError::BadEncoding(_) | KeyringError::BadDataFormat(..)) => {
+                entry.get_password()
+            }
+            secret => secret,
+        };
+        let secret = match secret {
             Ok(secret) => secret,
             Err(KeyringError::NoEntry) if first_use => {
                 let secret = hex::encode(Key::generate());
@@ -197,27 +231,6 @@ impl SealedValues {
         let mut key = Key::default();
         hex::decode_to_slice(secret, &mut key).map_err(|_| KeyError::Missing)?;
         Ok(XChaCha20Poly1305::new(&key))
-    }
-}
-
-/// The store that keeps the keys. The App Store build has the entitlements of
-/// a provisioning profile, which the data protection keychain needs; Apple
-/// recommends it over the login keychain where it can be used.
-pub(crate) fn credential_store() -> Option<Arc<CredentialStore>> {
-    #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
-    let store = apple_native_keyring_store::protected::Store::new();
-    #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
-    let store = apple_native_keyring_store::keychain::Store::new();
-    #[cfg(windows)]
-    let store = windows_native_keyring_store::Store::new();
-    #[cfg(target_os = "linux")]
-    let store = zbus_secret_service_keyring_store::Store::new();
-    match store {
-        Ok(store) => Some(store),
-        Err(error) => {
-            tracing::warn!("Cannot open the system's credential store: {error}");
-            None
-        }
     }
 }
 
@@ -324,7 +337,8 @@ mod tests {
     }
 
     fn values(dir: &Path, store: &Arc<CredentialStore>) -> SealedValues {
-        SealedValues::new(dir.join("chats"), Some(store.clone()))
+        let store = store.clone();
+        SealedValues::new(dir.join("chats"), move || Some(store.clone()))
     }
 
     fn ready(items: &[(&str, &str)], unreadable: usize) -> Opened {
@@ -447,7 +461,7 @@ mod tests {
     #[test]
     fn without_a_credential_store_nothing_is_written() {
         let temp = tempfile::tempdir().unwrap();
-        let none = SealedValues::new(temp.path().join("chats"), None);
+        let none = SealedValues::new(temp.path().join("chats"), || None);
         assert_eq!(none.open("alice").unwrap(), Opened::StoreUnavailable);
         assert!(none.set("alice", "one", "text").is_err());
 
@@ -495,7 +509,7 @@ mod tests {
         assert_eq!(lost.open("alice").unwrap(), Opened::KeyMissing);
         assert!(lost.set("alice", "one", "new").is_err());
 
-        let entry = first.entry("alice").unwrap();
+        let entry = first.entry(&mut first.lock(), "alice").unwrap();
         entry.set_password(&hex::encode(Key::generate())).unwrap();
         assert_eq!(first.open("alice").unwrap(), ready(&[], 1));
 
@@ -503,33 +517,5 @@ mod tests {
         lost.clear("alice").unwrap();
         assert_eq!(lost.open("alice").unwrap(), ready(&[], 0));
         lost.set("alice", "one", "new").unwrap();
-    }
-
-    /// The system's own store, with a throwaway account that is gone after it:
-    /// `cargo test --lib -- --ignored system_credential_store`. For CI and
-    /// containers, not for a machine whose key store somebody uses.
-    #[test]
-    #[ignore = "uses the system's credential store"]
-    fn the_system_credential_store_keeps_a_key() {
-        struct Cleared<'a>(&'a SealedValues, &'a str);
-        impl Drop for Cleared<'_> {
-            fn drop(&mut self) {
-                let _ = self.0.clear(self.1);
-            }
-        }
-        let temp = tempfile::tempdir().unwrap();
-        let account = format!("test-{}", std::process::id());
-        let store = credential_store().expect("a credential store");
-        let first = values(temp.path(), &store);
-        let cleared = Cleared(&first, &account);
-        assert_eq!(first.open(&account).unwrap(), ready(&[], 0));
-        first.set(&account, "one", "text").unwrap();
-        let again = values(temp.path(), &credential_store().unwrap());
-        assert_eq!(again.open(&account).unwrap(), ready(&[("one", "text")], 0));
-        drop(cleared);
-        assert!(matches!(
-            again.entry(&account).unwrap().get_password(),
-            Err(KeyringError::NoEntry)
-        ));
     }
 }

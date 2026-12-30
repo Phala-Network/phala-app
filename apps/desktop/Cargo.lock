@@ -4248,6 +4248,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "pgp",
+ "private-fs",
  "reqwest",
  "schemars",
  "semver",
@@ -4325,6 +4326,17 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "zbus",
+]
+
+[[package]]
+name = "private-fs"
+version = "0.17.0"
+dependencies = [
+ "backon",
+ "libc",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

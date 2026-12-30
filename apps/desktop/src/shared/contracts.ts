@@ -85,13 +85,6 @@ export interface DesktopApi {
     stop(): Promise<Uint8Array>;
     cancel(): Promise<void>;
   } | undefined;
-  /** Files sealed with a key in the system's key store, for `chat/device-native.ts`; desktop only. */
-  sealedValues: {
-    open(account: string): Promise<{ state: string; items?: [string, string][] }>;
-    set(account: string, key: string, data: string): Promise<void>;
-    remove(account: string, key: string): Promise<void>;
-    clear(account: string): Promise<void>;
-  } | undefined;
   /** The chat's own key, which stays on the native side; desktop only. */
   chatSignIn: {
     /** Takes the key of an account login that was authorized. */

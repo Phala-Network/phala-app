@@ -16,13 +16,20 @@ test-root = ["chat-channel/test-root", "dep:base64", "uuid/v4"]
 
 [dependencies]
 base64 = { version = "0.23", optional = true }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 chat-channel = { path = "../../chat-channel" }
 chat-recorder = { path = "../../chat-recorder", optional = true }
 chat-records = { path = "../../chat-records" }
+hex = "0.4"
+keyring-core = "1"
 nsh-core = "=0.10.0"
+private-fs = { path = "../../private-fs" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 tokio = { version = "1", features = ["rt", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
 uuid = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]

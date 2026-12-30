@@ -1,5 +1,5 @@
 //! Reading and setting a file's owner and DACL, for the checks and the
-//! owner-only files that need them (private files in [`crate::private_fs`],
+//! owner-only files that need them (the private files of this crate,
 //! the OpenClaw helper inspection in agent-bridge), and the user SIDs and SDDL
 //! security descriptors the local endpoint's named pipe uses. Policy stays
 //! with callers.
@@ -19,7 +19,7 @@ use std::{
     os::windows::{
         ffi::OsStrExt,
         fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     },
     path::Path,
     ptr::{null, null_mut},
@@ -99,10 +99,10 @@ impl Drop for LocalAllocation {
 }
 
 /// A self-relative security descriptor converted from SDDL.
-pub(crate) struct SecurityDescriptor(LocalAllocation);
+pub struct SecurityDescriptor(LocalAllocation);
 
 impl SecurityDescriptor {
-    pub(crate) fn from_sddl(sddl: &str) -> io::Result<Self> {
+    pub fn from_sddl(sddl: &str) -> io::Result<Self> {
         let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
         let mut descriptor = null_mut();
         if unsafe {
@@ -119,19 +119,19 @@ impl SecurityDescriptor {
         Ok(Self(LocalAllocation(descriptor)))
     }
 
-    pub(crate) fn as_ptr(&self) -> PSECURITY_DESCRIPTOR {
+    pub fn as_ptr(&self) -> PSECURITY_DESCRIPTOR {
         self.0 .0
     }
 }
 
 /// The user SID of an access token, copied out of it.
-pub(crate) struct Sid {
+pub struct Sid {
     storage: Vec<usize>,
 }
 
 impl Sid {
     /// The user of `token`, opened with `TOKEN_QUERY` access.
-    pub(crate) fn from_token(token: HANDLE) -> io::Result<Self> {
+    fn from_token(token: HANDLE) -> io::Result<Self> {
         let mut required = 0;
         unsafe {
             GetTokenInformation(token, TokenUser, null_mut(), 0, &mut required);
@@ -177,8 +177,14 @@ impl Sid {
     }
 
     /// The user this process runs as.
-    pub(crate) fn current_user() -> io::Result<Self> {
-        let token = open_process_token(unsafe { GetCurrentProcess() })?;
+    pub fn current_user() -> io::Result<Self> {
+        // SAFETY: this handle stands for the process itself, and is never closed.
+        Self::of_process(unsafe { BorrowedHandle::borrow_raw(GetCurrentProcess()) })
+    }
+
+    /// The user `process` runs as.
+    pub fn of_process(process: BorrowedHandle<'_>) -> io::Result<Self> {
+        let token = open_process_token(process.as_raw_handle())?;
         Self::from_token(token.as_raw_handle())
     }
 
@@ -186,18 +192,18 @@ impl Sid {
         self.storage.as_ptr().cast_mut().cast()
     }
 
-    pub(crate) fn same_as(&self, other: &Self) -> bool {
+    pub fn same_as(&self, other: &Self) -> bool {
         let equal = unsafe { EqualSid(self.as_ptr(), other.as_ptr()) };
         equal != FALSE
     }
 
-    pub(crate) fn string(&self) -> io::Result<String> {
+    pub fn string(&self) -> io::Result<String> {
         sid_string(self.as_ptr())
     }
 }
 
 /// Opens the access token of `process` for [`Sid::from_token`].
-pub(crate) fn open_process_token(process: HANDLE) -> io::Result<OwnedHandle> {
+fn open_process_token(process: HANDLE) -> io::Result<OwnedHandle> {
     let mut token = null_mut();
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == FALSE {
         return Err(io::Error::last_os_error());

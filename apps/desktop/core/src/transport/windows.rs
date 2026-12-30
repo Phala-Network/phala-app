@@ -8,7 +8,7 @@ use std::{
     io,
     os::windows::{
         ffi::OsStrExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -17,7 +17,7 @@ use std::{
 use crate::{
     brand::APP_IDENTIFIER,
     lock::InstanceLock,
-    windows_acl::{open_process_token, SecurityDescriptor, Sid},
+    windows_acl::{SecurityDescriptor, Sid},
 };
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
@@ -154,8 +154,7 @@ fn authenticate_process(process_id: u32) -> io::Result<()> {
     }
     // SAFETY: OpenProcess returned a unique owned kernel handle.
     let process = unsafe { OwnedHandle::from_raw_handle(process.cast()) };
-    let token = open_process_token(process.as_raw_handle())?;
-    let peer = Sid::from_token(token.as_raw_handle())?;
+    let peer = Sid::of_process(process.as_handle())?;
     if !peer.same_as(&Sid::current_user()?) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

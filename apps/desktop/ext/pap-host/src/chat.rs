@@ -1,47 +1,44 @@
-//! The sign-in of the chat: a key of its own, apart from the profiles. It is
-//! sealed like the chat's other secrets, and never goes to the renderer.
+//! What the chat needs of the desktop: where its secrets are kept, and its
+//! sign-in, a key of its own apart from the profiles.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 
-use chat_host::{Credential, SignIn};
+use chat_host::{Credential, SealedValues, SignIn};
 use desktop_core::{
     client::CallError,
     contracts::ServiceProvider,
     protocol::rpc,
     ui_api::{self, blocking, Backend},
 };
+use keyring_core::CredentialStore;
 use serde_json::Value;
 
-use crate::{field, sealed_values::Opened, values};
+use crate::field;
 
-/// Its place among the sealed values. The renderer cannot ask for this one.
-pub(crate) const SIGN_IN: &str = "chat sign-in";
-const CREDENTIAL: &str = "credential";
-
-/// What this run of the app knows. Without a key store it is all there is.
-static HELD: Mutex<Option<Credential>> = Mutex::new(None);
-
-fn hold(credential: Option<Credential>) {
-    *HELD.lock().unwrap_or_else(PoisonError::into_inner) = credential;
+/// Where the chat keeps what only this device has.
+pub(crate) fn values() -> Result<SealedValues, String> {
+    let dir = desktop_core::paths::app_data_dir()?.join("chats");
+    Ok(SealedValues::new(dir, credential_store))
 }
 
-/// May wait for the system's key store.
-pub(crate) fn sign_in() -> SignIn {
-    if let Some(credential) = &*HELD.lock().unwrap_or_else(PoisonError::into_inner) {
-        return SignIn::In(credential.clone());
-    }
-    let items = match values().map(|values| values.open(SIGN_IN)) {
-        Ok(Ok(Opened::Ready { items, .. })) => items,
-        Ok(Ok(Opened::StoreUnavailable | Opened::KeyMissing)) => return SignIn::Out,
-        _ => return SignIn::Locked,
-    };
-    let kept = items.into_iter().find(|(key, _)| key == CREDENTIAL);
-    match kept.and_then(|(_, kept)| serde_json::from_str::<Credential>(&kept).ok()) {
-        Some(credential) => {
-            hold(Some(credential.clone()));
-            SignIn::In(credential)
+/// The store that keeps the keys. The App Store build has the entitlements of
+/// a provisioning profile, which the data protection keychain needs; Apple
+/// recommends it over the login keychain where it can be used.
+fn credential_store() -> Option<Arc<CredentialStore>> {
+    #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+    let store = apple_native_keyring_store::protected::Store::new();
+    #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+    let store = apple_native_keyring_store::keychain::Store::new();
+    #[cfg(windows)]
+    let store = windows_native_keyring_store::Store::new();
+    #[cfg(target_os = "linux")]
+    let store = zbus_secret_service_keyring_store::Store::new();
+    match store {
+        Ok(store) => Some(store),
+        Err(error) => {
+            tracing::warn!("Cannot open the system's credential store: {error}");
+            None
         }
-        None => SignIn::Out,
     }
 }
 
@@ -58,34 +55,12 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
         issuer: issuer(provider)?.to_owned(),
         token: token.into(),
     };
-    hold(Some(credential.clone()));
-    blocking(move || {
-        let kept = serde_json::to_string(&credential).map_err(|_| crate::FAILED)?;
-        let values = values()?;
-        let failed = |error| format!("The sign-in could not be saved: {error}");
-        if let Opened::KeyMissing = values.open(SIGN_IN).map_err(failed)? {
-            values.clear(SIGN_IN).map_err(failed)?;
-        }
-        // Without a key store it stays until the app ends.
-        if let Opened::Ready { .. } = values.open(SIGN_IN).map_err(failed)? {
-            values.set(SIGN_IN, CREDENTIAL, &kept).map_err(failed)?;
-        }
-        Ok(())
-    })
-    .await?;
+    blocking(move || chat_host::keep_sign_in(credential)).await?;
     Ok(())
 }
 
 pub(crate) async fn sign_out(client: &impl Backend) -> Result<(), CallError> {
-    let left = blocking(|| {
-        let left = sign_in();
-        hold(None);
-        values()?
-            .clear(SIGN_IN)
-            .map_err(|error| format!("The sign-in could not be deleted: {error}"))?;
-        Ok(left)
-    })
-    .await?;
+    let left = blocking(chat_host::forget_sign_in).await?;
     if let SignIn::In(Credential { issuer, token }) = left {
         let provider = match issuer.as_str() {
             "phala" => ServiceProvider::Phala,
@@ -109,5 +84,58 @@ fn issuer(provider: ServiceProvider) -> Result<&'static str, String> {
         ServiceProvider::Phala => Ok("phala"),
         ServiceProvider::Redpill => Ok("redpill"),
         ServiceProvider::Custom => Err("The chat needs an account of Phala or RedPill.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chat_host::Opened;
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+
+    /// The system's own store, with a throwaway account that is gone after it:
+    /// `cargo test --lib -- --ignored system_credential_store`. For CI and
+    /// containers, not for a machine whose key store somebody uses.
+    #[test]
+    #[ignore = "uses the system's credential store"]
+    fn the_system_credential_store_keeps_a_key() {
+        struct Cleared<'a>(&'a SealedValues, &'a str);
+        impl Drop for Cleared<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.clear(self.1);
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let account = format!("test-{}", std::process::id());
+        let store = credential_store().expect("a credential store");
+        let values = |store: &Arc<CredentialStore>| {
+            let store = store.clone();
+            SealedValues::new(temp.path().join("chats"), move || Some(store.clone()))
+        };
+        let ready = |items: &[(&str, &str)]| Opened::Ready {
+            items: items
+                .iter()
+                .map(|(key, data)| (key.to_string(), data.to_string()))
+                .collect(),
+            unreadable: 0,
+        };
+        let first = values(&store);
+        let cleared = Cleared(&first, &account);
+        assert_eq!(first.open(&account).unwrap(), ready(&[]));
+        first.set(&account, "one", "text").unwrap();
+        let again = values(&credential_store().unwrap());
+        assert_eq!(again.open(&account).unwrap(), ready(&[("one", "text")]));
+        // Installed apps find their keys by these names.
+        let name = hex::encode(Sha256::digest(&account));
+        let entry = store
+            .build("org.dstack.private-ai-proxy.chat", &name, None)
+            .unwrap();
+        assert!(entry.get_password().is_ok());
+        drop(cleared);
+        assert!(matches!(
+            entry.get_password(),
+            Err(keyring_core::Error::NoEntry)
+        ));
     }
 }

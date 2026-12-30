@@ -19,7 +19,6 @@ pub mod lock;
 pub mod logging;
 pub mod maintenance;
 pub mod paths;
-pub mod private_fs;
 pub mod protection;
 pub mod protocol;
 #[cfg(feature = "server")]
@@ -31,8 +30,10 @@ pub mod ui_api;
 mod ui_methods;
 pub mod updates;
 pub mod usage;
+
+pub use private_fs;
 #[cfg(windows)]
-pub mod windows_acl;
+pub use private_fs::windows_acl;
 
 /// Seconds since the Unix epoch; 0 if the system clock is set before it.
 pub fn now_secs() -> u64 {

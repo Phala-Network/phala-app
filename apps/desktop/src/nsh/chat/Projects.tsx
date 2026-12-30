@@ -1,0 +1,141 @@
+// Projects: chats with a purpose in common, whose replies all follow the same instructions and read the same files.
+import { announce, signal, Text, View } from "nsh";
+import { Button, Field, Icon, icons, Label, PressTarget, Sheet, TextArea, type ActionSection } from "../ui";
+import { confirmed } from "../ui/alert";
+import { AttachmentChip, ReadingChip } from "./AttachmentChip";
+import { pickFiles, readSource, roomFor } from "./attachments";
+import { sizeOf } from "./documents/document";
+import type { ProjectDraft } from "./engine/engine";
+import type { Conversation, Project } from "./engine/types";
+import { t } from "./i18n";
+import type { ChatStore } from "./store";
+import type { Reading } from "./unsent";
+
+const MAX_NAME = 80;
+const MAX_INSTRUCTIONS = 4000;
+const MAX_FILES = 20;
+
+export const textSizeOf = ({ files }: Pick<Project, "files">) => files.reduce((size, { textSize }) => size + textSize, 0);
+
+/** What can be done with a project. */
+export const projectActions = (store: ChatStore, project: Project, { onCreate, onEdit }: { onCreate: () => void; onEdit: () => void }): readonly ActionSection[] => [
+  { actions: [
+    { label: t("page.newChat"), icon: icons.squarePen, symbol: "square.and.pencil", onSelect: onCreate },
+    { label: t("project.edit"), icon: icons.pencil, symbol: "pencil", onSelect: onEdit },
+  ] },
+  { actions: [{ label: t("project.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => void removeProject(store, project) }] },
+];
+
+async function removeProject(store: ChatStore, { id, name }: Project) {
+  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id);
+}
+
+/** Makes a project, or changes one. Nothing is stored before the user saves. */
+export function ProjectSheet(props: { store: ChatStore; project?: Project; onSaved: (project: Project) => void; onClose: () => void }) {
+  const { store, project } = props;
+  const name = signal(project?.name ?? "");
+  const instructions = signal(project?.instructions ?? "");
+  const files = signal<ProjectDraft["files"]>(project?.files ?? []);
+  const reading = signal<Reading | undefined>(undefined);
+  const problems = signal<readonly string[]>([]);
+  const saving = signal(false);
+
+  const add = async () => {
+    problems.set([]);
+    const problem = (text: string) => problems.update((all) => [...all, text]);
+    const sources = await pickFiles(MAX_FILES - files().length).catch(() => { problem(t("attach.unread")); return []; });
+    for (const source of sources) {
+      const abort = new AbortController();
+      const mark = { id: crypto.randomUUID(), name: source.name, cancel: () => abort.abort() };
+      reading.set(mark);
+      try {
+        const file = await readSource(source, {
+          signal: abort.signal, room: roomFor([], store.selectedModel(), textSizeOf({ files: files() })), readPdf: store.readPdf,
+          onPage: (read, of) => reading.set({ ...mark, pages: { read, of } }),
+        });
+        if (typeof file === "string") problem(file);
+        else if (file.type === "image") problem(t("project.noImages", { name: file.name }));
+        else {
+          const { type: _, ...document } = file;
+          files.update((all) => [...all, { ...document, textSize: sizeOf(file.text) }]);
+        }
+      } catch {
+        // The user took it off again.
+      }
+    }
+    reading.set(undefined);
+  };
+  const save = async () => {
+    if (!name().trim() || saving() || reading()) return;
+    saving.set(true);
+    try {
+      props.onSaved(await store.engine.saveProject({ name: name(), instructions: instructions(), files: files() }, project?.id));
+      props.onClose();
+    } catch {
+      problems.set([t("project.failed")]);
+      saving.set(false);
+    }
+  };
+  return (
+    <Sheet open title={t(project ? "project.edit" : "project.new")} onClose={props.onClose} footer={<>
+      <Button label={t("common.cancel")} onPress={props.onClose} />
+      <Button variant="primary" label={t(project ? "common.save" : "project.create")} loading={saving()} disabled={!name().trim() || Boolean(reading())} onPress={() => void save()} />
+    </>}>
+      <View class="gap-5">
+        <Field autoFocus={!project} label={t("project.name")} placeholder={t("project.nameExample")} maxLength={MAX_NAME} value={name()} onChange={name.set} />
+        <View class="gap-2">
+          <Label text={t("project.instructions")} />
+          <TextArea label={t("project.instructions")} placeholder={t("project.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS} onChange={instructions.set} />
+        </View>
+        <View class="items-start gap-2">
+          <Label text={t("project.files")} />
+          <Text class="text-sm text-muted-foreground">{t("project.filesAbout")}</Text>
+          <If when={files().length || reading()}>
+            <View class="flex-row flex-wrap gap-2">
+              <Each of={files()} key={({ id }) => id}>
+                {(file) => <AttachmentChip attachment={{ text: "", ...file(), type: "file" }} onRemove={() => files.update((all) => all.filter(({ id }) => id !== file().id))} />}
+              </Each>
+              <If when={reading()}>{(item) => <ReadingChip reading={item()} />}</If>
+            </View>
+          </If>
+          <Button label={t("project.addFiles")} icon={icons.paperclip} disabled={Boolean(reading()) || files().length >= MAX_FILES} onPress={() => void add()} />
+          <Each of={problems()}>{(problem) => <Text role="alert" class="text-sm text-destructive">{problem()}</Text>}</Each>
+        </View>
+      </View>
+    </Sheet>
+  );
+}
+
+/** Puts a chat into one of the projects, or out of them. */
+export function MoveSheet(props: { store: ChatStore; conversation: Conversation; onClose: () => void }) {
+  const { store, conversation } = props;
+  const places = () => [{ id: undefined, name: t("project.none") }, ...store.projects()];
+  const current = () => store.projects().find(({ id }) => id === conversation.project)?.id;
+  const move = (id: string | undefined, name: string) => {
+    store.engine.setProject(conversation.id, id);
+    announce(t("project.moved", { name }));
+    props.onClose();
+  };
+  return (
+    <Sheet open title={t("project.move")} onClose={props.onClose} footer={<Button label={t("common.cancel")} onPress={props.onClose} />}>
+      <View role="radiogroup" accessibilityLabel={t("project.move")}>
+        <Each of={places()} key={({ id }) => id ?? ""}>
+          {(place) => (
+            <PressTarget role="radio" accessibilityLabel={place().name} accessibilityState={{ checked: place().id === current() }} onPress={() => move(place().id, place().name)}
+              class="min-h-(--height-row) flex-row items-center gap-2.5 rounded-xl px-2.5 hover:bg-accent">
+              <View class="size-4">{place().id ? <Icon source={icons.folder} muted /> : undefined}</View>
+              <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{place().name}</Text>
+              <If when={place().id === current()}><Icon source={icons.check} /></If>
+            </PressTarget>
+          )}
+        </Each>
+      </View>
+    </Sheet>
+  );
+}
+
+/** What a new chat of a project says about it. */
+export function projectAbout({ instructions, files }: Project): string {
+  if (files.length) return t(instructions ? "project.aboutBoth" : "project.aboutFiles");
+  return t(instructions ? "project.aboutInstructions" : "project.aboutEmpty");
+}

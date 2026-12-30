@@ -257,6 +257,8 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
+  /** The project it is in. One that is gone counts as none. */
+  project?: string;
   /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */
   imported?: { from: ImportSource; id: string; at: number };
   /** Kept in memory only, and gone once the user leaves it. */
@@ -280,6 +282,21 @@ export interface Conversation {
   chosen: Readonly<Record<string, string>>;
 }
 
+/** A document of a project. Its text is kept apart and read when a chat needs it. */
+export type ProjectFile = Omit<FilePart, "type" | "text"> & {
+  /** Bytes of the text that models read. */
+  textSize: number;
+};
+
+/** Chats with a purpose in common, and what every reply in them is to know. */
+export interface Project {
+  id: string;
+  name: string;
+  instructions: string;
+  files: readonly ProjectFile[];
+  createdAt: number;
+}
+
 export interface ChatSettings {
   /** What the user wants every reply to know or follow. */
   instructions: string;
@@ -289,6 +306,7 @@ export interface ChatSettings {
 
 export interface ChatState {
   conversations: readonly Conversation[];
+  projects: readonly Project[];
   selectedId: string;
   /** The channel every message of this session is encrypted to. */
   channel: Channel;
@@ -333,6 +351,8 @@ export interface Turn {
   /** The summary of what came before `messages`. */
   summary?: string;
   instructions?: string;
+  /** The documents of the chat's project. */
+  files?: readonly FilePart[];
   /** The last message is a reply that ended early: go on where it ends, and add to its parts. */
   resume?: boolean;
   /** The last message is a reply to write again: what should be different. */

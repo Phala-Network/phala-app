@@ -65,9 +65,10 @@ export interface ChatStorage {
    * the one before it, and `ChatError` with `busy` for a reply the service still writes.
    */
   write(record: ChatRecord): Promise<void>;
-  /** An image, kept apart from its message and never replaced. */
+  /** An image or the text of a project's file, kept apart from what names it and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;
+  removeBlob(chat: string, id: string): Promise<void>;
   /**
    * Deletes messages for good, all in one step: writes these shells over them, and
    * removes the images and the summaries named. Throws `RevisionConflict`, or
@@ -165,6 +166,7 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       await takesNew(chat);
       await values.setItem(image(chat, id), data);
     },
+    removeBlob: (chat, id) => values.removeItem(image(chat, id)),
     erase(chat, { messages, images, compactions }) {
       const written = last.then(async () => {
         await takesNew(chat);

@@ -116,6 +116,9 @@ export function createChatStore(options: ChatStoreOptions) {
   const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
   const messages = computed(() => activePath(selected()));
 
+  const projects = computed(() => [...state().projects].sort((a, b) => a.createdAt - b.createdAt));
+  const project = computed(() => projects().find(({ id }) => id === selected().project));
+
   // A conversation keeps its model. A new one starts with the last choice.
   const preferred = signal(options.model ?? "");
   const picked = signal<Readonly<Record<string, string>>>({});
@@ -164,6 +167,9 @@ export function createChatStore(options: ChatStoreOptions) {
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
+    projects,
+    /** That of the open chat. */
+    project,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */

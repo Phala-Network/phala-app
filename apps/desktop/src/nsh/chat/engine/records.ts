@@ -2,10 +2,10 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatRecord, type ChatStorage, type DeleteDate, RevisionConflict } from "./storage";
-import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, mergeHead, mergeMessage, recordsOf } from "./stored";
+import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isProject, mergeHead, mergeMessage, mergeProject, recordsOf, type StoredProject } from "./stored";
 import { isUsable } from "./compaction";
 import { covers, eraseFrom, shellOf, withFollowing } from "./tree";
-import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Message, type TurnStore } from "./types";
+import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Message, type Project, type TurnStore } from "./types";
 
 export interface RecordsOptions {
   storage: ChatStorage;
@@ -35,6 +35,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const storedMessages = new Map<string, Message>();
   const heads = new Map<string, Head>();
   const images = new Set<string>();
+  const projects = new Map<string, StoredProject>();
   const place = (chat: string, id: string) => `${chat}/${id}`;
   const noteStored = (message: Message) => {
     const first = !storedMessages.has(message.id);
@@ -148,10 +149,19 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     settings = await put(account, account, { ...settings, ...change }, encode, (theirs) => ({ ...theirs, ...change }));
   };
 
+  /** Every chat, also one this version cannot read. */
+  const chatHeads = async () => (await storage.heads()).filter(({ chat, data }) => {
+    if (chat === account) return false;
+    try {
+      return !isProject(decode<Head | StoredProject>(data));
+    } catch {
+      return true;
+    }
+  });
+
   /** By what is stored now: another device may have written in a chat. */
   const setDates = async (days: number | undefined, now: number) => {
-    const dates = (await storage.heads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
-      if (chat === account) return [];
+    const dates = (await chatHeads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
       let head: Head;
       try {
         head = decode<Head>(data);
@@ -186,6 +196,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     async load() {
       const conversations: Conversation[] = [];
       const unfinished: string[] = [];
+      const found: Project[] = [];
       let unreadable = 0;
       for (const record of await storage.heads()) {
         try {
@@ -194,7 +205,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
             settings = decode<ChatSettings>(record.data);
             continue;
           }
-          const head = decode<Head>(record.data);
+          const head = decode<Head | StoredProject>(record.data);
+          if (isProject(head)) {
+            projects.set(record.chat, head);
+            const { kind: _, ...project } = head;
+            found.push({ id: record.chat, ...project });
+            continue;
+          }
           heads.set(record.chat, head);
           conversations.push({ id: record.chat, ...headOf(head), binnedUntil: record.binnedUntil, deleteAt: record.deleteAt, messages: [], body: "absent" });
           if (head.unfinished) unfinished.push(record.chat);
@@ -202,7 +219,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!record.binnedUntil) unreadable += 1;
         }
       }
-      return { conversations, unfinished, settings, unreadable };
+      return { conversations, projects: found, unfinished, settings, unreadable };
     },
 
     /** One chat's messages with their images, oldest first, and the summaries of them. */
@@ -360,8 +377,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** Puts every chat into the bin, those this version cannot read included. */
     binAll: () => enqueue("all", async () => {
-      for (const { chat, binnedUntil } of await storage.heads()) {
-        if (chat === account || binnedUntil) continue;
+      for (const { chat, binnedUntil } of await chatHeads()) {
+        if (binnedUntil) continue;
         const until = await storage.bin(chat);
         update(chat, (conversation) => ({ ...conversation, binnedUntil: until }));
       }
@@ -372,11 +389,32 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       for (const { chat, binnedUntil } of await storage.heads()) if (binnedUntil) await storage.remove(chat);
     }),
 
+    /** Deletes a chat, or a project with its files. */
     remove: (id: string) => enqueue(id, () => storage.remove(id)),
+
+    /** Stores a project, with the texts of the files that are new. The files are there before the project names them. */
+    saveProject: ({ id, ...project }: Project, texts: ReadonlyMap<string, string>) => inTurn(async () => {
+      const ours: StoredProject = { ...projects.get(id), ...project, kind: "project" };
+      const base = projects.get(id) ?? ours;
+      for (const [file, text] of texts) await storage.writeBlob(id, file, text);
+      const stored = await put(id, id, ours, encode, (theirs, mine) => mergeProject(base, theirs, mine));
+      projects.set(id, stored);
+      const gone = base.files.filter((file) => !stored.files.some((kept) => kept.id === file.id));
+      // What stays behind only takes room.
+      for (const file of gone) await storage.removeBlob(id, file.id).catch(() => {});
+      const { kind: _, ...saved } = stored;
+      return { id, ...saved };
+    }),
+
+    async projectFile(project: string, file: string): Promise<string> {
+      const text = await storage.readBlob(project, file);
+      if (text === undefined) throw new ChatError("notFound", "A file of the project is missing.");
+      return text;
+    },
 
     /** Removes every chat, those this version cannot read included. */
     removeAll: () => enqueue("all", async () => {
-      for (const { chat } of await storage.heads()) if (chat !== account) await storage.remove(chat);
+      for (const { chat } of await chatHeads()) await storage.remove(chat);
       unsaved.clear();
     }),
 

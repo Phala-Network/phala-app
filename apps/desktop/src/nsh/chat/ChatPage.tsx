@@ -4,11 +4,12 @@ import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons } from "../ui";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
-import { Composer, receive } from "./Composer";
+import { Composer, type Editing, receive } from "./Composer";
 import { ConversationList, UnreadDot } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
 import { RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
+import { attachmentsOf, textOf } from "./engine/tree";
 import type { Conversation, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { ProtectionSheet } from "./Protection";
@@ -50,8 +51,17 @@ export function ChatPage(props: {
   const written = () => store.messages().length > 0 || Boolean(selected().body);
   const title = () => selected().temporary ? t("page.temporary") : selected().title || t("page.newChat");
 
+  const queued = () => store.unsent.queue().find(({ id }) => id === store.unsent.editing());
+  const endEditing = () => { editing.set(undefined); store.unsent.editing.set(undefined); };
+  const change = (): Editing | undefined => {
+    const message = editing();
+    if (message) return { text: textOf(message), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => store.engine.edit(message.id, text, store.model()) };
+    const item = queued();
+    return item && { text: item.text, attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
+  };
+
   let focusMessage = () => {};
-  const create = () => { editing.set(undefined); drawer.set(false); store.engine.create(); focusMessage(); };
+  const create = () => { endEditing(); drawer.set(false); store.engine.create(); focusMessage(); };
   bindShortcuts({
     create, focusMessage: () => focusMessage(),
     search: () => { drawer.set(false); searching.set(true); },
@@ -78,7 +88,7 @@ export function ChatPage(props: {
 
   const sidebar = (onChosen?: () => void) => <>
     <ConversationList store={store} wide={wide()} onRename={(conversation) => { onChosen?.(); renaming.set(conversation); }}
-      onSearch={() => { onChosen?.(); searching.set(true); }} onChosen={() => { editing.set(undefined); onChosen?.(); }} />
+      onSearch={() => { onChosen?.(); searching.set(true); }} onChosen={() => { endEditing(); onChosen?.(); }} />
     <AccountMenu store={props.accounts} account={props.account} onSettings={() => { onChosen?.(); settings.set(true); }}
       onShortcuts={hasKeyboard() ? () => { onChosen?.(); shortcuts.set(true); } : undefined} />
   </>;
@@ -91,7 +101,7 @@ export function ChatPage(props: {
         </If>
         <View class="min-w-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
           onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
-          onFileDrop={({ files, uris }) => { dropping.set(false); if (!editing()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
+          onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
           <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-2" style={{ paddingRight: titleBar().right + 8 }}>
             <If when={!wide()}>
               <View>
@@ -113,7 +123,7 @@ export function ChatPage(props: {
                 <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create(true)} />
               </If>
             }>
-              <IconButton ghost label={t("page.leaveTemporary")} icon={icons.x} onPress={() => { editing.set(undefined); store.engine.create(); }} />
+              <IconButton ghost label={t("page.leaveTemporary")} icon={icons.x} onPress={() => { endEditing(); store.engine.create(); }} />
             </If>
           </View>
           <Each of={[selected().id]}>
@@ -123,10 +133,10 @@ export function ChatPage(props: {
                 <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} actions={{
                   busy: store.streaming,
                   ready: store.ready,
-                  edit: editing.set,
+                  edit: (message) => { endEditing(); editing.set(message); },
                   retry: (reply) => store.engine.retry(reply.id, store.model()),
                   resume: (reply) => store.engine.resume(reply.id),
-                  switchVersion: (message, step) => { editing.set(undefined); store.engine.switchVersion(message.id, step); },
+                  switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
                   openBilling: () => void props.accounts.openBilling(),
                 }} />
                 </If>
@@ -134,8 +144,8 @@ export function ChatPage(props: {
             )}
           </Each>
           {/* A draft belongs to its conversation, or to the message being edited. */}
-          <Each of={[editing()?.id ?? selected().id]}>
-            {() => <Composer store={store} editing={editing()} onEditEnd={() => editing.set(undefined)} onFocusable={(focus) => { focusMessage = focus; }} />}
+          <Each of={[editing()?.id ?? queued()?.id ?? selected().id]}>
+            {() => <Composer store={store} editing={change()} onEditEnd={endEditing} onFocusable={(focus) => { focusMessage = focus; }} />}
           </Each>
           <If when={dropping()}>
             <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -149,7 +159,7 @@ export function ChatPage(props: {
         backdropClass="bg-neutral-950/40" popupClass="h-full w-72 border-r border-border bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         {sidebar(() => drawer.set(false))}
       </Drawer>
-      <If when={searching()}><SearchDialog store={store} onClose={() => { editing.set(undefined); searching.set(false); }} /></If>
+      <If when={searching()}><SearchDialog store={store} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>

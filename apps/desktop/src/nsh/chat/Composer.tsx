@@ -1,14 +1,15 @@
-import { effect, keymap, platform, signal, Text, View, type InputRef } from "nsh";
+import { announce, effect, keymap, platform, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import type { Tone } from "../../shared/contracts";
 import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
-import { attachmentsOf, textOf } from "./engine/tree";
-import type { UserMessage } from "./engine/types";
+import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
-import type { ChatStore, ComposerDraft } from "./store";
+import { Queue } from "./Queue";
+import type { ChatStore } from "./store";
+import type { ComposerDraft } from "./unsent";
 
 const LINE = 24;
 
@@ -32,23 +33,23 @@ export async function addAttachments(store: ChatStore, choose: (limit: number) =
   const add = (problem: string) => problems.update((all) => [...all, problem]);
   try {
     // Marked before anything is awaited: the user may open another chat while a dialog is up.
-    const limit = MAX_ATTACHMENTS - countOf(store.draft());
+    const limit = MAX_ATTACHMENTS - countOf(store.unsent.draft());
     const sources = await choose(limit);
     if (sources.length > limit) add(t("attach.tooMany", { count: MAX_ATTACHMENTS }));
     for (const source of sources.slice(0, limit)) {
       const id = crypto.randomUUID();
       const abort = new AbortController();
-      const end = () => store.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id) }));
-      store.writeDraft((draft) => ({ ...draft, reading: [...draft.reading, { id, name: source.name, cancel: () => { abort.abort(); end(); } }] }));
+      const end = () => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id) }));
+      store.unsent.writeDraft((draft) => ({ ...draft, reading: [...draft.reading, { id, name: source.name, cancel: () => { abort.abort(); end(); } }] }));
       queue = queue.then(async () => {
         if (abort.signal.aborted) return;
         const result = await readSource(source, {
-          signal: abort.signal, room: roomFor(store.draft().attachments, store.selectedModel()), readPdf: store.readPdf,
-          onPage: (read, of) => store.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
+          signal: abort.signal, room: roomFor(store.unsent.draft().attachments, store.selectedModel()), readPdf: store.readPdf,
+          onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
         });
         if (typeof result === "string") { end(); add(result); }
         // It takes the place of its own mark.
-        else store.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
+        else store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
       }).catch(() => {});
     }
   } catch {
@@ -59,11 +60,23 @@ export async function addAttachments(store: ChatStore, choose: (limit: number) =
 export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttachments(store, async () =>
   [...files.map(sourceOf), ...await Promise.all(uris.map(sourceOfUri))]);
 
-/** Writes a new message, or another version of `editing`. */
-export function Composer(props: { store: ChatStore; editing?: UserMessage; onEditEnd: () => void; /** Hands out how to put the caret in the field. */ onFocusable?: (focus: () => void) => void }) {
+/** What the field changes instead of the draft. */
+export interface Editing {
+  text: string;
+  /** They stay as they are. */
+  attachments: readonly Attachment[];
+  /** Says what is being changed. */
+  note: string;
+  /** It only waits here: saving sends nothing. */
+  queued?: boolean;
+  save: (text: string) => void;
+}
+
+/** Writes a new message, or changes `editing`. */
+export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd: () => void; /** Hands out how to put the caret in the field. */ onFocusable?: (focus: () => void) => void }) {
   const { store } = props;
   problems.set([]);
-  const edited = signal(props.editing ? textOf(props.editing) : "");
+  const edited = signal(props.editing?.text ?? "");
   const height = signal(LINE);
   let input: InputRef | undefined;
 
@@ -75,38 +88,44 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
   });
   props.onFocusable?.(() => input?.focus());
 
-  const text = () => props.editing ? edited() : store.draft().text;
+  const text = () => props.editing ? edited() : store.unsent.draft().text;
   const setText = (value: string) => {
     if (props.editing) edited.set(value);
-    else store.writeDraft((draft) => ({ ...draft, text: value }));
+    else store.unsent.writeDraft((draft) => ({ ...draft, text: value }));
   };
-  const attachments = () => props.editing ? attachmentsOf(props.editing) : store.draft().attachments;
+  const attachments = () => props.editing?.attachments ?? store.unsent.draft().attachments;
   const remove = (id: string) => {
     problems.set([]);
-    store.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
+    store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
   const wrongModel = () => attachments().some(({ type }) => type === "image") && store.selectedModel()?.acceptsImages === false;
-  const canSend = () => store.ready() && !wrongModel() && Boolean(text().trim() || attachments().length);
+  const written = () => !wrongModel() && Boolean(text().trim() || attachments().length);
+  /** The message waits for the reply being written. */
+  const queues = () => !props.editing && store.unsent.writing();
+  const canSend = () => written() && (props.editing?.queued || queues() || store.ready());
 
   const send = () => {
-    if (!canSend() || store.streaming()) return;
-    if (props.editing) store.engine.edit(props.editing.id, text(), store.model());
-    else if (!store.sendDraft()) return;
+    if (!canSend() || (props.editing && !props.editing.queued && store.streaming())) return;
+    if (props.editing) props.editing.save(text());
+    else if (!queues()) { if (!store.sendDraft()) return; }
+    else if (store.unsent.enqueueDraft(store.model())) announce(t("queue.added"));
+    else return;
     problems.set([]);
     // An input method may still be composing: end it, so the field shows the empty draft.
     input?.commitComposition();
     if (props.editing) props.onEditEnd();
   };
-  const reading = () => props.editing ? [] : store.draft().reading;
-  const full = () => countOf(store.draft()) >= MAX_ATTACHMENTS;
+  const reading = () => props.editing ? [] : store.unsent.draft().reading;
+  const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pb-3 pt-1">
       <Blocker store={store} />
+      <Queue store={store} />
       <View class="gap-1 rounded-3xl border border-input bg-card p-1.5 shadow-xs" classList={{ "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
-            <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("composer.editing")}</Text>
+            <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
@@ -157,8 +176,11 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
             </Menu>
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
-          <If when={store.streaming()} else={<IconButton primary label={t("composer.send")} icon={icons.arrowUp} disabled={!canSend()} onPress={send} />}>
+          <If when={store.streaming() && !props.editing?.queued}>
             <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={store.engine.stop} />
+          </If>
+          <If when={!store.streaming() || written()}>
+            <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
           </If>
         </View>
       </View>

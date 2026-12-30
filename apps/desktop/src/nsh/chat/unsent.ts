@@ -1,0 +1,226 @@
+// What the user wrote and the service does not have: the draft of each chat, the
+// messages on their way, and those that wait for the reply before them.
+import { batch, effect, signal, untracked } from "nsh";
+import { createDrafts, joinDrafts, type Kept, type Queued, type Sending } from "./engine/drafts";
+import type { ChatEngine } from "./engine/engine";
+import type { ChatStorage } from "./engine/storage";
+import { activePath } from "./engine/tree";
+import type { AssistantMessage, Attachment, ChatState } from "./engine/types";
+
+/** A file whose text is not read yet. */
+export interface Reading {
+  id: string;
+  name: string;
+  /** Pages so far, when they are counted. */
+  pages?: { read: number; of: number };
+  cancel: () => void;
+}
+
+export interface ComposerDraft {
+  text: string;
+  attachments: readonly Attachment[];
+  /** They do not hold up the message: what is read after it was sent waits for the next one. */
+  reading: readonly Reading[];
+}
+
+/** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. */
+export type Hold = "stopped" | "failed" | "closed";
+
+const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
+/** The place of the draft for a chat that does not exist yet. */
+const NEW = "new";
+
+type ByPlace<T> = Readonly<Record<string, T>>;
+
+export interface UnsentOptions {
+  engine: Pick<ChatEngine, "send" | "stop" | "state">;
+  state: () => ChatState;
+  /** Whether messages can leave this device now. */
+  open: () => boolean;
+  /** The chats, to see what they have stored. */
+  storage: ChatStorage;
+  /** This device's encrypted storage. */
+  device: Promise<ChatStorage | undefined>;
+  /** Resolves when the list of chats is read. */
+  loaded: Promise<void>;
+  signal: AbortSignal;
+}
+
+export function createUnsent({ engine, state, open, storage, device, loaded, signal: lifetime }: UnsentOptions) {
+  const drafts = signal<ByPlace<ComposerDraft>>({});
+  const queues = signal<ByPlace<readonly Queued[]>>({});
+  /** Sent, and not known to be stored in the chat, by the place they were written in. */
+  let sending: ByPlace<readonly Sending[]> = {};
+
+  const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
+  // Chats not written in share one draft, as only one of them is kept.
+  const place = () => {
+    const { id, messages: { length }, body, temporary } = conversationOf(state().selectedId)!;
+    return length || body || temporary ? id : NEW;
+  };
+
+  const kept = device.then((opened) => opened && createDrafts({
+    storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)),
+  }), () => undefined);
+  const keep = (key: string) => untracked(() => {
+    if (conversationOf(key)?.temporary) return;
+    const { text, attachments } = drafts()[key] ?? NO_DRAFT;
+    const value: Kept = { text, attachments, sending: sending[key] ?? [], queue: queues()[key] ?? [] };
+    void kept.then((records) => records?.keep(key, value));
+  });
+  const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft) => {
+    drafts.update((all) => ({ ...all, [key]: update(all[key] ?? NO_DRAFT) }));
+    keep(key);
+  };
+  const changeQueue = (key: string, update: (queue: readonly Queued[]) => readonly Queued[]) => {
+    queues.update((all) => ({ ...all, [key]: update(all[key] ?? []) }));
+    keep(key);
+  };
+  const changeSending = (concerns: (message: Sending) => boolean) => {
+    for (const [key, messages] of Object.entries(sending)) {
+      if (!messages.some(concerns)) continue;
+      sending = { ...sending, [key]: messages.filter((message) => !concerns(message)) };
+      keep(key);
+    }
+  };
+
+  /** Sends to a chat, and remembers the message at `key` until that chat has stored it. */
+  const send = (key: string, chat: string, { text, attachments }: Pick<ComposerDraft, "text" | "attachments">, model: string) => {
+    const message = { id: crypto.randomUUID(), text, attachments };
+    if (!engine.send(message, model, chat)) return false;
+    if (!conversationOf(chat)?.temporary) sending = { ...sending, [key]: [...sending[key] ?? [], { ...message, chat }] };
+    return true;
+  };
+
+  /** Chats whose reply was being written when last seen. */
+  const running = new Set<string>();
+  /** Chats whose next message goes as soon as it can. */
+  const due = signal<ReadonlySet<string>>(new Set());
+  /** Chats whose reply is stopped to make way for the next message. */
+  const hurried = new Set<string>();
+  /** The queued message being changed. It is not sent meanwhile. */
+  const editing = signal<string | undefined>(undefined);
+  const setDue = (chat: string, value: boolean) => {
+    if (due().has(chat) === value) return;
+    const next = new Set(due());
+    if (value) next.add(chat);
+    else next.delete(chat);
+    due.set(next);
+  };
+  const lastReply = (chat: string) => {
+    const conversation = conversationOf(chat);
+    const last = conversation && activePath(conversation).at(-1);
+    return last?.role === "assistant" ? last : undefined;
+  };
+  /** The service still works on a reply whose text is complete, and takes one run for each chat. */
+  const isOpen = (reply: AssistantMessage | undefined) => Boolean(reply && reply.run.state !== "over" && reply.status !== "error");
+  effect(() => {
+    const waiting = Object.entries(queues()).filter(([, queue]) => queue.length);
+    for (const [chat, [next]] of waiting) {
+      const reply = lastReply(chat);
+      if (!reply) continue;
+      if (isOpen(reply)) {
+        running.add(chat);
+        continue;
+      }
+      if (running.delete(chat)) {
+        const whole = reply.status === "done" && !reply.truncated;
+        if (hurried.delete(chat) || whole) untracked(() => setDue(chat, true));
+      }
+      if (!due().has(chat) || !open() || editing() === next!.id) continue;
+      untracked(() => batch(() => {
+        if (!send(chat, chat, next!, next!.model)) return;
+        setDue(chat, false);
+        running.add(chat);
+        changeQueue(chat, (queue) => queue.slice(1));
+      }));
+    }
+  });
+
+  const forget = (keys: readonly string[]) => batch(() => {
+    changeSending(({ chat }) => keys.includes(chat));
+    for (const key of keys) {
+      const { [key]: _sent, ...others } = sending;
+      sending = others;
+      drafts()[key]?.reading.forEach(({ cancel }) => cancel());
+      queues.update(({ [key]: _queue, ...rest }) => rest);
+      changeDraft(key, () => NO_DRAFT);
+    }
+  });
+
+  void kept.then(async (records) => {
+    const found = await records?.load();
+    if (!found || lifetime.aborted) return;
+    batch(() => found.forEach(({ queue, ...draft }, key) => {
+      queues.update((all) => ({ ...all, [key]: [...queue, ...all[key] ?? []] }));
+      // What was typed before this was read comes after it.
+      changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed) }));
+    }));
+    await loaded;
+    const { conversations, history } = engine.state();
+    if (history.state === "ready" && !history.unreadable) forget([...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key)));
+  }).catch(() => {});
+
+  const queue = () => queues()[place()] ?? [];
+  return {
+    draft: () => drafts()[place()] ?? NO_DRAFT,
+    writeDraft: (update: (draft: ComposerDraft) => ComposerDraft) => changeDraft(place(), update),
+    /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */
+    writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft) {
+      const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));
+      if (key !== undefined) changeDraft(key, update);
+    },
+    /** Sends the draft and empties the field. The draft itself is kept until its chat has stored the message. Files still being read stay with the chat. */
+    sendDraft: (model: string) => batch(() => {
+      const from = place();
+      const chat = state().selectedId;
+      const { reading, ...draft } = drafts()[from] ?? NO_DRAFT;
+      if (!send(from, chat, draft, model)) return false;
+      drafts.update(({ [from]: _sent, ...others }) => ({ ...others, [chat]: { ...NO_DRAFT, reading } }));
+      keep(from);
+      return true;
+    }),
+    noteStored: (messageId: string) => changeSending(({ id }) => id === messageId),
+    forget,
+    forgetAll() {
+      sending = {};
+      forget([NEW, ...Object.keys(drafts()), ...Object.keys(queues())]);
+    },
+    flush: () => kept.then((records) => records?.flush()),
+
+    /** Whether the open chat takes no message yet, so the next one waits. */
+    writing: () => isOpen(lastReply(place())),
+    /** The messages that wait for the reply of the open chat. */
+    queue, editing,
+    /** Why they do not go on by themselves, if they do not. */
+    hold: (): Hold | undefined => {
+      const chat = place();
+      const reply = lastReply(chat);
+      if (!queue().length || due().has(chat) || !reply || isOpen(reply)) return undefined;
+      return reply.status === "stopped" ? "stopped" : reply.status === "done" && !reply.truncated ? "closed" : "failed";
+    },
+    /** Puts the draft at the end of the queue. */
+    enqueueDraft: (model: string) => batch(() => {
+      const { reading, text, attachments } = drafts()[place()] ?? NO_DRAFT;
+      if (!text.trim() && !attachments.length) return false;
+      changeQueue(place(), (all) => [...all, { id: crypto.randomUUID(), text, attachments, model }]);
+      changeDraft(place(), () => ({ ...NO_DRAFT, reading }));
+      return true;
+    }),
+    changeQueued: (id: string, text: string) => changeQueue(place(), (all) => all.map((item) => item.id === id ? { ...item, text } : item)),
+    removeQueued: (id: string) => changeQueue(place(), (all) => all.filter((item) => item.id !== id)),
+    moveQueued: (id: string, step: number) => changeQueue(place(), (all) => {
+      const from = all.findIndex((item) => item.id === id);
+      const rest = all.filter((item) => item.id !== id);
+      return from < 0 ? all : [...rest.slice(0, Math.max(0, from + step)), all[from]!, ...rest.slice(Math.max(0, from + step))];
+    }),
+    /** Sends one before all others, and stops the reply being written for it. Without an id the first. */
+    sendQueued: (id?: string) => batch(() => {
+      const chat = place();
+      if (id) changeQueue(chat, (all) => [...all.filter((item) => item.id === id), ...all.filter((item) => item.id !== id)]);
+      if (!isOpen(lastReply(chat))) return setDue(chat, true);
+      hurried.add(chat);
+      engine.stop();
+    }),
+  };
+}

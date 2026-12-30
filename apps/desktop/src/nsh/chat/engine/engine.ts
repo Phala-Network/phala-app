@@ -589,9 +589,9 @@ export function createChatEngine(options: EngineOptions) {
       records.saveSettings(settings);
     },
 
-    /** Sends to the selected conversation. Returns whether it was accepted. */
-    send(draft: Draft, model: string): boolean {
-      const conversation = find(state.selectedId);
+    /** Sends to a conversation, the selected one unless another is named. Returns whether it was accepted. */
+    send(draft: Draft, model: string, to = state.selectedId): boolean {
+      const conversation = find(to);
       const parts = draftParts(draft);
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
       const { id } = conversation;

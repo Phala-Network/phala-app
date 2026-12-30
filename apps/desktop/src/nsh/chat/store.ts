@@ -1,12 +1,12 @@
 import { batch, cleanup, computed, effect, network, signal } from "nsh";
-import { createDrafts, joinDrafts, type Kept, type Sending } from "./engine/drafts";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { nearlyFull } from "./engine/history";
 import { activePath } from "./engine/tree";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
-import type { Attachment, ChatModel, ChatState, ChatTransport } from "./engine/types";
+import { createUnsent } from "./unsent";
+import type { ChatModel, ChatState, ChatTransport } from "./engine/types";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
 export interface ChatHost {
@@ -37,26 +37,6 @@ export interface ChatStoreOptions {
   host?: ChatHost;
 }
 
-/** A file whose text is not read yet. */
-export interface Reading {
-  id: string;
-  name: string;
-  /** Pages so far, when they are counted. */
-  pages?: { read: number; of: number };
-  cancel: () => void;
-}
-
-export interface ComposerDraft {
-  text: string;
-  attachments: readonly Attachment[];
-  /** They do not hold up the message: what is read after it was sent waits for the next one. */
-  reading: readonly Reading[];
-}
-
-const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
-/** The place of the draft for a chat that does not exist yet. */
-const NEW = "new";
-
 export type ChatStore = ReturnType<typeof createChatStore>;
 
 /** The engine as signals, for one mounted page. */
@@ -69,7 +49,7 @@ export function createChatStore(options: ChatStoreOptions) {
     account: options.account,
     device: options.device,
     onChange: (state) => publish(state),
-    onStored: (messageId) => noteStored(messageId),
+    onStored: (messageId) => unsent.noteStored(messageId),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
   });
@@ -81,7 +61,7 @@ export function createChatStore(options: ChatStoreOptions) {
   cleanup(() => {
     lifetime.abort();
     engine.dispose();
-    void kept.then((records) => records?.flush());
+    void unsent.flush();
   });
 
   /** Proves the channel, then reads the models over it. */
@@ -122,56 +102,19 @@ export function createChatStore(options: ChatStoreOptions) {
   });
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
-  // Chats not written in share one draft, as only one of them is kept.
-  const drafts = signal<Readonly<Record<string, ComposerDraft>>>({});
-  const draftKey = () => {
-    const { id, messages: { length }, body, temporary } = selected();
-    return length || body || temporary ? id : NEW;
-  };
-  /** Sent, and not known to be stored in the chat, by the place they were written in. */
-  let sending: Readonly<Record<string, readonly Sending[]>> = {};
-  const isTemporary = (key: string) => Boolean(engine.state().conversations.find(({ id }) => id === key)?.temporary);
+  const unsent = createUnsent({
+    engine, state, loaded, storage: options.storage, signal: lifetime.signal,
+    open: () => online() && state().channel.state === "verified",
+    device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
+  });
 
-  const kept = (options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined)).then((storage) => storage && createDrafts({
-    storage, isStored: async (chat, id) => Boolean(await options.storage.record(chat, id)),
-  }), () => undefined);
-  const keep = (key: string) => {
-    if (isTemporary(key)) return;
-    const { text, attachments } = drafts()[key] ?? NO_DRAFT;
-    const value: Kept = { text, attachments, sending: sending[key] ?? [] };
-    void kept.then((records) => records?.keep(key, value));
-  };
-  const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft) => {
-    drafts.update((all) => ({ ...all, [key]: update(all[key] ?? NO_DRAFT) }));
-    keep(key);
-  };
-  const noteStored = (messageId: string) => {
-    for (const [key, messages] of Object.entries(sending)) {
-      if (!messages.some(({ id }) => id === messageId)) continue;
-      sending = { ...sending, [key]: messages.filter(({ id }) => id !== messageId) };
-      keep(key);
-    }
-  };
-  const forget = (keys: readonly string[]) => {
-    for (const [place, messages] of Object.entries(sending)) {
-      if (!messages.some(({ chat }) => keys.includes(chat))) continue;
-      sending = { ...sending, [place]: messages.filter(({ chat }) => !keys.includes(chat)) };
-      keep(place);
-    }
-    for (const key of keys) {
-      drafts()[key]?.reading.forEach(({ cancel }) => cancel());
-      changeDraft(key, () => NO_DRAFT);
-    }
-  };
-  void kept.then(async (records) => {
-    const found = await records?.load();
-    if (!found || lifetime.signal.aborted) return;
-    // What was typed before this was read comes after it.
-    batch(() => found.forEach((draft, key) => changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed) }))));
-    await loaded;
-    const { conversations, history } = engine.state();
-    if (history.state === "ready" && !history.unreadable) forget([...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key)));
-  }).catch(() => {});
+  // What was written for a temporary chat goes with it.
+  let temporary: string | undefined;
+  effect(() => {
+    const { id } = selected();
+    if (temporary && temporary !== id) unsent.forget([temporary]);
+    temporary = selected().temporary ? id : undefined;
+  });
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -187,35 +130,17 @@ export function createChatStore(options: ChatStoreOptions) {
       });
       options.onModelChange?.(id);
     },
-    draft: () => drafts()[draftKey()] ?? NO_DRAFT,
     readPdf: options.host?.readPdf,
-    writeDraft: (update: (draft: ComposerDraft) => ComposerDraft) => changeDraft(draftKey(), update),
-    /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */
-    writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft) {
-      const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));
-      if (key !== undefined) changeDraft(key, update);
-    },
-    /** Sends the draft and empties the field. The draft itself is kept until its chat has stored the message. Files still being read stay with the chat. */
-    sendDraft() {
-      const from = draftKey();
-      const { id: chat, temporary } = selected();
-      const { reading, ...draft } = drafts()[from] ?? NO_DRAFT;
-      const message = { ...draft, id: crypto.randomUUID() };
-      if (!engine.send(message, model())) return false;
-      if (!temporary) sending = { ...sending, [from]: [...sending[from] ?? [], { ...message, chat }] };
-      drafts.update(({ [from]: _sent, ...others }) => ({ ...others, [chat]: { ...NO_DRAFT, reading } }));
-      keep(from);
-      return true;
-    },
+    unsent,
+    sendDraft: () => unsent.sendDraft(model()),
     /** Deletes a chat, and what was written for it and not sent. */
     remove(id: string) {
       engine.remove(id);
-      forget([id]);
+      unsent.forget([id]);
     },
     removeAll() {
       engine.removeAll();
-      sending = {};
-      forget([NEW, ...Object.keys(drafts())]);
+      unsent.forgetAll();
     },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */

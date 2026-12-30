@@ -10,11 +10,17 @@ export interface Sending extends Required<Draft> {
   chat: string;
 }
 
+/** A message that waits for the reply before it. */
+export interface Queued extends Required<Draft> {
+  model: string;
+}
+
 /** What one place holds: a chat, or the page of a new one. */
 export interface Kept {
   text: string;
   attachments: readonly Attachment[];
   sending: readonly Sending[];
+  queue: readonly Queued[];
 }
 
 export interface DraftsOptions {
@@ -26,9 +32,9 @@ export interface DraftsOptions {
   pause?: number;
 }
 
-type Unsent = Pick<Kept, "text" | "attachments">;
-const isEmpty = ({ text, attachments, sending }: Kept) => !text.trim() && !attachments.length && !sending.length;
-const attachmentsIn = ({ attachments, sending }: Kept) => [attachments, ...sending.map((message) => message.attachments)].flat();
+type Unsent = Omit<Kept, "sending">;
+const isEmpty = ({ text, attachments, sending, queue }: Kept) => !text.trim() && !attachments.length && !sending.length && !queue.length;
+const attachmentsIn = ({ attachments, sending, queue }: Kept) => [attachments, ...[...sending, ...queue].map((message) => message.attachments)].flat();
 
 /** One after the other, as when a message that was not sent comes back into a field already written in. */
 export const joinDrafts = (first: Draft, second: Draft) => ({
@@ -67,7 +73,8 @@ export function createDrafts({ storage, isStored, pause = 300 }: DraftsOptions) 
       stored.add(id);
     }
     const bare = (attachments: readonly Attachment[]) => attachments.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
-    const data = encode({ ...kept, attachments: bare(kept.attachments), sending: kept.sending.map((message) => ({ ...message, attachments: bare(message.attachments) })) });
+    const all = <T extends Required<Draft>>(messages: readonly T[]) => messages.map((message) => ({ ...message, attachments: bare(message.attachments) }));
+    const data = encode({ ...kept, attachments: bare(kept.attachments), sending: all(kept.sending), queue: all(kept.queue) });
     for (;;) {
       const revision = (revisions.get(place) ?? 0) + 1;
       try {
@@ -105,8 +112,9 @@ export function createDrafts({ storage, isStored, pause = 300 }: DraftsOptions) 
           if (await isStored(message.chat, message.id).catch(() => false)) continue;
           draft = joinDrafts({ text: message.text, attachments: await fill(place, message.attachments) }, draft);
         }
-        if (isEmpty({ ...draft, sending: [] })) await clear(place);
-        else found.set(place, draft);
+        const queue = await Promise.all(kept.queue.map(async (message) => ({ ...message, attachments: await fill(place, message.attachments) })));
+        if (isEmpty({ ...draft, queue, sending: [] })) await clear(place);
+        else found.set(place, { ...draft, queue });
       } catch {
         // Written by another version: left as it is.
       }

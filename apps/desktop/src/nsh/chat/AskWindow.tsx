@@ -77,6 +77,8 @@ function AskWindow(props: Page & { show: () => void }) {
   /** The thoughts and searches that are unfolded. */
   const opened = signal<Readonly<Record<string, boolean>>>({});
   const refused = signal(false);
+  const open = signal(true);
+  cleanup(() => open.set(false));
   const send = () => {
     const text = question().trim();
     if (!text || writing()) return;
@@ -121,6 +123,7 @@ function AskWindow(props: Page & { show: () => void }) {
               <Text class="select-text line-clamp-3 text-sm leading-5 text-muted-foreground">{asked()}</Text>
               <Reply message={answer()} version={{ index: 1, count: 1 }} asked last modelName={modelName(store.models(), answer().model)} temporary={false} sample={props.sample} saveFile={store.saveFile}
                 reconnecting={store.reconnecting().includes(answer().id)} makingRoom={makingRoom(conversation())} onProof={openPage}
+                aloud={store.aloud} shown={(id) => open() && reply()?.id === id}
                 partOpen={(index) => Boolean(opened()[`${answer().id} ${index}`])}
                 onTogglePart={(index) => opened.update((all) => ({ ...all, [`${answer().id} ${index}`]: !all[`${answer().id} ${index}`] }))} />
             </Scroll>

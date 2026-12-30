@@ -13,6 +13,7 @@ import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
 import { asDocument, type Found } from "./find";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
+import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { WebSearch } from "./WebSearch";
 
@@ -179,7 +180,10 @@ export function Reply(props: {
   folds?: CodeFolds;
   /** What was found in the part at this place. */
   found?: (index: number) => Found | undefined;
-  /** What can be done with it besides copying it. Absent beside the page. */
+  aloud: ReadAloud;
+  /** Whether the user still has the reply with this id in front of them. Reading it ends with that. */
+  shown: (id: string) => boolean;
+  /** What can be done with it besides copying and hearing it. Absent beside the page. */
   actions?: MessageActions;
   /** In place of showing its proof here. */
   onProof?: () => void;
@@ -189,6 +193,7 @@ export function Reply(props: {
   /** The model could not read it all. The question is sent again once there is room. */
   const waiting = () => props.last && props.makingRoom && props.message.error?.kind === "contextTooLong";
   const text = () => textOf(props.message);
+  const reading = () => props.aloud.isReading(props.message.id);
   const parts = () => props.message.parts;
   const sources = computed(() => sourcesOf(props.message));
   /** The model has yet to write its first words, or reads what a search found. */
@@ -253,6 +258,10 @@ export function Reply(props: {
           <If when={text()}>
             <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
               onPress={() => void copyReply(props.message)} />
+          </If>
+          <If when={reading() || (text() && props.aloud.available(props.message))}>
+            <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+              onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
           </If>
           <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
           <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>

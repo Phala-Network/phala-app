@@ -123,6 +123,8 @@ export function ChatPage(props: {
     offerCodeInTime(props.vault, () => savingCode.set(true));
   }
 
+  const shown = (id: string) => store.messages().some((message) => message.id === id && !message.erased);
+  cleanup(store.aloud.stop);
   announceReply(() => selected().id, () => store.messages().at(-1));
 
   const list = () => <>
@@ -168,7 +170,7 @@ export function ChatPage(props: {
         {() => (
           <If when={written()} else={<Welcome store={store} onProject={(current) => project.set({ project: current })} onAsk={(text) => { store.engine.send({ text }, store.model()); backToMessage(); }} suggestions={props.suggestions ?? []} sample={props.sample} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} places={places} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },

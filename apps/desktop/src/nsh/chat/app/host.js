@@ -2,6 +2,7 @@
 // own, and knows its files by `asset:/` addresses, which only NSH resolves.
 export const createHost = (player) => {
   const microphone = createMicrophone(player);
+  const voices = createVoices(player);
   return {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
@@ -14,6 +15,9 @@ export const createHost = (player) => {
       if (name === "microphone.start") return microphone.start();
       if (name === "microphone.stop") return microphone.stop();
       if (name === "microphone.cancel") return microphone.cancel();
+      if (name === "voices.languages") return voices.languages();
+      if (name === "voices.speak") return voices.speak(value);
+      if (name === "voices.stop") return voices.stop();
       throw new Error(`No host function ${name}`);
     },
   };
@@ -77,6 +81,54 @@ function createMicrophone(player) {
         reader.readAsDataURL(new Blob(pieces));
       });
       return { type: recorder.mimeType, data: address.slice(address.indexOf(",") + 1) };
+    },
+  };
+}
+
+/** Standard ones. Among those of its languages Apple lists joke voices, by name. */
+const STANDARD = /^(Samantha|Daniel|Karen|Ting-?[Tt]ing|婷婷)/;
+
+/** Reads aloud, with voices on this device only: any other sends the text to a server. */
+function createVoices(player) {
+  const synthesis = window.speechSynthesis;
+  // Chrome for Android says of every voice that it is local, whatever it is.
+  const local = () => !synthesis || /Android/.test(navigator.userAgent) ? [] : synthesis.getVoices().filter((voice) => voice.localService === true);
+  const languages = () => [...new Set(local().map(({ lang }) => lang))];
+  if (synthesis) synthesis.onvoiceschanged = () => player.hostEvent("voices.changed", languages());
+  const voiceFor = (language) => {
+    const regions = [...navigator.languages, "en-US", "zh-CN"];
+    const region = ({ lang }) => (regions.indexOf(lang) + 1) || regions.length + 1;
+    return local().filter(({ lang }) => lang.toLowerCase().split(/[-_]/)[0] === language)
+      .sort((a, b) => b.default - a.default || region(a) - region(b) || STANDARD.test(b.name) - STANDARD.test(a.name))[0];
+  };
+  let turn = 0;
+  // Chrome tells the end of an utterance only while something holds it.
+  let current;
+  const stop = () => {
+    turn++;
+    current = undefined;
+    synthesis?.cancel();
+  };
+  // Chrome goes on reading after the page is gone.
+  addEventListener("pagehide", stop);
+  const say = ({ text, language }) => new Promise((resolve, reject) => {
+    // Looked up for each: without a voice of its own an utterance gets any, also a remote one.
+    const voice = voiceFor(language);
+    if (!voice) return reject(new Error("unavailable"));
+    current = Object.assign(new SpeechSynthesisUtterance(text), {
+      voice, lang: voice.lang, onend: resolve, onerror: ({ error }) => reject(new Error(error)),
+    });
+    synthesis.speak(current);
+  });
+  return {
+    languages, stop,
+    async speak(utterances) {
+      stop();
+      const mine = turn;
+      for (const utterance of utterances) {
+        if (turn !== mine) return;
+        await say(utterance);
+      }
     },
   };
 }

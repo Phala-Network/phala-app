@@ -7,9 +7,11 @@ import type { PhoneUser } from "./AppLock";
 import { noticeReply } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
+import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
 import type { ChatModel, ChatState, ChatTransport, Conversation, Features, WholeProject } from "./engine/types";
 import { t } from "./i18n";
+import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
 export interface ChatHost {
@@ -22,6 +24,8 @@ export interface ChatHost {
   incoming?: (receive: (shared: { text?: string; files: readonly File[] }) => void) => () => void;
   /** Without it there is no dictation. */
   speech?: Speech;
+  /** Without it nothing is read aloud. */
+  voices?: Voices;
   /**
    * Opens this device's encrypted storage for an account, for what the service
    * does not get, such as drafts. Called once at each start of the chat.
@@ -165,6 +169,8 @@ export function createChatStore(options: ChatStoreOptions) {
     check: options.transport.check,
   });
 
+  const aloud = createReadAloud(options.host?.voices, () => notify(t("aloud.failed"), "neutral"));
+
   // What was written for a temporary chat goes with it.
   let temporary: string | undefined;
   effect(() => {
@@ -213,7 +219,7 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictation, features, searches,
+    unsent, dictation, aloud, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {

@@ -21,7 +21,7 @@
     "clipboard": true,
     "picker": true,
     "notifications": true,
-    "host": ["asset.url", "page.address", "page.go", "page.open", "page.dropQuery", "microphone.start", "microphone.stop", "microphone.cancel"],
+    "host": ["asset.url", "page.address", "page.go", "page.open", "page.dropQuery", "microphone.start", "microphone.stop", "microphone.cancel", "voices.languages", "voices.speak", "voices.stop"],
     "windows": {
       "kinds": [
         "normal"

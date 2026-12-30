@@ -8,6 +8,7 @@ import { Remembered } from "./MemorySheet";
 import { DeletedMessage, makingRoom, type MessageActions, modelName, Reply, SentMessage, type Version } from "./Messages";
 import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
+import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { QUOTE_KEYS } from "./shortcuts";
 import { Summary } from "./Summary";
@@ -41,6 +42,9 @@ export function Transcript(props: {
   models: readonly ChatModel[];
   sample?: string;
   saveFile?: SaveFile;
+  aloud: ReadAloud;
+  /** Whether this chat is open and shows the message with this id. */
+  shown: (id: string) => boolean;
   places: Places;
   actions: MessageActions;
   /** Hands out what opens the search in this chat. */
@@ -242,6 +246,8 @@ export function Transcript(props: {
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
+                      aloud={props.aloud}
+                      shown={props.shown}
                       partOpen={(index) => Boolean(openParts()[`${message().id} ${index}`])}
                       onTogglePart={(index) => {
                         const key = `${message().id} ${index}`;

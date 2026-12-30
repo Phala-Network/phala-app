@@ -99,7 +99,7 @@ await test("the list is one step back, and its menu moves a chat to the bin and 
   // At once: the offer goes away after a few seconds, which a picture can take.
   await press("Undo");
   await see(CHAT);
-  await hold("Why the orders query is slow");
+  await hold("Action items from Monday's meeting");
   await press("Move to the bin");
   await see("Undo");
   await shot("undo");
@@ -264,6 +264,9 @@ await test("large text", async () => {
 phone.largeText(false);
 
 await test("landscape", async () => {
+  // A chat with no draft: other tests leave one in the new chat.
+  await toList();
+  await press("Why the orders query is slow");
   phone.landscape(true);
   await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
   await see("Message");

@@ -89,6 +89,8 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         // The code ends before the button that lies over it.
         codeBlockScroll: CODE_SCROLL,
         codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
+        // A done task is ticked and dim, not struck out as if it were deleted.
+        listItemContent: "no-underline",
         // Without columns of its own the grid makes all alike. The head's look is on its cells, as its row reaches only over the grid's own.
         tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-t-0`,
         tableHead: "bg-transparent",

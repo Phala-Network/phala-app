@@ -49,6 +49,13 @@ try {
   Press 'Settings'
   Press 'Delete'
   Picture 'question'
+} catch {
+  # What ran and which windows were open, for whoever looks into it.
+  Get-Process | Where-Object StartTime -ge $app.StartTime | Format-Table Id, ProcessName, Responding, MainWindowTitle | Out-Host
+  [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) |
+    ForEach-Object { "$($_.Current.ProcessId) $($_.Current.ClassName) '$($_.Current.Name)' $($_.Current.BoundingRectangle)" } | Out-Host
+  Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = $app.StartTime } -ErrorAction SilentlyContinue | Select-Object -First 5 | Format-List TimeCreated, Message | Out-Host
+  throw
 } finally {
   Picture 'last'
   Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue

@@ -4,7 +4,7 @@ import { Button, Section } from "../ui";
 import { choose, confirmed } from "../ui/alert";
 import { t } from "./i18n";
 import { SettingRow } from "./SettingRow";
-import { CodeMissing } from "./RecoveryCode";
+import { CodeSettings } from "./RecoveryCode";
 import type { ChatSet, VaultStore } from "./vault-store";
 import { VaultError } from "./VaultError";
 
@@ -44,7 +44,7 @@ export function VaultSettings(props: { vault: VaultStore; onSaveCode: () => void
     return state.state === "open" ? state.vaults : [];
   };
   return <>
-    <CodeMissing vault={props.vault} onSave={props.onSaveCode} />
+    <CodeSettings vault={props.vault} onShow={props.onSaveCode} />
     <View class="gap-2">
       <ChatSets vault={props.vault} sets={sets()} />
       <Text class="px-0.5 text-xs leading-4 text-muted-foreground">{t(sets().length ? "vault.others" : "vault.offline")}</Text>

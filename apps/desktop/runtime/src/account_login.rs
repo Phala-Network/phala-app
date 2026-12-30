@@ -365,13 +365,9 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
             let expires = seconds(&data, "expires_in", 900)?;
             let interval = seconds(&data, "interval", 30)?;
             let worker = tokio::spawn(async move {
-                timeout(
-                    Duration::from_secs(expires),
-                    phala(client, device, interval),
-                )
-                .await
-                .map_err(|_| "Authorization expired; sign in again.".to_string())?
-                .map(Authorization::Inference)
+                phala(client, device, interval, expires, PHALA_API)
+                    .await
+                    .map(Authorization::Inference)
             });
             (url, Some(code), worker)
         }

@@ -1,0 +1,47 @@
+import { effect, keymap, signal } from "nsh";
+import { Input, type InputProps } from "nsh/base";
+import { enterSends } from "./preferences";
+import { SEND_KEYS } from "./shortcuts";
+
+const LINE = 24;
+
+/** The field a message is written in. It grows with it, up to seven lines. */
+export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPaste" | "testID"> & {
+  /** Says what it is for, also while it is empty. */
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  onEscape?: () => void;
+}) {
+  const height = signal(LINE);
+  const focused = signal(false);
+  // Only from the field: with a dialog or a menu open, Escape closes that.
+  effect(() => {
+    if (!focused()) return;
+    if (props.onEscape) keymap.bind("escape", () => props.onEscape?.(), { when: "always" });
+    if (!enterSends()) keymap.bind(SEND_KEYS, () => props.onSubmit(), { when: "always" });
+  });
+  return (
+    <Input
+      ref={props.ref}
+      multiline
+      autoFocus={props.autoFocus}
+      accessibilityLabel={props.label}
+      placeholder={props.label}
+      value={props.value}
+      onChange={({ value }) => props.onChange(value)}
+      submitBehavior={enterSends() ? "submit" : "newline"}
+      onSubmit={() => props.onSubmit()}
+      onFocus={() => focused.set(true)}
+      onBlur={() => focused.set(false)}
+      // Reported, not inserted: a file copied in a file manager also has its name on the clipboard.
+      pasteBehavior={props.onPaste ? "report" : "insert"}
+      onPaste={props.onPaste}
+      onContentSizeChange={({ size }) => height.set(Math.min(LINE * 7, Math.max(LINE, size.height)))}
+      testID={props.testID}
+      class="px-3 py-2 text-[15px] leading-6 text-foreground placeholder:text-muted-foreground"
+      style={{ height: height() + 16 }}
+    />
+  );
+}

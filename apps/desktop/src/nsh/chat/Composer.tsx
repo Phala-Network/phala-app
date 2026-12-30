@@ -1,5 +1,4 @@
-import { announce, effect, keymap, platform, signal, Storage, Text, View, type InputRef } from "nsh";
-import { Input } from "nsh/base";
+import { announce, platform, signal, Storage, Text, View, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
@@ -8,15 +7,13 @@ import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Sourc
 import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
+import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
 import { binDate, restore } from "./dialogs";
-import { enterSends } from "./preferences";
 import { Queue } from "./Queue";
-import { SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
 import type { ComposerDraft } from "./unsent";
 
-const LINE = 24;
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
 const LONG_PASTE = 4000;
 const UNKEPT = "chat.draftsUnkept";
@@ -92,16 +89,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
   const { store } = props;
   problems.set([]);
   const edited = signal(props.editing?.text ?? "");
-  const height = signal(LINE);
   let input: InputRef | undefined;
-
-  const focused = signal(false);
-  // Only from the field: with a dialog or a menu open, Escape closes that.
-  effect(() => {
-    const run = !focused() ? undefined : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined;
-    if (run) keymap.bind("escape", run, { when: "always" });
-    if (focused() && !enterSends()) keymap.bind(SEND_KEYS, () => send(), { when: "always" });
-  });
 
   const text = () => props.editing ? edited() : store.unsent.draft().text;
   const setText = (value: string) => {
@@ -170,20 +158,15 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
           </View>
         </If>
-        <Input
+        <MessageInput
           ref={input}
-          multiline
           autoFocus={platform.desktop || Boolean(props.editing)}
-          accessibilityLabel={t("composer.message")}
-          placeholder={t("composer.message")}
+          label={t("composer.message")}
+          testID="composer"
           value={text()}
-          onChange={({ value }) => setText(value)}
-          submitBehavior={enterSends() ? "submit" : "newline"}
+          onChange={setText}
           onSubmit={send}
-          onFocus={() => focused.set(true)}
-          onBlur={() => focused.set(false)}
-          // Reported, not inserted: a file copied in a file manager also has its name on the clipboard.
-          pasteBehavior="report"
+          onEscape={props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
           onPaste={({ text: pasted, files, uris }) => {
             if (!files.length && !uris.length) {
               if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
@@ -191,10 +174,6 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
               announce(t("paste.added"));
             } else if (!props.editing) void receive(store, { files, uris });
           }}
-          onContentSizeChange={({ size }) => height.set(Math.min(LINE * 7, Math.max(LINE, size.height)))}
-          testID="composer"
-          class="px-3 py-2 text-[15px] leading-6 text-foreground placeholder:text-muted-foreground"
-          style={{ height: height() + 16 }}
         />
         <Each of={wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}

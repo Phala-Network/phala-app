@@ -1,12 +1,13 @@
 import { keymap, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Section, Segmented, Select, Sheet } from "../ui";
+import { Button, icons, Section, Segmented, Select, Sheet, Switch } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
+import { ASK_KEYS, askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, LANGUAGES, t } from "./i18n";
-import { enterKey, textSize } from "./preferences";
+import { askAnywhere, enterKey, textSize } from "./preferences";
 import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
 
@@ -90,6 +91,11 @@ export function SettingsSheet(props: {
             <Row title={t("settings.enter")} description={enterKey.value() === "send" ? t("settings.enterSends", { keys: keymap.label("shift+enter") }) : t("settings.enterAdds", { keys: keymap.label(SEND_KEYS) })}>
               <Select compact label={t("settings.enter")} value={enterKey.value()} onChange={enterKey.set}
                 options={[{ value: "send", label: t("settings.enter.send") }, { value: "newline", label: t("settings.enter.newline") }]} />
+            </Row>
+          </If>
+          <If when={askOffer()}>
+            <Row title={t("ask.setting")} description={t(askOffer() === "refused" ? "ask.refused" : "ask.about", { keys: keymap.label(ASK_KEYS) })}>
+              <Switch label={t("ask.setting")} checked={askAnywhere.value() === "on"} onToggle={(on) => askAnywhere.set(on ? "on" : "off")} />
             </Row>
           </If>
           <Row title={t("settings.theme")} last>

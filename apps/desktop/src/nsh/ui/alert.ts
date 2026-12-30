@@ -14,7 +14,8 @@ export async function choose<Id extends string>(question: { title: string; descr
   const cancel: AlertDialogAction = { label: question.cancel, role: "cancel", id: "cancel" };
   const answers = question.answers.map(({ id, label, destructive }): AlertDialogAction => ({ id, label, role: destructive ? "destructive" : "default" }));
   const destructive = question.answers.some((answer) => answer.destructive);
-  if (platform.os === "web" && answers.length > 1) {
+  // The one a browser gets from NSH takes no colours of the app, and is narrow for several answers.
+  if (platform.os === "web") {
     const chosen = await askChoice({ ...question, actions: answers });
     return question.answers.find(({ id }) => id === chosen)?.id;
   }

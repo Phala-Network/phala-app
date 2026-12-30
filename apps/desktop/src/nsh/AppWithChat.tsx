@@ -10,7 +10,7 @@ import { ChatDemo, readChoices } from "./chat/demo/Demo";
 import { api, appearance, report, saveAppearance } from "./session";
 import { start } from "./shell";
 
-const [{ ChatValues }, { model }] = await Promise.all([import("chat-host"), readChoices(), restorePreferences()]);
+const [{ model }, { ChatValues, LocalSpeech, Microphone }] = await Promise.all([readChoices(), import("chat-host"), restorePreferences()]);
 start({ menu: chatMenu, tray: askEntry, view: (props) => (
-  <ChatDemo model={model} active={props.active} host={{ saveFile: api.saveFile, readPdf: api.readPdf && pdfReader(api.readPdf), speech: api.microphone && nativeSpeech(api.microphone), openDevice: openNativeDevice(deviceValues(ChatValues)) }} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
+  <ChatDemo model={model} active={props.active} show={props.show} host={{ saveFile: api.saveFile, readPdf: api.readPdf && pdfReader(api.readPdf), speech: nativeSpeech(Microphone, LocalSpeech), openDevice: openNativeDevice(deviceValues(ChatValues)) }} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
 ) });

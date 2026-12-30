@@ -43,7 +43,7 @@ export function ChatLayout(props: {
   );
   const back = () => (
     <View>
-      <IconButton ghost label={props.unread ? t("page.conversationsUnread") : t("page.conversations")} icon={icons.chevronLeft} onPress={() => stack.pop()} />
+      <IconButton ghost label={props.unread ? t("page.conversationsUnread") : t("list.chats")} icon={icons.chevronLeft} onPress={() => stack.pop()} />
       <If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>
     </View>
   );
@@ -66,7 +66,7 @@ export function ChatLayout(props: {
         </NavStack>
       }>
         <View class="min-h-0 flex-1 flex-row">
-          <View role="navigation" accessibilityLabel={t("page.conversations")} class="w-64 border-r border-border">{props.list()}</View>
+          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 border-r border-border">{props.list()}</View>
           <View class="min-w-0 flex-1 bg-background">
             <Bar>{props.heading()}{props.trailing()}</Bar>
             {props.chat()}

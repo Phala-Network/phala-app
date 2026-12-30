@@ -9,6 +9,7 @@ import audioLines from "./icons/audio-lines.svg";
 import ban from "./icons/ban.svg";
 import bot from "./icons/bot.svg";
 import boxes from "./icons/boxes.svg";
+import brain from "./icons/brain.svg";
 import calendarRange from "./icons/calendar-range.svg";
 import camera from "./icons/camera.svg";
 import chartNoAxesColumn from "./icons/chart-no-axes-column.svg";
@@ -71,6 +72,7 @@ import textQuote from "./icons/text-quote.svg";
 import trash from "./icons/trash-2.svg";
 import triangleAlert from "./icons/triangle-alert.svg";
 import type from "./icons/type.svg";
+import upload from "./icons/upload.svg";
 import users from "./icons/users.svg";
 import wifiOff from "./icons/wifi-off.svg";
 import x from "./icons/x.svg";
@@ -84,6 +86,7 @@ export const icons = {
   ban,
   bot,
   boxes,
+  brain,
   calendarRange,
   camera,
   chartNoAxesColumn,
@@ -146,6 +149,7 @@ export const icons = {
   trash,
   triangleAlert,
   type,
+  upload,
   users,
   wifiOff,
   x,

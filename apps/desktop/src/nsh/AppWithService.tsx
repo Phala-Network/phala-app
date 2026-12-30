@@ -18,15 +18,15 @@ export async function startWithService({ address, releases }: { address: string;
   const values = deviceValues(host.ChatValues);
   // `api` is there once the window opens.
   const setup = () => {
-    const { chatSignIn, microphone, readPdf, saveFile } = api;
+    const { chatSignIn, readPdf, saveFile } = api;
     if (!chatSignIn) throw new Error("The chat needs the desktop app.");
     return {
       address, platform: nativePlatform(host, releases), device: nativeVaultDevice(values, host),
       accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
-      host: { saveFile, readPdf: readPdf && pdfReader(readPdf), speech: microphone && nativeSpeech(microphone), openDevice: openNativeDevice(values) },
+      host: { saveFile, readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), openDevice: openNativeDevice(values) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, view: (props) => (
-    <Chat setup={setup()} active={props.active} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
+    <Chat setup={setup()} active={props.active} show={props.show} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
   ) });
 }

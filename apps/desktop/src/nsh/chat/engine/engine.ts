@@ -2,6 +2,7 @@
 import { dateFits, deleteDate } from "./auto-delete";
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
+import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
@@ -9,7 +10,7 @@ import { BIN, type ChatStorage, type HeadChange, type KeyValues } from "./storag
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
-  type FilePart, type MessagePart, type Project, type ProjectFile, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
+  type ChatSettings, type FilePart, type Memory, type MessagePart, type Project, type ProjectFile, type WholeProject, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
 } from "./types";
 
 export interface EngineOptions {
@@ -25,6 +26,8 @@ export interface EngineOptions {
   contextLength?: (model: string) => number | undefined;
   /** Called once a message the user sent is stored in its chat. */
   onStored?: (messageId: string) => void;
+  /** Called when a reply ends and the user did not stop it. `whole`: nothing of it is missing. */
+  onReply?: (id: string, whole: boolean) => void;
   /**
    * Runs the callback later to apply the text that arrived meanwhile, so a fast
    * stream renders once per frame. Without it every event applies at once.
@@ -220,7 +223,7 @@ export function createChatEngine(options: EngineOptions) {
     })) : undefined;
   };
   const instructionsFor = (conversation: Conversation) =>
-    [state.settings.instructions, projectOf(conversation)?.instructions].filter(Boolean).join("\n\n") || undefined;
+    [state.settings.instructions, projectOf(conversation)?.instructions, state.settings.remember && !conversation.temporary && memoryText(state.settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** Reads a chat's messages, once, and goes on with the runs they still wait for. */
   const read = (id: string): Promise<void> => {
@@ -364,7 +367,11 @@ export function createChatEngine(options: EngineOptions) {
   };
   const noteEnd = (id: string, replyId: string) => {
     suggestTitle(id, replyId);
-    if (id !== state.selectedId && replyOf(id, replyId)?.status !== "stopped") change(id, (conversation) => ({ ...conversation, unread: true }));
+    const status = replyOf(id, replyId)?.status;
+    if (status && status !== "stopped") {
+      if (id !== state.selectedId) change(id, (conversation) => ({ ...conversation, unread: true }));
+      options.onReply?.(id, status === "done");
+    }
     save(id);
   };
   const finishReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) => {
@@ -399,7 +406,9 @@ export function createChatEngine(options: EngineOptions) {
     const { signal } = run.abort;
     const finish = async (end: End) => {
       const stored = await answered(recall(id, replyId));
-      if (!signal.aborted) settle(run, (reply) => ended(reply, stored, end));
+      if (signal.aborted) return;
+      settle(run, (reply) => ended(reply, stored, end));
+      if (begin && !begin.turn.resume && end.state === "done") void remember(id, replyId);
     };
     /** Set until the service has confirmed the start. */
     let unconfirmed = begin;
@@ -496,6 +505,38 @@ export function createChatEngine(options: EngineOptions) {
       if (open()) await pause(run, Math.max(wait, retryDelay(attempts++)));
       wait = 0;
     }
+  };
+
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">) => {
+    publish({ ...state, settings: { ...state.settings, ...change } });
+    records.saveSettings(change, ({ memories }) => { if (change.memories && change.memories === state.settings.memories) publish({ ...state, settings: { ...state.settings, memories } }); });
+  };
+
+  /** Asks what to keep of the question, once for each. Nobody waits for it, and a failure keeps nothing. */
+  const remember = async (id: string, replyId: string) => {
+    const conversation = find(id);
+    const reply = replyOf(id, replyId);
+    const question = conversation?.messages.find((message) => message.id === reply?.parentId);
+    if (!conversation || !reply || reply.compaction || conversation.temporary || !state.settings.remember || question?.role !== "user" || versionsOf(conversation, reply).length > 1) return;
+    const text = ownWords(textOf(question));
+    if (!text) return;
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(state.settings.memories ?? []), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    let answer = "";
+    try {
+      await answered(transport.start(turn, lifetime.signal));
+      for await (const item of transport.follow(turn.id, 0, lifetime.signal)) {
+        if (item === "alive") continue;
+        const { event } = item;
+        if (event.type === "snapshot") answer = textOf(event);
+        else if (event.type === "text") answer += event.text;
+        else if (event.type === "end" && event.state !== "done") return;
+      }
+    } catch {
+      return;
+    }
+    const { remember: on, memories = [] } = state.settings;
+    const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }));
+    if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
   };
 
   /** Tries lost streams and unconfirmed stops again now, as when the connection is back. */
@@ -750,6 +791,60 @@ export function createChatEngine(options: EngineOptions) {
       save(state.selectedId);
     },
 
+    /** The projects with the texts of their files, for an export. Rejects when one cannot be read. */
+    wholeProjects: (): Promise<WholeProject[]> => Promise.all(state.projects.map(async (project) => ({
+      ...project, files: await Promise.all(project.files.map(async (file) => ({ ...file, text: await records.projectFile(project.id, file.id) }))),
+    }))),
+
+    /**
+     * Stores chats from a file, a few at a time, and tells how many there are so
+     * far. Ends when the signal says so or the service takes no more. Tells what
+     * it could not take because of what is in it, and whether it saw the whole file.
+     */
+    async importChats(chats: readonly Conversation[], projects: readonly WholeProject[], signal: AbortSignal, onProgress: (imported: number) => void) {
+      let imported = 0;
+      let fresh: Conversation[] = [];
+      const refused: { title: string; kind: ChatErrorKind }[] = [];
+      let over = false;
+      /** Not one by one, as each change draws the list again. */
+      const list = () => {
+        publish({ ...state, conversations: [...state.conversations, ...fresh] });
+        fresh = [];
+      };
+      /** False when the service takes no more. */
+      const tried = async (title: string, store: () => Promise<void>) => {
+        try {
+          await store();
+        } catch (error) {
+          if (error instanceof ChatError && ["tooLarge", "invalidRequest"].includes(error.kind)) refused.push({ title, kind: error.kind });
+          else over = true;
+        }
+      };
+      /** The projects here, by their ids in the file. */
+      const places = new Map<string, string>();
+      for (const { id, files, ...project } of projects) {
+        if (over || signal.aborted) break;
+        const same = state.projects.find((here) => here.id === id) ?? state.projects.find(({ name, instructions }) => name === project.name && instructions === project.instructions);
+        await tried(project.name, async () => { places.set(id, (same ?? await this.saveProject({ ...project, files: files.map((file) => ({ ...file, id: newId() })) })).id); });
+      }
+      const waiting = [...chats];
+      const lane = async () => {
+        for (let next; !over && !signal.aborted && !lifetime.signal.aborted && (next = waiting.shift());) {
+          const chat = { ...next, project: next.project && places.get(next.project) };
+          await tried(chat.title, async () => {
+            await records.add(chat);
+            fresh.push({ ...chat, messages: [], body: "absent" });
+            onProgress(imported += 1);
+            if (fresh.length === LISTED) list();
+          });
+        }
+      };
+      await Promise.all(Array.from({ length: LANES }, lane));
+      list();
+      renewDates();
+      return { imported, refused, whole: !over && !waiting.length };
+    },
+
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
     archive(id: string, archived: boolean) {
       const conversation = find(id);
@@ -819,6 +914,9 @@ export function createChatEngine(options: EngineOptions) {
       publish({ ...state, settings: { ...state.settings, ...change } });
       records.saveSettings(change);
     },
+
+    /** Turns it on or off, or changes the list. Off, nothing is used or added, and the list stays. */
+    setMemory,
 
     /** Deletes each chat for good so many days after its last message, or never. Rejects when it could not be set. */
     async setAutoDelete(days: number | undefined) {
@@ -978,6 +1076,10 @@ export function createChatEngine(options: EngineOptions) {
 }
 
 const NO_TITLE = "New chat";
+/** So many imported chats come into the list at a time. */
+const LISTED = 50;
+/** Chats of a file that are stored at the same time: the service works on so many requests of a person. What the person does meanwhile takes its turn. */
+const LANES = 3;
 
 function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();

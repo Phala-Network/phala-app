@@ -23,13 +23,13 @@ export function decode<T>(data: string): T {
 }
 
 /** What the list needs to know of a chat, so its messages and images can stay unread. */
-export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
+export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
   /** A reply is still being written. */
   unfinished?: boolean;
 };
 
-export function headOf({ title, renamed, pinned, archived, project, search, unread, createdAt, updatedAt, chosen }: Head): Head {
-  return { title, renamed, pinned, archived, project, search, unread, createdAt, updatedAt, chosen };
+export function headOf({ title, renamed, pinned, archived, project, search, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
+  return { title, renamed, pinned, archived, project, search, imported, unread, createdAt, updatedAt, chosen };
 }
 
 /** A project takes the place of a chat, so that it has a key of its own and goes with all its files in one step. */
@@ -39,11 +39,13 @@ export const isProject = (stored: Head | StoredProject): stored is StoredProject
 
 /** The changes made here since `base`, on top of what another device wrote: its files too, one by one. */
 export function mergeProject(base: StoredProject, theirs: StoredProject, ours: StoredProject): StoredProject {
-  const has = ({ files }: StoredProject, id: string) => files.some((file) => file.id === id);
-  return {
-    ...changes(base, theirs, ours),
-    files: [...theirs.files.filter(({ id }) => has(ours, id) || !has(base, id)), ...ours.files.filter(({ id }) => !has(base, id) && !has(theirs, id))],
-  };
+  return { ...changes(base, theirs, ours), files: mergeItems(base.files, theirs.files, ours.files) };
+}
+
+/** The same for a list of things that are only added and removed. */
+export function mergeItems<T extends { id: string }>(base: readonly T[], theirs: readonly T[], ours: readonly T[]): T[] {
+  const has = (list: readonly T[], id: string) => list.some((item) => item.id === id);
+  return [...theirs.filter(({ id }) => has(ours, id) || !has(base, id)), ...ours.filter(({ id }) => !has(base, id) && !has(theirs, id))];
 }
 
 export function decodeMessage(data: string): Message {
@@ -68,7 +70,7 @@ export function encodeMessage(message: Message): string {
   });
 }
 
-/** A chat without images, as records written once. */
+/** A chat as records written once. Its images are kept apart. */
 export const recordsOf = (conversation: Conversation): ChatRecord[] => [
   ...conversation.messages.map((message) => ({ chat: conversation.id, id: message.id, revision: 1, data: encodeMessage(message) })),
   { chat: conversation.id, id: conversation.id, revision: 1, data: encode(headOf(conversation)) },

@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isProject, mergeHead, mergeMessage, mergeProject, type StoredProject } from "./stored";
+import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Message, type Project, type TurnStore } from "./types";
@@ -155,7 +155,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
   /** Only what changed counts: another device may have changed the rest. */
   const putSettings = async (change: Partial<ChatSettings>) => {
-    settings = await put(account, account, { ...settings, ...change }, encode, (theirs) => ({ ...theirs, ...change }));
+    const { memories: before = [] } = settings;
+    settings = await put(account, account, { ...settings, ...change }, encode, (theirs) => ({
+      ...theirs, ...change, ...(change.memories && { memories: mergeItems(before, theirs.memories ?? [], change.memories) }),
+    }));
+    return settings;
   };
 
   /** Every chat, also one this version cannot read. */
@@ -372,7 +376,27 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       enqueue(id, () => writeChat(id).catch((error) => noteBinned(id, error)));
     },
 
-    saveSettings: (change: Partial<ChatSettings>) => enqueue(account, () => putSettings(change)),
+    /** Stores a chat that is not here yet, beside other writes. What was written of one that fails is removed. */
+    async add(conversation: Conversation) {
+      const { id, messages } = conversation;
+      const records = recordsOf(conversation);
+      try {
+        for (const { parts } of messages) for (const part of parts) if (part.type === "image") await storage.writeBlob(id, part.id, part.dataUrl);
+        // The one that describes the chat is last: without it nobody finds the chat.
+        for (const record of records) await storage.write(record);
+      } catch (error) {
+        await storage.remove(id).catch(() => {});
+        throw error;
+      }
+      known(records.at(-1)!);
+      heads.set(id, headOf(conversation));
+    },
+
+    /** `stored` gets what the service has then. */
+    saveSettings: (change: Partial<ChatSettings>, stored?: (settings: ChatSettings) => void) => enqueue(account, async () => {
+      const now = await putSettings(change);
+      stored?.(now);
+    }),
 
     /** Gives every chat its date first, then stores the setting. */
     autoDelete: (days: number | undefined, now: number) => inTurn(async () => {

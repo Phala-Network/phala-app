@@ -1,13 +1,13 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
-import { Scroll, signal, Text, View, type JSX } from "nsh";
+import { batch, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
-import { notify } from "../ui/Notifications";
 import type { AccountStore } from "./account-store";
-import { copyItem } from "./clipboard";
 import { t } from "./i18n";
 import { downloadFile, type SaveFile } from "./save-file";
+import { CodeBox } from "./RecoveryCode";
 import type { VaultState, VaultStore } from "./vault-store";
-import { ChatSets, lastDay, madeOn, VaultError } from "./VaultSettings";
+import { VaultError } from "./VaultError";
+import { ChatSets, lastDay, madeOn } from "./VaultSettings";
 
 type Shown<State extends VaultState["state"]> = Extract<VaultState, { state: State }>;
 
@@ -43,8 +43,8 @@ export function VaultPage(props: { vault: VaultStore; accounts: AccountStore; sa
           </If>
           <If when={is("tampered")}><Step icon={icons.shieldX} title={t("vault.tampered")} text={t("vault.tamperedText")} /></If>
           <If when={is("new")}>
-            <Step icon={icons.lock} title={t("vault.new")} text={t("vault.newText")}>
-              <Button wide size="md" variant="primary" label={t("vault.create")} onPress={vault.create} />
+            <Step icon={icons.lock} title={t("vault.new")} text={t(vault.canPasskey() ? "vault.newPasskey" : "vault.newText")}>
+              <Create vault={vault} withCode={vault.create} />
               <VaultError vault={vault} />
             </Step>
           </If>
@@ -84,25 +84,22 @@ function Step(props: { icon: IconSource; title: string; text: string; children?:
   );
 }
 
+/** A new key: by a passkey where that works, else by a code. */
+function Create(props: { vault: VaultStore; withCode: () => void }) {
+  const { vault } = props;
+  return (
+    <If when={vault.canPasskey()} else={<Button wide size="md" variant="primary" label={t("vault.create")} disabled={vault.busy()} onPress={props.withCode} />}>
+      <Button wide size="md" variant="primary" label={t("vault.createPasskey")} loading={vault.busy()} onPress={() => void vault.createWithPasskey()} />
+      <Button wide size="md" variant="ghost" label={t("vault.createCode")} disabled={vault.busy()} onPress={props.withCode} />
+    </If>
+  );
+}
+
 function SaveCode(props: { vault: VaultStore; code: string; saveFile?: SaveFile }) {
   const { vault } = props;
-  const copy = async () => { if (await copyItem({ text: props.code })) notify(t("common.copied")); };
-  const save = async () => {
-    try {
-      await props.saveFile?.("phala-recovery-code.txt", `${props.code}\n`);
-    } catch {
-      notify(t("export.failed"), "danger");
-    }
-  };
   return (
     <Step icon={icons.lock} title={t("vault.code")} text={t("vault.codeText")}>
-      <View class="items-center rounded-(--radius-group) border border-border bg-card px-3 py-4">
-        <Text accessibilityLabel={`${t("vault.codeLabel")}: ${props.code}`} class="select-text text-center font-mono text-base leading-6 text-foreground">{props.code}</Text>
-      </View>
-      <View class="flex-row justify-center gap-2">
-        <Button size="md" label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />
-        <If when={props.saveFile}><Button size="md" label={t("vault.saveFile")} icon={icons.download} onPress={() => void save()} /></If>
-      </View>
+      <CodeBox code={props.code} saveFile={props.saveFile} />
       <Button wide size="md" variant="primary" label={t("vault.codeSaved")} loading={vault.busy()} onPress={() => void vault.codeSaved()} />
       <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={vault.back} />
       <VaultError vault={vault} />
@@ -115,14 +112,15 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
   const code = signal("");
   /** The user has neither the code nor the passkey. */
   const lost = signal(false);
+  // What went wrong on one page is not about the other.
+  const turn = (value: boolean) => batch(() => { vault.error.set(undefined); lost.set(value); });
   const unlock = () => { if (code().trim()) void vault.unlockWithCode(code()); };
   return (
     <If when={!lost()} else={
       <Step icon={icons.lock} title={t("vault.lost")} text={t("vault.lostText")}>
-        <Button wide size="md" variant="primary" label={t("vault.startNew")} disabled={vault.busy()} onPress={vault.startNew} />
-        <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={() => lost.set(false)} />
-        {/* The others are about the way in, and were said there. */}
-        <If when={vault.error() === "failed"}><VaultError vault={vault} /></If>
+        <Create vault={vault} withCode={vault.startNew} />
+        <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={() => turn(false)} />
+        <VaultError vault={vault} />
         <View class="pt-3"><ChatSets vault={vault} sets={props.state.vaults} /></View>
       </Step>
     }>
@@ -133,7 +131,7 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
         <Field label={t("vault.codeLabel")} value={code()} onChange={code.set} onSubmit={unlock} disabled={vault.busy()} />
         <Button wide size="md" variant={vault.hasPasskey() ? "outline" : "primary"} label={t("vault.unlock")} loading={vault.busy() && Boolean(code())} disabled={!code().trim() || vault.busy()} onPress={unlock} />
         <VaultError vault={vault} />
-        <Button wide size="md" variant="ghost" label={t("vault.cannot")} disabled={vault.busy()} onPress={() => lost.set(true)} />
+        <Button wide size="md" variant="ghost" label={t("vault.cannot")} disabled={vault.busy()} onPress={() => turn(true)} />
         <View class="gap-1">
           <Each of={props.state.vaults} key={({ id }) => id}>
             {(set) => <Text class="text-center text-xs leading-4 text-muted-foreground">{`${madeOn(set())} · ${lastDay(set())}`}</Text>}

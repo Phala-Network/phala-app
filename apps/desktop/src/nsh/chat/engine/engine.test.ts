@@ -133,11 +133,11 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
   return { transport, storage, chats, requests: runs, cancelled, failures, refused };
 }
 
-async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof scripted> } = {}) {
+async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof scripted>; onReply?: (id: string, whole: boolean) => void } = {}) {
   const service = options.service ?? scripted(options.verify, options.storage);
   const { transport, requests, cancelled, failures } = service;
   const storage = options.client?.(service.storage) ?? service.storage;
-  const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, retryDelay: () => 1, silence: options.silence });
+  const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, onReply: options.onReply, retryDelay: () => 1, silence: options.silence });
   await Promise.all([engine.verify(), engine.load()]);
   const conversation = () => engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!;
   const messages = () => activePath(conversation());
@@ -283,6 +283,21 @@ test("a reply that ended while away is there on return, marked until it is read"
   expect(chat().unread).toBe(undefined);
   await after.engine.saved();
   expect((await ready({ service: before.service })).engine.state().conversations.some(({ unread }) => unread)).toBe(false);
+});
+
+test("the end of a reply is told once, but not of one that the user stopped", async () => {
+  const told: unknown[] = [];
+  const chat = await ready({ onReply: (...reply) => told.push(reply) });
+  const { id } = chat.conversation();
+  chat.engine.send({ text: "one" }, "m");
+  await settle();
+  await chat.answer("Done.");
+  expect(told).toEqual([[id, true]]);
+  chat.engine.send({ text: "two" }, "m");
+  await settle();
+  chat.engine.stop();
+  await settle();
+  expect(told.length).toBe(1);
 });
 
 test("a stop in one view ends the reply in the other", async () => {
@@ -605,7 +620,7 @@ test("what the service has written so far replaces what the client holds", async
   engine.send({ text: "one" }, "m");
   await settle();
   requests[0]!.push({ type: "text", text: "On" });
-  requests[0]!.push({ type: "snapshot", parts: [{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once" }] }, { type: "text", text: " upon" });
+  requests[0]!.push({ type: "snapshot", parts: [{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once" }], responses: [{ runId: requests[0]!.turn.id, model: "m" }] }, { type: "text", text: " upon" });
   await settle();
   expect(last().parts).toEqual([{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once upon" }]);
 });

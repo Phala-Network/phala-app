@@ -106,7 +106,6 @@ const platform: UiPlatform = {
   ),
   saveFile: undefined,
   readPdf: undefined,
-  microphone: undefined,
   chatSignIn: undefined,
   requestNotificationPermission: async () => ({ permission: "unsupported", alertsEnabled: false }),
   openNotificationSettings: async () => undefined,

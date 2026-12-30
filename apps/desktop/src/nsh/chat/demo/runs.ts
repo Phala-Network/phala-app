@@ -1,5 +1,6 @@
 // The preview's stand-in for the chat service: runs that go on by the clock,
 // with the page open or not. It opens no connection and proves nothing.
+import { isMemoryAsk } from "../engine/memory";
 import { applyEvent, beginRun } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decodeMessage, encodeMessage } from "../engine/stored";
@@ -84,9 +85,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     if (!run || !record) return;
     const reply = decodeMessage(record.data) as AssistantMessage;
     if (reply.run.id !== id || reply.run.state !== "open") return;
-    const whole = events!.reduce(applyEvent, reply);
-    const responses = whole.responses.map((response) => response.runId === id && response.receipt ? { ...response, usage: run.usage } : response);
-    await write({ ...record, revision: record.revision + 1, data: encodeMessage({ ...whole, responses }) });
+    await write({ ...record, revision: record.revision + 1, data: encodeMessage(events!.reduce(applyEvent, reply)) });
   };
   const write = (record: Parameters<ChatStorage["write"]>[0]) =>
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
@@ -196,6 +195,12 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
       usage: { inputTokens: 3000, outputTokens: 80 }, reasoning: "", text: samples.summary.text,
     };
   }
+  if (!turn.store && isMemoryAsk(turn.instructions)) {
+    return {
+      id: turn.id, model: turn.model, before: [], startedAt, pace, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
+      text: /Lisbon|里斯本/.test(textOf(turn.messages[0]!)) ? `ADD ${t("demo.memory")}` : "NONE",
+    };
+  }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const sample = turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
@@ -212,7 +217,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ startedAt, pace, title, search, reasoning, text, truncated, verified }: SampleRun): RunEvent[] {
+function timeline({ startedAt, pace, title, search, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
@@ -221,16 +226,16 @@ function timeline({ startedAt, pace, title, search, reasoning, text, truncated, 
   };
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
   if (search) {
-    add({ type: "search", query: search.query }, 5);
+    add({ type: "search", query: search.query, usage: { inputTokens: 300, outputTokens: 20 } }, 5);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
-    add({ type: "sources", sources: search.sources }, 60);
+    add({ type: "sources", sources: search.sources }, 55);
     at += 20 * pace;
   }
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
   add({ type: "finish", truncated }, 0);
   add({ type: "receipt", receipt: { valid: verified } }, 5);
   if (title) add({ type: "title", title }, 10);
-  add({ type: "end", state: "done" }, 0);
+  add({ type: "end", state: "done", usage }, 0);
   return events;
 }
 

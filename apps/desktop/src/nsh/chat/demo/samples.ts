@@ -1,5 +1,6 @@
 // Recorded chats for the preview. Nothing here came from a real account.
 import type { Source } from "../engine/types";
+import { t } from "../i18n";
 
 export interface Sample {
   prompt: string;
@@ -70,6 +71,19 @@ The part under the root, $b^2 - 4ac$, tells how many solutions there are:
 - negative: no real ones
 `;
 
+const quadraticZh = `二次公式用来求解 $ax^2 + bx + c = 0$：
+
+$$
+x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
+$$
+
+**例子：** $x^2 - 5x + 6 = 0$ 中，$a = 1$，$b = -5$，$c = 6$：
+
+$$x = \\frac{5 \\pm \\sqrt{25 - 24}}{2} = \\frac{5 \\pm 1}{2}$$
+
+所以 $x = 3$ 或 $x = 2$。检验：$3 \\cdot 2 = 6$，$3 + 2 = 5$。
+`;
+
 const FOCUS = ["easy running", "short hills", "steady pace", "recovery"];
 const week = (n: number) => `### Week ${n}
 
@@ -101,6 +115,7 @@ export const samples = {
     text: kyoto,
   },
   quadratic: { prompt: "Show me the quadratic formula with an example", title: "The quadratic formula", text: quadratic },
+  quadraticZh: { prompt: "用一个例子讲讲二次公式", title: "二次公式", text: quadraticZh },
   announcement: {
     prompt: "Write a two-sentence announcement for our January product launch. Friendly, no buzzwords.",
     title: "Launch announcement",
@@ -125,6 +140,11 @@ export const samples = {
     prompt: "Why does my sourdough come out flat?",
     title: "Flat sourdough",
     text: "Look at the **bulk rise** first: a flat, dense loaf is most often under-fermented.\n\n- Aim for the dough to grow by about half, with bubbles on the side of the bowl.\n- At 21 °C that can take 8 to 10 hours, not the 4 many recipes give.\n- Use the starter when it is at its peak, usually 4 to 6 hours after feeding.\n\nChange only this in the next loaf, so you can tell whether it helped.",
+  },
+  sourdoughZh: {
+    prompt: "为什么我的酸面包总是扁的？",
+    title: "扁平的酸面包",
+    text: "先看**主发酵**：又扁又实的面包，多半是发酵不足。\n\n- 让面团长大约一半，碗边能看到气泡。\n- 21 °C 时可能需要 8 到 10 小时，而不是很多配方写的 4 小时。\n- 在酵种最活跃时使用，通常是喂养后 4 到 6 小时。\n\n下次只改这一点，才能看出是否有效。",
   },
   report: {
     prompt: "帮我把这段周报改得简洁一点：本周主要围绕新版登录页开展了一系列相关工作，目前整体进展较为顺利，预计下周可以上线。",
@@ -162,7 +182,9 @@ export const searchSample: Sample & { search: { query: string; sources: readonly
   },
 };
 
-export const suggestions = [samples.quadratic.prompt, samples.kyoto.prompt, marathon.prompt, samples.sourdough.prompt];
+/** In the language of the app. */
+export const suggestions = () => (t("language.tag") === "zh-CN"
+  ? [samples.quadraticZh, samples.kyoto, samples.sourdoughZh] : [samples.quadratic, samples.heatPump, marathon, samples.sourdough]).map(({ prompt }) => prompt);
 
 const known: readonly Sample[] = [...Object.values(samples), marathon];
 

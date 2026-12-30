@@ -8,6 +8,7 @@ import { addChat, api, backendConnected, backendUnavailable, startBackend, start
 import { Button, Card, Field, Icon, IconButton, icons, Muted, PressTarget } from "./ui";
 import { TAGLINE } from "../shared/contracts";
 import { errorMessage } from "../shared/lib/error-message";
+import { Choices } from "./ui/Choices";
 import { Notifications } from "./ui/Notifications";
 import { PageSheets } from "./ui/Sheet";
 import { ProtectionStatus } from "./pages/protection";
@@ -144,7 +145,7 @@ function PageContent(props: { children: JSX.Element }) {
 }
 
 /** Chat, as an entry adds it. It stays mounted, so a draft survives a look at another page. */
-export type ChatView = (props: { active: () => boolean }) => JSX.Element;
+export type ChatView = (props: { active: () => boolean; /** Brings it to the front. */ show: () => void }) => JSX.Element;
 export interface Chat {
   view: ChatView;
   /** Its menu in the menu bar of macOS. `show` brings its page to the front. */
@@ -170,7 +171,7 @@ function Workspace(props: { focus?: () => void; chat?: Chat }) {
       <Head title={`${titles[page()]} · Phala`} />
       <Navigation usageCache={usageCache} />
       <If when={props.chat}>
-        {(chat) => <View class="min-w-0 flex-1" style={{ display: page() === "chat" ? "flex" : "none" }}>{chat().view({ active: () => page() === "chat" })}</View>}
+        {(chat) => <View class="min-w-0 flex-1" style={{ display: page() === "chat" ? "flex" : "none" }}>{chat().view({ active: () => page() === "chat", show: () => { props.focus?.(); request("chat"); } })}</View>}
       </If>
       <If when={page() !== "chat"}><View class="flex-1 bg-background">
         <View desktop={{ windowDrag: true }} class="justify-center pt-2" style={{
@@ -228,6 +229,7 @@ function App(props: { chat?: Chat }) {
       <If when={status() === "signIn"}><Login /></If>
       <If when={status() === "ready"}><Workspace focus={focus} chat={props.chat} /></If>
       <Notifications />
+      <Choices />
     </View>
   );
 }

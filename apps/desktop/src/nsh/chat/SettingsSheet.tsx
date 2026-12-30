@@ -1,4 +1,4 @@
-import { keymap, signal, Text, View } from "nsh";
+import { cleanup, keymap, platform, signal, Text, untracked, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
@@ -8,6 +8,7 @@ import { ASK_KEYS, askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, LANGUAGES, t } from "./i18n";
 import { askAnywhere, enterKey, lockAfter, textSize } from "./preferences";
+import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { SettingRow } from "./SettingRow";
 import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
@@ -22,6 +23,7 @@ export interface AppearanceSetting {
   set: (value: Appearance) => void;
 }
 
+const isWeb = platform.os === "web";
 const MAX_INSTRUCTIONS = 4000;
 const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
 const LOCK_AFTER = [1, 5, 15, 60];
@@ -34,6 +36,9 @@ export function SettingsSheet(props: {
   appearance: AppearanceSetting;
   /** The key to the chats, where the service keeps them. */
   vault?: VaultStore;
+  onImport: () => void;
+  onSaveCode: () => void;
+  onMemory: () => void;
   onArchive: () => void;
   onBin: () => void;
   /** The app has other pages, which these settings do not reach. */
@@ -41,9 +46,13 @@ export function SettingsSheet(props: {
   onClose: () => void;
 }) {
   const { store } = props;
-  const instructions = signal(store.settings().instructions);
-  const changed = () => instructions().trim() !== store.settings().instructions;
-  const saved = signal(false);
+  const before = store.settings().instructions;
+  const instructions = signal(before);
+  // Like the other settings, they hold without a button of their own.
+  cleanup(() => untracked(() => {
+    if (instructions().trim() !== before) store.engine.setInstructions(instructions());
+  }));
+  const memories = () => store.settings().memories?.length ?? 0;
   const days = () => store.settings().autoDeleteDays;
   /** Another version of the app may offer other times. */
   const choices = () => [...new Set([...AUTO_DELETE, days() ?? 7])].sort((a, b) => a - b);
@@ -71,11 +80,16 @@ export function SettingsSheet(props: {
           <View class="gap-2">
             <Text class="px-0.5 text-sm text-muted-foreground">{t("settings.instructionsAbout")}</Text>
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
-              onChange={(value) => { instructions.set(value); saved.set(false); }} />
-            <View class="flex-row justify-end">
-              <Button variant="primary" label={saved() ? t("common.saved") : t("common.save")} disabled={!changed()} onPress={() => { store.engine.setInstructions(instructions()); saved.set(true); }} />
-            </View>
+              onChange={instructions.set} />
           </View>
+        </Section>
+        <Section title={t("memory.title")}>
+          <SettingRow title={t("memory.use")} description={t("memory.about")}>
+            <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
+          </SettingRow>
+          <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
+            <Button label={t("common.open")} accessibilityLabel={t("memory.list")} onPress={props.onMemory} />
+          </SettingRow>
         </Section>
         <Section title={t("settings.general")}>
           <SettingRow title={t("settings.language")} description={props.chatOnly ? t("settings.languageChat") : undefined}>
@@ -97,6 +111,13 @@ export function SettingsSheet(props: {
               <Switch label={t("ask.setting")} checked={askAnywhere.value() === "on"} onToggle={(on) => askAnywhere.set(on ? "on" : "off")} />
             </SettingRow>
           </If>
+          <If when={noticePermission()}>
+            {(permission) => (
+              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>
+                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).catch(() => {})} />
+              </SettingRow>
+            )}
+          </If>
           <If when={store.lock}>
             {(user) => (
               <SettingRow title={t("lock.title")} description={t("lock.about")}>
@@ -114,6 +135,9 @@ export function SettingsSheet(props: {
           </SettingRow>
         </Section>
         <Section title={t("settings.data")}>
+          <SettingRow title={t("import.title")} description={t("import.setting")}>
+            <Button label={t("import.open")} accessibilityLabel={t("import.title")} icon={icons.upload} disabled={store.history().state !== "ready"} onPress={props.onImport} />
+          </SettingRow>
           <If when={store.saveFile}>
             <SettingRow title={t("settings.exportAll")} description={t("settings.exportAllAbout")}>
               <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
@@ -138,7 +162,7 @@ export function SettingsSheet(props: {
             <Button variant="danger" label={t("common.delete")} disabled={empty()} onPress={() => void binAll(store)} />
           </SettingRow>
         </Section>
-        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} />}</If>
+        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onSaveCode={props.onSaveCode} />}</If>
       </View>
     </Sheet>
   );

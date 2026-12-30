@@ -30,6 +30,9 @@ export interface MessageActions {
   branch?: (message: AssistantMessage) => void;
   remove: (message: Message) => void;
   quote: (passage: string) => void;
+  /** What was kept for later chats of the message with this id. */
+  remembered: (id: string) => readonly string[];
+  openMemory: () => void;
   openBilling: () => void;
 }
 
@@ -291,7 +294,7 @@ function Note(props: { text: string }) {
 function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
-    return props.active ? t("message.thinking") : t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) });
+    return props.active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
   };
   return (
     <View class="gap-2">

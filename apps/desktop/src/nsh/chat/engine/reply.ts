@@ -26,7 +26,7 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
   const next = { ...reply, run: { ...run, cursor, at } };
   switch (event.type) {
     case "snapshot":
-      return { ...next, parts: event.parts, responses: event.responses ? [...reply.responses.filter(({ runId }) => runId !== run.id), ...event.responses] : reply.responses };
+      return { ...next, parts: event.parts, responses: [...reply.responses.filter(({ runId }) => runId !== run.id), ...event.responses] };
     case "text": {
       const last = reply.parts.at(-1);
       return { ...next, parts: last?.type === "text"
@@ -42,12 +42,12 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
         : [...reply.parts, { type: "reasoning", text: event.text, ms }] };
     }
     case "search":
-      return { ...(event.usage ? noteResponse(next, { usage: event.usage }) : next), parts: [...reply.parts, { type: "search", query: event.query, shortened: event.shortened }] };
+      return { ...noteResponse(next, { usage: event.usage }), parts: [...reply.parts, { type: "search", query: event.query, shortened: event.shortened }] };
     case "sources": {
       const last = reply.parts.at(-1);
       return {
         ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error }) : reply.parts,
-        // The model is called again, which has a receipt of its own.
+        // The model is called again.
         responses: [...reply.responses, { runId: run.id, model: reply.model }],
       };
     }

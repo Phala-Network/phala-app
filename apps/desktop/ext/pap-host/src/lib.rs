@@ -48,8 +48,6 @@ fn native(registry: &mut Registry) {
     nsh_core::restart::remember_program();
     chat_host::keep_values_with(chat::values);
     registry.module::<PapHost>();
-    #[cfg(not(target_os = "macos"))]
-    registry.module::<Microphone>();
 }
 
 /// Native services available to the Phala desktop application.
@@ -116,43 +114,6 @@ impl PapHost {
         events.clear();
         Ok(data)
     }
-}
-
-/// The microphone, for `chat/speech-native.ts`. A rejection's message is a `MicrophoneTrouble`.
-#[cfg(not(target_os = "macos"))]
-#[module]
-pub struct Microphone;
-
-#[cfg(not(target_os = "macos"))]
-#[module]
-impl Microphone {
-    /// Starts a recording in place of any other.
-    pub async fn start() -> Result<(), String> {
-        record(chat_recorder::start).await?.map_err(Into::into)
-    }
-
-    /// How loud it was since the last call, from 0 to 1, or null once the recording has ended.
-    pub fn level() -> Option<f64> {
-        chat_recorder::level()
-    }
-
-    /// Ends the recording and returns it as a WAV file.
-    pub async fn stop() -> Result<Vec<u8>, String> {
-        let samples = record(chat_recorder::stop).await??;
-        Ok(chat_recorder::wav(&samples))
-    }
-
-    /// Forgets the recording.
-    pub async fn cancel() -> Result<(), String> {
-        record(chat_recorder::cancel).await
-    }
-}
-
-/// The system may take its time with the microphone, so the window does not wait for it.
-#[cfg(not(target_os = "macos"))]
-async fn record<T: Send + 'static>(work: fn() -> T) -> Result<T, String> {
-    let done = runtime()?.spawn_blocking(work).await;
-    done.map_err(|_| FAILED.into())
 }
 
 const FAILED: &str = "The background operation could not complete.";

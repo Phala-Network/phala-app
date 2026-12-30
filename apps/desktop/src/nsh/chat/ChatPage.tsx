@@ -177,6 +177,8 @@ export function ChatPage(props: {
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
+              sendEdited: (message, text) => { store.engine.edit(message.id, text, store.model()); backToMessage(); },
+              unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); },
               chooseModel: choosing.set,
               sayWish: (reply) => { endEditing(); wishing.set(reply); },

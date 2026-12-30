@@ -121,7 +121,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     problems.set([]);
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
-  const wrongModel = () => attachments().some(({ type }) => type === "image") && store.selectedModel()?.acceptsImages === false;
+  const wrongModel = () => store.unreadable(attachments());
   const written = () => !wrongModel() && Boolean(text().trim() || attachments().length);
   /** The message waits for the reply being written. */
   const queues = () => !props.editing && store.unsent.writing();

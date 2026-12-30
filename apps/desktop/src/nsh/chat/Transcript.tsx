@@ -5,7 +5,7 @@ import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { Remembered } from "./MemorySheet";
-import { createUnfolded, DeletedMessage, makingRoom, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
+import { createEdits, createUnfolded, DeletedMessage, makingRoom, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import { modelName } from "./models";
@@ -115,6 +115,7 @@ export function Transcript(props: {
   cleanup(() => clearTimeout(still));
   // List cells are reused, so a row's own state is kept here, by message and part.
   const unfolded = createUnfolded();
+  const edits = createEdits();
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
@@ -255,7 +256,7 @@ export function Transcript(props: {
                       actions={props.actions}
                     />
                   }>
-                    <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} actions={props.actions} />
+                    <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} edits={edits} actions={props.actions} />
                   </If>
                 </If>
                 <If when={role() === "assistant" && !message().erased ? message().parentId : undefined}>

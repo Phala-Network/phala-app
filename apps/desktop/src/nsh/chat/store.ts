@@ -11,7 +11,7 @@ import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
-import { ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
+import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
 import { notify } from "../ui/Notifications";
@@ -219,6 +219,8 @@ export function createChatStore(options: ChatStoreOptions) {
       });
       options.onModelChange?.(id);
     },
+    /** Whether the model of the open chat cannot read them. */
+    unreadable: (attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && selectedModel()?.acceptsImages === false,
     copySecret: options.host?.copySecret,
     readPdf: options.host?.readPdf,
     takePhoto: options.host?.takePhoto,

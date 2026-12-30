@@ -233,6 +233,41 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
+test("on a computer one's own message is edited in its place, and the draft below stays", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
+  const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  await draft.fill("Not sent yet");
+  const edit = page.getByRole("button", { name: "Edit message" }).first();
+  const field = page.getByRole("textbox", { name: "Edit message" });
+  await edit.click();
+  await expect(field).toBeFocused();
+  const text = await field.inputValue();
+  expect(text).not.toBe("");
+  await page.keyboard.type(" And why?");
+  await expect(field).toHaveValue(`${text} And why?`);
+  await expectAccessible(page, "editing a message");
+
+  await page.keyboard.press("Escape");
+  await expect(field).toBeHidden();
+  await expect(edit).toBeFocused();
+  await expect(page.getByText(text, { exact: true }).last()).toBeVisible();
+
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue(text);
+  await field.fill("What if a is zero?");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(field).toBeHidden();
+  await expect(page.getByText("What if a is zero?", { exact: true }).last()).toBeVisible();
+  await expect(page.getByText("2/2")).toBeVisible();
+  await expect(draft).toHaveValue("Not sent yet");
+  await expect(draft).toBeFocused();
+});
+
 for (const width of [360, 1280]) {
   test(`the models show whole names at ${width} px, a normal one first, and one is found and chosen by the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

@@ -24,6 +24,8 @@ export function SettingsSheet(props: {
   account: Account;
   appearance: AppearanceSetting;
   onBin: () => void;
+  /** The app has other pages, which these settings do not reach. */
+  chatOnly?: boolean;
   onClose: () => void;
 }) {
   const { store } = props;
@@ -62,7 +64,7 @@ export function SettingsSheet(props: {
           </View>
         </Section>
         <Section title={t("settings.general")}>
-          <Row title={t("settings.language")}>
+          <Row title={t("settings.language")} description={props.chatOnly ? t("settings.languageChat") : undefined}>
             <View class="max-w-48 items-end">
               <Select compact label={t("settings.language")} value={language()} options={LANGUAGES.map(({ value, name }) => ({ value, label: name ?? t("settings.system") }))} onChange={chooseLanguage} />
             </View>

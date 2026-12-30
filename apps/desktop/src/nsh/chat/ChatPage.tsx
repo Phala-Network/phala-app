@@ -168,7 +168,7 @@ export function ChatPage(props: {
       <If when={bin()}><BinSheet store={store} onChosen={endEditing} onClose={() => bin.set(false)} /></If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} chatOnly={Boolean(props.active)} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

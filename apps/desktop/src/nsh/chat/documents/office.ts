@@ -9,22 +9,38 @@ const MAX_ENTRIES = 10_000;
 const MAX_UNPACKED = 64 * 1024 * 1024;
 /** Text of one file. References let a small spreadsheet repeat a long text. */
 const MAX_TEXT = 8 * 1024 * 1024;
+/** The app draws and answers between the steps of reading, but nobody waits longer for a file. */
+const TIME_LIMIT = 60_000;
 
 export type OfficeKind = "docx" | "pptx" | "xlsx";
 
 export async function readOffice(file: Uint8Array, kind: OfficeKind, signal: AbortSignal): Promise<DocumentText> {
   // An encrypted file is wrapped in the container of the formats before 2007.
   if (file[0] === 0xd0 && file[1] === 0xcf) throw new DocumentError("password");
-  const parts = unzip(file, signal);
-  const document = await { docx: word, pptx: slides, xlsx: sheets }[kind](parts);
-  if (!document.pieces.some((piece) => piece)) throw new DocumentError("noText");
-  return document;
+  const deadline = Date.now() + TIME_LIMIT;
+  const goOn = () => {
+    signal.throwIfAborted();
+    if (Date.now() > deadline) throw new DocumentError("tooSlow");
+  };
+  try {
+    const document = await { docx: word, pptx: slides, xlsx: sheets }[kind](unzip(file, goOn));
+    if (!document.pieces.some((piece) => piece)) throw new DocumentError("noText");
+    return document;
+  } catch (error) {
+    signal.throwIfAborted();
+    // An address that is none, for example.
+    throw error instanceof DocumentError ? error : new DocumentError("damaged");
+  }
 }
 
-/** Reads a part of the file, or nothing when it has no such part. */
-type Parts = (path: string) => Promise<string | undefined>;
+/** The XML of a part, in batches. */
+type Xml = AsyncIterable<Token[]> | readonly Token[][];
 
-function unzip(file: Uint8Array, signal: AbortSignal): Parts {
+/** Reads a part of the file, or nothing when it has no such part. */
+type Parts = (path: string) => Promise<Xml | undefined>;
+
+/** `goOn` throws when the reading has to end. */
+function unzip(file: Uint8Array, goOn: () => void): Parts {
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
   const entries = new Map<string, { method: number; packed: number; at: number }>();
   try {
@@ -46,7 +62,7 @@ function unzip(file: Uint8Array, signal: AbortSignal): Parts {
   }
   let left = MAX_UNPACKED;
   return async (path) => {
-    signal.throwIfAborted();
+    goOn();
     const entry = entries.get(path);
     if (!entry) return undefined;
     if (left <= 0) throw new DocumentError("unpacked");
@@ -60,7 +76,7 @@ function unzip(file: Uint8Array, signal: AbortSignal): Parts {
     }
     left -= bytes.length;
     if (left < 0) throw new DocumentError("unpacked");
-    return new TextDecoder().decode(bytes);
+    return tokens(new TextDecoder().decode(bytes), goOn);
   };
 }
 
@@ -76,9 +92,10 @@ interface Token {
 }
 
 /** Enough XML for these files. A document type, where entities could grow, is passed over like any other unknown tag. */
-async function* tokens(xml: string): AsyncGenerator<Token[]> {
-  // No part of it looks past the next "<", so that a broken file takes no longer than a whole one.
-  const pattern = /<(\/?)(?:[\w.-]+:)?([\w.-]+)((?:[^<>"']|"[^"<]*"|'[^'<]*')*?)(\/?)>|<!--|([^<]+)/g;
+async function* tokens(xml: string, goOn: () => void): AsyncGenerator<Token[]> {
+  // No part of it looks past the next "<", and a name is whole or none, so that
+  // a broken file takes no longer than a good one.
+  const pattern = /<(\/?)(?:[\w.-]+:)?([\w.-]+)(?![\w.-])((?:[^<>"']|"[^"<]*"|'[^'<]*')*?)(\/?)>|<!--|([^<]+)/g;
   let batch: Token[] = [];
   for (let match; (match = pattern.exec(xml));) {
     const [all, slash, name, attributes, empty, text] = match;
@@ -98,6 +115,7 @@ async function* tokens(xml: string): AsyncGenerator<Token[]> {
     batch = [];
     // The page stays alive while a long part is read.
     await new Promise((resolve) => setTimeout(resolve));
+    goOn();
   }
   yield batch;
 }
@@ -125,23 +143,25 @@ function limited() {
 }
 
 /** The text of a Word or drawing part. Their paragraphs, breaks and tables have the same names. */
-async function prose(xml: string, add: (text: string) => string): Promise<string> {
+async function prose(xml: Xml, add: (text: string) => string): Promise<string> {
   const lines: string[] = [];
   let line = "";
   let reading = false;
   let cells = 0;
+  /** A paragraph ended inside a cell, which stays one place in one line. */
+  let gap = false;
   /** Inside a shape's older copy of the same text, for programs that cannot draw it, or a slide's own number. */
   let skipped = 0;
-  for await (const batch of tokens(xml)) {
+  for await (const batch of xml) {
     for (const { kind, name, value } of batch) {
       if (name === "Fallback" || name === "fld") skipped += kind === "open" ? 1 : -1;
       if (skipped) continue;
-      if (kind === "text") { if (reading) line += add(decode(value)); }
+      if (kind === "text") { if (reading) { line += add(`${gap ? " " : ""}${decode(value)}`); gap = false; } }
       else if (name === "t") reading = kind === "open";
-      else if (name === "tc") { cells += kind === "open" ? 1 : -1; if (kind === "close") line = `${line.trimEnd()}\t`; }
+      else if (name === "tc") { cells += kind === "open" ? 1 : -1; gap = false; if (kind === "close") line += add("\t"); }
       else if (kind === "open" ? name === "br" || name === "cr" : name === "p" || name === "tr") {
         // A row of a table is one line.
-        if (cells) line += " ";
+        if (cells) gap = true;
         else { lines.push(line); line = ""; }
       } else if (kind === "open" && name === "tab") line += "\t";
     }
@@ -163,7 +183,7 @@ async function word(parts: Parts): Promise<DocumentText> {
 async function relations(parts: Parts, path: string): Promise<Map<string, { type: string; path: string }>> {
   const slash = path.lastIndexOf("/") + 1;
   const found = new Map<string, { type: string; path: string }>();
-  for await (const batch of tokens(await parts(`${path.slice(0, slash)}_rels/${path.slice(slash)}.rels`) ?? "")) {
+  for await (const batch of await parts(`${path.slice(0, slash)}_rels/${path.slice(slash)}.rels`) ?? []) {
     for (const { kind, name, value } of batch) {
       const target = kind === "open" && name === "Relationship" ? attribute(value, "Target") : undefined;
       if (target) found.set(attribute(value, "Id") ?? "", { type: attribute(value, "Type") ?? "", path: new URL(target, `zip:///${path}`).pathname.slice(1) });
@@ -179,13 +199,13 @@ async function slides(parts: Parts): Promise<DocumentText> {
   const targets = await relations(parts, main);
   const add = limited();
   const pieces: string[] = [];
-  for await (const batch of tokens(list)) {
+  for await (const batch of list) {
     for (const { kind, name, value } of batch) {
       const path = kind === "open" && name === "sldId" ? targets.get(relation(value) ?? "")?.path : undefined;
       if (!path) continue;
-      const text = await prose(await parts(path) ?? "", add);
+      const text = await prose(await parts(path) ?? [], add);
       const notes = [...(await relations(parts, path)).values()].find(({ type }) => type.endsWith("/notesSlide"));
-      const spoken = notes ? await prose(await parts(notes.path) ?? "", add) : "";
+      const spoken = notes ? await prose(await parts(notes.path) ?? [], add) : "";
       pieces.push(numbered("Slide", pieces.length + 1, [text, spoken && `Notes: ${spoken}`].filter(Boolean).join("\n\n")));
     }
   }
@@ -198,19 +218,19 @@ async function sheets(parts: Parts): Promise<DocumentText> {
   if (list === undefined) throw new DocumentError("damaged");
   const targets = await relations(parts, main);
   const at = (type: string) => [...targets.values()].find((target) => target.type.endsWith(`/${type}`))?.path ?? "";
-  const shared = await sharedStrings(await parts(at("sharedStrings")) ?? "");
-  const dates = await dateStyles(await parts(at("styles")) ?? "");
+  const shared = await sharedStrings(await parts(at("sharedStrings")) ?? []);
+  const dates = await dateStyles(await parts(at("styles")) ?? []);
   const add = limited();
   const pieces: string[] = [];
   let since1904 = false;
   let filled = false;
-  for await (const batch of tokens(list)) {
+  for await (const batch of list) {
     for (const { kind, name, value } of batch) {
       if (kind !== "open") continue;
       if (name === "workbookPr") since1904 = /^(1|true)$/.test(attribute(value, "date1904") ?? "");
       const path = name === "sheet" ? targets.get(relation(value) ?? "")?.path : undefined;
       if (!path) continue;
-      const rows = tidy(await cells(await parts(path) ?? "", { shared, dates, since1904, add }));
+      const rows = tidy(await cells(await parts(path) ?? [], { shared, dates, since1904, add }));
       filled ||= Boolean(rows);
       const hidden = attribute(value, "state")?.toLowerCase().includes("hidden") ? " (hidden)" : "";
       pieces.push(`[Sheet: ${attribute(value, "name") ?? pieces.length + 1}${hidden}]\n${rows}`.trimEnd());
@@ -219,13 +239,13 @@ async function sheets(parts: Parts): Promise<DocumentText> {
   return { unit: "sheet", pieces: filled ? pieces : [], of: pieces.length };
 }
 
-async function sharedStrings(xml: string): Promise<string[]> {
+async function sharedStrings(xml: Xml): Promise<string[]> {
   const strings: string[] = [];
   let text = "";
   let reading = false;
   /** How a Japanese word is read, which is not in the cell. */
   let phonetic = false;
-  for await (const batch of tokens(xml)) {
+  for await (const batch of xml) {
     for (const { kind, name, value } of batch) {
       if (kind === "text") { if (reading && !phonetic) text += decode(value); }
       else if (name === "t") reading = kind === "open";
@@ -237,11 +257,11 @@ async function sharedStrings(xml: string): Promise<string[]> {
 }
 
 /** For each cell style, whether it shows its number as a date. */
-async function dateStyles(xml: string): Promise<boolean[]> {
+async function dateStyles(xml: Xml): Promise<boolean[]> {
   const custom = new Map<number, boolean>();
   const styles: boolean[] = [];
   let used = false;
-  for await (const batch of tokens(xml)) {
+  for await (const batch of xml) {
     for (const { kind, name, value } of batch) {
       if (name === "cellXfs") used = kind === "open";
       if (kind !== "open") continue;
@@ -263,7 +283,7 @@ interface Workbook {
 }
 
 /** The rows as lines, their cells between tabs. */
-async function cells(xml: string, { shared, dates, since1904, add }: Workbook): Promise<string> {
+async function cells(xml: Xml, { shared, dates, since1904, add }: Workbook): Promise<string> {
   let out = "";
   let column = 0;
   let type = "";
@@ -271,7 +291,7 @@ async function cells(xml: string, { shared, dates, since1904, add }: Workbook): 
   let text = "";
   let reading = false;
   let phonetic = false;
-  for await (const batch of tokens(xml)) {
+  for await (const batch of xml) {
     for (const { kind, name, value } of batch) {
       if (kind === "text") { if (reading && !phonetic) text += decode(value); }
       else if (name === "v" || name === "t") reading = kind === "open";
@@ -280,7 +300,7 @@ async function cells(xml: string, { shared, dates, since1904, add }: Workbook): 
       else if (name === "c" && kind === "open") {
         const next = columnOf(attribute(value, "r")) || column + 1;
         // One cell far to the right is no reason for thousands of tabs.
-        out += "\t".repeat(Math.min(Math.max(next - Math.max(column, 1), 0), 64));
+        out += add("\t".repeat(Math.min(Math.max(next - Math.max(column, 1), 0), 64)));
         column = next;
         type = attribute(value, "t") ?? "n";
         style = Number(attribute(value, "s") ?? 0);

@@ -12,7 +12,7 @@ mod common;
 use std::time::Duration;
 
 use chat_service::Timing;
-use common::{ChatOnDevice, Device, serve, text_of, upstream};
+use common::{ChatOnDevice, Device, config, serve, text_of, upstream};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
@@ -22,7 +22,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = PgPool::connect(&std::env::var("DATABASE_URL")?).await?;
     let upstream = upstream().await;
     let listener = TcpListener::bind("127.0.0.1:8790").await?;
-    let address = serve(listener, &upstream, pool.clone(), Timing::default()).await;
+    let config = config(listener.local_addr()?, &upstream, Timing::default());
+    let address = serve(listener, config, pool.clone()).await;
     println!("The service listens on http://{address}");
 
     let laptop = Device::new(address, "redpill", &format!("sk-{}", uuid::Uuid::new_v4())).await;

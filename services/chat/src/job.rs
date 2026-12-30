@@ -70,7 +70,7 @@ pub async fn supervise(
     app.registry.finish(key, &active);
     drop(active);
     // Whoever comes back soon can still read it.
-    sleep(app.config.timing.log_kept).await;
+    sleep(app.timing.log_kept).await;
     app.registry.release(key);
 }
 
@@ -107,7 +107,7 @@ enum Outcome {
 impl Job {
     /// `held` is what the run holds once its request is sent.
     pub async fn run(mut self, held: usize) {
-        let deadline = Instant::now() + self.app.config.timing.run_limit;
+        let deadline = Instant::now() + self.app.timing.run_limit;
         let outcome = self.generate(deadline, held).await;
         let (state, error) = match outcome {
             Outcome::Done(exchange) => {
@@ -137,7 +137,7 @@ impl Job {
 
     /// Whether the run is still this instance's. Asked before every model call.
     async fn renew_lease(&self) -> Result<bool> {
-        let (key, lease) = ((self.vault, self.id), self.app.config.timing.lease);
+        let (key, lease) = ((self.vault, self.id), self.app.timing.lease);
         let kept = store::renew_leases(&self.app.pool, &[key], lease.as_secs_f64()).await?;
         Ok(!kept.is_empty())
     }
@@ -164,7 +164,7 @@ impl Job {
         };
         // The request is sent and gone.
         active.shrink(held);
-        let every = self.app.config.timing.save_every;
+        let every = self.app.timing.save_every;
         let mut save = interval_at(Instant::now() + every, every);
         save.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut saved = 0;

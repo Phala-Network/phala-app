@@ -95,9 +95,9 @@ pub async fn start(
         .insert_run(NewRun {
             id,
             reply: target,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Running,
-            lease_seconds: app.config.timing.lease.as_secs_f64(),
+            lease_seconds: app.timing.lease.as_secs_f64(),
         })
         .await?;
     let mut log = ReplyLog::new(
@@ -172,7 +172,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
     if let Some(run) = writer.run(id).await? {
         return if run.state != RunState::Running {
             Ok(run)
-        } else if run.instance == app.config.instance {
+        } else if run.instance == app.instance {
             // Claimed a moment ago, and not in the registry yet.
             Err(Error::from(ErrorKind::Service).retry_after(1))
         } else {
@@ -187,7 +187,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
         .insert_run(NewRun {
             id,
             reply: None,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Stopped,
             lease_seconds: 0.0,
         })
@@ -204,7 +204,7 @@ pub async fn keep_leases(app: &App) -> Result<()> {
     if held.is_empty() {
         return Ok(());
     }
-    let kept = store::renew_leases(&app.pool, &held, app.config.timing.lease.as_secs_f64()).await?;
+    let kept = store::renew_leases(&app.pool, &held, app.timing.lease.as_secs_f64()).await?;
     for key in held {
         if !kept.contains(&key)
             && let Some(run) = app.registry.get(key)

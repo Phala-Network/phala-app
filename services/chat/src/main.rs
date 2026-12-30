@@ -5,11 +5,13 @@
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseList, ReleaseSource,
+    SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -31,12 +33,26 @@ struct Settings {
     issuers: Vec<IssuerSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
-    /// A throwaway machine whose database is beside it. Anywhere else the
-    /// connection to the database must be TLS with a verified certificate.
+    /// A throwaway machine: its database may be beside it, without TLS and a
+    /// verified certificate, and it may name gateway releases itself.
     #[serde(default)]
     test_machine: bool,
-    /// The `measurements.json` of each accepted gateway release.
-    releases: Vec<Box<RawValue>>,
+    gateway_releases: Accepted,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Accepted {
+    /// Those of the signed release list.
+    List {
+        url: String,
+        /// The root metadata, as it was when this program was released.
+        root: Box<RawValue>,
+        /// A directory that outlives the process.
+        state: PathBuf,
+    },
+    /// The `measurements.json` of each.
+    Named(Vec<Box<RawValue>>),
 }
 
 #[derive(Deserialize)]
@@ -87,15 +103,28 @@ async fn serve() -> Result<(), Failure> {
     let pool = PgPool::connect_with(database)
         .await
         .map_err(|_| "the database could not be reached, or did not prove itself")?;
-    let releases = settings.releases.iter();
-    let releases = releases.map(|release| GatewayRelease::parse(release.get().as_bytes()));
+    let releases = match settings.gateway_releases {
+        Accepted::List { url, root, state } => ReleaseSource::List(ReleaseList {
+            url,
+            root: root.get().into(),
+            state,
+        }),
+        Accepted::Named(releases) if settings.test_machine => {
+            let releases = releases.iter();
+            let releases = releases.map(|release| GatewayRelease::parse(release.get().as_bytes()));
+            ReleaseSource::Fixed(releases.collect::<Result<_, _>>()?)
+        }
+        Accepted::Named(_) => {
+            return Err("only a test machine names gateway releases itself".into());
+        }
+    };
     let origins = settings.origins.iter();
     let config = Config {
         instance: settings.instance,
         instances: settings.instances,
         guest: settings.guest,
         source: settings.source,
-        releases: releases.collect::<Result<_, _>>()?,
+        releases,
         quotes: QuoteCheck::Vendor,
         issuers: settings
             .issuers

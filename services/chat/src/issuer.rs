@@ -4,7 +4,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aci_client::aci::verifier::GatewayRelease;
 use moka::future::Cache;
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
@@ -13,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Gateway, read};
 use crate::link::{Link, QuoteCheck};
+use crate::releases::Releases;
 
 const CACHE_TIME: Duration = Duration::from_secs(300);
 const ANSWER_LIMIT: usize = 64 * 1024;
@@ -71,7 +71,7 @@ impl Issuer {
     pub fn new(
         config: IssuerConfig,
         http: reqwest::Client,
-        releases: &[GatewayRelease],
+        releases: Releases,
         quotes: QuoteCheck,
     ) -> Option<Self> {
         let link = Link::new(config.gateway.clone(), releases, quotes)?;

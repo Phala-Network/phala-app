@@ -2,20 +2,22 @@
 # Rehearses README.md with test keys: SoftHSM stands in for the hardware keys and
 # a file for the key of CI. Everything lives in one directory and goes nowhere.
 #
-#   rehearse.sh <directory of tuf-on-ci> <program that reads the list>
+#   rehearse.sh <directory of tuf-on-ci> <directory of aci-client's examples>
 #
 # Needs tuf-on-ci and tuf-on-ci-sign on the PATH, softhsm2, faketime and openssl.
 set -euo pipefail
 
 tuf_on_ci=$(realpath "$1")
-read_list=$(realpath "$2")
+read_list=$(realpath "$2")/release_list
+read_entries=$(realpath "$2")/release_entries
 here=$(dirname "$(realpath "$0")")
 releases=$here/../../../apps/desktop/aci-client/src/aci/verifier/fixtures/releases
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 export HOME=$work TZ=UTC
-export TUF_ON_CI_TEST_KEY=online-test-key CRYPTO_SIGNER_PATH_PREFIX=$tuf_on_ci/tests
+export TUF_ON_CI_TEST_KEY=online-test-key CRYPTO_SIGNER_PATH_PREFIX=$work
+cp "$tuf_on_ci/tests/online-test-key" "$work"
 PYKCS11LIB=$(ls /usr/lib/softhsm/libsofthsm2.so /usr/lib/*/softhsm/libsofthsm2.so 2>/dev/null | head -1)
 event=sign/none
 days_ago=3
@@ -34,6 +36,20 @@ clone() {
     cd "$work/$1"
 }
 
+fingerprint() { openssl pkey -pubin -outform DER | sha256sum; }
+
+# What the holders compare before they sign or merge a change of the keys.
+keys_are_of() {
+    cd "$work/ci"
+    local who key seen=0
+    while read -r who key; do
+        [ "$(base64 -d <<<"$key" | fingerprint)" = "$(cat "$work/${who#@}.fingerprint")" ] || fail "the key of $who is another"
+        seen=$((seen + 1))
+    done < <(jq -r '.signed.keys[] | select(.["x-tuf-on-ci-keyowner"]) | [.["x-tuf-on-ci-keyowner"], (.keyval.public | @base64)] | @tsv' metadata/root.json)
+    [ "$seen" = $# ] || fail "there are $seen keys of people"
+    echo "ok   the keys are those that $* read aloud"
+}
+
 # A person with a hardware key.
 holder() {
     clone "$1"
@@ -43,6 +59,7 @@ holder() {
     export SOFTHSM2_CONF=$work/$1.conf
     softhsm2-util --init-token --slot 0 --label "$1" --so-pin 0000 --pin 0000 >>"$work/log"
     softhsm2-util --import "$work/key.pem" --token "$1" --label "$1" --id 02 --pin 0000 >>"$work/log"
+    openssl pkey -in "$work/key.pem" -pubout | fingerprint >"$work/$1.fingerprint"
     rm "$work/key.pem"
     printf '[settings]\npykcs11lib = %s\nuser-name = @%s\npush-remote = origin\npull-remote = origin\n' \
         "$PYKCS11LIB" "$1" >.tuf-on-ci-sign.ini
@@ -111,6 +128,9 @@ may_roll_out() {
 
 author_pushes() {
     git push -q origin "HEAD:$event"
+    # Git keeps no empty directory.
+    mkdir -p targets
+    "$read_entries" targets >>"$work/log" 2>&1 || fail "an entry is not understood"
 }
 
 step "Three holders, two of whom must sign"
@@ -136,6 +156,7 @@ printf '%s\n' 2 '' '' 0000 0000 '' | as cho tuf-on-ci-sign
 event_is no
 signs ada 2
 event_is yes
+keys_are_of ada ben cho
 merge
 ci_signs
 cp "$work/list/metadata/1.root.json" "$work/first-root.json"
@@ -190,6 +211,7 @@ printf '%s\n' 1 1 '@ada, @ben, @dee' 2 '' 0000 '' | as ada tuf-on-ci-delegate ta
 event_is no
 printf '%s\n' 2 '' '' 0000 0000 '' | as dee tuf-on-ci-sign
 event_is no
+keys_are_of ada ben dee
 signs ada 2
 event_is no
 signs ben 2
@@ -216,5 +238,66 @@ merge
 ci_signs
 client_sees "no gateway release is listed"
 may_roll_out gateway-stable-2026-12-24 no
+
+step "A stolen CI key: the thief signs a timestamp far ahead, the holders replace the key"
+cp "$work/online-test-key" "$work/stolen-key"
+thief_signs() {
+    python3 - "$work/list/metadata/timestamp.json" <<'END'
+import sys
+
+from securesystemslib.signer import CryptoSigner, SSlibKey
+from tuf.api.metadata import Metadata
+
+path = sys.argv[1]
+timestamp = Metadata.from_file(path)
+timestamp.signed.version += 1000
+public = "fa472895c9756c2b9bcd1440bf867d0fa5c4edee79e9792fa9822be3dd6fcbb3"
+key = SSlibKey(
+    "cda7a53138556e7c0d1737e4ba32868f3cf287e78ab9366c820115ce11383d34",
+    "ed25519", "ed25519", {"public": public},
+)
+timestamp.sign(CryptoSigner.from_priv_key_uri("file2:stolen-key", key))
+timestamp.to_file(path)
+END
+}
+thief_signs
+client_sees "no gateway release is listed"
+ci_signs
+client_sees "Rollback"
+rm "$work/online-test-key"
+openssl genpkey -algorithm ed25519 -out "$work/new-online-key" 2>>"$work/log"
+event=sign/online-key
+cd "$work/ada"
+git switch -q main
+git pull -q
+# tuf-on-ci knows a single test key, so this gives it the new one where a holder
+# would name the new key of the KMS.
+cat >"$work/delegate" <<'END'
+#!/usr/bin/env python3
+import os
+from importlib import import_module
+
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from securesystemslib.signer import CryptoSigner
+
+delegate = import_module("tuf_on_ci_sign.delegate")
+
+with open(os.environ["CRYPTO_SIGNER_PATH_PREFIX"] + "/new-online-key", "rb") as file:
+    key = CryptoSigner(load_pem_private_key(file.read(), None)).public_key
+delegate.set_key_field(key, "online-uri", "file2:new-online-key")
+delegate._collect_online_key = lambda _user: key
+delegate.delegate()
+END
+chmod +x "$work/delegate"
+printf '%s\n' 1 '' 0000 '' | as ada "$work/delegate" timestamp
+event_is no
+keys_are_of ada ben dee
+signs dee 1
+event_is yes
+merge
+ci_signs
+client_sees "no gateway release is listed"
+thief_signs
+client_sees "Error: List("
 
 printf '\nThe rehearsal is complete.\n'

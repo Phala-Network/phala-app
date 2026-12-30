@@ -84,17 +84,17 @@ export function Button(props: {
 
 const ICON_BUTTON_SIZE = { default: "size-9", sm: "size-8", xs: "size-6" } as const;
 
-/** A round outline (or `ghost`) button with only an icon; its label names it and is its tooltip. */
-export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
+/** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip. */
+export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
   return (
     <BaseButton
       accessibilityLabel={props.label}
       tooltip={props.label}
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`shrink-0 items-center justify-center rounded-full border border-transparent disabled:opacity-50 ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.ghost ? VARIANT.ghost : `${VARIANT.outline} shadow-xs`}`}
+      class={`shrink-0 items-center justify-center rounded-full border border-transparent disabled:opacity-50 ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? VARIANT.primary : props.ghost ? VARIANT.ghost : `${VARIANT.outline} shadow-xs`}`}
     >
-      <Icon source={props.icon} size={props.size === "xs" ? 12 : 16} />
+      <Icon source={props.icon} size={props.size === "xs" ? 12 : 16} color={props.primary ? token("primary-foreground") : undefined} />
     </BaseButton>
   );
 }

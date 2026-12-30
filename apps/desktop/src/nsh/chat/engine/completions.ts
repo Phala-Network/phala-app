@@ -1,0 +1,168 @@
+import { sseData } from "./sse";
+import {
+  ChatError, type ChatErrorKind, type ChatModel, type ChatTransport, type CompletionRequest, type Message,
+  type ReplyEvent, type Verification,
+} from "./types";
+
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface CompletionsOptions {
+  /** The API root, such as `http://127.0.0.1:8787/v1`. */
+  baseUrl: string;
+  /** The channel's `fetch`; it owns the encryption and the peer's identity. */
+  fetch: Fetch;
+  headers?: () => Record<string, string>;
+  /** Proves the secure hardware behind the channel; throws when it cannot. */
+  verify: (signal: AbortSignal) => Promise<void>;
+  /** Checks what the service signed for a finished reply, where the channel can. */
+  verifyReply?: (response: Response, signal: AbortSignal) => Promise<Verification>;
+  /** Maps a failure of the channel itself, such as a refused attestation. */
+  channelError?: (error: unknown) => ChatError | undefined;
+}
+
+/** Streaming Chat Completions over any `fetch`. */
+export function completionsTransport(options: CompletionsOptions): ChatTransport {
+  const request = async (path: string, init: RequestInit): Promise<Response> => {
+    let response: Response;
+    try {
+      response = await options.fetch(`${options.baseUrl}${path}`, {
+        ...init,
+        headers: { ...options.headers?.(), ...(init.body ? { "Content-Type": "application/json" } : {}) },
+      });
+    } catch (error) {
+      throw asChatError(error, init.signal, options.channelError) ?? new ChatError("network", "Could not reach the service.");
+    }
+    if (!response.ok) throw httpError(response.status, await response.text().catch(() => ""));
+    return response;
+  };
+
+  return {
+    async verify(signal) {
+      try {
+        await options.verify(signal);
+      } catch (error) {
+        throw asChatError(error, signal, options.channelError) ?? new ChatError("verification", "The secure hardware could not be verified.");
+      }
+    },
+
+    async listModels(signal) {
+      const body: unknown = await (await request("/models", { signal })).json();
+      const data = isRecord(body) && Array.isArray(body.data) ? body.data : [];
+      return data.flatMap(chatModel);
+    },
+
+    async *reply(completion, signal) {
+      const response = await request("/chat/completions", {
+        method: "POST", signal, body: JSON.stringify(completionBody(completion)),
+      });
+      if (!response.body) throw new ChatError("service", "The service sent an empty reply.");
+      if (options.verifyReply) yield { type: "verification", verification: { state: "verifying" } };
+      let finished = false;
+      let truncated = false;
+      try {
+        for await (const data of sseData(response.body)) {
+          if (data === "[DONE]") {
+            finished = true;
+            break;
+          }
+          const chunk = parseChunk(data);
+          if (chunk.finishReason) {
+            finished = true;
+            truncated = chunk.finishReason === "length";
+          }
+          yield* chunk.events;
+        }
+      } catch (error) {
+        throw asChatError(error, signal, options.channelError) ?? new ChatError("interrupted", "The connection was lost before the reply finished.");
+      }
+      if (!finished) throw new ChatError("interrupted", "The connection was lost before the reply finished.");
+      yield { type: "finish", truncated };
+      if (options.verifyReply) yield { type: "verification", verification: await options.verifyReply(response, signal) };
+    },
+  };
+}
+
+function completionBody(request: CompletionRequest) {
+  return { model: request.model, stream: true, messages: request.messages.flatMap(wireMessage) };
+}
+
+type WireContent = string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
+
+/** A failed or empty reply is not part of what the model said. */
+function wireMessage(message: Message): { role: Message["role"]; content: WireContent }[] {
+  if (message.role === "assistant") return message.text ? [{ role: "assistant", content: message.text }] : [];
+  if (!message.images.length) return [{ role: "user", content: message.text }];
+  return [{
+    role: "user",
+    content: [
+      ...(message.text ? [{ type: "text" as const, text: message.text }] : []),
+      ...message.images.map((image) => ({ type: "image_url" as const, image_url: { url: image.dataUrl } })),
+    ],
+  }];
+}
+
+function parseChunk(data: string): { events: ReplyEvent[]; finishReason?: string } {
+  let chunk: unknown;
+  try {
+    chunk = JSON.parse(data);
+  } catch {
+    throw new ChatError("service", "The service sent a reply this app cannot read.");
+  }
+  if (!isRecord(chunk)) return { events: [] };
+  // An error after the headers were sent arrives inside the stream.
+  if (chunk.error) throw httpError(200, data);
+  const choice: unknown = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
+  if (!isRecord(choice)) return { events: [] };
+  const delta = isRecord(choice.delta) ? choice.delta : {};
+  const events: ReplyEvent[] = [];
+  // Servers name the reasoning text either way (vLLM and SGLang, OpenRouter).
+  const reasoning = delta.reasoning_content ?? delta.reasoning;
+  if (typeof reasoning === "string" && reasoning) events.push({ type: "reasoning", text: reasoning });
+  if (typeof delta.content === "string" && delta.content) events.push({ type: "text", text: delta.content });
+  return { events, finishReason: typeof choice.finish_reason === "string" ? choice.finish_reason : undefined };
+}
+
+const QUOTA_CODES = new Set(["insufficient_quota", "credit_balance_exhausted", "insufficient_credits"]);
+
+const MESSAGES: Partial<Record<ChatErrorKind, string>> = {
+  quota: "Your credit is used up.",
+  rateLimit: "Too many requests. Wait a moment, then try again.",
+  unauthorized: "Sign in again to continue.",
+};
+
+export function httpError(status: number, body: string): ChatError {
+  let error: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (isRecord(parsed) && isRecord(parsed.error)) error = parsed.error;
+  } catch {
+    // A proxy's HTML page says nothing the user can act on.
+  }
+  const declared = [error.code, error.type].filter((value) => typeof value === "string");
+  const kind: ChatErrorKind = status === 402 || declared.some((code) => QUOTA_CODES.has(code)) ? "quota"
+    : status === 429 || declared.includes("rate_limit_exceeded") ? "rateLimit"
+    : status === 401 || status === 403 ? "unauthorized"
+    : status >= 400 && status < 500 ? "invalidRequest"
+    : "service";
+  const message = typeof error.message === "string" ? error.message : undefined;
+  return new ChatError(kind, MESSAGES[kind] ?? message ?? "The service could not answer. Try again.");
+}
+
+function asChatError(error: unknown, signal: AbortSignal | null | undefined, channelError: CompletionsOptions["channelError"]): unknown {
+  // The engine asked for an abort and reports it itself.
+  if (error instanceof ChatError || signal?.aborted) return error;
+  return channelError?.(error);
+}
+
+function chatModel(value: unknown): ChatModel[] {
+  if (!isRecord(value) || typeof value.id !== "string") return [];
+  const endpoints = value.supported_endpoints;
+  if (Array.isArray(endpoints) && !endpoints.includes("/v1/chat/completions")) return [];
+  const inputs = Array.isArray(value.input_modalities) ? value.input_modalities : ["text"];
+  if (!inputs.includes("text")) return [];
+  return [{ id: value.id, name: typeof value.name === "string" ? value.name : value.id, acceptsImages: inputs.includes("image") }];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

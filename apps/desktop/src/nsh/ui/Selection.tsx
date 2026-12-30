@@ -59,6 +59,8 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
 interface SelectProps extends SelectionProps<string> {
   searchable?: boolean;
   placeholder?: string;
+  /** Fits a toolbar: no label above it, and only as wide as its value. Screen readers still hear the label. */
+  compact?: boolean;
   // The trigger stays mounted between selections. Read its current value in the mark's binding.
   renderMark?: (value: () => string) => JSX.Element;
 }
@@ -67,7 +69,7 @@ export function Select(props: SelectProps): JSX.Element {
   const selected = () => props.options.find((option) => option.value === props.value);
   return (
     <View class="min-w-0 gap-3">
-      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+      <If when={!props.compact}><Text class="text-sm font-medium text-foreground">{props.label}</Text></If>
       <BaseSelect
         accessibilityLabel={props.label}
         items={props.options.map((option) => ({ value: option.value, title: option.label }))}
@@ -77,9 +79,11 @@ export function Select(props: SelectProps): JSX.Element {
         onChange={({ value }) => props.onChange(value ?? "")}
         offset={4}
         trigger={
-          <View class="h-(--height-input) flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-muted px-3 hover:bg-border" classList={{ "opacity-50": !!props.disabled }}>
+          <View class="h-(--height-input) flex-row items-center gap-2 rounded-(--radius-control) border px-3" classList={{
+            "border-input bg-muted hover:bg-border": !props.compact, "border-transparent hover:bg-muted": !!props.compact, "opacity-50": !!props.disabled,
+          }}>
             <If when={props.value}>{(value) => props.renderMark?.(value)}</If>
-            <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
+            <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "flex-1": !props.compact }}>{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
             <Icon source={icons.chevronDown} muted />
           </View>
         }

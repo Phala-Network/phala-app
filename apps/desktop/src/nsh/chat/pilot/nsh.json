@@ -1,0 +1,28 @@
+{
+  "name": "Phala Chat Pilot",
+  "id": "org.dstack.phala-chat-pilot",
+  "version": "0.0.1",
+  "entry": "App.tsx",
+  "theme": "src/nsh/theme.json",
+  "window": {
+    "title": "Phala Chat Pilot",
+    "defaultSize": {
+      "width": 1052,
+      "height": 844
+    },
+    "minSize": {
+      "width": 360,
+      "height": 560
+    }
+  },
+  "capabilities": {
+    "clipboard": true,
+    "picker": true,
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http"
+      ]
+    }
+  }
+}

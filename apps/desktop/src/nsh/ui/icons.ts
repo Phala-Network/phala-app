@@ -1,6 +1,8 @@
 // Every Lucide icon the app draws, in one registry: the renderer's pages, its
 // Settings and the sidebar. Exported from `lucide-react` (`renderToStaticMarkup`)
 // and tinted by `Icon`, so their stroke color does not matter. License: `./icons/LICENSE`.
+import arrowDown from "./icons/arrow-down.svg";
+import arrowUp from "./icons/arrow-up.svg";
 import audioLines from "./icons/audio-lines.svg";
 import ban from "./icons/ban.svg";
 import bot from "./icons/bot.svg";
@@ -15,8 +17,8 @@ import circleStop from "./icons/circle-stop.svg";
 import copy from "./icons/copy.svg";
 import database from "./icons/database.svg";
 import externalLink from "./icons/external-link.svg";
-import eye from "./icons/eye.svg";
 import eyeOff from "./icons/eye-off.svg";
+import eye from "./icons/eye.svg";
 import folderLock from "./icons/folder-lock.svg";
 import image from "./icons/image.svg";
 import info from "./icons/info.svg";
@@ -24,10 +26,12 @@ import layoutGrid from "./icons/layout-grid.svg";
 import listChecks from "./icons/list-checks.svg";
 import loaderCircle from "./icons/loader-circle.svg";
 import lockOpen from "./icons/lock-open.svg";
+import lock from "./icons/lock.svg";
 import mic from "./icons/mic.svg";
 import monitor from "./icons/monitor.svg";
 import moon from "./icons/moon.svg";
 import network from "./icons/network.svg";
+import panelLeft from "./icons/panel-left.svg";
 import pencil from "./icons/pencil.svg";
 import plus from "./icons/plus.svg";
 import refreshCw from "./icons/refresh-cw.svg";
@@ -35,15 +39,19 @@ import rotateCw from "./icons/rotate-cw.svg";
 import scanSearch from "./icons/scan-search.svg";
 import search from "./icons/search.svg";
 import settings from "./icons/settings.svg";
-import shield from "./icons/shield.svg";
 import shieldCheck from "./icons/shield-check.svg";
 import shieldX from "./icons/shield-x.svg";
+import shield from "./icons/shield.svg";
+import squarePen from "./icons/square-pen.svg";
 import sun from "./icons/sun.svg";
+import trash from "./icons/trash-2.svg";
 import triangleAlert from "./icons/triangle-alert.svg";
 import type from "./icons/type.svg";
 import x from "./icons/x.svg";
 
 export const icons = {
+  arrowDown,
+  arrowUp,
   audioLines,
   ban,
   bot,
@@ -66,11 +74,13 @@ export const icons = {
   layoutGrid,
   listChecks,
   loaderCircle,
+  lock,
   lockOpen,
   mic,
   monitor,
   moon,
   network,
+  panelLeft,
   pencil,
   plus,
   refreshCw,
@@ -81,7 +91,9 @@ export const icons = {
   shield,
   shieldCheck,
   shieldX,
+  squarePen,
   sun,
+  trash,
   triangleAlert,
   type,
   x,

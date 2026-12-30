@@ -29,9 +29,9 @@ async function signIn(page, user, provider = "RedPill") {
 /** Makes the user's first chats, and returns the recovery code. */
 async function setUp(page, user, provider) {
   await signIn(page, user, provider);
-  await page.getByRole("button", { name: "Create" }).click();
+  await page.getByRole("button", { name: "Create recovery code" }).click();
   const code = await page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
-  await page.getByRole("button", { name: "I saved it" }).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
   await page.getByRole("button", { name: "Not now" }).click();
   await expect(encrypted(page)).toBeVisible();
   return code;
@@ -176,9 +176,10 @@ test("without the code there are only new chats, and the old ones stay", async (
   await signIn(other, user);
   await other.getByRole("textbox", { name: "Recovery code" }).fill(code.replace(/^.{5}/, "00000"));
   await other.getByRole("button", { name: "Unlock" }).click();
-  await expect(other.getByText("Trouble: wrongCode")).toBeVisible();
-  await other.getByRole("button", { name: "Start new" }).click();
-  await other.getByRole("button", { name: "I saved it" }).click();
+  await expect(other.getByText("This code opens none of your chats. Check it and try again.")).toBeVisible();
+  await other.getByRole("button", { name: "I cannot open these chats" }).click();
+  await other.getByRole("button", { name: "Start new chats" }).click();
+  await other.getByRole("button", { name: "I have saved it" }).click();
   await other.getByRole("button", { name: "Not now" }).click();
   await expect(encrypted(other)).toBeVisible();
   await expect(other.getByText("The old chat")).toHaveCount(0);
@@ -196,9 +197,9 @@ test("a passkey opens the chats on a device without the key", async ({ page }) =
     isUserVerified: true, automaticPresenceSimulation: true,
   } });
   await signIn(page, user);
-  await page.getByRole("button", { name: "Create" }).click();
-  await page.getByRole("button", { name: "I saved it" }).click();
-  await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: "Create recovery code" }).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: "Add a passkey" }).click();
   await send(page, "Kept by a passkey");
   await expect(reply(page, "Encrypted")).toBeVisible();
 

@@ -1,7 +1,7 @@
 // Sign-in in the desktop app: the browser flow of its profiles, with a key of the
 // chat's own. The key never comes here: `ext/pap-host/src/chat.rs`.
 import { AuthoredError } from "../../shared/lib/error-message";
-import { type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
+import { type AccountLoginDetails, type AccountWorkspace, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
 import type { Account, AccountProvider, AccountService } from "./account-store";
 import type { SealedValues } from "./device-native";
 
@@ -20,17 +20,13 @@ const POLL_MS = 1_000;
 
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
 
-function keptOf(provider: AccountProvider, { auth, workspaces }: AccountLoginDetails): Kept {
+function keptOf(provider: AccountProvider, { auth }: AccountLoginDetails, workspace: AccountWorkspace | undefined): Kept {
   if (auth.kind !== "oauth") throw new AuthoredError("The sign-in gave no account.");
-  // A key is for one workspace. Another one takes another sign-in.
-  const workspace = workspaces.find(({ isDefault }) => isDefault) ?? workspaces[0];
   const { scope } = auth;
-  const id = workspace ? String(workspace.id) : scope?.workspaceSlug ?? "";
-  const name = workspace?.name ?? scope?.workspace ?? "";
   return {
     account: {
       id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? SERVICE_PROVIDERS[provider].label,
-      workspaces: id ? [{ id, name }] : [], workspaceId: id,
+      workspace: workspace?.name ?? scope?.workspace ?? "",
     },
     billing: (provider === "phala" ? scope?.workspaceSlug : scope?.organizationSlug) ?? undefined,
   };
@@ -58,8 +54,10 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
           details = await api.pollAccountLogin(id);
         }
         signal.throwIfAborted();
-        const next = keptOf(provider, details);
-        await api.finish(id, profile, details.workspaces.length ? Number(next.account.workspaceId) : undefined);
+        const { workspaces } = details;
+        const workspace = workspaces.find(({ isDefault }) => isDefault) ?? workspaces[0];
+        const next = keptOf(provider, details, workspace);
+        await api.finish(id, profile, workspace?.id);
         kept = next;
       } catch (error) {
         await api.cancelAccountLogin(id).catch(() => undefined);
@@ -74,9 +72,6 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       await files.clear(PLACE);
       await api.signOut();
       kept = undefined;
-    },
-    async useWorkspace() {
-      throw new AuthoredError("Sign in again to use another workspace.");
     },
     async openBilling() {
       if (kept) await api.openTopUp(kept.account.provider, kept.billing);

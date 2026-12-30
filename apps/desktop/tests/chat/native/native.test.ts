@@ -7,10 +7,10 @@ async function start(): Promise<App> {
 
 test("a chat made in the native app opens in another one with the recovery code", async () => {
   const app = await start();
-  await app.waitFor("role:button[Create]", { timeout: 20_000 });
-  await app.press("role:button[Create]");
+  await app.waitFor("role:button[Create recovery code]", { timeout: 20_000 });
+  await app.press("role:button[Create recovery code]");
   const code = app.texts().find((text) => /^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/.test(text))!;
-  await app.press("role:button[I saved it]");
+  await app.press("role:button[I have saved it]");
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   await app.type("id:composer", "Hello from Linux");
   await app.press("role:button[Send]");

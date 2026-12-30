@@ -15,12 +15,12 @@ const files: SealedValues = {
   remove: async (account, key) => kept.get(account)?.delete(key),
   clear: async (account) => kept.delete(account),
 };
-const account = { id: "phala-test", provider: "phala" as const, name: "Test", workspaces: [], workspaceId: "" };
+const account = { id: "phala-test", provider: "phala" as const, name: "Test", workspace: "Test" };
 const refuse = async () => { throw new Error("Not in this test."); };
 
 await start((appearance) => (
   <Chat appearance={appearance} setup={{
     address: service.address, platform: nativePlatform(host, service.releases), device: nativeVaultDevice(files, host), host: {},
-    accounts: { restore: async () => account, signIn: refuse, signOut: refuse, useWorkspace: refuse, openBilling: refuse },
+    accounts: { restore: async () => account, signIn: refuse, signOut: refuse, openBilling: refuse },
   }} />
 ));

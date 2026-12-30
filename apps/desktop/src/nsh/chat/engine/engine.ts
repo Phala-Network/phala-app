@@ -703,9 +703,12 @@ export function createChatEngine(options: EngineOptions) {
         .filter(({ id, temporary, messages, body }) => id === selectedId || (!temporary && (body || messages.length))),
     });
     void read(selectedId);
-    if (!find(selectedId)?.unread) return;
-    change(selectedId, (conversation) => ({ ...conversation, unread: undefined }));
-    save(selectedId);
+    markRead(selectedId);
+  };
+  const markRead = (id: string) => {
+    if (!find(id)?.unread) return;
+    change(id, (conversation) => ({ ...conversation, unread: undefined }));
+    save(id);
   };
   /** Opens a new chat in place of the open one. */
   const leave = () => {
@@ -765,6 +768,9 @@ export function createChatEngine(options: EngineOptions) {
     select(id: string) {
       if (find(id)) show(state.conversations, id);
     },
+
+    /** Its reply was read without opening the chat. */
+    markRead,
 
     rename(id: string, title: string) {
       const name = title.trim();
@@ -956,8 +962,8 @@ export function createChatEngine(options: EngineOptions) {
       return true;
     },
 
-    /** Stops the selected conversation's reply and keeps what arrived. */
-    stop: () => stop(state.selectedId),
+    /** Stops a conversation's reply, else the selected one's, and keeps what arrived. */
+    stop: (id = state.selectedId) => stop(id),
 
     /** Asks again, for another version of a reply. With a wish, the model reads the reply and what should be different. */
     retry(replyId: string, model: string, wish?: string) {

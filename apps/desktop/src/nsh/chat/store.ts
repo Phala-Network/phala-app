@@ -213,17 +213,11 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     unsent, dictation, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
-    /**
-     * Asks in a new chat. What cannot be sent now waits in its message field.
-     * `show` opens that chat; `ends`: that would end a temporary one with something in it.
-     */
-    ask(question: string) {
-      const { text, attachments, reading } = unsent.draft();
-      const ends = Boolean(selected().temporary && (messages().length || text || attachments.length || reading.length));
-      const chat = open() && newModel() ? engine.add() : undefined;
-      const sent = Boolean(chat && unsent.sendFirst(chat, question, newModel()));
-      if (!sent) unsent.addToNew(question);
-      return { sent, ends, show: () => chat && sent ? engine.select(chat) : engine.create() };
+    /** Asks beside the open chat: in `chat`, or a new one. Returns that chat, or nothing when it cannot be sent now. */
+    ask(question: string, chat?: string) {
+      if (!open() || !newModel()) return undefined;
+      const id = chat ?? engine.add();
+      return unsent.sendTo(id, question, newModel()) ? id : undefined;
     },
     /** Deletes a chat for good, and what was written for it and not sent. */
     remove(id: string) {

@@ -4,10 +4,11 @@ import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } fr
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
-import { ASK_KEYS, askOffer } from "./AskWindow";
+import { AskSetting } from "./AskSetting";
+import { askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, LANGUAGES, t } from "./i18n";
-import { askAnywhere, enterKey, lockAfter, textSize } from "./preferences";
+import { enterKey, lockAfter, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { SettingRow } from "./SettingRow";
@@ -106,11 +107,7 @@ export function SettingsSheet(props: {
                 options={[{ value: "send", label: t("settings.enter.send") }, { value: "newline", label: t("settings.enter.newline") }]} />
             </SettingRow>
           </If>
-          <If when={askOffer()}>
-            <SettingRow title={t("ask.setting")} description={t(askOffer() === "refused" ? "ask.refused" : "ask.about", { keys: keymap.label(ASK_KEYS) })}>
-              <Switch label={t("ask.setting")} checked={askAnywhere.value() === "on"} onToggle={(on) => askAnywhere.set(on ? "on" : "off")} />
-            </SettingRow>
-          </If>
+          <If when={askOffer()}><AskSetting /></If>
           <If when={noticePermission()}>
             {(permission) => (
               <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>

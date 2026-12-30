@@ -56,7 +56,7 @@ function ActionsButton(props: { label: string; icon: IconSource; sections: reado
 }
 
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
-const copied = signal("");
+export const copied = signal("");
 async function copy(id: string, item: ClipboardItem) {
   if (!await copyItem(item)) return;
   copied.set(id);
@@ -153,6 +153,38 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   );
 }
 
+/** What a reply says so far: its thoughts and searches, folded, and its text. */
+export function ReplyText(props: {
+  message: AssistantMessage;
+  /** Whether the reasoning or the search at this place among the parts is open. */
+  partOpen: (index: number) => boolean;
+  onTogglePart: (index: number) => void;
+  folds?: CodeFolds;
+  saveFile?: SaveFile;
+  /** What was found in the part at this place. */
+  found?: (index: number) => Found | undefined;
+}) {
+  const writing = () => props.message.status === "streaming" && props.message.run.state !== "cancelling";
+  const parts = () => props.message.parts;
+  const sources = computed(() => sourcesOf(props.message));
+  /** The model has yet to write its first words, or reads what a search found. */
+  const thinking = () => {
+    const last = parts().at(-1);
+    return !last || (last.type === "search" && Boolean(last.sources ?? last.error));
+  };
+  return <>
+    <Each of={parts().map((_, index) => index)}>
+      {(index) => <Part part={parts()[index()]} sources={sources()} active={writing() && index() === parts().length - 1} open={props.partOpen(index())} onToggle={() => props.onTogglePart(index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
+    </Each>
+    <If when={writing() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
+    <If when={props.message.run.state === "cancelling"}><Note text={t("message.stopping")} /></If>
+  </>;
+}
+
+/** Why the reply ends early, when it can go on from there. */
+export const endedEarly = ({ truncated, status }: AssistantMessage, temporary = false) =>
+  truncated ? t("message.truncated") : status === "interrupted" ? t(temporary ? "message.temporaryLost" : "message.interrupted") : undefined;
+
 export function Reply(props: {
   message: AssistantMessage;
   version: Version;
@@ -177,24 +209,10 @@ export function Reply(props: {
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
-  const stopping = () => props.message.run.state === "cancelling";
   /** The model could not read it all. The question is sent again once there is room. */
   const waiting = () => props.last && props.makingRoom && props.message.error?.kind === "contextTooLong";
   const text = () => textOf(props.message);
-  const parts = () => props.message.parts;
-  const sources = computed(() => sourcesOf(props.message));
-  /** The model has yet to write its first words, or reads what a search found. */
-  const thinking = () => {
-    const last = parts().at(-1);
-    return !last || (last.type === "search" && Boolean(last.sources ?? last.error));
-  };
-  /** The part being written now. */
-  const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
-  /** Why the reply ends early, when it can go on from there. */
-  const early = () => props.message.truncated ? t("message.truncated")
-    : props.message.status === "interrupted" ? props.temporary
-      ? t("message.temporaryLost")
-      : t("message.interrupted") : undefined;
+  const early = () => endedEarly(props.message, props.temporary);
   return (
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
@@ -203,12 +221,8 @@ export function Reply(props: {
           {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
         </If>
       </View>
-      <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.partOpen(index())} onToggle={() => props.onTogglePart(index())} folds={props.folds} saveFile={props.saveFile} found={props.found(index())} />}
-      </Each>
-      <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
+      <ReplyText message={props.message} partOpen={props.partOpen} onTogglePart={props.onTogglePart} folds={props.folds} saveFile={props.saveFile} found={props.found} />
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
-      <If when={stopping()}><Note text={t("message.stopping")} /></If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />

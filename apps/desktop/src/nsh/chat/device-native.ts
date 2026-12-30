@@ -1,11 +1,11 @@
 // What the desktop app keeps of a chat on this device. Rust seals each value in a
 // file of its own, with a key that only the system's key store holds and that
-// never comes here: `ext/pap-host/src/chat_history.rs`.
+// never comes here: `ext/pap-host/src/sealed_values.rs`.
 import { KeyLost } from "./engine/sealed";
 import { type ChatStorage, type KeyValues, plainStorage } from "./engine/storage";
 
 /** The commands of the desktop's host. */
-export interface SealedFiles {
+export interface SealedValues {
   /** Reads all of an account. `ready` alone lets anything be written; the other states are reasons why not. */
   open: (account: string) => Promise<{ state: string; items?: readonly (readonly [string, string])[] }>;
   set: (account: string, key: string, data: string) => Promise<unknown>;
@@ -15,7 +15,7 @@ export interface SealedFiles {
 }
 
 /** Rejects where the system keeps no key, or does not give it now. */
-export const openNativeDevice = (files: SealedFiles) => async function open(account: string): Promise<ChatStorage> {
+export const openNativeDevice = (files: SealedValues) => async function open(account: string): Promise<ChatStorage> {
   // Apart from any other use of these files, with a key of its own.
   const place = `drafts.${account}`;
   const { state, items } = await files.open(place);

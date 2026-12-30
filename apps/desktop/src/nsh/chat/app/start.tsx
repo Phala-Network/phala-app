@@ -8,7 +8,7 @@ import { Notifications } from "../../ui/Notifications";
 import type { Appearance } from "../SettingsSheet";
 import { restoreLanguage, t } from "../i18n";
 import type { ChatHost } from "../store";
-import { ChatDemo, readChoices } from "./Demo";
+import { ChatDemo, readChoices } from "../demo/Demo";
 
 const APPEARANCE = "chat.appearance";
 

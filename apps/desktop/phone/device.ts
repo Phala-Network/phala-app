@@ -19,5 +19,5 @@ export async function openDevice(account: string): Promise<ChatStorage> {
       return openDevice(account);
     });
   }
-  return { ...storage, erase: never, bin: never, restore: never, setDeleteDates: never };
+  return { ...storage, erase: never, bin: never, restore: never, setDeleteDates: never, readTo: never };
 }

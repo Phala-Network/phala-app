@@ -1,7 +1,7 @@
 import { keyboardFrame, keymap, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Sheet as Drawer } from "nsh/base";
+import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons } from "../ui";
-import { Notifications } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { Composer, receive } from "./Composer";
@@ -29,6 +29,8 @@ export function ChatPage(props: {
   suggestions?: readonly string[];
   /** Shown at the top right. */
   corner?: JSX.Element;
+  /** Whether the page is the one shown, where there are others. */
+  active?: () => boolean;
 }) {
   const { store } = props;
   const wide = () => windowSize().width >= WIDE;
@@ -43,7 +45,7 @@ export function ChatPage(props: {
   const written = () => store.messages().length > 0 || Boolean(selected().body);
   const title = () => selected().temporary ? "Temporary chat" : selected().title || "New chat";
 
-  keymap.bind("mod+k", () => { drawer.set(false); searching.set(true); });
+  keymap.bind("mod+k", () => { if (props.active?.() === false) return; drawer.set(false); searching.set(true); });
 
   const sidebar = (onChosen?: () => void) => <>
     <ConversationList store={store} wide={wide()} onRename={(conversation) => { onChosen?.(); renaming.set(conversation); }}
@@ -60,7 +62,7 @@ export function ChatPage(props: {
         <View class="min-w-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
           onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
           onFileDrop={({ files, uris }) => { dropping.set(false); if (!editing()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
-          <View class="h-12 flex-row items-center gap-1 border-b border-border px-2">
+          <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-2" style={{ paddingRight: titleBar().right + 8 }}>
             <If when={!wide()}>
               <View>
                 <IconButton ghost label={store.unread() ? "Conversations, new reply" : "Conversations"} icon={icons.panelLeft} onPress={() => drawer.set(true)} />
@@ -122,7 +124,6 @@ export function ChatPage(props: {
       <If when={settings()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onClose={() => settings.set(false)} />
       </If>
-      <Notifications />
     </View>
   );
 }

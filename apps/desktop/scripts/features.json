@@ -1,0 +1,5 @@
+{
+  "desktop": { "entry": "src/nsh/App.tsx", "features": ["proxy"] },
+  "desktop-preview": { "entry": "AppWithChat.tsx", "features": ["chat", "proxy"] },
+  "phone-and-web": { "entry": ".nsh/chat-pilot/App.tsx", "features": ["chat"] }
+}

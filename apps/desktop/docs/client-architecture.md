@@ -76,7 +76,14 @@ once per backend version.
 
 ## Module boundaries
 
-- `src/nsh/App.tsx` composes the window. `session.ts` owns the shared
+- Each build target has its own entry file, and `scripts/features.json` lists
+  the features it may contain. The released desktop app (`src/nsh/App.tsx`) and
+  the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat as
+  the first page and is for development only (`npm run dev:chat`). The phone and
+  web app (`src/nsh/chat/pilot/App.tsx`) contains Chat and no proxy code.
+  `npm run check:features` builds all three and fails when a bundle contains a
+  module of a feature it does not list.
+- `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through
   `native.ts`. Both transports implement the generated UI contract.

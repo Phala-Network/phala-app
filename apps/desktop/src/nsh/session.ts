@@ -10,8 +10,15 @@ import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
 
 export { notify };
 export const isWeb = platform.os === "web";
-export const pages = ["overview", "agents", "usage", "models", "settings"] as const;
-export type Page = typeof pages[number];
+const appPages = ["overview", "agents", "usage", "models", "settings"] as const;
+export type Page = "chat" | typeof appPages[number];
+/** The pages of this build. It opens with the first one, at the address "/". */
+export let pages: readonly Page[] = appPages;
+/** Puts Chat before the other pages. Called by the entry, before the app is mounted. */
+export function addChat() {
+  pages = ["chat", ...appPages];
+  currentPage.set({ name: "chat" });
+}
 export type Destination = Exclude<NavigationTarget, "confirm-stop-all" | "confirm-codex-service-stop">;
 export type Panel = "profiles" | "profile-setup" | "local-api" | "web-ui" | "notifications" | "privacy";
 const currentPage = signal<{ name: Page; usageFilters?: UsageFilters }>({ name: "overview" });
@@ -27,7 +34,7 @@ export const state = () => appState();
 export const backendConnected = computed(() => state().backendConnected !== false);
 export const backendUnavailable = () => !backendConnected() && state().protection.phase !== "starting";
 export const status = () => connectionStatus();
-export const titles: Record<Page, string> = { overview: "Overview", agents: "Agents", usage: "Usage", models: "Models", settings: "Settings" };
+export const titles: Record<Page, string> = { chat: "Chat", overview: "Overview", agents: "Agents", usage: "Usage", models: "Models", settings: "Settings" };
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;
@@ -52,7 +59,7 @@ function readLocation() {
   }
   const route = address.pathname.slice(1);
   batch(() => {
-    currentPage.set({ name: pages.find((candidate) => candidate === route) ?? "overview" });
+    currentPage.set({ name: pages.find((candidate) => candidate === route) ?? pages[0]! });
     currentSection.set(address.searchParams.get("section") ?? "");
   });
 }
@@ -77,7 +84,7 @@ export function navigate(next: Page, usageFilters?: UsageFilters) {
     return;
   }
   if (isWeb) {
-    const path = next === "overview" ? "/" : "/" + next;
+    const path = next === pages[0] ? "/" : "/" + next;
     // Closing a Dialog already pops its own entry. Keep the originating page behind the new one.
     const search = next === "usage" && usageFilters ? formatUsageSearch(usageFilters) : "";
     UrlScheme.setUrl(path + search, { history: "push" });

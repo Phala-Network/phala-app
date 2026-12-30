@@ -34,6 +34,7 @@ import loaderCircle from "./icons/loader-circle.svg";
 import lockOpen from "./icons/lock-open.svg";
 import lock from "./icons/lock.svg";
 import logOut from "./icons/log-out.svg";
+import messageCircle from "./icons/message-circle.svg";
 import messageCircleDashed from "./icons/message-circle-dashed.svg";
 import mic from "./icons/mic.svg";
 import monitor from "./icons/monitor.svg";
@@ -96,6 +97,7 @@ export const icons = {
   lock,
   lockOpen,
   logOut,
+  messageCircle,
   messageCircleDashed,
   mic,
   monitor,

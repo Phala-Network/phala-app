@@ -1,9 +1,12 @@
-//! Compiles `speech.swift`: Apple gives SpeechAnalyzer to Swift alone.
+//! Compiles the Swift files: Apple gives SpeechAnalyzer to Swift alone.
 
 use std::{env, path::Path, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/speech.swift");
+    let sources = ["src/speech.swift", "src/voices.swift"];
+    for source in sources {
+        println!("cargo:rerun-if-changed={source}");
+    }
     if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() != Ok("apple") {
         return;
     }
@@ -53,7 +56,7 @@ fn main() {
             "-target",
             &format!("{arch}-apple-{system}{version}{suffix}"),
         ])
-        .arg("src/speech.swift")
+        .args(sources)
         .arg("-o")
         .arg(library)
         .status();

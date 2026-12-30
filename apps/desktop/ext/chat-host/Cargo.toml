@@ -11,6 +11,8 @@ publish = false
 [features]
 # Dictation. An app without it asks for no microphone.
 microphone = ["dep:apple-speech", "dep:chat-recorder", "dep:nsh-platform-android"]
+# Reading aloud. On iPhone it goes on while the screen is off.
+voices = ["dep:apple-speech"]
 # For tests alone: trusts the hardware described in the file CHAT_TEST_ROOT. No release build compiles it.
 test-root = ["chat-channel/test-root", "dep:base64", "uuid/v4"]
 
@@ -59,6 +61,9 @@ NSMicrophoneUsageDescription = "Phala 把你说的话写成文字。"
 
 [package.metadata.nsh.features.microphone.android]
 permissions = ["android.permission.RECORD_AUDIO"]
+
+[package.metadata.nsh.features.voices.ios.infoPlist]
+UIBackgroundModes = ["audio"]
 
 [lints.rust]
 unsafe_code = "deny"

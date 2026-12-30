@@ -10,6 +10,8 @@ mod records;
 mod sealed_values;
 mod sign_in;
 mod values;
+#[cfg(feature = "voices")]
+mod voices;
 
 use nsh_core::prelude::*;
 
@@ -32,6 +34,8 @@ fn module(registry: &mut Registry) {
     registry
         .module::<microphone::Microphone>()
         .module::<microphone::LocalSpeech>();
+    #[cfg(feature = "voices")]
+    registry.module::<voices::LocalVoices>();
 }
 
 fn failure(code: &'static str, message: impl ToString) -> JsError {

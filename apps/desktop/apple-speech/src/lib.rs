@@ -1,6 +1,9 @@
-//! Speech to text by the iPhone or Mac itself, from iOS 26 and macOS 26 on. The
-//! system may download a language, and sends no sound anywhere. Empty on other systems.
+//! Speech by the iPhone or Mac itself. Speech to text, from iOS 26 and macOS 26
+//! on: the system may download a language, and sends no sound anywhere. And
+//! [`voices`], which read a text aloud. Empty on other systems.
 #![cfg(target_vendor = "apple")]
+
+pub mod voices;
 
 use std::ffi::{c_char, c_void, CStr, CString};
 
@@ -77,12 +80,12 @@ fn result(answer: Option<Answer>) -> Result<String, String> {
 
 /// Calls Swift now, so the future holds nothing of the call but its answer.
 fn ask(
-    language: &str,
+    text: &str,
     call: impl FnOnce(*const c_char, *mut c_void),
 ) -> impl std::future::Future<Output = Option<Answer>> + Send + 'static {
     let (sender, answer) = oneshot::channel::<Answer>();
-    if let Ok(language) = CString::new(language) {
-        call(language.as_ptr(), Box::into_raw(Box::new(sender)).cast());
+    if let Ok(text) = CString::new(text) {
+        call(text.as_ptr(), Box::into_raw(Box::new(sender)).cast());
     }
     async { answer.await.ok() }
 }
@@ -96,7 +99,7 @@ extern "C" fn answered(context: *mut c_void, number: i32, text: *const c_char) {
             .to_string_lossy()
             .into_owned()
     });
-    // Nobody listens any more if the dictation was cancelled.
+    // Nobody listens any more if the call was cancelled.
     let _ = sender.send((number, text));
 }
 

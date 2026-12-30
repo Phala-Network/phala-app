@@ -1,4 +1,4 @@
-import { cleanup, computed, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, Popover } from "nsh/base";
 import { Icon, IconButton, icons, isPhone, ModelMark, SheetFrame } from "../ui";
 import { t } from "./i18n";
@@ -8,9 +8,11 @@ import type { ChatStore } from "./store";
 /** The list and the details beside it, with the margins. */
 const WIDE = 720;
 
-export function ModelPicker(props: { store: ChatStore }) {
+export function ModelPicker(props: { store: ChatStore; /** The message box around it. The list opens above it, so that the text stays in view. */ box?: ViewRef }) {
   const { store } = props;
   const open = signal(false);
+  /** The height above the message box. */
+  const room = signal<number | undefined>(undefined);
   const label = () => store.models().length ? modelName(store.models(), store.model()) : t(store.channel().state === "verifying" ? "models.loading" : "models.none");
   const narrow = () => windowSize().width < 480;
   const show = (next: boolean) => open.set(next && store.models().length > 0);
@@ -32,7 +34,9 @@ export function ModelPicker(props: { store: ChatStore }) {
     <Popover
       open={open()}
       onOpenChange={({ open: next }) => show(next)}
-      placement="top" align="start" offset={6} margin={8}
+      anchor={props.box} placement="top" align="end" offset={6} margin={8}
+      onPosition={({ available }) => room.set(available.height)}
+      popupStyle={{ maxHeight: room() }}
       popupClass="max-w-full overflow-hidden rounded-(--radius-group) border border-border bg-popover shadow-lg"
       trigger={button()}
     >
@@ -69,10 +73,11 @@ export function ModelList(props: {
     resting = setTimeout(() => about.set(id), about() ? 0 : 400);
   };
   return (
-    <View class="min-h-0 shrink flex-row">
+    // Details on the left: the popup is held at its right edge, so the list stays under the pointer.
+    <View class="min-h-0 shrink flex-row-reverse">
       <Command
         ref={(list) => { if (byId(current())) list.highlight(current()); }}
-        class={props.beside ? "w-88" : "w-90 max-w-full flex-1"}
+        class={`min-h-0 ${props.beside ? "w-88" : "w-90 max-w-full flex-1"}`}
         autoFocus={!isPhone}
         items={listed().map(({ model, group, note }) => ({
           id: model.id, label: [model.name, note && t(note)].filter(Boolean).join(", "),
@@ -91,7 +96,7 @@ export function ModelList(props: {
         </If>}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border px-4"
         searchClass="h-(--touch) min-w-0 flex-1 text-sm text-foreground placeholder:text-muted-foreground"
-        listClass="max-h-100 p-1.5"
+        listClass="max-h-100 min-h-0 shrink p-1.5"
         separator={false}
         groupClass="px-2.5 pt-3 pb-1 text-xs text-muted-foreground"
         itemClass="group min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center rounded-(--radius-nav) px-2.5 py-1.5 hover:bg-accent focus:bg-accent"
@@ -119,7 +124,7 @@ export function ModelList(props: {
       />
       <If when={props.beside ? byId(about()) : undefined}>
         {(shown) => (
-          <View accessibilityLiveRegion="polite" class="w-72 gap-3 border-l border-border p-4">
+          <View accessibilityLiveRegion="polite" class="w-72 gap-3 border-r border-border p-4">
             <Text class="text-sm font-semibold text-foreground">{shown().model.name}</Text>
             <Facts of={shown()} />
           </View>

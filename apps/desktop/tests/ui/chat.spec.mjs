@@ -208,6 +208,31 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
 });
 
+for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, height: 760 }, { width: 1280, height: 420 }]) {
+  test(`the models open above what is being written, at ${width} by ${height} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    const field = page.getByRole("textbox", { name: "Message", exact: true });
+    await field.fill("one\ntwo\nthree");
+    const button = page.getByRole("button", { name: /^Model: / });
+    await page.getByRole("button", { name: "Add", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(button).toBeFocused();
+    await page.keyboard.press("Enter");
+    const list = page.getByRole("listbox", { name: "Models" });
+    await expect(list).toBeVisible();
+    await expect.poll(async () => {
+      const [text, models] = await Promise.all([field.boundingBox(), list.boundingBox()]);
+      return models.y + models.height <= text.y && models.x >= 0 && models.x + models.width <= width;
+    }).toBe(true);
+    if (width < 720) return;
+    const before = await list.boundingBox();
+    await page.getByRole("option", { name: /^Kimi K3\.1 Pro, Best/ }).hover();
+    await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
+    expect(await list.boundingBox()).toEqual(before);
+  });
+}
+
 for (const width of [360, 1280]) {
   test(`the models show whole names at ${width} px, a normal one first, and one is found and chosen by the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

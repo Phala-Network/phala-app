@@ -21,7 +21,7 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
-Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Bodies from the gateway and issuers have limits too.
+Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Memory is taken before anything is built from a request, and the reply a run continues may hold 16 MiB of it. Bodies from the gateway and issuers have limits too.
 
 ## 2. Encryption
 

@@ -10,6 +10,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, value::RawValue};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout, timeout_at};
 use uuid::Uuid;
@@ -19,8 +20,8 @@ use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Exchange, reply_request};
 use crate::issuer::Issuer;
-use crate::registry::{ActiveRun, RunKey};
-use crate::reply::{EndState, Event, ReplyError, ReplyHead, ReplyLog};
+use crate::registry::{ActiveRun, Registry, Room, RunKey};
+use crate::reply::{ENTRY, EndState, Event, ReplyError, ReplyHead, ReplyLog};
 use crate::store::{self, NewRun, RECORD_LIMIT, Run, RunState, Writer};
 use crate::{App, now_ms};
 
@@ -38,7 +39,9 @@ const DEPTH: usize = 64;
 /// What a run needs besides its request and the reply it continues: the text,
 /// its last events, and the copies made to save it.
 const RUN_BYTES: usize = 4 * 1024 * 1024;
-/// What the reply a run continues may hold in memory.
+/// The request as it came, the one made of it, and what it holds decoded.
+const REQUEST_COPIES: usize = 3;
+/// What the reply a run continues may hold in memory. A save copies it.
 const BASE_BYTES: usize = 16 * 1024 * 1024;
 const TITLE_TIME: Duration = Duration::from_secs(60);
 const TITLE_EXCERPT: usize = 2000;
@@ -149,7 +152,9 @@ pub async fn start(
         return Ok(Started::Before(run));
     }
     check_id(id)?;
-    let prepared = prepare(&body);
+    // Before anything is built from what the client sent.
+    let mut room = app.registry.room(REQUEST_COPIES * body.len() + RUN_BYTES)?;
+    let prepared = prepare(&body, &app.registry, &mut room);
     if let Ok(mut body) = body.try_into_mut() {
         body.zeroize();
     }
@@ -199,17 +204,16 @@ pub async fn start(
         store.as_ref().map(|(_, head)| head),
     );
     match continued {
-        Some(content) => log
-            .continue_record(&content)
-            .map_err(|_| ErrorKind::InvalidRequest)?,
+        Some(content) => {
+            reserve_base(&app.registry, &mut room, &content)?;
+            log.continue_record(&content)
+                .map_err(|_| ErrorKind::InvalidRequest)?;
+        }
         None => log.continue_parts(parts),
     }
     let content = Zeroizing::new(log.limit().map_err(|_| ErrorKind::TooLarge)?);
-    let base = log.weight();
-    if base > BASE_BYTES {
-        return Err(ErrorKind::TooLarge.into());
-    }
-    let room = app.registry.room(request.len() + base + RUN_BYTES)?;
+    let held = 2 * log.weight() + RUN_BYTES;
+    room.shrink(request.len() + held);
     let mut store = store.map(|(store, _)| store);
     if let Some(store) = &mut store {
         // From now on every device finds the reply and its run.
@@ -231,7 +235,7 @@ pub async fn start(
         store,
         active: active.clone(),
     };
-    tokio::spawn(supervise(app, (account, id), active, job.run(base)));
+    tokio::spawn(supervise(app, (account, id), active, job.run(held)));
     Ok(Started::Now(run))
 }
 
@@ -245,7 +249,7 @@ struct Prepared {
     store: Option<StoreIn>,
 }
 
-fn prepare(body: &[u8]) -> Result<Prepared> {
+fn prepare(body: &[u8], registry: &Registry, room: &mut Room) -> Result<Prepared> {
     #[derive(Deserialize)]
     struct Message<'a> {
         #[serde(borrow)]
@@ -274,6 +278,7 @@ fn prepare(body: &[u8]) -> Result<Prepared> {
             return Err(ErrorKind::TooLarge.into());
         }
         check_list(input, RECORD_LIMIT)?;
+        reserve_base(registry, room, input.get().as_bytes())?;
         parts = serde_json::from_str(input.get()).map_err(invalid)?;
         if !parts.iter().all(Value::is_object) {
             return Err(ErrorKind::InvalidRequest.into());
@@ -291,58 +296,141 @@ fn prepare(body: &[u8]) -> Result<Prepared> {
 /// Checks a list before anything is built from it. Its syntax is known to be
 /// valid, but neither its length nor its depth is.
 fn check_list(json: &RawValue, items: usize) -> Result<()> {
-    let (mut depth, mut commas) = (0_usize, 0);
-    let (mut quoted, mut escaped) = (false, false);
-    for byte in json.get().bytes() {
-        if quoted {
-            match byte {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'"' => quoted = false,
-                _ => {}
-            }
-            continue;
-        }
-        match byte {
-            b'"' => quoted = true,
-            b'[' | b'{' => {
-                depth += 1;
-                if depth > DEPTH {
-                    return Err(ErrorKind::InvalidRequest.into());
-                }
-            }
-            b']' | b'}' => depth -= 1,
-            b',' if depth == 1 => commas += 1,
-            _ => {}
-        }
+    let shape = Shape::of(json.get().as_bytes());
+    if shape.depth > DEPTH {
+        return Err(ErrorKind::InvalidRequest.into());
     }
-    if commas >= items {
+    if shape.commas >= items {
         return Err(ErrorKind::TooLarge.into());
     }
     Ok(())
 }
 
-fn title_prompt(question: Option<&RawValue>) -> Zeroizing<String> {
-    #[derive(Deserialize)]
-    struct Part<'a> {
-        #[serde(borrow)]
-        text: Option<Cow<'a, str>>,
+/// Takes the memory for a reply before it is built, and for the copy of a save.
+fn reserve_base(registry: &Registry, room: &mut Room, json: &[u8]) -> Result<()> {
+    let bytes = Shape::of(json).bytes;
+    if bytes > BASE_BYTES {
+        return Err(ErrorKind::TooLarge.into());
     }
-    let question = question.map_or("", RawValue::get);
-    let question = match serde_json::from_str::<Cow<'_, str>>(question) {
-        Ok(text) => text.into_owned(),
-        Err(_) => serde_json::from_str::<Vec<Part<'_>>>(question)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|part| part.text)
-            .collect::<Vec<_>>()
-            .join("\n"),
+    room.grow(registry.room(2 * bytes)?);
+    Ok(())
+}
+
+/// What can be told of JSON without building it.
+#[derive(Default)]
+struct Shape {
+    depth: usize,
+    /// Of the outermost list.
+    commas: usize,
+    /// At most about this much memory holds it as values.
+    bytes: usize,
+}
+
+impl Shape {
+    fn of(json: &[u8]) -> Self {
+        let mut shape = Self {
+            bytes: json.len(),
+            ..Self::default()
+        };
+        let (mut depth, mut quoted, mut escaped) = (0_usize, false, false);
+        for byte in json {
+            if quoted {
+                match byte {
+                    _ if escaped => escaped = false,
+                    b'\\' => escaped = true,
+                    b'"' => quoted = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match byte {
+                b'"' => quoted = true,
+                b'[' | b'{' => {
+                    depth += 1;
+                    shape.depth = shape.depth.max(depth);
+                    shape.bytes += 4 * ENTRY;
+                }
+                b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' => {
+                    shape.commas += usize::from(depth == 1);
+                    shape.bytes += 2 * ENTRY;
+                }
+                _ => {}
+            }
+        }
+        shape
+    }
+}
+
+/// The text of a message, as much of it as a title needs. The rest is read
+/// over. It takes a text, or a list of parts that may have a `text`.
+struct Excerpt {
+    text: Zeroizing<String>,
+    chars: usize,
+}
+
+impl<'de> DeserializeSeed<'de> for &mut Excerpt {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for &mut Excerpt {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a text or a list of parts")
+    }
+
+    fn visit_str<E>(self, text: &str) -> Result<(), E> {
+        let newline = if self.chars == 0 { "" } else { "\n" };
+        for char in newline.chars().chain(text.chars()) {
+            if self.chars == TITLE_EXCERPT {
+                break;
+            }
+            self.text.push(char);
+            self.chars += 1;
+        }
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut parts: A) -> Result<(), A::Error> {
+        while parts.next_element_seed(&mut *self)?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut part: A) -> Result<(), A::Error> {
+        while let Some(name) = part.next_key::<Cow<'_, str>>()? {
+            if name == "text" {
+                part.next_value_seed(&mut *self)?;
+            } else {
+                part.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+}
+
+fn title_prompt(question: Option<&RawValue>) -> Zeroizing<String> {
+    let mut excerpt = Excerpt {
+        // Enough from the start, so that growing leaves no copy behind.
+        text: Zeroizing::new(String::with_capacity(4 * TITLE_EXCERPT)),
+        chars: 0,
     };
-    let question = Zeroizing::new(question);
-    let excerpt: String = question.chars().take(TITLE_EXCERPT).collect();
+    if let Some(question) = question {
+        // Of content in another form, the title sees what came before it.
+        let _ = excerpt.deserialize(question);
+    }
     Zeroizing::new(format!(
         "Write a title of at most six words for a chat that begins with the message below, \
-         in the language of the message. Answer with the title only.\n\n{excerpt}"
+         in the language of the message. Answer with the title only.\n\n{}",
+        *excerpt.text
     ))
 }
 
@@ -563,9 +651,10 @@ enum Outcome {
 }
 
 impl Job {
-    async fn run(mut self, base: usize) {
+    /// `held` is what the run holds once its request is sent.
+    async fn run(mut self, held: usize) {
         let deadline = Instant::now() + self.app.config.timing.run_limit;
-        let outcome = self.generate(deadline, base).await;
+        let outcome = self.generate(deadline, held).await;
         let (state, error) = match outcome {
             Outcome::Done(exchange) => {
                 self.finish(&exchange, deadline).await;
@@ -599,7 +688,7 @@ impl Job {
         Ok(!kept.is_empty())
     }
 
-    async fn generate(&mut self, deadline: Instant, base: usize) -> Outcome {
+    async fn generate(&mut self, deadline: Instant, held: usize) -> Outcome {
         // The start may have waited long, or the run was ended since.
         match self.renew_lease().await {
             Ok(true) => {}
@@ -620,7 +709,7 @@ impl Job {
             },
         };
         // The request is sent and gone.
-        active.shrink(base + RUN_BYTES);
+        active.shrink(held);
         let every = self.app.config.timing.save_every;
         let mut save = interval_at(Instant::now() + every, every);
         save.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -840,6 +929,7 @@ fn clean_title(answer: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::Timing;
+    use serde_json::json;
     use sqlx::PgPool;
 
     #[sqlx::test]
@@ -877,6 +967,50 @@ mod tests {
         assert!(active.log.borrow().ended());
         drop(active);
         assert!(app.registry.get(key).is_none());
+    }
+
+    #[test]
+    fn memory_is_taken_before_a_reply_is_built() {
+        const MIB: usize = 1024 * 1024;
+        let registry = Registry::with_memory(8 * MIB);
+        let kind = |parts: String| {
+            let body = format!(r#"{{"model":"m","messages":[{{"role":"user"}}],"parts":{parts}}}"#);
+            let mut room = registry.room(0).unwrap();
+            let prepared = prepare(body.as_bytes(), &registry, &mut room);
+            let parts = prepared.map(|prepared| Value::Array(prepared.parts));
+            let left = registry.room(8 * MIB).is_ok();
+            (parts.map_err(|error| error.kind), left)
+        };
+        let small = |count: usize| format!("[{}{{}}]", r#"{"":0},"#.repeat(count));
+        // More than the instance has now, and more than a reply may ever hold.
+        assert_eq!(kind(small(10_000)).0, Err(ErrorKind::Service));
+        assert_eq!(kind(small(50_000)).0, Err(ErrorKind::TooLarge));
+        let (parts, left) = kind(small(1000));
+        assert!(!left, "the memory is held");
+        // What was taken covers what was built.
+        let mut log = ReplyLog::new(Uuid::nil(), 0, String::new(), None);
+        let empty = log.weight();
+        let Ok(Value::Array(parts)) = parts else {
+            panic!("the parts fit")
+        };
+        log.continue_parts(parts);
+        assert!(log.weight() - empty <= Shape::of(small(1000).as_bytes()).bytes);
+    }
+
+    #[test]
+    fn a_title_sees_the_beginning_of_the_question() {
+        let excerpt = |content: Value| {
+            let content = RawValue::from_string(content.to_string()).unwrap();
+            let prompt = title_prompt(Some(&content));
+            prompt.split_once("\n\n").unwrap().1.to_owned()
+        };
+        assert_eq!(excerpt(json!("a \"b\"\n c")), "a \"b\"\n c");
+        let image = json!({ "type": "image_url", "image_url": { "url": "data:" } });
+        let parts = json!([{ "type": "text", "text": "one" }, image, { "text": "two" }]);
+        assert_eq!(excerpt(parts), "one\ntwo");
+        assert_eq!(excerpt(Value::Null), "");
+        let long = vec![json!({ "text": "é".repeat(1500) }); 100];
+        assert_eq!(excerpt(long.into()).chars().count(), TITLE_EXCERPT);
     }
 
     #[test]

@@ -25,8 +25,12 @@ pub type RunKey = (Uuid, Uuid);
 pub struct Room(OwnedSemaphorePermit);
 
 impl Room {
+    pub fn grow(&mut self, more: Room) {
+        self.0.merge(more.0);
+    }
+
     /// Keeps this much and gives the rest back.
-    fn shrink(&mut self, bytes: usize) {
+    pub fn shrink(&mut self, bytes: usize) {
         let spare = self.0.num_permits().saturating_sub(units(bytes));
         drop(self.0.split(spare));
     }
@@ -94,7 +98,7 @@ impl Default for Registry {
 }
 
 impl Registry {
-    fn with_memory(bytes: usize) -> Self {
+    pub fn with_memory(bytes: usize) -> Self {
         Self {
             runs: Mutex::default(),
             memory: Arc::new(Semaphore::new(bytes / UNIT)),

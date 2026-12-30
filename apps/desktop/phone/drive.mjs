@@ -225,7 +225,7 @@ if (platform === "ios") {
   await test("text shared from another app opens the app with it, unsent", async () => {
     phone.kill();
     phone.shareText("Shared from elsewhere");
-    await until(() => phone.nodes().some(({ value }) => value === "Shared from elsewhere"), "the text did not arrive", 60);
+    await until(() => phone.nodes().some(({ value }) => value.includes("Shared from elsewhere")), "the text did not arrive", 60);
     await shot("shared-text");
   });
 

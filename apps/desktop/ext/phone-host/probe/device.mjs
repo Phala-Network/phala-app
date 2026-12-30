@@ -94,7 +94,7 @@ function android(app) {
     },
     /** Chooses a file in the system's file picker. */
     chooseFile(name) { return this.press(name); },
-    exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean),
+    exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f 2>/dev/null || true`).split("\n").filter(Boolean),
     /** The app's files that have this text. */
     readable: (text) => shell(`grep -rl '${text}' /data/data/${app} || true`).split("\n").filter(Boolean),
     nodes() {

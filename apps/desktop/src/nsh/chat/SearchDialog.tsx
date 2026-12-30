@@ -1,7 +1,8 @@
-import { computed, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, signal, Text, View, windowSize } from "nsh";
 import { Command, Dialog } from "nsh/base";
 import { Icon, IconButton, icons } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
+import type { Message } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
@@ -13,10 +14,14 @@ const rowId = ({ conversation, snippet }: SearchResult) => `${conversation.id} $
 /** Finds a chat by its title or by what was said in it. */
 export function SearchDialog(props: { store: ChatStore; onChosen: () => void; onClose: () => void }) {
   const query = signal("");
-  // Results fill in as the chats not opened yet are read.
-  void props.store.engine.readAll();
+  /** Those of the chats not opened yet. Results fill in as they are read. */
+  const texts = signal<ReadonlyMap<string, readonly Message[]>>(new Map());
+  const closed = new AbortController();
+  cleanup(() => closed.abort());
+  // What cannot be read now is not found, as without a connection.
+  props.store.engine.readTexts(closed.signal, (read) => texts.update((before) => new Map<string, readonly Message[]>([...before, ...read]))).catch(() => {});
   const results = computed(() => {
-    const conversations = props.store.conversations();
+    const conversations = props.store.conversations().map((chat) => chat.body ? { ...chat, messages: texts().get(chat.id) ?? [] } : chat);
     if (query().trim()) return searchConversations(conversations, query());
     return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, RECENT).map((conversation): SearchResult => ({ conversation }));
   });
@@ -40,7 +45,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
           const result = results().find((current) => rowId(current) === id);
           if (!result) return;
           props.store.engine.select(result.conversation.id);
-          if (result.messageId) props.store.engine.reveal(result.conversation.id, result.messageId);
+          if (result.messageId) void props.store.engine.reveal(result.conversation.id, result.messageId);
           props.onChosen();
           props.onClose();
         }}

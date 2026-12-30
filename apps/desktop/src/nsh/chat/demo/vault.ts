@@ -36,7 +36,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     show(next) {
       sets = next === "new" ? [] : SETS;
       state.set(next === "stopped" ? open("sample-new", { canAddPasskey: false, deletionStopped: true })
-        : next === "failed" ? { state: "failed", detail: t("demo.badRelease") }
+        : next === "failed" ? { state: "failed", check: "release", detail: t("demo.badRelease") }
         : next === "tampered" ? { state: "tampered" } : locked());
     },
     state, error, busy, canPasskey: signal(true),

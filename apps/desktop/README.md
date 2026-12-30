@@ -1,30 +1,30 @@
-# Private AI Proxy
+# Phala
 
 <a href="https://apps.apple.com/app/private-ai-proxy/id6814051406"><img alt="Download on the Mac App Store" src="https://toolbox.marketingtools.apple.com/api/badges/download-on-the-mac-app-store/black/en-us?size=250x83" height="40"></a>
 
 [![npm](https://img.shields.io/npm/v/private-ai-proxy?label=npm)](https://www.npmjs.com/package/private-ai-proxy)
 
-Private AI Proxy is the local client for confidential AI services. It
+Phala is the local client for confidential AI services. It
 verifies an ACI service, exposes a machine-local API, and projects that API into
 supported coding agents without giving those agents the provider credential.
 It ships as a desktop app and the `pap` CLI, which both manage one per-user
 background service. This directory holds all of them and their packaging.
 
-On macOS, closing the main window with the red button or ⌘W keeps Private AI
-Proxy in the menu bar and removes it from the app switcher and Dock. Pinned
-Dock shortcuts stay in place. Choose **Open Private AI Proxy** in the menu
+On macOS, closing the main window with the red button or ⌘W keeps Phala
+ in the menu bar and removes it from the app switcher and Dock. Pinned
+Dock shortcuts stay in place. Choose **Open Phala** in the menu
 bar to restore the window and Dock icon. Minimize (⌘M) and Hide (⌘H) keep
 the Dock icon.
 
-For help with Private AI Proxy, email [support@redpill.ai](mailto:support@redpill.ai).
+For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 
-Private AI Proxy and the remote Private AI Gateway are independent projects that
+Phala and the remote Private AI Gateway are independent projects that
 share only neutral protocol crates; [Architecture](docs/client-architecture.md#project-boundary)
 describes the boundary.
 
 ## Documentation
 
-Using Private AI Proxy:
+Using Phala:
 
 - [Install](../../docs/private-ai-proxy-install.md): the CLI and the desktop app
 - [CLI reference](docs/cli.md): every `pap` command, including connecting agents
@@ -163,7 +163,7 @@ pointing at the Local API until `pap stop --offline` restores them without a
 background service. The Windows uninstaller and Linux package removal hooks attempt
 cleanup automatically. Before moving the macOS app to the Trash, choose
 **Stop Background Service and Quit** and turn off login supervision if enabled, or run these
-commands as the user who ran Private AI Proxy. If login supervision is
+commands as the user who ran Phala. If login supervision is
 unavailable, continue with the last two commands.
 
 ```sh
@@ -323,8 +323,11 @@ Product identity is committed where each consumer reads it:
   install name, identifier and publisher for Rust, and its unit test fails when
   they differ from the manifests. The app is shown as "Phala"
   (`PRODUCT_NAME`). `productName` in the installer config stays "Private AI
-  Proxy" (`INSTALL_NAME`): it keys the installed app, so changing it would
-  install a second copy beside the first. The identifier names the data directory and
+  Proxy" (`INSTALL_NAME`): it keys the Windows installation and the Linux and
+  WinGet package names, so changing it would install a second copy beside the
+  first. People still see "Phala" everywhere: `tauri.macos.conf.json` names the
+  app `Phala.app`, and `installer/windows.nsh` names the shortcuts and the
+  Installed apps entry. The identifier names the data directory and
   credential namespace, so a mismatch would split user data.
 - `core/src/brand.rs` also holds the tagline and the support link, and derives
   the default service from `ServiceProvider::DEFAULT`; the renderer receives

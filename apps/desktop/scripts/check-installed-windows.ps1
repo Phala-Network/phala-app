@@ -13,6 +13,14 @@ function Run-Installer($executable, $arguments) {
   }
   if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
 }
+$uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$runName"
+$shortcutDirectories = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))
+function Assert-Shortcuts {
+  foreach ($directory in $shortcutDirectories) {
+    if (!(Test-Path "$directory/Phala.lnk")) { throw "The Phala shortcut is missing from $directory" }
+    if (Test-Path "$directory/$runName.lnk") { throw "The previous shortcut remains in $directory" }
+  }
+}
 try {
   & ./scripts/check-windows-crt.ps1 -Path $installers[0].FullName
   Run-Installer $installers[0].FullName "/S /D=$installDir"
@@ -25,6 +33,9 @@ try {
       if ($signature.Status -ne 'Valid') { throw "$($executable.Name) has Authenticode status $($signature.Status)" }
     }
   }
+  $entry = Get-ItemProperty $uninstallKey
+  if ($entry.DisplayName -ne 'Phala' -or $entry.Publisher -ne 'Phala') { throw 'Installed apps does not list Phala' }
+  Assert-Shortcuts
   node scripts/packaged-sidecars-smoke.mjs $installDir
   if ($LASTEXITCODE -ne 0) { throw 'Installed sidecar checks failed' }
   $registration = (& "$installDir/private-ai-proxy.exe" --json cli status | ConvertFrom-Json)
@@ -87,7 +98,10 @@ try {
     # exercises the updater's session-preserving shutdown request.
     & "$installDir/private-ai-proxy.exe" --yes service stop | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'The backend did not stop before the update' }
+    # Versions before the rename left shortcuts under the previous name.
+    foreach ($directory in $shortcutDirectories) { Rename-Item "$directory/Phala.lnk" "$runName.lnk" }
     Run-Installer $installers[0].FullName "/P /UPDATE /D=$installDir"
+    Assert-Shortcuts
     if ((Get-ItemPropertyValue $runKey $runName) -ne $runCommand) { throw 'Update changed the Open at Login entry' }
     $stopped = (& "$installDir/private-ai-proxy.exe" --json service status | ConvertFrom-Json)
     if ($LASTEXITCODE -ne 0 -or $stopped.status -ne 'not_running') { throw 'The update installer left the previous backend running' }
@@ -113,6 +127,11 @@ try {
   $binaries += $env:PAP_ALIASES.Split(' ') | ForEach-Object { "$_.cmd" }
   foreach ($binary in $binaries) {
     if (Test-Path "$installDir/$binary") { throw "Uninstall left $binary" }
+  }
+  foreach ($directory in $shortcutDirectories) {
+    foreach ($name in 'Phala', $runName) {
+      if (Test-Path "$directory/$name.lnk") { throw "Uninstall left $name.lnk in $directory" }
+    }
   }
   $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
   if (($userPath -split ';') -contains $installDir) { throw 'Uninstall left the NSIS-owned private-ai-proxy PATH entry' }

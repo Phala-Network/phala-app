@@ -101,8 +101,7 @@ mod tests {
             assert!(!public.message.contains("PRIVATE_OS_DETAIL"));
             assert!(!public.message.contains("sk-hidden"));
         }
-        let diagnostic =
-            "The app-owned Codex model catalog is invalid. Reinstall Private AI Proxy.";
+        let diagnostic = "The app-owned Codex model catalog is invalid. Reinstall Phala.";
         assert_eq!(
             Error::from(AgentError::MetadataUnavailable(diagnostic.to_string())).message,
             diagnostic

@@ -1003,7 +1003,7 @@ pub async fn prepare_release_update(
         }).transpose()?;
     let restart = match &script {
         Some(script) => script.command.as_ref().ok_or(
-            "Cannot find a managed Private AI Proxy command link on PATH. Rerun the installer with the original install and bin directories.",
+            "Cannot find a managed Phala command link on PATH. Rerun the installer with the original install and bin directories.",
         )?.clone(),
         None => executable.clone(),
     };

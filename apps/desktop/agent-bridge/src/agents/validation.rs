@@ -15,7 +15,7 @@ pub(super) enum Recovery {
 }
 
 const CLAUDE_SWITCH_DRIFT: &str =
-    "Claude Code's provider switch changed outside the app. Access is paused. Reconnect to restore Private AI Proxy routing.";
+    "Claude Code's provider switch changed outside the app. Access is paused. Reconnect to restore Phala routing.";
 
 impl Projector {
     fn active_helper(&self) -> &Path {
@@ -688,7 +688,7 @@ impl Projector {
             {
                 status.connected = false;
                 status.attention = Some(
-                    "An OpenClaw agent entry selects another provider, so that agent is not routed through Private AI Proxy. Choose a private-ai-proxy model for the entry.".to_string(),
+                    "An OpenClaw agent entry selects another provider, so that agent is not routed through Phala. Choose a private-ai-proxy model for the entry.".to_string(),
                 );
             } else if let (Some(catalog), Some(model)) =
                 (catalog, selected_model(agent, doc.as_ref()))
@@ -714,7 +714,7 @@ impl Projector {
                         status.connected = false;
                         status.attention = Some(
                             "OpenCode's selected model uses another provider, so this agent is not \
-                             routed through Private AI Proxy. Choose a private-ai-proxy model to \
+                             routed through Phala. Choose a private-ai-proxy model to \
                              use the connection.".to_string(),
                         );
                     }

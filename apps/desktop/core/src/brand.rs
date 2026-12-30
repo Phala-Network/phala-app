@@ -11,11 +11,13 @@ macro_rules! product_name {
         "Phala"
     };
 }
-/// The name people see. `name` and `window.title` in nsh.json.
+/// The name people see. `name` and `window.title` in nsh.json, `productName` in
+/// src-tauri/tauri.macos.conf.json and `PAP_DISPLAY_NAME` in
+/// src-tauri/installer/windows.nsh.
 pub const PRODUCT_NAME: &str = product_name!();
 /// `productName` in src-tauri/tauri.conf.json. It keys the installed app: the
-/// macOS bundle, the Windows uninstall and startup entries, the Linux packages
-/// and the WinGet identifier. Changing it would install a second copy. Connected
+/// Windows install directory, uninstall and startup entries, the Linux packages
+/// and the WinGet identifier. It also named the macOS app before `Phala.app`. Changing it would install a second copy. Connected
 /// agents also store it as the provider name.
 pub const INSTALL_NAME: &str = "Private AI Proxy";
 /// `bundle.publisher` in src-tauri/tauri.conf.json.

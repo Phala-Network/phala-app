@@ -15,7 +15,7 @@ VERIFIED_CHECKSUMS=""
 
 usage() {
   cat <<'USAGE'
-Install the Private AI Proxy CLI for the current user.
+Install the Phala CLI for the current user.
 
 Usage:
   install-private-ai-proxy.sh [options]
@@ -217,7 +217,7 @@ if [ -n "$old_executable" ] && [ -x "$old_executable" ]; then
     if "$SOURCE_DIR/private-ai-proxy" service installer-restart --help >/dev/null 2>&1; then
       restart_backend=true
     else
-      "$old_executable" --yes service stop >/dev/null || fail "cannot stop the existing Private AI Proxy service"
+      "$old_executable" --yes service stop >/dev/null || fail "cannot stop the existing Phala service"
     fi
   fi
 elif [ "$SKIP_SERVICE_STOP" = true ]; then
@@ -260,7 +260,7 @@ done
 if [ "$restart_backend" = true ]; then
   # A failed restart may leave the old backend running from its version directory.
   PATH="$BIN_DIR:$PATH" "$BIN_DIR/private-ai-proxy" service installer-restart ||
-    fail "cannot restart the existing Private AI Proxy service. Version $VERSION is installed." \
+    fail "cannot restart the existing Phala service. Version $VERSION is installed." \
       "Run 'pap start' if protection is down." \
       "If the old background service is still running, rerun this installer with the same options."
 fi
@@ -274,7 +274,7 @@ if [ -n "$old_executable" ]; then
   esac
 fi
 
-printf 'Installed Private AI Proxy %s\n' "$VERSION"
+printf 'Installed Phala %s\n' "$VERSION"
 printf 'Commands: %s/pap, %s/private-ai-proxy, %s/aci\n' "$BIN_DIR" "$BIN_DIR" "$BIN_DIR"
 case ":${PATH:-}:" in
   *:"$BIN_DIR":*) ;;

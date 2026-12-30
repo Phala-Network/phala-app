@@ -1,4 +1,4 @@
-//! Published ACI wire fixtures consumed by Private AI Proxy tests.
+//! Published ACI wire fixtures consumed by Phala tests.
 //!
 //! Producer-side construction is intentionally outside this crate. These
 //! constants keep PAP tests on the relying-party boundary: parse and verify

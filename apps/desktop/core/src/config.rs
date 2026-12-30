@@ -43,14 +43,14 @@ const MAX_KEY_LEN: usize = 512;
 /// The header of a new `config.toml`. The `#:schema` directive is how taplo
 /// (Even Better TOML and other editors) find the schema written beside it.
 pub const CONFIG_HEADER: &str = "#:schema ./config.schema.json
-# Private AI Proxy settings. Saved edits apply immediately; an invalid edit is
+# Phala settings. Saved edits apply immediately; an invalid edit is
 # reported and the previous settings stay in effect. The app and
 # `pap settings set` edit this file in place and keep your comments.
 # Secrets never go here: API keys and the web UI password live in
 # credentials.toml. Reference: `pap settings schema`.
 ";
 
-/// Private AI Proxy settings (`config.toml`).
+/// Phala settings (`config.toml`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Config {

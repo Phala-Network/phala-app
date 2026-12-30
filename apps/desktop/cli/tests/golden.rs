@@ -106,7 +106,7 @@ fn help() {
         .success()
         .stderr_eq("")
         .stdout_eq(str![[r#"
-Private AI Proxy: manage local protection and verify confidential AI services
+Phala: manage local protection and verify confidential AI services
 
 Usage: private-ai-proxy [OPTIONS] <COMMAND>
 

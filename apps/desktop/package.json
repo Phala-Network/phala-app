@@ -2,7 +2,7 @@
   "name": "private-ai-proxy-desktop",
   "version": "0.17.0",
   "private": true,
-  "description": "Private AI Proxy desktop app, web UI and release tooling",
+  "description": "Phala desktop app, web UI and release tooling",
   "license": "Apache-2.0",
   "bugs": {
     "email": "support@redpill.ai"

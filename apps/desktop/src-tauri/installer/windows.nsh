@@ -1,3 +1,8 @@
+; The name people see. PRODUCTNAME stays the name of the installation: it keys
+; the uninstall entry, the install directory and the startup entry of existing
+; installations, so changing it would install a second copy.
+!define PAP_DISPLAY_NAME "Phala"
+
 Var PapStartupLockHandle
 Var PapStartupLockOverlapped
 Var PapStartupLockHeld
@@ -6,6 +11,48 @@ Var PapInstanceLockOverlapped
 Var PapInstanceLockHeld
 Var PapLockPath
 Var PapResumeMarker
+
+; Tauri names the shortcuts after PRODUCTNAME. Rename the one that starts this
+; installation, and leave a shortcut of the same name that starts anything else.
+; The startup-gate fixture does not define MAINBINARYNAME or include the macros.
+!macro PAP_RENAME_SHORTCUT DIRECTORY
+  !ifdef MAINBINARYNAME
+  !insertmacro IsShortcutTarget "${DIRECTORY}\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  Pop $R0
+  ${If} $R0 = 1
+    !insertmacro IsShortcutTarget "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $R0
+    ${If} $R0 = 1
+      Delete "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk"
+    ${EndIf}
+    ; Rename fails and keeps the old name when the new one is taken.
+    Rename "${DIRECTORY}\${PRODUCTNAME}.lnk" "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk"
+    ClearErrors
+  ${EndIf}
+  !endif
+!macroend
+
+!macro PAP_DELETE_SHORTCUT DIRECTORY
+  !ifdef MAINBINARYNAME
+  !insertmacro IsShortcutTarget "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  Pop $R0
+  ${If} $R0 = 1
+    !insertmacro UnpinShortcut "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk"
+    Delete "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk"
+  ${EndIf}
+  !endif
+!macroend
+
+; Runs after the template sets its name and finish page, before the page is added.
+!macro NSIS_HOOK_PREFINISHPAGE
+  Name "${PAP_DISPLAY_NAME}"
+  !undef MUI_FINISHPAGE_SHOWREADME_FUNCTION
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION PapCreateDesktopShortcut
+  Function PapCreateDesktopShortcut
+    Call CreateOrUpdateDesktopShortcut
+    !insertmacro PAP_RENAME_SHORTCUT "$DESKTOP"
+  FunctionEnd
+!macroend
 
 !macro PAP_RELEASE_LOCK KIND
   ${If} $Pap${KIND}LockHeld == 1
@@ -48,7 +95,7 @@ Var PapResumeMarker
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
       ${GetOptions} $CMDLINE "/ARGS" $R0
-      DetailPrint "Relaunching the installed ${PRODUCTNAME} after the failed update."
+      DetailPrint "Relaunching the installed ${PAP_DISPLAY_NAME} after the failed update."
       nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
     ${EndIf}
   ${EndIf}
@@ -90,7 +137,7 @@ Var PapResumeMarker
     ClearErrors
     CreateDirectory "$PapLockPath"
     ${If} ${Errors}
-      !insertmacro PAP_FAIL "Cannot create the Private AI Proxy data directory at $PapLockPath."
+      !insertmacro PAP_FAIL "Cannot create the ${PAP_DISPLAY_NAME} data directory at $PapLockPath."
     ${EndIf}
     StrCpy $PapLockPath "$PapLockPath\${FILE}"
 
@@ -125,16 +172,16 @@ Var PapResumeMarker
       ${EndIf}
       Sleep 100
     ${Loop}
-    DetailPrint "Acquired the Private AI Proxy background service lock at $PapLockPath."
+    DetailPrint "Acquired the ${PAP_DISPLAY_NAME} background service lock at $PapLockPath."
   ${EndIf}
 !macroend
 
 !macro PAP_ACQUIRE_STARTUP_LOCK
-  !insertmacro PAP_ACQUIRE_LOCK Startup startup.lock 200 "Another background service startup or update is still in progress. Close Private AI Proxy and retry."
+  !insertmacro PAP_ACQUIRE_LOCK Startup startup.lock 200 "Another background service startup or update is still in progress. Close ${PAP_DISPLAY_NAME} and retry."
 !macroend
 
 !macro PAP_ACQUIRE_INSTANCE_LOCK
-  !insertmacro PAP_ACQUIRE_LOCK Instance instance.lock 21 "The Private AI Proxy background service is still running. Install this update from Settings > About."
+  !insertmacro PAP_ACQUIRE_LOCK Instance instance.lock 21 "The ${PAP_DISPLAY_NAME} background service is still running. Install this update from Settings > About."
 !macroend
 
 !macro PAP_CHECK_CLI NAME
@@ -143,7 +190,7 @@ Var PapResumeMarker
     ${StrCase} $R1 "$R0" "L"
     ${StrCase} $R2 "$INSTDIR\${NAME}" "L"
     ${If} $R1 != $R2
-      !insertmacro PAP_FAIL "A different ${NAME} executable is already on PATH at $R0. Remove that installation before installing ${PRODUCTNAME}."
+      !insertmacro PAP_FAIL "A different ${NAME} executable is already on PATH at $R0. Remove that installation before installing ${PAP_DISPLAY_NAME}."
     ${EndIf}
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\${NAME}"
@@ -161,7 +208,7 @@ Var PapResumeMarker
   !insertmacro PAP_CHECK_CLI "private-ai-proxy.exe"
   SearchPath $R0 "pap.exe"
   ${If} $R0 != ""
-    !insertmacro PAP_FAIL "A pap.exe executable shadows the pap shortcut at $R0. Remove the conflicting executable before installing ${PRODUCTNAME}."
+    !insertmacro PAP_FAIL "A pap.exe executable shadows the pap shortcut at $R0. Remove the conflicting executable before installing ${PAP_DISPLAY_NAME}."
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\pap.exe"
     !insertmacro PAP_FAIL "A pap.exe executable shadows the pap shortcut in the install directory. Remove the conflicting executable or choose another directory."
@@ -169,7 +216,7 @@ Var PapResumeMarker
   !insertmacro PAP_CHECK_CLI "pap.cmd"
   SearchPath $R0 "aci.exe"
   ${If} $R0 != ""
-    !insertmacro PAP_FAIL "An aci.exe executable shadows the aci shortcut at $R0. Remove the conflicting executable before installing ${PRODUCTNAME}."
+    !insertmacro PAP_FAIL "An aci.exe executable shadows the aci shortcut at $R0. Remove the conflicting executable before installing ${PAP_DISPLAY_NAME}."
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\aci.exe"
     !insertmacro PAP_FAIL "An aci.exe executable shadows the aci shortcut in the install directory. Remove the conflicting executable or choose another directory."
@@ -186,12 +233,12 @@ Var PapResumeMarker
     nsExec::ExecToLog '"$R4" service installer-restart --resume-marker "$PapResumeMarker"'
     Pop $R0
     ${If} $R0 != 0
-      DetailPrint "Could not preserve the Private AI Proxy background service during upgrade ($R0). Stopping the service."
+      DetailPrint "Could not preserve the ${PAP_DISPLAY_NAME} background service during upgrade ($R0). Stopping the service."
       Delete "$PapResumeMarker"
       nsExec::ExecToLog '"$R4" --yes service stop'
       Pop $R0
       ${If} $R0 != 0
-        !insertmacro PAP_FAIL "The existing Private AI Proxy background service could not be stopped. The installation was not replaced."
+        !insertmacro PAP_FAIL "The existing ${PAP_DISPLAY_NAME} background service could not be stopped. The installation was not replaced."
       ${EndIf}
     ${EndIf}
     ClearErrors
@@ -290,12 +337,16 @@ Function .onInstFailed
   !insertmacro PAP_RELEASE_LOCKS
   Call PapResumeBackend
   ${If} $R0 != 0
-    DetailPrint "Could not resume the Private AI Proxy background service after the failed installation ($R0). Run the installer again and open Private AI Proxy to resume protection."
+    DetailPrint "Could not resume the ${PAP_DISPLAY_NAME} background service after the failed installation ($R0). Run the installer again and open ${PAP_DISPLAY_NAME} to resume protection."
   ${EndIf}
 FunctionEnd
 !endif
 
 !macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PAP_DISPLAY_NAME}"
+  WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${PAP_DISPLAY_NAME}"
+  !insertmacro PAP_RENAME_SHORTCUT "$SMPROGRAMS"
+  !insertmacro PAP_RENAME_SHORTCUT "$DESKTOP"
   ; WinGet reads the quiet command from Apps & Features, as in electron-builder.
   WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   StrCpy $R0 "cli install"
@@ -312,7 +363,7 @@ FunctionEnd
 
   ; Tauri has already installed the app. A CLI warning must allow it to finish and relaunch.
   ${If} $R0 != 0
-    DetailPrint "Private AI Proxy was installed, but could not register command-line access ($R0)."
+    DetailPrint "${PAP_DISPLAY_NAME} was installed, but could not register command-line access ($R0)."
     DetailPrint 'To retry in PowerShell, run: & "$INSTDIR\private-ai-proxy.exe" cli install'
     ${IfNot} ${Silent}
     ${AndIf} $PassiveMode != 1
@@ -322,7 +373,7 @@ FunctionEnd
   ${EndIf}
   Call PapResumeBackend
   ${If} $R0 != 0
-    DetailPrint "Private AI Proxy was installed, but could not resume the background service ($R0). Restoring agent settings."
+    DetailPrint "${PAP_DISPLAY_NAME} was installed, but could not resume the background service ($R0). Restoring agent settings."
     ${IfNot} ${Silent}
     ${AndIf} $PassiveMode != 1
       SetDetailsView show
@@ -330,7 +381,7 @@ FunctionEnd
     nsExec::ExecToLog '"$INSTDIR\private-ai-proxy.exe" --yes service stop'
     Pop $R0
     ${If} $R0 != 0
-      DetailPrint "Could not restore the Private AI Proxy agent settings ($R0). Open Private AI Proxy to resume protection."
+      DetailPrint "Could not restore the ${PAP_DISPLAY_NAME} agent settings ($R0). Open ${PAP_DISPLAY_NAME} to resume protection."
     ${EndIf}
     ClearErrors
   ${EndIf}
@@ -347,11 +398,11 @@ FunctionEnd
     ${If} $UpdateMode <> 1
       ExecWait '"$R4" --yes service disable --for-uninstall' $R0
       ${If} $R0 != 0
-        !insertmacro PAP_FAIL "Private AI Proxy could not stop starting the background service at login. Uninstall was cancelled."
+        !insertmacro PAP_FAIL "${PAP_DISPLAY_NAME} could not stop starting the background service at login. Uninstall was cancelled."
       ${EndIf}
       ExecWait '"$R4" --yes service stop' $R0
       ${If} $R0 != 0
-        !insertmacro PAP_FAIL "The Private AI Proxy background service could not be stopped. Uninstall was cancelled."
+        !insertmacro PAP_FAIL "The ${PAP_DISPLAY_NAME} background service could not be stopped. Uninstall was cancelled."
       ${EndIf}
       ; Complete uninstall cleanup when agents still point at the Local API.
       ; The reason goes to the uninstall details.
@@ -375,7 +426,7 @@ FunctionEnd
     ; Remove the owned alias on upgrades too, before replacing the canonical executable.
     ExecWait '"$R4" --yes cli uninstall' $R0
     ${If} $R0 != 0
-      !insertmacro PAP_FAIL "Private AI Proxy could not remove its CLI registration. Uninstall was cancelled."
+      !insertmacro PAP_FAIL "${PAP_DISPLAY_NAME} could not remove its CLI registration. Uninstall was cancelled."
     ${EndIf}
   ${EndIf}
   ${If} $UpdateMode <> 1
@@ -384,12 +435,16 @@ FunctionEnd
     ClearErrors
     ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
     ${IfNot} ${Errors}
-      !insertmacro PAP_FAIL "The Private AI Proxy Open at Login entry could not be removed. Uninstall was cancelled."
+      !insertmacro PAP_FAIL "The ${PAP_DISPLAY_NAME} Open at Login entry could not be removed. Uninstall was cancelled."
     ${EndIf}
     ClearErrors
   ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    !insertmacro PAP_DELETE_SHORTCUT "$SMPROGRAMS"
+    !insertmacro PAP_DELETE_SHORTCUT "$DESKTOP"
+  ${EndIf}
   !insertmacro PAP_RELEASE_LOCKS
 !macroend

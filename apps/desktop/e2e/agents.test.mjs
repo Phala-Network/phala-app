@@ -1,4 +1,4 @@
-// Live end-to-end test of the installed Private AI Proxy with every supported
+// Live end-to-end test of the installed Phala with every supported
 // coding agent. run.sh runs it as the test user inside the prepared container
 // and passes the RedPill API key on stdin, which only `pap profiles add` reads.
 import assert from "node:assert/strict";

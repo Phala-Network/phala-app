@@ -386,8 +386,8 @@ lists only the commits since the last beta, so curate the notes before merging.
      For each WinGet package with an open PR for any version, wait for it to
      merge before submitting the newer version;
    - add the release to the [docs.redpill.ai changelog](https://docs.redpill.ai/changelog)
-     in `redpill-ai/redpill-docs` (`changelog.mdx`), using the previous Private AI
-     Proxy release entry as the template.
+     in `redpill-ai/redpill-docs` (`changelog.mdx`), using the previous Phala
+      release entry as the template.
 
    The npm workflow advances `beta` to the stable wrapper when it is newer
    ([Dist-tags](../npm/README.md#dist-tags-and-version-ranges)).
@@ -706,7 +706,7 @@ turns protection back on. Installing without a running backend does not start on
 
 The CLI reads the installer receipt before querying Linux package ownership
 through dpkg, RPM, or pacman. If the package manager reports an enabled APT,
-DNF, Zypper, or pacman repository for Private AI Proxy, the repository sets the update
+DNF, Zypper, or pacman repository for Phala, the repository sets the update
 channel and the CLI and desktop app show its upgrade command. Direct Arch
 installs still use the selected feed and verified release package.
 
@@ -736,8 +736,8 @@ configuration, and every entry carries the commit time (or
 Removing a package runs its uninstall cleanup, including when APT or DNF
 switches between the desktop and CLI packages. For each user the removal hook
 can reach, it unregisters the login service, stops protection, restores
-managed agent settings, and removes provider entries created by Private AI
-Proxy. After switching, run `pap start` as the affected user, or open the
+managed agent settings, and removes provider entries created by Phala
+. After switching, run `pap start` as the affected user, or open the
 desktop app and choose **Start Protection** if protection is off. Reconnect
 any agents that should use protection. Cleanup failures are reported and do
 not block removal.

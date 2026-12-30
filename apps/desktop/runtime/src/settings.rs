@@ -42,8 +42,7 @@ use serde::{de::value::StrDeserializer, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use toml_edit::{Decor, DocumentMut, Item, RawString, Table, TableLike};
 
-const CREDENTIALS_HEADER: &str =
-    "# Private AI Proxy credentials: provider API keys and the web UI password,
+const CREDENTIALS_HEADER: &str = "# Phala credentials: provider API keys and the web UI password,
 # in plain text. Keep this file owner-only (0600); sync it only where you
 # accept plaintext secrets. Saved edits apply immediately.
 #

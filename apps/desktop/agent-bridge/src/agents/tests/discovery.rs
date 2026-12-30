@@ -737,7 +737,7 @@ fn hermes_windows_installed_command_round_trip() {
 #[test]
 fn helper_command_quotes_hostile_paths_for_the_shell() {
     for hostile in [
-        "/Applications/Private AI Proxy.app/Contents/MacOS/helper",
+        "/Applications/Phala.app/Contents/MacOS/helper",
         "/tmp/it's here/$HOME`echo`;rm -rf/helper",
         "/tmp/quote\"double\"/helper",
     ] {

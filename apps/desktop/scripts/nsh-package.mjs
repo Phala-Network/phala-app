@@ -12,7 +12,7 @@ import { stageStoreProject } from "./package-app-store.mjs";
 import { packageLinux } from "./nsh-linux.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const { productName, identifier, version } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
+const { identifier, version } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
 const { args, distribution } = takeDistributionArgument(process.argv.slice(2));
 const { values } = parseArgs({ args, options: {
   target: { type: "string", short: "t" },
@@ -59,20 +59,22 @@ try {
   const project = store ? await stageStoreProject(scratch, manifest) : root;
   run(env.NSH_BIN || "nsh", [
     "package", project, "--target", platform, "--out", scratch,
-    "--name", productName, "--id", identifier, "--app-version", version,
+    "--id", identifier, "--app-version", version,
     "--icon", path.join(project, "src-tauri/icons/icon.png"),
     ...(target ? ["--arch", "arm64"] : []),
   ]);
   const mac = platform === "macos";
-  const directory = mac ? path.join(scratch, `${productName}.app/Contents`) : path.join(scratch, productName);
+  // The name people see. Tauri names the installed app after `productName`.
+  const { name } = manifest;
+  const directory = mac ? path.join(scratch, `${name}.app/Contents`) : path.join(scratch, name);
   const resources = path.join(directory, mac ? "Resources/nsh" : "nsh");
   const info = JSON.parse(await readFile(path.join(resources, "app.json"), "utf8"));
   if (info.id !== identifier || info.version !== version || !(await stat(path.join(resources, "bundle.nshc"))).size) {
     throw new Error("Incomplete NSH package or mismatched release metadata");
   }
   // NSH 0.10 strips punctuation from Unix executable names and keeps spaces on Windows.
-  const executable = productName.replace(/[^a-zA-Z0-9]/g, "");
-  const runnerName = platform === "windows" ? productName + ".exe" : executable;
+  const executable = name.replace(/[^a-zA-Z0-9]/g, "");
+  const runnerName = platform === "windows" ? name + ".exe" : executable;
   const runner = path.join(directory, mac ? "MacOS" : "", runnerName);
   const binary = await stat(runner);
   if (!binary.isFile() || !binary.size) throw new Error("Missing Native Shell executable");

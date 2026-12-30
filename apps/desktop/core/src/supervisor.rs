@@ -1236,6 +1236,29 @@ mod platform {
         Ok((agent, text))
     }
 
+    /// Removes the login item this installation wrote before an update renamed
+    /// the app, which now starts nothing.
+    fn retire_renamed() -> Result<(), String> {
+        let mut agent = Agent::backend()?;
+        let previous = crate::launch::path_before_rename(Path::new(&agent.arguments[0]));
+        let Some(previous) = previous.as_deref().and_then(Path::to_str) else {
+            return Ok(());
+        };
+        agent.arguments[0] = previous.into();
+        let arguments = agent
+            .arguments
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let text = plist(&agent.label, &arguments);
+        let record = registration::record_path()?;
+        if registration::exists(&record, &agent.plist, &text) == Ok(true) {
+            agent.unload()?;
+            registration::remove(&record, &agent.plist, &text)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn running_pid() -> Result<Option<u32>, String> {
         let (agent, text) = written()?;
         if registration::exists(&registration::record_path()?, &agent.plist, &text)? {
@@ -1246,6 +1269,7 @@ mod platform {
     }
 
     pub(super) fn enable() -> Result<bool, String> {
+        retire_renamed()?;
         let (agent, text) = written()?;
         let record = registration::record_path()?;
         let exists = registration::exists(&record, &agent.plist, &text)?;
@@ -1273,6 +1297,7 @@ mod platform {
     }
 
     pub(super) fn disable() -> Result<(), String> {
+        retire_renamed()?;
         let (agent, text) = written()?;
         let record = registration::record_path()?;
         if !registration::exists(&record, &agent.plist, &text)? {

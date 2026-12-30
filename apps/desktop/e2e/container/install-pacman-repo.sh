@@ -14,7 +14,7 @@ esac
 
 if [[ "$action" == install && ! -r "$GNUPGHOME/key.asc" ]]; then
     install -d -m 0700 "$GNUPGHOME"
-    "${gpg[@]}" --quick-generate-key 'Private AI Proxy E2E <e2e@example.test>' ed25519 sign 0
+    "${gpg[@]}" --quick-generate-key 'Phala E2E <e2e@example.test>' ed25519 sign 0
     fingerprint="$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
     pacman-key --init
     gpg --armor --export "$fingerprint" > "$GNUPGHOME/key.asc"
@@ -54,7 +54,7 @@ else
   if [[ -n "$PAP_E2E_PUBLISHED_TAG" ]]; then exit 0; fi
   if [[ "$name" == private-ai-proxy ]]; then expected=1; fi
 fi
-actual="$(grep -Fc 'Reopen any open Private AI Proxy desktop app to finish the upgrade.' /tmp/pap-pacman.log || true)"
+actual="$(grep -Fc 'Reopen any open Phala desktop app to finish the upgrade.' /tmp/pap-pacman.log || true)"
 if [[ "$actual" != "$expected" ]]; then
   echo "Expected $expected desktop reopen reminders, found $actual" >&2
   exit 1

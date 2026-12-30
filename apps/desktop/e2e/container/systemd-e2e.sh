@@ -226,7 +226,7 @@ if [[ "$phase" == prepare ]]; then
     exit 1
   fi
   if ! grep -q private-ai-proxy <(as_tester ps -o pid=,args= -p "$main_pid"); then
-    echo "MainPID $main_pid is not the Private AI Proxy backend" >&2
+    echo "MainPID $main_pid is not the Phala backend" >&2
     exit 1
   fi
 

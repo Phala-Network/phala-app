@@ -126,7 +126,7 @@ async function install() {
     case "dmg": {
       const dmg = artifact("dmg");
       version = dmg.version;
-      directory = "/Applications/Private AI Proxy.app";
+      directory = "/Applications/Phala.app";
       commands = userBin;
       binary = path.join(directory, "Contents/MacOS", commandName);
       desktop = path.join(path.dirname(binary), desktopName);
@@ -135,8 +135,8 @@ async function install() {
       mkdirSync(mount);
       run("hdiutil", ["attach", dmg.file, "-readonly", "-nobrowse", "-mountpoint", mount]);
       try {
-        assert.ok(exists(path.join(mount, product + ".app")), "The DMG does not contain the Private AI Proxy app");
-        run("ditto", [path.join(mount, product + ".app"), directory]);
+        assert.ok(exists(path.join(mount, "Phala.app")), "The DMG does not contain the Phala app");
+        run("ditto", [path.join(mount, "Phala.app"), directory]);
       } finally {
         run("hdiutil", ["detach", mount]);
       }
@@ -400,7 +400,7 @@ function checkKnownEnvironment() {
     assert.equal(registryValue(runKey, product), undefined, "A Windows Open at Login entry already exists on this runner");
   } else {
     run("launchctl", ["print", `gui/${process.getuid()}`]);
-    assert.ok(!exists(launchdPlist), "A Private AI Proxy launch agent already exists on this runner");
+    assert.ok(!exists(launchdPlist), "A Phala launch agent already exists on this runner");
     // Hosted runner proxy defaults would opt the client out of supervision.
     for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "REQUEST_METHOD"]) {
       delete env[name];

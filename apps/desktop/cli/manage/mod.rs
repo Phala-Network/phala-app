@@ -1069,7 +1069,7 @@ fn set_setting(
         return Err("Only web-ui.password reads its value from stdin".into());
     }
     let input = input.ok_or_else(|| format!("Missing the value for {key}"))?;
-    confirm(global, "Change Private AI Proxy settings?")?;
+    confirm(global, "Change Phala settings?")?;
     let port = || input.parse().map_err(|_| "Expected a valid port number");
     let client_host = || (!input.is_empty()).then(|| input.to_string());
     let change = match key {

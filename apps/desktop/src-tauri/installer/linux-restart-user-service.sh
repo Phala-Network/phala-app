@@ -30,5 +30,5 @@ EOF
 wait
 
 if [ "$mode" = pacman ] && [ -e /usr/bin/private-ai-proxy-desktop ]; then
-    printf '%s\n' 'Reopen any open Private AI Proxy desktop app to finish the upgrade.'
+    printf '%s\n' 'Reopen any open Phala desktop app to finish the upgrade.'
 fi

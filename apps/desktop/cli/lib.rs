@@ -1,4 +1,4 @@
-//! Private AI Proxy's ACI relying-party side: verification and audit
+//! Phala's ACI relying-party side: verification and audit
 //! primitives, the ACI commands, and the verifying proxy that both the
 //! standalone `serve` command and the managed backend run.
 

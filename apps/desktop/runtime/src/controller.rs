@@ -307,7 +307,7 @@ impl EndpointRuntime {
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum LaunchError {
     /// Another backend owns the instance lock.
-    #[error("Another Private AI Proxy instance is already running. Stop the existing private-ai-proxy-service process before retrying.")]
+    #[error("Another Phala instance is already running. Stop the existing private-ai-proxy-service process before retrying.")]
     AlreadyRunning,
     #[error("{0}")]
     Failed(String),

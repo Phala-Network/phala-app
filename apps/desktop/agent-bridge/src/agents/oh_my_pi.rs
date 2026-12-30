@@ -216,10 +216,10 @@ fn model_filter_notice(
         })();
         match result {
             Some(value) => matched |= value,
-            None => return Some("uses a selector Private AI Proxy cannot evaluate"),
+            None => return Some("uses a selector Phala cannot evaluate"),
         }
     }
-    (!patterns.is_empty() && !matched).then_some("appears to exclude all Private AI Proxy models")
+    (!patterns.is_empty() && !matched).then_some("appears to exclude all Phala models")
 }
 
 // model-selector.ts and thinking.ts@v19.1.1 accept exact thinking levels

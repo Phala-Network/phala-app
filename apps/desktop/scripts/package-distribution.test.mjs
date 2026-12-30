@@ -41,7 +41,8 @@ test("installer metadata matches NSH and cannot build a substitute desktop execu
   const config = JSON.parse(await read("../src-tauri/tauri.conf.json"));
   assert.equal(app.version, installer.version);
   assert.equal(app.version, config.version);
-  assert.equal(app.name, config.productName);
+  const macos = JSON.parse(await read("../src-tauri/tauri.macos.conf.json"));
+  assert.equal(app.name, macos.productName);
   assert.equal(app.id, config.identifier);
   assert.deepEqual(app.schemes, config.plugins["deep-link"].desktop.schemes);
 });

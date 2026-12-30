@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
 #[derive(Parser)]
-#[command(name = "private-ai-proxy-service", version = desktop_core::protocol::BUILD_VERSION, about = "Run the per-user Private AI Proxy background service in the foreground")]
+#[command(name = "private-ai-proxy-service", version = desktop_core::protocol::BUILD_VERSION, about = "Run the per-user Phala background service in the foreground")]
 struct Arguments {
     /// The login manager starts the next backend after a signal shutdown.
     #[arg(long, hide = true)]
@@ -19,7 +19,7 @@ fn main() {
     let arguments = Arguments::parse();
     init_logging();
     tracing::info!(
-        "Private AI Proxy backend {} starting (process {})",
+        "Phala backend {} starting (process {})",
         desktop_core::protocol::BUILD_VERSION,
         std::process::id()
     );
@@ -31,7 +31,7 @@ fn main() {
     {
         Ok(executor) => executor,
         Err(error) => {
-            tracing::error!("Private AI Proxy backend: cannot start the async runtime: {error}");
+            tracing::error!("Phala backend: cannot start the async runtime: {error}");
             std::process::exit(1);
         }
     };
@@ -40,9 +40,9 @@ fn main() {
     // stop waiting for it after the bound instead of hanging the exit.
     executor.shutdown_timeout(desktop_runtime::server::EXIT_DRAIN_TIMEOUT);
     match result {
-        Ok(()) => tracing::info!("Private AI Proxy backend stopped"),
+        Ok(()) => tracing::info!("Phala backend stopped"),
         Err(error) => {
-            tracing::error!("Private AI Proxy backend: {error}");
+            tracing::error!("Phala backend: {error}");
             std::process::exit(1);
         }
     }
@@ -55,7 +55,7 @@ fn main() {
 fn init_logging() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
-        tracing::error!("Private AI Proxy backend {panic}");
+        tracing::error!("Phala backend {panic}");
         default_hook(panic);
     }));
     let file = desktop_core::paths::logs_dir().and_then(|directory| {
@@ -73,7 +73,7 @@ fn init_logging() {
         Ok(file) => desktop_core::logging::init_with_file(file),
         Err(error) => {
             desktop_core::logging::init();
-            tracing::warn!("Private AI Proxy backend: cannot open the log file: {error}");
+            tracing::warn!("Phala backend: cannot open the log file: {error}");
         }
     }
 }
@@ -85,7 +85,7 @@ async fn run(arguments: Arguments) -> Result<(), String> {
     let (agent_home_access, agent_access_error) = match service_access {
         Ok(access) => (access, None),
         Err(error) => {
-            tracing::warn!("Private AI Proxy backend: {error}");
+            tracing::warn!("Phala backend: {error}");
             (None, Some(error))
         }
     };
@@ -131,7 +131,7 @@ async fn run(arguments: Arguments) -> Result<(), String> {
     {
         Ok(runtime) => runtime,
         Err(LaunchError::AlreadyRunning) => {
-            tracing::error!("Private AI Proxy backend: {}", LaunchError::AlreadyRunning);
+            tracing::error!("Phala backend: {}", LaunchError::AlreadyRunning);
             std::process::exit(desktop_core::launch::EXIT_ALREADY_RUNNING);
         }
         Err(error) => return Err(error.to_string()),

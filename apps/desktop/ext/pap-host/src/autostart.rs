@@ -209,7 +209,7 @@ mod platform {
 
     fn approval_required() -> String {
         unsafe { SMAppService::openSystemSettingsLoginItems() };
-        "Approve Private AI Proxy in System Settings > General > Login Items".to_string()
+        "Approve Phala in System Settings > General > Login Items".to_string()
     }
 
     pub fn set_enabled(enabled: bool) -> Result<(), String> {

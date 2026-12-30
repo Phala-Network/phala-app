@@ -1,6 +1,6 @@
-# Private AI Proxy
+# Phala
 
-Private AI Proxy runs AI coding agents through a local, user-owned gateway that
+Phala runs AI coding agents through a local, user-owned gateway that
 verifies confidential-computing evidence before forwarding requests. This
 package installs its `pap` CLI together with the per-user background service and
 the agent credential helper.
@@ -46,6 +46,6 @@ covers the password, access from another machine, and the security model.
 [The CLI reference](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/apps/desktop/docs/cli.md)
 documents every command.
 
-For help with Private AI Proxy, email [support@redpill.ai](mailto:support@redpill.ai).
+For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 
 Source and release notes: https://github.com/Dstack-TEE/private-ai-gateway

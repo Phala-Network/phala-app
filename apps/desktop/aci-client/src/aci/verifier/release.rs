@@ -35,6 +35,8 @@ pub enum GatewayReleaseError {
     Form(#[from] serde_json::Error),
     #[error("unsupported gateway measurements schema {0:?}")]
     Schema(String),
+    #[error("a gateway measurements file with an empty {0}")]
+    Empty(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,10 +54,8 @@ struct App {
     app_id: [u8; 20],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Kms {
-    /// `root_key` in the v1 schema.
-    #[serde(with = "hex::serde", alias = "root_key")]
     ca_public_key: Vec<u8>,
 }
 
@@ -83,26 +83,51 @@ impl GatewayRelease {
             schema: String,
         }
         #[derive(Deserialize)]
-        struct File {
+        struct File<K> {
             release: String,
             app: App,
-            kms: Kms,
+            kms: K,
             os: Os,
             tls: BTreeMap<String, Sha256Hex>,
         }
-        let Schema { schema } = serde_json::from_slice(measurements)?;
-        if !["gateway-measurements/v1", "gateway-measurements/v2"].contains(&schema.as_str()) {
-            return Err(GatewayReleaseError::Schema(schema));
+        #[derive(Deserialize)]
+        struct KmsV1 {
+            #[serde(with = "hex::serde")]
+            root_key: Vec<u8>,
         }
-        let File {
-            release,
-            app,
-            kms,
-            os,
-            tls,
-        } = serde_json::from_slice(measurements)?;
+        #[derive(Deserialize)]
+        struct KmsV2 {
+            #[serde(with = "hex::serde")]
+            ca_public_key: Vec<u8>,
+        }
+        let Schema { schema } = serde_json::from_slice(measurements)?;
+        let (name, app, ca_public_key, os, tls) = match schema.as_str() {
+            "gateway-measurements/v1" => {
+                let file: File<KmsV1> = serde_json::from_slice(measurements)?;
+                (file.release, file.app, file.kms.root_key, file.os, file.tls)
+            }
+            "gateway-measurements/v2" => {
+                let file: File<KmsV2> = serde_json::from_slice(measurements)?;
+                let ca_public_key = file.kms.ca_public_key;
+                (file.release, file.app, ca_public_key, file.os, file.tls)
+            }
+            _ => return Err(GatewayReleaseError::Schema(schema)),
+        };
+        for (field, empty) in [
+            ("release", name.is_empty()),
+            ("kms", ca_public_key.is_empty()),
+            ("tls", tls.is_empty()),
+            ("os.image", os.image.is_empty()),
+            ("os.vcpus", os.vcpus == 0),
+            ("os.memory_bytes", os.memory_bytes == 0),
+        ] {
+            if empty {
+                return Err(GatewayReleaseError::Empty(field));
+            }
+        }
+        let kms = Kms { ca_public_key };
         Ok(Self {
-            name: release,
+            name,
             machine: Machine { app, kms, os },
             tls,
         })
@@ -115,15 +140,14 @@ impl GatewayRelease {
     /// Whether the keyset holds this release's TLS key for each of its
     /// hostnames, and no other.
     fn serves(&self, keyset: &WorkloadKeyset) -> bool {
-        !self.tls.is_empty()
-            && self.tls.iter().all(|(host, listed)| {
-                let keys = keyset.tls_keys_for_host(host);
-                let listed = hex::encode(listed.0);
-                !keys.is_empty()
-                    && keys
-                        .iter()
-                        .all(|key| key.spki_sha256_hex.eq_ignore_ascii_case(&listed))
-            })
+        self.tls.iter().all(|(host, listed)| {
+            let keys = keyset.tls_keys_for_host(host);
+            let listed = hex::encode(listed.0);
+            !keys.is_empty()
+                && keys
+                    .iter()
+                    .all(|key| key.spki_sha256_hex.eq_ignore_ascii_case(&listed))
+        })
     }
 }
 
@@ -177,6 +201,7 @@ impl Machine {
             Some(Value::String(vm)) => {
                 serde_json::from_str(vm).map_err(|_| "vm_config is not JSON")?
             }
+            Some(vm @ Value::Object(_)) => vm.clone(),
             _ => return Err("missing dstack vm_config evidence".into()),
         };
         // The host states these. The image hash and RTMR0 are the proof.
@@ -269,38 +294,82 @@ mod tests {
     use super::*;
     use crate::aci::types::AttestationReport;
     use crate::aci::verifier::{
-        appraise_report, AppraisalInputs, ChannelEvidence, CheckId, CustodyEvidence, Outcome,
-        QuoteSource,
+        appraise_report, AppraisalInputs, ChannelEvidence, CheckId, CheckResult, CustodyEvidence,
+        Outcome, QuoteSource,
     };
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use std::sync::Arc;
 
-    // Public reports of both channels and the releases they ran, 2026-12-30.
-    const STABLE: &str = include_str!("fixtures/releases/stable-report.json");
-    const STABLE_NONCE: &str = "aab3bbd596761d0ec7fb2149bca301046509dfdcd07e852ffc835367d9002baf";
-    const RAPID: &str = include_str!("fixtures/releases/rapid-report.json");
-    const RAPID_NONCE: &str = "8d28b976beea4dd7b0150a2166312bee84fc2cda0ff392e03578a982356b46a0";
+    // The gateway's own fixture: a report of its Stable channel, and the
+    // vendor's collateral of that moment.
+    const RECORDED: &str = include_str!("fixtures/releases/gateway_attestation.json");
     const STABLE_RELEASE: &str = include_str!("fixtures/releases/gateway-stable-2026-12-24.json");
     const NEXT_STABLE: &str = include_str!("fixtures/releases/gateway-stable-2027-01-01.json");
+    // A public report of the Rapid channel and the release it ran.
+    const RAPID: &str = include_str!("fixtures/releases/rapid-report.json");
+    const RAPID_NONCE: &str = "8d28b976beea4dd7b0150a2166312bee84fc2cda0ff392e03578a982356b46a0";
     const RAPID_RELEASE: &str = include_str!("fixtures/releases/gateway-rapid-2026-12-29.json");
+    const RECORDED_AT: u64 = 1_798_624_742;
 
     fn release(json: &str) -> GatewayRelease {
         GatewayRelease::parse(json.as_bytes()).unwrap()
     }
 
-    /// What the provenance check says of a report under these releases. The
-    /// quote's signature is not under test: collateral expires.
-    async fn provenance(
-        report: &str,
+    fn recorded() -> (Value, String) {
+        let mut recorded: Value = serde_json::from_str(RECORDED).unwrap();
+        let nonce = recorded["nonce"].as_str().unwrap().into();
+        (recorded["report"].take(), nonce)
+    }
+
+    /// Serves the recorded collateral, and returns its address.
+    async fn vendor() -> String {
+        #[derive(Clone, Deserialize)]
+        struct Saved {
+            url: String,
+            headers: BTreeMap<String, String>,
+            body_base64: String,
+        }
+        #[derive(Deserialize)]
+        struct Recorded {
+            pccs_responses: Vec<Saved>,
+        }
+        let Recorded { pccs_responses } = serde_json::from_str(RECORDED).unwrap();
+        let saved = Arc::new(pccs_responses);
+        let router = axum::Router::new().fallback(move |uri: axum::http::Uri| async move {
+            // Each path was asked once; the query depends on the library.
+            let saved = saved.iter().find(|saved| saved.url.contains(uri.path()));
+            let saved = saved.expect("recorded").clone();
+            let mut response = axum::http::Response::builder();
+            for (name, value) in saved.headers {
+                response = response.header(name, value);
+            }
+            let body = STANDARD.decode(saved.body_base64).unwrap();
+            response.body(axum::body::Body::from(body)).unwrap()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        format!("http://{address}")
+    }
+
+    /// All checks of a report. None for `vendor` leaves the quote's signature out.
+    async fn checks(
+        report: &Value,
         nonce: &str,
         releases: Option<&[GatewayRelease]>,
-    ) -> Result<String, String> {
-        let report: AttestationReport = serde_json::from_str(report).unwrap();
+        vendor: Option<&str>,
+    ) -> Vec<CheckResult> {
+        let report: AttestationReport = serde_json::from_value(report.clone()).unwrap();
         let appraisal = appraise_report(AppraisalInputs {
             report: &report,
             nonce: Some(nonce),
-            now_secs: 1_798_600_000,
+            now_secs: RECORDED_AT,
             expiry_waived: false,
-            quote: QuoteSource::Offline {
-                reason: "not under test",
+            quote: match vendor {
+                Some(pccs_url) => QuoteSource::Online { pccs_url },
+                None => QuoteSource::Offline {
+                    reason: "not under test",
+                },
             },
             accepted_composes: &[],
             accepted_releases: releases,
@@ -312,35 +381,56 @@ mod tests {
             },
             explain: false,
         });
-        let results = appraisal.await.unwrap().results;
-        let binding = results.iter().find(|r| r.id == CheckId::Binding).unwrap();
-        assert!(binding.passed(), "{}", binding.detail);
+        appraisal.await.unwrap().results
+    }
+
+    /// What the provenance check says. No evidence may be left out in silence.
+    fn provenance(results: Vec<CheckResult>) -> Result<String, String> {
         let result = results.into_iter().find(|r| r.id == CheckId::Provenance);
         let result = result.unwrap();
         match result.outcome {
             Outcome::Pass => Ok(result.detail),
-            _ => Err(result.detail),
+            Outcome::Failed(_) => Err(result.detail),
+            Outcome::Unevaluable(_) => panic!("skipped: {}", result.detail),
         }
     }
 
     #[tokio::test]
-    async fn both_live_channels_match_what_they_published() {
+    async fn both_channels_match_what_they_published() {
         let listed = [STABLE_RELEASE, NEXT_STABLE, RAPID_RELEASE].map(release);
-        let stable = provenance(STABLE, STABLE_NONCE, Some(&listed)).await;
-        assert!(stable
-            .unwrap()
-            .ends_with("those of gateway-stable-2026-12-24"));
-        let rapid = provenance(RAPID, RAPID_NONCE, Some(&listed)).await;
+        let (report, nonce) = recorded();
+        let results = checks(&report, &nonce, Some(&listed), Some(&vendor().await)).await;
+        for result in &results[..4] {
+            assert!(result.passed(), "{}", result.detail);
+        }
+        let stable = provenance(results).unwrap();
+        assert!(stable.ends_with("those of gateway-stable-2026-12-24"));
+        let rapid = serde_json::from_str(RAPID).unwrap();
+        let rapid = provenance(checks(&rapid, RAPID_NONCE, Some(&listed), None).await);
         assert!(rapid
             .unwrap()
             .ends_with("those of gateway-rapid-2026-12-29"));
-        assert!(provenance(STABLE, STABLE_NONCE, None).await.is_ok());
+        assert!(provenance(checks(&report, &nonce, None, None).await).is_ok());
+    }
+
+    #[tokio::test]
+    async fn only_the_nonce_is_wrong() {
+        let (report, _) = recorded();
+        let listed = [release(STABLE_RELEASE)];
+        let other = "ab".repeat(32);
+        let results = checks(&report, &other, Some(&listed), Some(&vendor().await)).await;
+        let failed = |id| results.iter().any(|r| r.id == id && !r.passed());
+        assert!(!failed(CheckId::Quote));
+        assert!(failed(CheckId::Binding));
+        let keyset = &report["attestation"]["workload_keyset"];
+        assert!(keyset["not_after"].as_u64().unwrap() > RECORDED_AT);
     }
 
     #[tokio::test]
     async fn a_release_that_is_not_listed_is_refused() {
+        let (report, nonce) = recorded();
         for listed in [vec![], vec![release(NEXT_STABLE), release(RAPID_RELEASE)]] {
-            let refused = provenance(STABLE, STABLE_NONCE, Some(&listed)).await;
+            let refused = provenance(checks(&report, &nonce, Some(&listed), None).await);
             assert!(refused
                 .unwrap_err()
                 .contains("not one of the accepted releases"));
@@ -349,24 +439,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_genuine_quote_with_one_other_measurement_is_refused() {
+        let (report, nonce) = recorded();
         let good: Value = serde_json::from_str(STABLE_RELEASE).unwrap();
-        let mut fields = vec![
+        let fields = [
             ("app", "app_id"),
             ("kms", "ca_public_key"),
             ("tls", "tee.redpill.ai"),
+            ("os", "image"),
+            ("os", "image_hash"),
+            ("os", "mrtd"),
+            ("os", "rtmr0"),
+            ("os", "rtmr1"),
+            ("os", "rtmr2"),
+            ("os", "vcpus"),
+            ("os", "memory_bytes"),
         ];
-        for field in [
-            "image",
-            "image_hash",
-            "mrtd",
-            "rtmr0",
-            "rtmr1",
-            "rtmr2",
-            "vcpus",
-            "memory_bytes",
-        ] {
-            fields.push(("os", field));
-        }
         for (part, field) in fields {
             let mut other = good.clone();
             let value = &mut other[part][field];
@@ -377,7 +464,7 @@ mod tests {
             };
             // An entry with the right OS does not make up for it.
             let listed = [release(&other.to_string()), release(NEXT_STABLE)];
-            let refused = provenance(STABLE, STABLE_NONCE, Some(&listed)).await;
+            let refused = provenance(checks(&report, &nonce, Some(&listed), None).await);
             let named = if part == "tls" {
                 "tls"
             } else {
@@ -388,12 +475,115 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn every_listed_hostname_needs_its_key_and_no_other() {
+        let (report, nonce) = recorded();
+        let mut listed: Value = serde_json::from_str(STABLE_RELEASE).unwrap();
+        listed["tls"]["other.example"] = "11".repeat(32).into();
+        let listed = [release(&listed.to_string())];
+        assert!(provenance(checks(&report, &nonce, Some(&listed), None).await).is_err());
+        // A key without a hostname is one of every hostname.
+        let keyset = &report["attestation"]["workload_keyset"];
+        let mut keyset: WorkloadKeyset = serde_json::from_value(keyset.clone()).unwrap();
+        let stable = release(STABLE_RELEASE);
+        assert!(stable.serves(&keyset));
+        let mut other = keyset.tls_public_keys[0].clone();
+        other.domain = None;
+        other.spki_sha256_hex = "11".repeat(32);
+        keyset.tls_public_keys.push(other);
+        assert!(!stable.serves(&keyset));
+    }
+
+    /// With a release to match, evidence that is missing is a refusal, whether
+    /// or not the quote's signature is checked.
+    #[tokio::test]
+    async fn missing_evidence_is_refused_in_every_mode() {
+        let (report, nonce) = recorded();
+        let vendor = vendor().await;
+        let listed = [release(STABLE_RELEASE)];
+        let evidence = |report: &mut Value, edit: &dyn Fn(&mut Value)| {
+            edit(&mut report["attestation"]["evidence"]);
+        };
+        let mut cases = Vec::new();
+        for field in ["quote", "event_log", "app_compose", "vm_config"] {
+            let mut report = report.clone();
+            evidence(&mut report, &|evidence| {
+                evidence.as_object_mut().unwrap().remove(field).unwrap();
+            });
+            cases.push((field, report));
+        }
+        for field in ["os_image_hash", "image", "cpu_count", "memory_size"] {
+            let mut report = report.clone();
+            evidence(&mut report, &|evidence| {
+                let vm = evidence["vm_config"].as_str().unwrap();
+                let mut vm: Value = serde_json::from_str(vm).unwrap();
+                vm.as_object_mut().unwrap().remove(field).unwrap();
+                evidence["vm_config"] = vm.to_string().into();
+            });
+            cases.push((field, report));
+        }
+        for name in [
+            "app-id",
+            "compose-hash",
+            "os-image-hash",
+            "key-provider",
+            "system-ready",
+        ] {
+            let mut report = report.clone();
+            evidence(&mut report, &|evidence| {
+                let log = evidence["event_log"].as_str().unwrap();
+                let mut log: Vec<Value> = serde_json::from_str(log).unwrap();
+                let all = log.len();
+                log.retain(|event| event["event"] != name);
+                assert_eq!(log.len(), all - 1);
+                evidence["event_log"] = serde_json::to_string(&log).unwrap().into();
+            });
+            cases.push((name, report));
+        }
+        for (missing, report) in cases {
+            for vendor in [None, Some(vendor.as_str())] {
+                let checked = checks(&report, &nonce, Some(&listed), vendor).await;
+                assert!(provenance(checked).is_err(), "{missing}");
+            }
+        }
+    }
+
     #[test]
-    fn the_older_schema_is_read_and_an_unknown_one_is_not() {
+    fn the_key_service_must_be_a_kms() {
+        let good = br#"{"name":"kms","id":"AB"}"#;
+        assert_eq!(key_service(good), Ok(vec![0xab]));
+        for other in [
+            r#"{"name":"local-sgx","id":"ab"}"#,
+            r#"{"name":"kms"}"#,
+            "{",
+            "",
+        ] {
+            assert!(key_service(other.as_bytes()).is_err(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_entry_is_not_read() {
         let v1 = include_str!("fixtures/releases/gateway-measurements-v1.json");
         assert!(!release(v1).machine.kms.ca_public_key.is_empty());
+        let mixed = v1.replace("measurements/v1", "measurements/v2");
+        assert!(GatewayRelease::parse(mixed.as_bytes()).is_err());
         let v3 = STABLE_RELEASE.replace("measurements/v2", "measurements/v3");
         let refused = GatewayRelease::parse(v3.as_bytes());
         assert!(matches!(refused, Err(GatewayReleaseError::Schema(_))));
+        let good: Value = serde_json::from_str(STABLE_RELEASE).unwrap();
+        for (pointer, wrong) in [
+            ("/tls", serde_json::json!({})),
+            ("/kms/ca_public_key", "".into()),
+            ("/app/app_id", "ab".into()),
+            ("/os/mrtd", "ab".into()),
+            ("/os/rtmr0", Value::Null),
+            ("/os/vcpus", 0.into()),
+        ] {
+            let mut entry = good.clone();
+            *entry.pointer_mut(pointer).unwrap() = wrong;
+            let refused = GatewayRelease::parse(entry.to_string().as_bytes());
+            assert!(refused.is_err(), "{pointer}");
+        }
     }
 }

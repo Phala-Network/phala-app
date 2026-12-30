@@ -10,6 +10,7 @@ dependencies = [
  "aci-verify",
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "dcap-qvl",
  "ed25519-dalek 3.0.0",
  "hex",

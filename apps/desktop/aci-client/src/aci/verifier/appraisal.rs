@@ -408,21 +408,22 @@ async fn appraise_provenance(
         quote_report,
     ) else {
         // §9.1(4): a provenance claim no measurement backs MUST NOT satisfy
-        // this check. Only an appraisal that never verified a quote may
-        // record this honestly as unevaluable.
+        // this check. Only an appraisal that never verified a quote and holds
+        // the service to no policy may record this honestly as unevaluable.
+        let pinned = inputs.accepted_releases.is_some() || !inputs.accepted_composes.is_empty();
         let result = match inputs.quote {
-            QuoteSource::Online { .. } => failed_with(
+            QuoteSource::Offline { .. } if !pinned => unevaluable(
+                CheckId::Provenance,
+                format!("no app_compose; provenance is presence-only: {declared}"),
+                "no app_compose",
+            ),
+            _ => failed_with(
                 CheckId::Provenance,
                 FailureCause::Provenance(format!(
                     "no measurement backs the declared provenance ({declared}): the service \
                      publishes no app_compose (spec 9.1(4), spec 4.1)"
                 )),
                 format!("no measurement backs the provenance ({declared}): no app_compose (spec 9.1(4))"),
-            ),
-            QuoteSource::Offline { .. } => unevaluable(
-                CheckId::Provenance,
-                format!("no app_compose; provenance is presence-only: {declared}"),
-                "no app_compose",
             ),
         };
         return (result, None);

@@ -11,6 +11,7 @@ RUN npm_package="$(node -p 'require("./package.json").packageManager')" \
     && npm ci --ignore-scripts
 COPY scripts/ scripts/
 COPY packaging/ packaging/
+COPY nsh.json ./
 COPY src-tauri/tauri.conf.json src-tauri/tauri.conf.json
 COPY src-tauri/installer/linux-preremove.sh src-tauri/installer/linux-preremove.sh
 

@@ -656,7 +656,7 @@ test("switching the account with a request under way keeps the chats, the key an
     await page.getByRole("button", { name: `Account: ${from}` }).click();
     await page.getByText("Switch account").click();
     await page.getByRole("button", { name: "Continue with RedPill" }).click();
-    await page.getByLabel("User").fill(to);
+    await page.getByLabel("User", { exact: true }).fill(to);
     await page.getByRole("button", { name: "Agree" }).click();
   };
   await setUp(page, first);
@@ -671,7 +671,7 @@ test("switching the account with a request under way keeps the chats, the key an
   // Drafts are written after a short pause.
   await page.waitForTimeout(1_000);
   await switchTo(first, second);
-  await expect(page.getByLabel("User")).toHaveCount(0);
+  await expect(page.getByLabel("User", { exact: true })).toHaveCount(0);
   answers();
   await page.reload();
   await withCode(page).click();
@@ -708,7 +708,7 @@ test("a sign-in that the service refuses at the start is told as that, and signi
   signInWorks();
   await page.getByRole("button", { name: "Sign in again" }).click();
   await page.getByRole("button", { name: "Continue with RedPill" }).click();
-  await page.getByLabel("User").fill(user);
+  await page.getByLabel("User", { exact: true }).fill(user);
   await page.getByRole("button", { name: "Agree" }).click();
   await expect(withCode(page)).toBeVisible();
 });
@@ -733,7 +733,7 @@ test("an expired sign-in takes nothing from the device, and the same account goe
   await composer(page).fill("Half a thought");
   const again = async () => {
     await page.getByRole("button", { name: "Continue with RedPill" }).click();
-    await page.getByLabel("User").fill(user);
+    await page.getByLabel("User", { exact: true }).fill(user);
     await page.getByRole("button", { name: "Agree" }).click();
   };
   // The service knows a key for five minutes, so the page gets one that it never took.

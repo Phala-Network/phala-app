@@ -9,6 +9,7 @@ compile_error!("`stand-ins` skips a check of the hardware: it is for tests only"
 
 mod access;
 mod answer;
+mod compaction;
 mod crypto;
 mod error;
 mod gateway;
@@ -20,6 +21,7 @@ mod ohttp;
 mod people;
 mod proof;
 mod registry;
+mod releases;
 mod reply;
 mod request;
 mod routes;
@@ -31,6 +33,7 @@ mod title;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use aci_client::aci::release_list::ReleaseList;
 use aci_client::aci::types::KeyedPublicKey;
 pub use aci_client::aci::types::SourceProvenance;
 pub use aci_client::aci::verifier::GatewayRelease;
@@ -46,7 +49,10 @@ use zeroize::Zeroizing;
 pub use guest::GuestError;
 pub use issuer::{IssuerConfig, IssuerKind};
 pub use link::QuoteCheck;
+pub use releases::ReleaseSource;
 pub use server::serve;
+
+use releases::Releases;
 
 pub struct Config {
     /// This instance's public address. One process at a time uses it.
@@ -58,7 +64,7 @@ pub struct Config {
     /// The source this program was built from.
     pub source: SourceProvenance,
     /// The gateway releases that may see prompts.
-    pub releases: Vec<GatewayRelease>,
+    pub releases: ReleaseSource,
     pub quotes: QuoteCheck,
     pub issuers: Vec<IssuerConfig>,
     /// Web origins that may call the service.
@@ -99,9 +105,9 @@ pub enum StartError {
     Http(#[from] reqwest::Error),
     #[error("this machine cannot prove itself: {0}")]
     Guest(#[from] GuestError),
-    #[error("the source is not named, or no gateway release is accepted")]
+    #[error("the source is not named")]
     Incomplete,
-    #[error("a gateway's address cannot be checked, or no accepted release lists it")]
+    #[error("a gateway's address is not one that can be checked")]
     Gateway,
     #[error("no randomness for the sealing key")]
     Random,
@@ -115,7 +121,9 @@ pub enum StartError {
 struct App(Arc<State>);
 
 struct State {
-    config: Config,
+    /// This instance's public address.
+    instance: String,
+    timing: Timing,
     database: store::Database,
     issuers: Vec<Arc<issuer::Issuer>>,
     people: people::People,
@@ -139,17 +147,8 @@ impl App {
     /// An instance without issuers, HTTP or background work.
     fn idle(pool: sqlx::PgPool, timing: Timing) -> Self {
         Self(Arc::new(State {
-            config: Config {
-                instance: "here".into(),
-                instances: Vec::new(),
-                guest: String::new(),
-                source: SourceProvenance::default(),
-                releases: Vec::new(),
-                quotes: QuoteCheck::default(),
-                issuers: Vec::new(),
-                origins: Vec::new(),
-                timing,
-            },
+            instance: "here".into(),
+            timing,
             database: store::Database::new((*pool.connect_options()).clone()),
             issuers: Vec::new(),
             people: people::People::default(),
@@ -160,10 +159,10 @@ impl App {
     }
 }
 
-/// Starts an instance and returns its router, for `serve`. The sealing key is made here, is
-/// held in memory only, and is gone with the process.
-pub async fn start(mut config: Config, database: PgConnectOptions) -> Result<Router, StartError> {
-    if config.source.is_unknown() || config.releases.is_empty() {
+/// Starts an instance and returns its router, for `serve`. The sealing key is
+/// made here, is held in memory only, and is gone with the process.
+pub async fn start(config: Config, database: PgConnectOptions) -> Result<Router, StartError> {
+    if config.source.is_unknown() {
         return Err(StartError::Incomplete);
     }
     let database = store::Database::new(database);
@@ -183,22 +182,22 @@ pub async fn start(mut config: Config, database: PgConnectOptions) -> Result<Rou
         algo: public.algo,
         public_key_hex: public.public_key_hex,
     };
-    let proof = proof::Proof::new(guest, public, std::mem::take(&mut config.source));
+    let proof = proof::Proof::new(guest, public, config.source);
     // Whoever cannot prove itself serves nobody.
     proof.try_out().await?;
     let http = gateway::client_builder().build()?;
-    let releases = std::mem::take(&mut config.releases);
-    let issuers = std::mem::take(&mut config.issuers)
+    let releases = Releases::start(config.releases).await;
+    let issuers = config
+        .issuers
         .into_iter()
         .map(|issuer| {
-            issuer::Issuer::new(issuer, http.clone(), &releases, config.quotes).map(Arc::new)
+            issuer::Issuer::new(issuer, http.clone(), releases.clone(), config.quotes).map(Arc::new)
         })
         .collect::<Option<_>>()
         .ok_or(StartError::Gateway)?;
-    let instances = std::mem::take(&mut config.instances);
-    let origins = std::mem::take(&mut config.origins);
     let app = App(Arc::new(State {
-        config,
+        instance: config.instance,
+        timing: config.timing,
         issuers,
         people: people::People::default(),
         registry: registry::Registry::default(),
@@ -210,8 +209,14 @@ pub async fn start(mut config: Config, database: PgConnectOptions) -> Result<Rou
     listener.listen(store::CHANGED).await?;
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
-    tokio::spawn(purge(app.clone()));
-    Ok(ohttp::router(key, proof, instances, app, origins))
+    tokio::spawn(hourly(app.clone(), releases));
+    Ok(ohttp::router(
+        key,
+        proof,
+        config.instances,
+        app,
+        config.origins,
+    ))
 }
 
 /// Service time in Unix milliseconds.
@@ -242,7 +247,7 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
 }
 
 async fn keep_leases(app: App) {
-    let mut tick = interval(app.config.timing.renew_every);
+    let mut tick = interval(app.timing.renew_every);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
@@ -251,10 +256,12 @@ async fn keep_leases(app: App) {
     }
 }
 
-async fn purge(app: App) {
+async fn hourly(app: App, releases: Releases) {
     let mut tick = interval(Duration::from_secs(60 * 60));
     loop {
         tick.tick().await;
+        let (expires_in_hours, signed_for_hours) = releases.hours_left();
+        tracing::info!(expires_in_hours, signed_for_hours, "release list");
         let _ = store::purge(&app.database.upkeep).await;
         if let Ok((many_vaults, at_the_limit)) = store::unusual_people(&app.database.upkeep).await {
             tracing::info!(many_vaults, at_the_limit, "people");

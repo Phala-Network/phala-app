@@ -10,8 +10,11 @@ import type { Vault } from "./vaults";
 const REMOVAL = "tinfoil-passkey-kit-removal-v1";
 const TIME_LIMIT = 5 * 60_000;
 
-/** The user closed the system's window, or the passkey does not have what is needed. */
+/** The user closed the system's window. */
 export class PasskeyRefused extends Error {}
+
+/** The passkey gives no secret, or not the same one each time. */
+export class PasskeyUnfit extends Error {}
 
 async function canUsePasskeys(): Promise<boolean> {
   if (typeof PublicKeyCredential === "undefined") return false;
@@ -47,7 +50,14 @@ const askFor = (site: string, salts: ReadonlyMap<string, Bytes>) => asked(naviga
   },
 }));
 
-/** Makes a passkey and wraps the account key with it. `name` is what the user sees in their password manager. */
+/** Asks the password manager to drop a passkey that opens nothing. Not all browsers can. */
+const forget = (site: string, credentialId: string) =>
+  PublicKeyCredential.signalUnknownCredential?.({ rpId: site, credentialId }).catch(() => {});
+
+/**
+ * Makes a passkey, uses it once, and wraps the account key with what it gave.
+ * `name` is what the user sees in their password manager.
+ */
 async function wrapWithPasskey(site: string, vault: string, name: string, raw: Bytes): Promise<KeyWrap> {
   const salt = randomBytes(32);
   const info = randomBytes(32);
@@ -62,9 +72,16 @@ async function wrapWithPasskey(site: string, vault: string, name: string, raw: B
     },
   }));
   const credentialId = toBase64Url(new Uint8Array(made.rawId));
-  // Many give the secret only when the passkey is used.
-  const secret = outputOf(made) ?? outputOf(await askFor(site, new Map([[credentialId, salt]])));
-  if (!secret) throw new PasskeyRefused("This passkey cannot protect a key.");
+  let secret: Bytes | undefined;
+  try {
+    // Many give it only now, and only this shows that the passkey can be used again.
+    secret = outputOf(await askFor(site, new Map([[credentialId, salt]])));
+    const before = outputOf(made);
+    if (!secret || (before && toBase64Url(before) !== toBase64Url(secret))) throw new PasskeyUnfit("This passkey cannot protect a key.");
+  } catch (error) {
+    void forget(site, credentialId);
+    throw error;
+  }
   const { removalVerifier, ...wrapped } = await wrapAccountKey({ secret, info, removalInfo: REMOVAL }, raw);
   return {
     id: crypto.randomUUID(), kind: "passkey", removal_verifier: removalVerifier,
@@ -97,7 +114,7 @@ async function askPasskey(site: string, vaults: readonly Vault[]): Promise<(vaul
   const used = await askFor(site, new Map(records.map(({ credentialId, profile }) => [credentialId, fromBase64Url(profile.prfSalt)])));
   const id = toBase64Url(new Uint8Array(used.rawId));
   const secret = outputOf(used);
-  if (!secret) throw new PasskeyRefused("This passkey cannot protect a key.");
+  if (!secret) throw new PasskeyUnfit("This passkey cannot protect a key.");
   return async ({ wraps }) => {
     for (const wrap of wraps) {
       const record = passkeyOf(site, wrap);

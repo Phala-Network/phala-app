@@ -2,7 +2,9 @@
 // the ACI verifier with its sealed channel, and the encryption of chats as WebAssembly.
 //
 // The verifier's `acceptedReleases` is not on npm yet, so it is built from a fixed
-// commit with `verifier.patch`. Without a lockfile there, the date fixes what npm installs.
+// commit with `verifier.patch`, which is proposed there. `verifier-transcript.patch`
+// adds what was checked to a result and to a refusal, for the protection view.
+// Without a lockfile there, the date fixes what npm installs.
 //
 // --test-root <file>: trusts the stand-in hardware described there ({"root", "pccs"})
 // in place of the vendor's. For tests only; the output says so in its first line.
@@ -14,6 +16,7 @@ import { parseArgs } from "node:util";
 
 const REPOSITORY = "https://github.com/Dstack-TEE/private-ai-gateway";
 const COMMIT = "6a2e0fee6456c8134b7fb2bd7abe64722d97e4e7";
+const PATCHES = ["verifier.patch", "verifier-transcript.patch"].map((name) => path.join(import.meta.dirname, name));
 const INSTALLED_BEFORE = "2026-12-29";
 
 const here = import.meta.dirname;
@@ -24,17 +27,17 @@ const run = (cwd, command, ...args) => execFileSync(command, args, { cwd, stdio:
 
 /** The verifier's source, patched and with its dependencies. Kept in .nsh between builds. */
 async function source() {
-  const patch = await readFile(path.join(here, "verifier.patch"), "utf8");
+  const patches = await Promise.all(PATCHES.map((patch) => readFile(patch, "utf8")));
   const kept = path.join(root, ".nsh/verifier");
   const mark = path.join(kept, "built-from");
-  const from = `${COMMIT}\n${INSTALLED_BEFORE}\n${patch}`;
+  const from = `${COMMIT}\n${INSTALLED_BEFORE}\n${patches.join("")}`;
   if (await readFile(mark, "utf8").catch(() => "") === from) return kept;
   const clone = await mkdtemp(path.join(tmpdir(), "verifier-"));
   try {
     run(clone, "git", "init", "--quiet");
     run(clone, "git", "fetch", "--quiet", "--depth", "1", REPOSITORY, COMMIT);
     run(clone, "git", "checkout", "--quiet", COMMIT);
-    run(clone, "git", "apply", "--directory", "clients/verifier-ts", path.join(here, "verifier.patch"));
+    run(clone, "git", "apply", "--directory", "clients/verifier-ts", ...PATCHES);
     // Out of the repository, whose workspace would take the dependencies.
     await rm(kept, { recursive: true, force: true });
     await cp(path.join(clone, "clients/verifier-ts"), kept, { recursive: true });

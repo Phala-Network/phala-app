@@ -57,6 +57,10 @@ zeroize = "1"
 
 [dev-dependencies]
 phala-chat-service = { path = ".", features = ["stand-ins"] }
+# To sign a release list.
+ed25519-dalek = "3"
+jiff = { version = "1", default-features = false, features = ["std"] }
+sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
 hkdf = "0.12"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

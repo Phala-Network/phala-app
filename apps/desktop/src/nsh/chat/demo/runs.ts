@@ -222,8 +222,8 @@ function timeline({ startedAt, pace, title, search, reasoning, text, truncated, 
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
   if (search) {
     add({ type: "search", query: search.query }, 5);
-    add({ type: "sources", sources: search.sources }, 60);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
+    add({ type: "sources", sources: search.sources }, 60);
     at += 20 * pace;
   }
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);

@@ -367,8 +367,8 @@ export type ReplyEvent =
   | { type: "snapshot"; parts: readonly MessagePart[]; responses?: readonly ReplyResponse[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
-  /** A query leaves for the search provider. */
-  | { type: "search"; query: string; shortened?: boolean }
+  /** The model asked for a search, which ends this call of it. The query leaves for the search provider. */
+  | { type: "search"; query: string; shortened?: boolean; usage?: Usage }
   /** That search is over. The model goes on with what it found. */
   | { type: "sources"; sources?: readonly Source[]; error?: SearchPart["error"] }
   /** The model finished: no text follows, and a stop changes nothing any more. */

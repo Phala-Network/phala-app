@@ -18,6 +18,12 @@ export interface ChatHead extends ChatRecord {
   deleteAt?: number;
 }
 
+/** A chat, the settings or a project as stored now. Without a head it is gone. */
+export interface HeadChange {
+  chat: string;
+  head?: ChatHead;
+}
+
 export interface DeleteDate {
   chat: string;
   /** `null` for never. */
@@ -51,8 +57,14 @@ export class RevisionConflict extends Error {
 export interface ChatStorage {
   /** The record that describes each chat, and the settings. */
   heads(): Promise<ChatHead[]>;
-  /** Every record of one chat. */
-  records(chat: string): Promise<ChatRecord[]>;
+  /**
+   * Waits for a change of any head, whoever made it, and tells how each is now.
+   * Returns none when nothing changed for a while. Storage that only this app
+   * writes does not have it.
+   */
+  changes?(): Promise<HeadChange[]>;
+  /** Every record of one chat. Those with no newer revision than the known one may be left out. */
+  records(chat: string, known?: (id: string) => number): Promise<ChatRecord[]>;
   /**
    * How far this device has read the changes of a chat, by the service's count.
    * Asked before `records`, it says that whatever was deleted up to there is not among them.

@@ -42,7 +42,7 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
         : [...reply.parts, { type: "reasoning", text: event.text, ms }] };
     }
     case "search":
-      return { ...next, parts: [...reply.parts, { type: "search", query: event.query, shortened: event.shortened }] };
+      return { ...(event.usage ? noteResponse(next, { usage: event.usage }) : next), parts: [...reply.parts, { type: "search", query: event.query, shortened: event.shortened }] };
     case "sources": {
       const last = reply.parts.at(-1);
       return {
@@ -54,7 +54,7 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
     case "finish":
       return { ...next, status: "done", truncated: event.truncated || undefined, finishReason: event.reason };
     case "receipt":
-      return noteResponse(next, { receipt: event.receipt }, reply.responses.findIndex(({ runId, receipt }) => runId === run.id && !receipt));
+      return noteResponse(next, { receipt: event.receipt });
     case "title":
       return { ...next, title: event.title };
     case "end":
@@ -64,9 +64,9 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
   }
 }
 
-/** Adds to what the reply says about a call of the model, the last one unless told. */
-export const noteResponse = (reply: AssistantMessage, about: Partial<ReplyResponse>, place = reply.responses.length - 1): AssistantMessage => ({
-  ...reply, responses: reply.responses.map((response, index) => index === place ? { ...response, ...about } : response),
+/** Adds to what the reply says about the current call of the model. */
+export const noteResponse = (reply: AssistantMessage, about: Partial<ReplyResponse>): AssistantMessage => ({
+  ...reply, responses: reply.responses.map((response, index) => index === reply.responses.length - 1 ? { ...response, ...about } : response),
 });
 
 /** Nothing more will come. */

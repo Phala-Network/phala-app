@@ -85,7 +85,7 @@ fn every_agent_switches_conservatively_and_reconnects_without_namespace_conflict
             if file_credentials {
                 let token_path = sandbox.projector.tokens.path(agent.id());
                 assert!(
-                    token_path.starts_with(sandbox.home.join(format!(".{APP_IDENTIFIER}-agents")))
+                    token_path.starts_with(sandbox.home.join(format!(".{DATA_IDENTIFIER}-agents")))
                 );
                 assert!(!connected.contains("private-ai-proxy-helper"));
                 assert!(!connected.contains(&sandbox.projector.data_dir.display().to_string()));

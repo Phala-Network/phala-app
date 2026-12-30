@@ -1022,7 +1022,7 @@ fn recovery_keeps_agent_routes_and_tokens_but_pauses_their_requests() {
         .unwrap();
     let projected = std::fs::read(&path).unwrap();
     let credential_directory = if cfg!(all(target_os = "macos", feature = "mac-app-store")) {
-        home.join(format!(".{}-agents", desktop_core::brand::APP_IDENTIFIER))
+        home.join(format!(".{}-agents", desktop_core::brand::DATA_IDENTIFIER))
     } else {
         directory.clone()
     };

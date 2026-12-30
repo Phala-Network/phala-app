@@ -1063,7 +1063,7 @@ mod platform {
         /// The agent for this user's backend, in `~/Library/LaunchAgents`,
         /// which launchd loads at login (launchd.plist(5)).
         fn backend() -> Result<Self, String> {
-            let label = format!("{}.backend", crate::brand::APP_IDENTIFIER);
+            let label = format!("{}.backend", crate::brand::DATA_IDENTIFIER);
             let home = std::env::home_dir().ok_or("Cannot locate the home directory")?;
             let plist = home
                 .join("Library/LaunchAgents")

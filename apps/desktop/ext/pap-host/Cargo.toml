@@ -16,6 +16,11 @@ harness = false
 name = "update_reopen"
 harness = false
 
+# The test's executable is also the app that it removes.
+[[test]]
+name = "previous_app"
+harness = false
+
 [features]
 mac-app-store = ["private-ai-proxy-core/mac-app-store"]
 
@@ -39,7 +44,7 @@ auto-launch = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-updater = "=0.10.0"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "libc"] }
 objc2-service-management = "0.3"
 objc2-user-notifications = "0.3"
 objc2-foundation = { version = "0.3", features = ["NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services"] }

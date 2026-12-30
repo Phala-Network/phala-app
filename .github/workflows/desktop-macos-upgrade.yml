@@ -1,0 +1,116 @@
+name: Desktop macOS upgrade
+
+# Upgrades 0.17.0, the last version with the previous bundle identifier, to this
+# build with its own updater. Both are built here with a key that lives only in this job.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-macos-upgrade.yml'
+      - 'apps/desktop/e2e/macos-upgrade.mjs'
+      - 'apps/desktop/ext/pap-host/src/previous/**'
+      - 'apps/desktop/ext/pap-host/src/update.rs'
+      - 'apps/desktop/nsh.json'
+      - 'apps/desktop/scripts/macos-update.mjs'
+      - 'apps/desktop/scripts/nsh-package.mjs'
+      - 'apps/desktop/src-tauri/tauri*.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-macos-upgrade
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    name: Upgrade 0.17.0
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      # desktop-v0.17.0 where it was released: this repository's import of that
+      # commit leaves out the crates it builds with.
+      OLD_REPOSITORY: https://github.com/Dstack-TEE/private-ai-gateway
+      OLD_COMMIT: 255797544cd0c3ab759bb4442ec990491d4285e3
+      PAP_BUILD_TARGET: aarch64-apple-darwin
+      APPLE_SIGNING_IDENTITY: '-'
+      TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+      TAURI_UPDATER_ENDPOINT: https://localhost:8443/desktop/stable/latest.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-rust-toolchain
+      - run: rustup target add "$PAP_BUILD_TARGET"
+      - uses: ./.github/actions/desktop-node
+      - name: Create the test key and certificate
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          tls="$RUNNER_TEMP/upgrade-tls"
+          mkdir "$tls"
+          npm exec -- tauri signer generate --ci -p '' -w "$RUNNER_TEMP/upgrade.key" > /dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj '/CN=Upgrade test CA' \
+            -keyout "$tls/ca.key" -out "$tls/ca.pem"
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$tls/key.pem" -out "$tls/localhost.csr"
+          printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n' > "$tls/localhost.ext"
+          openssl x509 -req -days 30 -in "$tls/localhost.csr" -CA "$tls/ca.pem" -CAkey "$tls/ca.key" \
+            -CAcreateserial -extfile "$tls/localhost.ext" -out "$tls/cert.pem"
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$tls/ca.pem"
+          {
+            printf 'UPGRADE_TLS=%s\n' "$tls"
+            printf 'TAURI_UPDATER_PUBLIC_KEY=%s\n' "$(cat "$RUNNER_TEMP/upgrade.key.pub")"
+          } >> "$GITHUB_ENV"
+      - name: Build 0.17.0
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/old"
+          git init -q "$old"
+          git -C "$old" fetch -q --depth 1 "$OLD_REPOSITORY" "$OLD_COMMIT"
+          git -C "$old" checkout -q FETCH_HEAD
+          cd "$old/apps/desktop"
+          npm ci
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/upgrade.key")" npm run dist -- --bundles app
+          printf 'UPGRADE_OLD=%s\n' "$PWD/target/nsh/direct/$PAP_BUILD_TARGET/release/bundle" >> "$GITHUB_ENV"
+      - name: Build this version as the next release
+        working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          set -euo pipefail
+          # Only newer versions are offered, whatever version this commit has.
+          config="$(jq '.version = "0.98.0"' src-tauri/tauri.conf.json)"
+          printf '%s\n' "$config" > src-tauri/tauri.conf.json
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/upgrade.key")" npm run dist -- --bundles app,dmg
+          bundle="$PWD/target/nsh/direct/$PAP_BUILD_TARGET/release/bundle"
+          {
+            printf 'UPGRADE_NEW=%s\n' "$bundle"
+            printf 'UPGRADE_DMG=%s\n' "$(find "$bundle/dmg" -name '*.dmg' -print -quit)"
+          } >> "$GITHUB_ENV"
+      - name: Recognize the published 0.17.0 by its signature
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          repo="$(cat packaging/release-repository.txt)"
+          published="$RUNNER_TEMP/published"
+          mkdir "$published"
+          curl -fsSL "https://github.com/$repo/releases/download/desktop-v0.17.0/private-ai-proxy-0.17.0-macos-arm64.app.tar.gz" |
+            tar -xz -C "$published"
+          PREVIOUS_APP="$published/Private AI Proxy.app" cargo test --locked --manifest-path ext/pap-host/Cargo.toml \
+            --lib -- --ignored --exact previous::copy::tests::the_published_app_is_ours_only_for_its_team |
+            tee /dev/stderr | grep '^test result: ok. 1 passed'
+      - name: Upgrade, go back and install beside it
+        working-directory: apps/desktop/e2e
+        env:
+          UPGRADE_SCREENSHOTS: ${{ runner.temp }}/upgrade-screenshots
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/upgrade.key")" node macos-upgrade.mjs
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-upgrade-screenshots
+          path: ${{ runner.temp }}/upgrade-screenshots
+          if-no-files-found: ignore

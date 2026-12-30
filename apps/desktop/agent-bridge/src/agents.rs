@@ -54,7 +54,7 @@ use sha2::{Digest, Sha256};
 
 use desktop_core::{
     agents::{Agent, AgentPreview, AgentRepairAction, AgentStatus, ConfigChange, ConnectOptions},
-    brand::{APP_IDENTIFIER, INSTALL_NAME},
+    brand::{DATA_IDENTIFIER, INSTALL_NAME},
     lock,
     paths::{app_data_dir, env_path, home_dir, HOME_OVERRIDE_ENV},
     private_fs::{self, write_atomic},
@@ -405,7 +405,7 @@ impl Projector {
 
     fn credential_directory(&self) -> PathBuf {
         if self.file_credentials {
-            self.home.join(format!(".{APP_IDENTIFIER}-agents"))
+            self.home.join(format!(".{DATA_IDENTIFIER}-agents"))
         } else {
             self.data_dir.clone()
         }

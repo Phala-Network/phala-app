@@ -225,7 +225,7 @@ jobs:
             )
         run: |
           set -euo pipefail
-          bundle_id="$(jq -er '.identifier | select(type == "string" and length > 0)' apps/desktop/src-tauri/tauri.conf.json)"
+          bundle_id="$(jq -er '.identifier | select(type == "string" and length > 0)' apps/desktop/src-tauri/tauri.appstore.conf.json)"
           asc --read-only auth doctor --output json > "$ASC_REVIEW_ROOT/auth.json"
           jq -e 'type == "object"' "$ASC_REVIEW_ROOT/auth.json" >/dev/null
           asc --read-only apps list --bundle-id "$bundle_id" --paginate --output json > "$ASC_REVIEW_ROOT/apps.json"

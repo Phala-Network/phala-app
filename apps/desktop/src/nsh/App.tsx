@@ -14,6 +14,7 @@ import { mainWindow } from "./main-window";
 import { DesktopMenus } from "./menus";
 import { followAgents } from "./pages/agents";
 import { cancelConfirmations } from "./confirm";
+import { finishMoveFromPreviousApp, PreviousAppNotice, previousAppRunning, ReplacePreviousAppButton } from "./previous-app";
 import { Overview } from "./Overview";
 import { Models } from "./Models";
 import { Agents } from "./Agents";
@@ -127,8 +128,15 @@ function PageContent(props: { children: JSX.Element }) {
       <View class="gap-4 py-4" style={{ paddingLeft: pageInset(), paddingRight: pageInset() }}>
         <If when={page() !== "overview" && backendUnavailable()}>
           <Card title="Background service unavailable">
-            <Muted text={state().error ?? "Reconnect to refresh the proxy status."} />
-            <Button label="Reconnect" loading={startingBackend()} onPress={() => void startBackend()} />
+            <If when={previousAppRunning()} else={
+              <>
+                <Muted text={state().error ?? "Reconnect to refresh the proxy status."} />
+                <Button label="Reconnect" loading={startingBackend()} onPress={() => void startBackend()} />
+              </>
+            }>
+              <PreviousAppNotice />
+              <ReplacePreviousAppButton />
+            </If>
           </Card>
         </If>
         {props.children}
@@ -143,6 +151,7 @@ function Workspace(props: { focus?: () => void }) {
     if (backendConnected()) untracked(() => void checkForUpdates());
   });
   cleanup(cancelConfirmations);
+  finishMoveFromPreviousApp();
   followAgents();
   const usageCache: UsageCache = {};
   const { request, resume, registerPageSheet } = createMenuNavigation();
@@ -182,7 +191,7 @@ function setupDesktopWindow() {
   const focus = () => void mainWindow.focus(win).catch(report);
   cleanup(Application.on("reopen", focus));
   cleanup(UrlScheme.on("open", ({ url }) => {
-    if (url === "org.dstack.private-ai-proxy://oauth/return") focus();
+    if (url.endsWith("://oauth/return")) focus();
   }));
   cleanup(win.on("closePress", () => {
     if (status() === "ready") void api.closeWindow?.().catch(report);

@@ -159,7 +159,7 @@ export async function embedProvisioningProfile(profile, app) {
 async function main() {
   if (process.platform !== "darwin") throw new Error("Mac App Store packages must be built on macOS");
   const options = argumentsFrom(process.argv.slice(2));
-  const { identifier } = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.conf.json"), "utf8"));
+  const { identifier } = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.appstore.conf.json"), "utf8"));
   await requireFile(path.join(options.app, "Contents/Info.plist"), "Application Info.plist");
   await requireFile(options.profile, "Mac App Store provisioning profile");
   const scratch = await mkdtemp(path.join(os.tmpdir(), "private-ai-proxy-app-store-"));

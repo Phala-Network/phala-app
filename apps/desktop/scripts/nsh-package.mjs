@@ -13,13 +13,15 @@ import { packageLinux } from "./nsh-linux.mjs";
 import { packageRenamedApp } from "./macos-update.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const { identifier, version, productName } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
+const readConfig = async (file) => JSON.parse(await readFile(path.join(root, "src-tauri", file), "utf8"));
+const { identifier: directIdentifier, version, productName } = await readConfig("tauri.conf.json");
 const { args, distribution } = takeDistributionArgument(process.argv.slice(2));
 const { values } = parseArgs({ args, options: {
   target: { type: "string", short: "t" },
   bundles: { type: "string", short: "b" },
 } });
 const store = distribution === MAC_APP_STORE_DISTRIBUTION;
+const identifier = store ? (await readConfig("tauri.appstore.conf.json")).identifier : directIdentifier;
 const platform = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform];
 const requested = values.target ?? process.env.PAP_BUILD_TARGET?.trim();
 const target = store ? MACOS_TARGET : requested;

@@ -59,6 +59,8 @@ export interface VaultChats extends ChatStorage {
   sealTurn(store: TurnStore, append: boolean): Promise<SealedTurn>;
   /** The service stored them. */
   keepTurn(turn: SealedTurn): Promise<void>;
+  /** The key of every chat, wrapped with the vault's next account key. */
+  wrapFor(next: AccountKey): Promise<Record<string, string>>;
 }
 
 export function vaultChats({ service, key: account, cipher, copy }: {
@@ -347,6 +349,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       if (about) await keepChat({ ...about, id: chat, ...(delete_at !== undefined && { delete_at }) });
       made.delete(chat);
       for (const record of records) await keep(chat, record);
+    },
+    async wrapFor(next) {
+      await sync();
+      return Object.fromEntries(await Promise.all((await chatsHere()).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));
     },
   };
 }

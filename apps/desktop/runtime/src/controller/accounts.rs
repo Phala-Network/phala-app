@@ -152,6 +152,26 @@ impl DesktopRuntime {
         self.finish_configuration(saved)
     }
 
+    /// The chat keeps the key itself. No profile gets it.
+    pub async fn finish_chat_login(
+        &self,
+        id: String,
+        profile: ConfidentialProfileInput,
+        workspace_id: Option<i64>,
+    ) -> Result<String, Error> {
+        let mut slot = self.account_login.lock().await;
+        let pending = slot
+            .as_mut()
+            .ok_or("Account sign-in is no longer active.")?;
+        let credential = pending
+            .credential(&id, &profile, workspace_id, None, None)
+            .await?;
+        crate::account_login::keep_key(profile.provider, &credential.key).await?;
+        pending.mark_saved();
+        *slot = None;
+        Ok(credential.key)
+    }
+
     pub async fn account_details(&self, profile_id: String) -> Result<AccountLoginDetails, Error> {
         let snapshot = self.settings.snapshot()?;
         let profile = snapshot

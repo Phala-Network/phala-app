@@ -3,6 +3,10 @@
 // never comes here: `ext/pap-host/src/sealed_values.rs`.
 import { KeyLost } from "./engine/sealed";
 import { type ChatStorage, type KeyValues, plainStorage } from "./engine/storage";
+import { fromBase64, toBase64 } from "./service/bytes";
+import { type AccountKey, holdKey } from "./service/keys";
+import { type ChatHostModule, nativeCopy } from "./service/platform-native";
+import type { VaultDevice } from "./vault-store";
 
 /** The commands of the desktop's host. */
 export interface SealedValues {
@@ -41,3 +45,36 @@ export const openNativeDevice = (files: SealedValues) => async function open(acc
   };
   return plainStorage(values);
 };
+
+const KEY = "account key";
+
+/** The account key, sealed like the drafts. Without a key store it stays only while the app runs. */
+export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): VaultDevice {
+  const held = new Map<string, AccountKey>();
+  const placeOf = (account: string) => `vault.${account}`;
+  return {
+    async readKey(account) {
+      const { state, items } = await files.open(placeOf(account));
+      if (state === "locked") throw new Error("This device does not give its keys now.");
+      const kept = items?.find(([key]) => key === KEY)?.[1];
+      if (!kept) return held.get(account);
+      const { raw, ...place } = JSON.parse(kept);
+      return holdKey(fromBase64(raw), place);
+    },
+    async writeKey(account, key, raw) {
+      held.set(account, key);
+      const place = placeOf(account);
+      let { state } = await files.open(place);
+      if (state === "keyMissing") {
+        await files.clear(place);
+        ({ state } = await files.open(place));
+      }
+      if (state === "ready") await files.set(place, KEY, JSON.stringify({ vault: key.vault, version: key.version, raw: toBase64(raw) }));
+    },
+    async removeKey(account) {
+      held.delete(account);
+      await files.clear(placeOf(account));
+    },
+    openCopy: (vault) => nativeCopy(host, vault),
+  };
+}

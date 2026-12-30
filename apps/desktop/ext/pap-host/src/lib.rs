@@ -3,6 +3,7 @@
 use desktop_core::agent_access;
 mod alerts;
 mod autostart;
+mod chat;
 mod cli;
 mod clipboard;
 mod distribution;
@@ -47,9 +48,8 @@ fn native(registry: &mut Registry) {
     // executable before Restart App. Linux then reports its path as "(deleted)".
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     nsh_core::restart::remember_program();
+    chat_host::sign_in_with(chat::sign_in);
     registry.module::<PapHost>();
-    #[cfg(not(target_os = "macos"))]
-    registry.module::<Microphone>();
 }
 
 /// Native services available to the Phala desktop application.
@@ -116,42 +116,6 @@ impl PapHost {
         events.clear();
         Ok(data)
     }
-}
-
-/// The microphone, for `chat/speech-native.ts`. A rejection's message is a `MicrophoneTrouble`.
-#[cfg(not(target_os = "macos"))]
-#[module]
-pub struct Microphone;
-
-#[cfg(not(target_os = "macos"))]
-#[module]
-impl Microphone {
-    /// Starts a recording in place of any other.
-    pub async fn start() -> Result<(), String> {
-        record(chat_recorder::start).await?.map_err(Into::into)
-    }
-
-    /// How loud it was since the last call, from 0 to 1, or null once the recording has ended.
-    pub fn level() -> Option<f64> {
-        chat_recorder::level()
-    }
-
-    /// Ends the recording and returns it as a WAV file.
-    pub async fn stop() -> Result<Vec<u8>, String> {
-        record(chat_recorder::stop).await?.map_err(Into::into)
-    }
-
-    /// Forgets the recording.
-    pub async fn cancel() -> Result<(), String> {
-        record(chat_recorder::cancel).await
-    }
-}
-
-/// The system may take its time with the microphone, so the window does not wait for it.
-#[cfg(not(target_os = "macos"))]
-async fn record<T: Send + 'static>(work: fn() -> T) -> Result<T, String> {
-    let done = runtime()?.spawn_blocking(work).await;
-    done.map_err(|_| FAILED.into())
 }
 
 const FAILED: &str = "The background operation could not complete.";
@@ -537,22 +501,26 @@ async fn save(dialog: SaveDialog, content: String) -> Result<(), String> {
     }
     Ok(())
 }
+fn values() -> Result<&'static SealedValues, String> {
+    static VALUES: OnceLock<SealedValues> = OnceLock::new();
+    if let Some(values) = VALUES.get() {
+        return Ok(values);
+    }
+    let dir = desktop_core::paths::app_data_dir()?.join("chats");
+    Ok(VALUES.get_or_init(|| SealedValues::new(dir, credential_store())))
+}
 /// The sealed values of one account, for the chat's own storage.
 async fn sealed_values(name: &str, params: &Value) -> Result<Value, String> {
-    static VALUES: OnceLock<SealedValues> = OnceLock::new();
     let name = name.to_owned();
     let account: String = field(params, "account")?;
     let key: Option<String> = field(params, "key")?;
     let data: Option<String> = field(params, "data")?;
     // The credential store may ask the user, so nothing else waits for it.
     blocking(move || {
-        let values = match VALUES.get() {
-            Some(values) => values,
-            None => {
-                let dir = desktop_core::paths::app_data_dir()?.join("chats");
-                VALUES.get_or_init(|| SealedValues::new(dir, credential_store()))
-            }
-        };
+        let values = values()?;
+        if account == chat::SIGN_IN {
+            return Err(INVALID.into());
+        }
         let done = match (name.as_str(), key, data) {
             ("sealed_values_open", None, None) => values.open(&account).map(|opened| json!(opened)),
             ("sealed_values_set", Some(key), Some(data)) => {
@@ -601,6 +569,12 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
             blocking(move || client.shutdown()).await?;
             #[cfg(any(windows, target_os = "macos"))]
             update::install_at_quit(host.0).await;
+        }
+        "chat_sign_in" => {
+            chat::finish_login(&client, &params).await?;
+        }
+        "chat_sign_out" => {
+            chat::sign_out(&client).await?;
         }
         "export_profiles" => {
             return Ok(json!(

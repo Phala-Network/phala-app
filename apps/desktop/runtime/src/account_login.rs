@@ -339,6 +339,23 @@ pub(crate) enum CredentialTransition {
     Unavailable,
 }
 
+/// Tells RedPill that a new key is kept; it drops the others.
+pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
+    match transition_credential(&provider, key, "activate").await? {
+        CredentialTransition::Applied => Ok(()),
+        CredentialTransition::Unavailable => {
+            Err("This sign-in is no longer active. Sign in again.".into())
+        }
+    }
+}
+
+/// One that is gone already is fine.
+pub(crate) async fn end_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
+    transition_credential(&provider, key, "revoke")
+        .await
+        .map(drop)
+}
+
 pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {
     profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)?.remote_url;
     let client = client()?;

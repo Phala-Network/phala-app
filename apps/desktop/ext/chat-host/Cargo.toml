@@ -10,7 +10,7 @@ publish = false
 
 [features]
 # For tests alone: trusts the hardware described in the file CHAT_TEST_ROOT. No release build compiles it.
-test-root = ["chat-channel/test-root", "dep:base64"]
+test-root = ["chat-channel/test-root", "dep:base64", "uuid/v4"]
 
 [dependencies]
 base64 = { version = "0.23", optional = true }

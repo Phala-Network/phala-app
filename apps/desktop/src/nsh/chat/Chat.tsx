@@ -49,7 +49,7 @@ function Unlocked(props: Shown & { accounts: AccountStore; account: Account; mod
     return state.state === "open" && !state.canAddPasskey ? state.session : undefined;
   };
   return (
-    <If when={session()} else={<VaultPage vault={vault} accounts={accounts} />}>
+    <If when={session()} else={<VaultPage vault={vault} accounts={accounts} saveFile={setup.host.saveFile} />}>
       <Each of={[session()!]}>{(open) => <OpenChat {...props} vaultStore={vault} session={open()} />}</Each>
     </If>
   );

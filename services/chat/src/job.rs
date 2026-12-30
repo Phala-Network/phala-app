@@ -15,7 +15,7 @@ use crate::gateway::Exchange;
 use crate::issuer::Issuer;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, ReplyError};
-use crate::store::{self, RunState, Writer};
+use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
 use crate::{App, now_ms};
 
@@ -27,6 +27,7 @@ pub struct ReplyStore {
     pub key: ChatKey,
     pub chat: Uuid,
     pub record: Uuid,
+    pub kind: RunKind,
     /// The last revision written, and what it counts.
     pub revision: i64,
     pub cost: i64,
@@ -90,7 +91,12 @@ impl ReplyStore {
         let place = RecordPlace::new(vault, self.chat, self.record, self.revision + 1);
         let sealed = self.key.seal(place, content);
         writer
-            .write_reply(self.chat, self.record, self.revision, &sealed, self.cost)
+            .write_reply(
+                (self.chat, self.record, self.kind),
+                self.revision,
+                &sealed,
+                self.cost,
+            )
             .await?;
         self.revision += 1;
         self.cost = store::cost(sealed.len());
@@ -395,6 +401,7 @@ mod tests {
         let mut writer = Writer::begin(&pool, key.0).await.unwrap();
         let run = NewRun {
             id: key.1,
+            kind: RunKind::Reply,
             reply: None,
             instance: "here",
             state: RunState::Running,

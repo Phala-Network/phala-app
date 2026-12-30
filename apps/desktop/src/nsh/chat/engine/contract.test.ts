@@ -10,7 +10,7 @@ import { createChatEngine } from "./engine";
 import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, decodeMessage, encode } from "./stored";
-import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type RunEvent } from "./types";
+import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type Message, type RunEvent } from "./types";
 import { contextOf } from "./wire";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -102,3 +102,9 @@ test("contract: the access secret is the one the service expects", async () => {
   const key = await holdKey(fromBase64(access.account_key), { vault: access.account, version: access.key_version });
   expect(await accessSecret(key)).toEqual({ secret: access.access_secret, verifier: access.access_verifier });
 });
+
+for (const { name, instructions, summary, after, messages } of summaries) {
+  test(`contract, a summary: ${name}`, () => {
+    expect(plain(contextOf({ messages: after as unknown as Message[], summary, instructions: instructions ?? undefined }))).toEqual(messages);
+  });
+}

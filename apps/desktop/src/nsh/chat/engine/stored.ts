@@ -39,11 +39,13 @@ export const isProject = (stored: Head | StoredProject): stored is StoredProject
 
 /** The changes made here since `base`, on top of what another device wrote: its files too, one by one. */
 export function mergeProject(base: StoredProject, theirs: StoredProject, ours: StoredProject): StoredProject {
-  const has = ({ files }: StoredProject, id: string) => files.some((file) => file.id === id);
-  return {
-    ...changes(base, theirs, ours),
-    files: [...theirs.files.filter(({ id }) => has(ours, id) || !has(base, id)), ...ours.files.filter(({ id }) => !has(base, id) && !has(theirs, id))],
-  };
+  return { ...changes(base, theirs, ours), files: mergeItems(base.files, theirs.files, ours.files) };
+}
+
+/** The same for a list of things that are only added and removed. */
+export function mergeItems<T extends { id: string }>(base: readonly T[], theirs: readonly T[], ours: readonly T[]): T[] {
+  const has = (list: readonly T[], id: string) => list.some((item) => item.id === id);
+  return [...theirs.filter(({ id }) => has(ours, id) || !has(base, id)), ...ours.filter(({ id }) => !has(base, id) && !has(theirs, id))];
 }
 
 export function decodeMessage(data: string): Message {

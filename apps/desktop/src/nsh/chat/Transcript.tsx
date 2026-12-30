@@ -4,6 +4,7 @@ import { compactionBelow } from "./engine/compaction";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
+import { Remembered } from "./MemorySheet";
 import { DeletedMessage, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
@@ -254,6 +255,9 @@ export function Transcript(props: {
                   }>
                     <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} actions={props.actions} />
                   </If>
+                </If>
+                <If when={role() === "assistant" && !message().erased ? message().parentId : undefined}>
+                  {(question) => <Remembered texts={props.actions.remembered(question())} onOpen={props.actions.openMemory} />}
                 </If>
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (

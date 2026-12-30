@@ -1,15 +1,10 @@
 import type { UsagePage } from "../../shared/contracts";
 import { formatDay } from "../../shared/lib/format";
+import { t } from "../i18n";
 
-export const DATE_PRESETS = {
-  "24h": "Today",
-  "7d": "Last 7 days",
-  "30d": "Last 30 days",
-  "90d": "Last 90 days",
-  all: "All time",
-} as const;
+export const DATE_PRESETS = ["24h", "7d", "30d", "90d", "all"] as const;
 
-export type DatePreset = keyof typeof DATE_PRESETS;
+export type DatePreset = (typeof DATE_PRESETS)[number];
 /** A preset, or a custom range of local days written `yyyy-mm-dd`. */
 export type UsageRange = { preset: DatePreset } | { preset: "custom"; from: string; to: string };
 
@@ -40,10 +35,10 @@ export function usageDateBounds(range: UsageRange, now = new Date()): { start?: 
 }
 
 export function usageDateLabel(range: UsageRange): string {
-  if (range.preset !== "custom") return DATE_PRESETS[range.preset];
+  if (range.preset !== "custom") return t(`usage.preset.${range.preset}`);
   const from = parseDay(range.from);
   const to = parseDay(range.to);
-  return from && to ? `${formatDay(from.getTime())} – ${formatDay(to.getTime())}` : "Custom range";
+  return from && to ? `${formatDay(from.getTime())} – ${formatDay(to.getTime())}` : t("usage.customRange");
 }
 
 export type UsageMetric = "tokens" | "cost" | "requests";
@@ -73,10 +68,10 @@ export function modelChartData(page: Pick<UsagePage, "modelSeries" | "series" | 
   const colorDomain = [...new Set([...page.models, ...models.filter((model): model is string => model !== null)])].sort();
   const series: ChartSeries[] = models.slice(0, 10).map((model, index) => ({
     key: `model${index}`,
-    label: model ?? "Unknown model",
+    label: model ?? t("usage.unknownModel"),
     color: model === null ? OTHER_COLOR : SERIES_COLORS[colorDomain.indexOf(model) % SERIES_COLORS.length],
   }));
-  if (models.length > 10) series.push({ key: "other", label: "Other", color: OTHER_COLOR });
+  if (models.length > 10) series.push({ key: "other", label: t("usage.other"), color: OTHER_COLOR });
   const keyOf = new Map(models.map((model, index) => [model, index < 10 ? `model${index}` : "other"]));
   const today = startOfDay(new Date());
   // SQLite groups matching requests by the service's local day. At either

@@ -5,14 +5,16 @@ import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
 import type { UsagePage } from "../../shared/contracts";
 import { formatCompact, formatCount, formatMoney } from "./format";
 import { modelChartData, parseDay, type ChartRow, type UsageMetric } from "./usage-data";
+import { t } from "../i18n";
+import { inLanguage } from "../../shared/lib/format";
 
-const shortDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const shortMonth = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
+const shortDay = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }));
+const shortMonth = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", year: "numeric" }));
 const PLOT_SIZE = "mb-5 ml-12 h-52 @max-[480px]/usage:h-40";
 
 export function UsageChartPlaceholder(): JSX.Element {
   return <View class="gap-3" role="status">
-    <Text class="text-xs text-muted-foreground">Loading usage…</Text>
+    <Text class="text-xs text-muted-foreground">{t("usage.loading")}</Text>
     <View class={`${PLOT_SIZE} rounded-md bg-muted`} />
     <View class="h-4 w-24 rounded-md bg-muted" />
   </View>;
@@ -24,7 +26,7 @@ export function formatUsageValue(metric: UsageMetric, value: number): string {
 
 function periodLabel(period: string, monthly: boolean): string {
   const date = parseDay(monthly ? `${period}-01` : period);
-  return date ? (monthly ? shortMonth : shortDay).format(date) : period;
+  return date ? (monthly ? shortMonth : shortDay)().format(date) : period;
 }
 
 const axisLabel = (period: string, monthly: boolean) => monthly ? period : period.slice(5);
@@ -46,7 +48,7 @@ export function UsageChart(props: { page: UsagePage; metric: UsageMetric; bounds
       <Plot
         data={chart().rows}
         xScale={{ type: "band", paddingInner: 0.3, paddingOuter: 0.15, maxBandWidth: 48 }}
-        accessibilityLabel={`${props.metric} usage by model${chart().monthly ? " per month" : " per day"}`}
+        accessibilityLabel={t(chart().monthly ? "usage.chart.perMonth" : "usage.chart.perDay", { metric: t(`usage.chart.${props.metric}`) })}
         accessibilityValue={{ text: summary() }}
         onHoverChange={({ index }) => hover.set(index)}
         class={PLOT_SIZE}

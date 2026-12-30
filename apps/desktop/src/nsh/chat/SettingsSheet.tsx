@@ -7,7 +7,8 @@ import { setLock } from "./AppLock";
 import { AskSetting } from "./AskSetting";
 import { askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
-import { language, LANGUAGES, t } from "./i18n";
+import { language, languageOptions } from "../language";
+import { t } from "./i18n";
 import { enterKey, lockAfter, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
@@ -42,8 +43,6 @@ export function SettingsSheet(props: {
   onMemory: () => void;
   onArchive: () => void;
   onBin: () => void;
-  /** The app has other pages, which these settings do not reach. */
-  chatOnly?: boolean;
   onClose: () => void;
 }) {
   const { store } = props;
@@ -93,9 +92,9 @@ export function SettingsSheet(props: {
           </SettingRow>
         </Section>
         <Section title={t("settings.general")}>
-          <SettingRow title={t("settings.language")} description={props.chatOnly ? t("settings.languageChat") : undefined}>
+          <SettingRow title={t("settings.language")}>
             <View class="max-w-48 items-end">
-              <Select compact label={t("settings.language")} value={language.value()} options={LANGUAGES.map((known) => ({ value: known.value, label: "name" in known ? known.name : t("settings.system") }))} onChange={language.set} />
+              <Select compact label={t("settings.language")} value={language.value()} options={languageOptions(t("settings.system"))} onChange={language.set} />
             </View>
           </SettingRow>
           <SettingRow title={t("settings.textSize")}>

@@ -2,6 +2,7 @@ import { cleanup, signal, Text, View } from "nsh";
 import { protectionPending, report, state, toggleProtection } from "../session";
 import { Button, Icon, icons, Muted, Switch, TONE_TEXT, toneColor } from "../ui";
 import { elapsed } from "./format";
+import { serviceText, t } from "../i18n";
 
 function toggle() {
   void toggleProtection().catch(report);
@@ -16,7 +17,7 @@ export function SessionTime(props: { since: number; prominent?: boolean }) {
     <Text
       class={props.prominent ? "text-2xl font-semibold text-foreground @max-[340px]/session:text-base @max-[256px]/session:text-sm" : "text-xs text-muted-foreground"}
       style={{ fontVariant: ["tabular-nums"] }}
-      accessibilityLabel={`Session elapsed ${time()}`}
+      accessibilityLabel={t("protection.elapsed", { time: time() })}
     >{time()}</Text>
   );
 }
@@ -36,26 +37,26 @@ export function ProtectionStatus(props: { card?: boolean }) {
         <View class={props.card ? "min-h-8 flex-row items-center gap-2" : "flex-row items-center gap-1.5"}>
           <Icon source={statusIcon()} size={props.card ? 18 : 14} color={toneColor(protection().tone)} />
           <If when={props.card} else={
-            <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{protection().title}</Text>
+            <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
           }>
-            <Text class="text-base font-semibold text-foreground">Status</Text>
+            <Text class="text-base font-semibold text-foreground">{t("common.status")}</Text>
           </If>
         </View>
         <If when={props.card}>
-          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold ${TONE_TEXT[protection().tone]}`}>{protection().title}</Text>
+          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
         </If>
-        <If when={props.card && protection().phase === "verificationFailed" && state().reconnecting}><Muted text="Retrying…" /></If>
-        <If when={props.card && verifying() && state().progress}><Muted text={`${state().progress ?? ""}…`} /></If>
+        <If when={props.card && protection().phase === "verificationFailed" && state().reconnecting}><Muted text={t("protection.retrying")} /></If>
+        <If when={props.card && verifying() && state().progress}><Muted text={`${serviceText(state().progress ?? "")}…`} /></If>
         <If when={!props.card && active() ? state().protectedSince : undefined}>
           {(since) => <SessionTime since={since()} />}
         </If>
       </View>
       <If when={!props.card && setup()}>
-        <Button label={protection().action.label} disabled={protectionPending()} onPress={toggle} />
+        <Button label={serviceText(protection().action.label)} disabled={protectionPending()} onPress={toggle} />
       </If>
       <If when={!setup() && (!props.card || state().backendConnected !== false)}>
         <View class="min-h-8 justify-center" classList={{ "self-start": !!props.card }}>
-          <Switch label="Protection" checked={protection().action.operation === "stop"}
+          <Switch label={t("protection.switch")} checked={protection().action.operation === "stop"}
             disabled={!protection().action.enabled || protectionPending()} busy={protectionPending()} onToggle={toggle} />
         </View>
       </If>

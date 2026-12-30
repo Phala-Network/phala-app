@@ -1,7 +1,7 @@
 // Tells who asked that a reply is ready while they look at something else. It never says what about: others may see the screen.
 import { cleanup, computed, effect, lifecycle, type NotificationPermission, Notifications, signal } from "nsh";
 import { isMobileApp } from "../ui";
-import { deviceChoice } from "./device-choice";
+import { deviceChoice } from "../device-choice";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 

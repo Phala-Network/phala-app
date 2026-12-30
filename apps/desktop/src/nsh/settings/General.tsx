@@ -3,8 +3,10 @@ import type { JSX } from "nsh";
 import { api, appearance, backendConnected, capabilities, report, resettingSettings, saveAppearance, setPanel } from "../session";
 import { agentsView } from "../pages/agents";
 import type { Appearance, LaunchPreference, LaunchPreferences } from "../../shared/contracts";
-import { icons, Segmented, type IconSource } from "../ui";
+import { icons, Segmented, Select, type IconSource } from "../ui";
 import { confirm, Link, List, Notice, operation, Row, SectionTitle, Toggle } from "./controls";
+import { t } from "../i18n";
+import { language, languageOptions } from "../language";
 
 /** Launch at login, background service and protect on launch. */
 export function General(): JSX.Element {
@@ -30,48 +32,57 @@ export function General(): JSX.Element {
   const toggleBackground = async () => {
     const enabled = !preferences()?.backgroundAtLogin;
     if (enabled || await confirm({
-      title: "Turn off background service at login?",
-      message: "Protection stops now, and managed agent configurations are restored.",
-      confirmLabel: "Turn Off",
+      title: t("general.offTitle"),
+      message: t("general.offText"),
+      confirmLabel: t("common.turnOff"),
       destructive: true,
     })) await change("backgroundAtLogin", enabled);
   };
   const unavailable = () => !preferences() || saving.busy() || resettingSettings();
 
   return <View>
-    <SectionTitle title="General" />
+    <SectionTitle title={t("general.title")} />
     <List>
       <If when={capabilities.launchAtLogin}>
-        <Toggle title="Open at login" description="Opens the app in the menu bar or tray when you log in." checked={preferences()?.openAtLogin} disabled={unavailable()} onToggle={() => void change("openAtLogin", !preferences()?.openAtLogin)} />
+        <Toggle title={t("general.open")} description={t("general.openAbout")} checked={preferences()?.openAtLogin} disabled={unavailable()} onToggle={() => void change("openAtLogin", !preferences()?.openAtLogin)} />
       </If>
       <If when={capabilities.backgroundAtLogin}>
-        <Toggle title="Start background service at login" description="Starts the background service when you log in and restarts it after a crash, without opening the app." checked={preferences()?.backgroundAtLogin} disabled={unavailable() || agentsView.changing()} onToggle={() => void toggleBackground()} />
+        <Toggle title={t("general.background")} description={t("general.backgroundAbout")} checked={preferences()?.backgroundAtLogin} disabled={unavailable() || agentsView.changing()} onToggle={() => void toggleBackground()} />
       </If>
-      <Toggle title="Protect on launch" description="Turns protection on whenever the background service starts." checked={preferences()?.connectOnLaunch} disabled={unavailable()} onToggle={() => void change("connectOnLaunch", !preferences()?.connectOnLaunch)} />
+      <Toggle title={t("general.protect")} description={t("general.protectAbout")} checked={preferences()?.connectOnLaunch} disabled={unavailable()} onToggle={() => void change("connectOnLaunch", !preferences()?.connectOnLaunch)} />
+      <LanguageRow />
       <AppearanceRow />
       <If when={capabilities.notifications}>
-        <Link title="Notifications" onPress={() => setPanel("notifications")} />
+        <Link title={t("common.notifications")} onPress={() => setPanel("notifications")} />
       </If>
     </List>
-    <Notice text={saving.error() && `Could not change the preference. ${saving.error()}`} />
+    <Notice text={saving.error() && t("general.failed", { error: saving.error() ?? "" })} />
   </View>;
 }
 
 /** The original's Monitor, Sun and Moon toggles. */
-const APPEARANCES: ReadonlyArray<{ value: Appearance; label: string; icon: IconSource }> = [
-  { value: "system", label: "System", icon: icons.monitor },
-  { value: "light", label: "Light", icon: icons.sun },
-  { value: "dark", label: "Dark", icon: icons.moon },
+const appearances = (): ReadonlyArray<{ value: Appearance; label: string; icon: IconSource }> => [
+  { value: "system", label: t("general.system"), icon: icons.monitor },
+  { value: "light", label: t("common.light"), icon: icons.sun },
+  { value: "dark", label: t("common.dark"), icon: icons.moon },
 ];
+
+function LanguageRow(): JSX.Element {
+  return <Row title={t("general.language")}>
+    <View class="max-w-48 items-end">
+      <Select compact label={t("general.language")} value={language.value()} options={languageOptions(t("general.system"))} onChange={language.set} />
+    </View>
+  </Row>;
+}
 
 /** The saved appearance as icon toggles; the shell applies it to the window natively. */
 function AppearanceRow(): JSX.Element {
   const saving = operation();
   return <>
-    <Row title="Appearance">
-      <Segmented iconOnly label="Appearance" value={appearance()} options={APPEARANCES} disabled={!backendConnected() || resettingSettings() || saving.busy()}
+    <Row title={t("common.appearance")}>
+      <Segmented iconOnly label={t("common.appearance")} value={appearance()} options={appearances()} disabled={!backendConnected() || resettingSettings() || saving.busy()}
         onChange={(next) => void saving.run(() => saveAppearance(next))} />
     </Row>
-    <Notice text={saving.error() && `Could not change the appearance. ${saving.error()}`} />
+    <Notice text={saving.error() && t("general.appearanceFailed", { error: saving.error() ?? "" })} />
   </>;
 }

@@ -4,15 +4,16 @@ import { state } from "../session";
 import { IconButton, icons, type IconSource, ModelMark, Segmented, Select, Sheet } from "../ui";
 import { useCopy } from "./use-copy";
 import { localEndpoint, maskClientKey } from "../../shared/lib/format";
+import { t } from "../i18n";
 
-const KINDS: { value: ExampleKind; label: string; icon: IconSource }[] = [
-  { value: "chat", label: "Chat", icon: icons.type },
-  { value: "images", label: "Images", icon: icons.image },
-  { value: "transcription", label: "Transcription", icon: icons.mic },
-  { value: "embeddings", label: "Embeddings", icon: icons.database },
-  { value: "decisions", label: "Decisions", icon: icons.listChecks },
-  { value: "speech", label: "Speech", icon: icons.audioLines },
-  { value: "rerank", label: "Rerank", icon: icons.scanSearch },
+const KINDS: { value: ExampleKind; icon: IconSource }[] = [
+  { value: "chat", icon: icons.type },
+  { value: "images", icon: icons.image },
+  { value: "transcription", icon: icons.mic },
+  { value: "embeddings", icon: icons.database },
+  { value: "decisions", icon: icons.listChecks },
+  { value: "speech", icon: icons.audioLines },
+  { value: "rerank", icon: icons.scanSearch },
 ];
 
 /** `token` is the Local API key; the code shows it masked until `visible`, and Copy takes it in full. */
@@ -40,36 +41,36 @@ export function LocalApiExamples(props: { token?: string; visible: boolean; onCl
     }
   });
   return (
-    <Sheet open title="Local API examples" onClose={props.onClose}>
+    <Sheet open title={t("example.title")} onClose={props.onClose}>
       <View class="gap-4">
-        <Segmented<ExampleKind> label="Example" value={kind()} options={kinds()} onChange={(value) => tab.set(value)} />
+        <Segmented<ExampleKind> label={t("example.label")} value={kind()} options={kinds().map((entry) => ({ ...entry, label: t(`example.kind.${entry.value}`) }))} onChange={(value) => tab.set(value)} />
         <Select
-          label="Model" renderMark={(id) => <ModelMark id={id()} />}
+          label={t("common.model")} renderMark={(id) => <ModelMark id={id()} />}
           value={model()}
           disabled={models().length === 0}
           searchable={models().length > 8}
-          options={models().length ? models().map((entry) => ({ value: entry.id, label: entry.name || entry.id })) : [{ value: "", label: "No verified models" }]}
+          options={models().length ? models().map((entry) => ({ value: entry.id, label: entry.name || entry.id })) : [{ value: "", label: t("example.noModels") }]}
           onChange={(value) => selection.set(value)}
         />
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <Segmented<ExampleLanguage>
-            label="Code language"
+            label={t("example.language")}
             value={language()}
             options={[{ value: "javascript", label: "JavaScript" }, { value: "python", label: "Python" }, { value: "curl", label: "cURL" }]}
             onChange={(value) => language.set(value)}
           />
           <IconButton
-            label="Copy example"
+            label={t("example.copy")}
             icon={isCopied(examples()?.copied) ? icons.check : icons.copy}
             disabled={!examples()}
             onPress={() => { const code = examples()?.copied; if (code) void copy(code, true); }}
           />
         </View>
         <View class="rounded-(--radius-group) bg-muted/50">
-          <Text class="select-text p-4 font-mono text-xs leading-relaxed text-foreground">{examples()?.shown ?? "Local API example unavailable."}</Text>
+          <Text class="select-text p-4 font-mono text-xs leading-relaxed text-foreground">{examples()?.shown ?? t("example.unavailable")}</Text>
         </View>
         <If when={!props.token}>
-          <Text class="text-sm text-destructive">The Local API token is unavailable.</Text>
+          <Text class="text-sm text-destructive">{t("menus.tokenUnavailable")}</Text>
         </If>
       </View>
     </Sheet>

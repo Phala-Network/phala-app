@@ -28,8 +28,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 150
     env:
-      # The release commit of desktop-v0.17.0.
-      OLD_COMMIT: a11a5110
+      # desktop-v0.17.0 where it was released: this repository's import of that
+      # commit leaves out the crates it builds with.
+      OLD_REPOSITORY: https://github.com/Dstack-TEE/private-ai-gateway
+      OLD_COMMIT: 255797544cd0c3ab759bb4442ec990491d4285e3
       PAP_BUILD_TARGET: aarch64-apple-darwin
       APPLE_SIGNING_IDENTITY: '-'
       TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
@@ -37,7 +39,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/desktop-rust-toolchain
       - run: rustup target add "$PAP_BUILD_TARGET"
@@ -66,8 +67,9 @@ jobs:
         run: |
           set -euo pipefail
           old="$RUNNER_TEMP/old"
-          mkdir "$old"
-          git archive "$OLD_COMMIT" | tar -x -C "$old"
+          git init -q "$old"
+          git -C "$old" fetch -q --depth 1 "$OLD_REPOSITORY" "$OLD_COMMIT"
+          git -C "$old" checkout -q FETCH_HEAD
           cd "$old/apps/desktop"
           npm ci
           TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/upgrade.key")" npm run dist -- --bundles app

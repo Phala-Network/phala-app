@@ -12,15 +12,22 @@ export interface RecordsOptions {
   /** Takes over what another tab or device wrote. */
   update: (id: string, change: (conversation: Conversation) => Conversation) => void;
   onUnsaved: (unsaved: boolean) => void;
+  /** Called once a message of the user is stored. */
+  onStored?: (messageId: string) => void;
 }
 
-export function createRecords({ storage, account, find, update, onUnsaved }: RecordsOptions) {
+export function createRecords({ storage, account, find, update, onUnsaved, onStored }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const messages = new Map<string, Message>();
   const heads = new Map<string, Head>();
   const images = new Set<string>();
   const place = (chat: string, id: string) => `${chat}/${id}`;
+  const noteStored = (message: Message) => {
+    const first = !messages.has(message.id);
+    messages.set(message.id, message);
+    if (first && message.role === "user") onStored?.(message.id);
+  };
   const known = ({ chat, id, revision }: ChatRecord) => revisions.set(place(chat, id), revision);
 
   // One write after another, so an older state never lands on a newer one.
@@ -73,7 +80,7 @@ export function createRecords({ storage, account, find, update, onUnsaved }: Rec
       if (error instanceof ChatError && error.kind === "busy") return;
       throw error;
     }
-    messages.set(message.id, stored);
+    noteStored(stored);
     if (stored !== message) {
       update(chat, (conversation) => ({
         ...conversation, messages: conversation.messages.map((ours) =>
@@ -179,7 +186,7 @@ export function createRecords({ storage, account, find, update, onUnsaved }: Rec
         });
         if (result.created) {
           records.forEach(known);
-          for (const message of unsent) messages.set(message.id, message);
+          unsent.forEach(noteStored);
           if (head) heads.set(id, head);
         }
         return result;

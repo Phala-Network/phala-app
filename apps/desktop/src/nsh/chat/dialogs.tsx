@@ -19,12 +19,12 @@ async function confirmed(title: string, description: string, confirmLabel: strin
 }
 
 export async function deleteConversation(store: ChatStore, { id, title }: Conversation) {
-  if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("common.delete"))) store.engine.remove(id);
+  if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("common.delete"))) store.remove(id);
 }
 
 export async function deleteAll(store: ChatStore) {
   if (await confirmed(t("delete.allTitle"), t("delete.all"), t("delete.allConfirm"))) {
-    store.engine.removeAll();
+    store.removeAll();
   }
 }
 

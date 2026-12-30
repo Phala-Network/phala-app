@@ -18,6 +18,8 @@ export interface EngineOptions {
   device: KeyValues;
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
+  /** Called once a message the user sent is stored in its chat. */
+  onStored?: (messageId: string) => void;
   /**
    * Runs the callback later to apply the text that arrived meanwhile, so a fast
    * stream renders once per frame. Without it every event applies at once.
@@ -32,6 +34,8 @@ export interface EngineOptions {
 }
 
 export interface Draft {
+  /** The message's id, for a caller that has to know it. */
+  id?: string;
   text: string;
   attachments?: readonly Attachment[];
 }
@@ -109,7 +113,7 @@ export function createChatEngine(options: EngineOptions) {
     change(id, (conversation) => changeReply(conversation, replyId, update));
 
   const records = createRecords({
-    storage, account: options.account, find, update: change,
+    storage, account: options.account, find, update: change, onStored: options.onStored,
     onUnsaved: (unsaved) => {
       if (Boolean(state.history.unsaved) !== unsaved) publish({ ...state, history: { ...state.history, unsaved: unsaved || undefined } });
     },
@@ -592,7 +596,7 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
       const { id } = conversation;
       const message: UserMessage = {
-        role: "user", id: newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts,
+        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));
       answer(id, message.id, model);

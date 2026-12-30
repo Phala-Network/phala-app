@@ -87,6 +87,11 @@ once per backend version.
   sends only the text. PDFs are parsed apart from the chat: in the browser by
   pdf.js in a worker. Word, PowerPoint and Excel files are zipped XML, read by
   `office.ts` with limits on their entries and unpacked size.
+- Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
+  `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
+  A sent message stays a draft until its chat has stored it. In the browser the
+  key is not extractable and lives in IndexedDB (`device-web.ts`). A platform
+  without `openDevice` keeps drafts in memory: nothing is written unsealed.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

@@ -1,11 +1,11 @@
-import { effect, keymap, signal } from "nsh";
+import { effect, fontScale, keymap, signal } from "nsh";
 import { Input, type InputProps } from "nsh/base";
 import { enterSends } from "./preferences";
 import { SEND_KEYS } from "./shortcuts";
 
 const LINE = 24;
 
-/** The field a message is written in. It grows with it, up to seven lines. */
+/** The field a message is written in. It grows with it, up to `maxLines`. */
 export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPaste" | "testID"> & {
   /** Says what it is for, also while it is empty. */
   label: string;
@@ -13,6 +13,7 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPa
   onChange: (value: string) => void;
   onSubmit: () => void;
   onEscape?: () => void;
+  maxLines?: number;
 }) {
   const height = signal(LINE);
   const focused = signal(false);
@@ -38,10 +39,10 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPa
       // Reported, not inserted: a file copied in a file manager also has its name on the clipboard.
       pasteBehavior={props.onPaste ? "report" : "insert"}
       onPaste={props.onPaste}
-      onContentSizeChange={({ size }) => height.set(Math.min(LINE * 7, Math.max(LINE, size.height)))}
+      onContentSizeChange={({ size }) => height.set(size.height)}
       testID={props.testID}
       class="px-3 py-2 text-[15px] leading-6 text-foreground placeholder:text-muted-foreground"
-      style={{ height: height() + 16 }}
+      style={{ height: Math.max(LINE, Math.min(LINE * fontScale() * (props.maxLines ?? 7), height())) + 16 }}
     />
   );
 }

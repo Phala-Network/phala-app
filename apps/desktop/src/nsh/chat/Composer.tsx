@@ -162,18 +162,27 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
   const canSearch = () => store.searches(store.model());
   const searches = () => Boolean(store.selected().search) && canSearch();
   const reading = () => props.editing ? [] : store.unsent.draft().reading;
-  /** A phone on its side with the keyboard up has room for the field alone. The rest is back when the keyboard goes. */
+  /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes. */
   const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
+  const sending = () => <>
+    <If when={store.streaming() && !props.editing?.queued}>
+      <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); refocus(); }} />
+    </If>
+    <If when={!store.streaming() || written()}>
+      <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
+    </If>
+  </>;
+
   return (
-    <View class="w-full max-w-3xl gap-2 self-center px-3 pb-3 pt-1">
+    <View class="w-full max-w-3xl gap-2 self-center px-3 pt-1" classList={{ "pb-3": !cramped() }}>
       <If when={!cramped()}>
         <Blocker store={store} attachments={attachments()} onDone={refocus} />
         <Queue store={store} />
       </If>
-      <View class="gap-1 rounded-3xl border border-input bg-card p-1.5 shadow-xs" classList={{ "border-dashed": Boolean(store.selected().temporary) }}>
-        <If when={props.editing}>
+      <View class="gap-1 rounded-3xl border border-input bg-card shadow-xs" classList={{ "p-1": cramped(), "p-1.5": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
+        <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
@@ -188,27 +197,34 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
           </Scroll>
         </If>
-        <MessageInput
-          ref={input}
-          autoFocus={platform.desktop || Boolean(props.editing)}
-          label={t("composer.message")}
-          testID="composer"
-          value={text()}
-          onChange={setText}
-          onSubmit={send}
-          onEscape={props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
-          onPaste={({ text: pasted, files, uris }) => {
-            if (!files.length && !uris.length) {
-              if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
-              void addAttachments(store, async () => [sourceOf(new File([pasted], pastedName(), { type: "text/plain" }))]);
-              announce(t("paste.added"));
-            } else if (!props.editing) void receive(store, { files, uris });
-          }}
-        />
-        <Each of={wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
+        <View class="flex-row items-center gap-1">
+          <View class="min-w-0 flex-1">
+            <MessageInput
+              ref={input}
+              autoFocus={platform.desktop || Boolean(props.editing)}
+              label={t("composer.message")}
+              testID="composer"
+              maxLines={cramped() ? 1 : 7}
+              value={text()}
+              onChange={setText}
+              onSubmit={send}
+              onEscape={props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              onPaste={({ text: pasted, files, uris }) => {
+                if (!files.length && !uris.length) {
+                  if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
+                  void addAttachments(store, async () => [sourceOf(new File([pasted], pastedName(), { type: "text/plain" }))]);
+                  announce(t("paste.added"));
+                } else if (!props.editing) void receive(store, { files, uris });
+              }}
+            />
+          </View>
+          <If when={cramped()}>{sending()}</If>
+        </View>
+        <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
         </Each>
         <If when={!store.dictation.state()} else={<DictationBar dictation={store.dictation} />}>
+        <If when={!cramped()}>
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
             <ActionMenu placement="top" label={t("composer.attach")} class="size-9 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
@@ -231,13 +247,9 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
           <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>
-          <If when={store.streaming() && !props.editing?.queued}>
-            <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); refocus(); }} />
-          </If>
-          <If when={!store.streaming() || written()}>
-            <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
-          </If>
+          {sending()}
         </View>
+        </If>
         </If>
       </View>
     </View>

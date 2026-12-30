@@ -127,7 +127,7 @@ fn json_error(error: CallError) -> serde_json::Value {
 }
 
 /// `aci` is a legacy alias of this executable. Interactive use gets a one-line
-/// nudge toward `pap`; machine-readable modes and redirected stderr never do.
+/// nudge toward `phala-app` and `pap`; machine-readable modes and redirected stderr never do.
 fn legacy_alias_hint() {
     if invoked_as_aci(
         std::env::args_os().next().as_deref(),
@@ -135,7 +135,7 @@ fn legacy_alias_hint() {
     ) && !machine_output(&["--json", "--json-events"])
         && std::io::stderr().is_terminal()
     {
-        eprintln!("note: `aci` is a legacy alias; use `pap` or `private-ai-proxy` instead.");
+        eprintln!("note: `aci` is a legacy alias; use `phala-app` or `pap` instead.");
     }
 }
 

@@ -112,11 +112,16 @@ try {
             "$Base/",
             "$Base/aci.cmd",
             "$Base/pap.cmd",
+            "$Base/phala-app.cmd",
             "$Base/private-ai-proxy.exe",
             "$Base/private-ai-proxy-helper.exe",
             "$Base/private-ai-proxy-service.exe"
         )
         $ActualEntries = @($Zip.Entries | ForEach-Object { $_.FullName } | Sort-Object)
+        # Archives up to 0.17.0 have no phala-app command.
+        if ($ActualEntries -notcontains "$Base/phala-app.cmd") {
+            $ExpectedEntries = @($ExpectedEntries | Where-Object { $_ -ne "$Base/phala-app.cmd" })
+        }
         $Difference = @(Compare-Object ($ExpectedEntries | Sort-Object) $ActualEntries)
         if ($Difference.Count -ne 0 -or $ActualEntries.Count -ne $ExpectedEntries.Count) {
             throw "Archive contains unexpected paths"

@@ -41,7 +41,7 @@ export async function writeWingetManifests(output, { version, repository, revisi
     });
     await write("installer", ".installer", {
       InstallerType: cli ? "zip" : "nullsoft",
-      ...(cli ? { NestedInstallerType: "portable", Commands: [aliases[0]], ArchiveBinariesDependOnPath: true } : {
+      ...(cli ? { NestedInstallerType: "portable", Commands: aliases, ArchiveBinariesDependOnPath: true } : {
         Scope: bundle.windows.nsis.installMode === "currentUser" ? "user" : "machine",
         ProductCode: productName,
         AppsAndFeaturesEntries: [{ DisplayName: name, Publisher: name, ProductCode: productName }],

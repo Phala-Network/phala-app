@@ -39,8 +39,9 @@ test("stages the three sibling CLI executables and portable aliases", async () =
       assert.equal(await readFile(path.join(portable, name), "utf8"), name);
     }
 
-    assert.equal(await readlink(path.join(portable, "pap")), "private-ai-proxy");
-    assert.equal(await readlink(path.join(portable, "aci")), "private-ai-proxy");
+    for (const alias of ["phala-app", "pap", "aci"]) {
+      assert.equal(await readlink(path.join(portable, alias)), "private-ai-proxy");
+    }
     const windows = path.join(root, "windows");
     for (const name of binaries) {
       await writeFile(path.join(source, `${name}.exe`), name);
@@ -49,8 +50,9 @@ test("stages the three sibling CLI executables and portable aliases", async () =
     await assert.rejects(stagePortable(windowsOptions), /Missing staged CLI binary .*private-ai-proxy-x86_64-pc-windows-msvc\.exe/);
     await stagePortable({ ...windowsOptions, targetSuffixed: false });
     const shim = await readFile(new URL("../cli/manage/alias.cmd", import.meta.url), "utf8");
-    assert.equal(await readFile(path.join(windows, "pap.cmd"), "utf8"), shim);
-    assert.equal(await readFile(path.join(windows, "aci.cmd"), "utf8"), shim);
+    for (const alias of ["phala-app", "pap", "aci"]) {
+      assert.equal(await readFile(path.join(windows, `${alias}.cmd`), "utf8"), shim);
+    }
 
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -1480,7 +1480,7 @@ fn legacy_aci_alias_output_matches_the_canonical_command() {
 fn completions_and_argument_errors_use_the_invoked_alias() {
     #[cfg(unix)]
     let directory = tempfile::tempdir().unwrap();
-    for name in ["pap", "aci", "private-ai-proxy"] {
+    for name in ["phala-app", "pap", "aci", "private-ai-proxy"] {
         #[cfg(unix)]
         let executable = {
             let alias = directory.path().join(name);

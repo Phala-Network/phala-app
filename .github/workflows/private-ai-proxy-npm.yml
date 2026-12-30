@@ -153,6 +153,7 @@ jobs:
             "private-ai-proxy-linux-x64@file:$GITHUB_WORKSPACE/npm-packages/private-ai-proxy-${VERSION}-linux-x64.tgz" \
             "file:$GITHUB_WORKSPACE/npm-packages/private-ai-proxy-${VERSION}.tgz"
           test "$("$prefix/bin/private-ai-proxy" --version)" = "private-ai-proxy $VERSION"
+          test "$("$prefix/bin/phala-app" --version)" = "private-ai-proxy $VERSION"
           test "$("$prefix/bin/pap" --version)" = "private-ai-proxy $VERSION"
           test "$("$prefix/bin/aci" --version)" = "private-ai-proxy $VERSION"
           "$prefix/bin/pap" app open --help | grep -F -- '--web'

@@ -94,7 +94,7 @@ jobs:
           scripts/install-private-ai-proxy.sh --version "$PREVIOUS" --install-dir "$root" --bin-dir "$bin"
           test "$("$bin/pap" --version)" = "private-ai-proxy $PREVIOUS"
           scripts/install-private-ai-proxy.sh --install-dir "$root" --bin-dir "$bin"
-          for command in pap private-ai-proxy aci; do
+          for command in phala-app pap private-ai-proxy aci; do
             test "$("$bin/$command" --version)" = "private-ai-proxy $LATEST"
           done
           test ! -d "$root/versions/$PREVIOUS"

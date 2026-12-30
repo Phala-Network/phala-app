@@ -1679,7 +1679,8 @@ flock -n "$PAP_TEST_INSTANCE_LOCK" true"#,
         // Existing links can spell the install root through a symlink.
         let old_root = root.join("install alias");
         symlink(&install, &old_root).unwrap();
-        for name in distribution::commands() {
+        // Releases up to 0.17.0 installed no phala-app command.
+        for name in distribution::commands().filter(|&name| name != distribution::PHALA_APP) {
             symlink(
                 old_root.join("versions/0.1.7/private-ai-proxy"),
                 bin.join(name),

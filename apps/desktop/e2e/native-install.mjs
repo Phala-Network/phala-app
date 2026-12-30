@@ -380,7 +380,9 @@ function checkDoctor() {
 }
 
 function checkAliases() {
-  for (const alias of ["private-ai-proxy", "pap", "aci"]) {
+  // Published releases up to 0.17.0 have no phala-app command.
+  const published = tag || fromTag === `desktop-v${version}`;
+  for (const alias of ["private-ai-proxy", "pap", "aci", ...(published ? [] : ["phala-app"])]) {
     const expected = `private-ai-proxy ${version}`;
     if (windows) {
       const extension = alias === "private-ai-proxy" ? "exe" : "cmd";

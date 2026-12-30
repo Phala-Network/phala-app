@@ -21,6 +21,8 @@ mod windows_alias {
     use std::io::{self, Write};
     use std::path::Path;
 
+    use desktop_core::distribution::PHALA_APP;
+
     /// A `.cmd` shim cannot set the executable's `argv[0]`, so it names the
     /// alias it runs as (`%~n0`) in the environment instead, as the npm
     /// launcher and symlinks do through `argv[0]`. The Windows archive ships
@@ -34,6 +36,7 @@ mod windows_alias {
             match install_one(executable, name) {
                 Ok(true) => created.push(name),
                 Ok(false) => {}
+                Err(_) if name == PHALA_APP => {}
                 Err(error) => {
                     for name in created {
                         let _ = fs::remove_file(alias_path(executable, name, "cmd"));
@@ -74,6 +77,7 @@ mod windows_alias {
         for name in desktop_core::distribution::aliases() {
             let alias = alias_path(executable, name, "cmd");
             match fs::symlink_metadata(&alias) {
+                Ok(_) if name == PHALA_APP && !matches(&alias).unwrap_or(false) => {}
                 Ok(_) if matches(&alias)? => existing.push((name, alias)),
                 Ok(_) => return Err(format!("Refusing to remove an unrelated {name}.cmd")),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -87,7 +91,7 @@ mod windows_alias {
     }
 
     pub(super) fn reject_alias_collision(executable: &Path) -> Result<(), String> {
-        for name in desktop_core::distribution::aliases() {
+        for name in required() {
             match fs::symlink_metadata(alias_path(executable, name, "exe")) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Ok(_) => return Err(format!("An existing {name}.exe shadows the {name} alias; remove the conflicting executable or choose a clean directory")),
@@ -105,13 +109,13 @@ mod windows_alias {
 
     #[cfg(windows)]
     pub(super) fn all_match(executable: &Path) -> bool {
-        desktop_core::distribution::aliases()
-            .all(|name| matches(&alias_path(executable, name, "cmd")).unwrap_or(false))
+        required().all(|name| matches(&alias_path(executable, name, "cmd")).unwrap_or(false))
+            && alias_path(executable, PHALA_APP, "cmd").exists()
     }
 
-    #[cfg(windows)]
-    pub(super) fn names() -> impl Iterator<Item = &'static str> {
-        desktop_core::distribution::aliases()
+    /// The aliases that another program's command conflicts with.
+    pub(super) fn required() -> impl Iterator<Item = &'static str> {
+        desktop_core::distribution::aliases().filter(|&name| name != PHALA_APP)
     }
 
     fn alias_path(executable: &Path, name: &str, extension: &str) -> std::path::PathBuf {
@@ -149,6 +153,15 @@ mod windows_alias {
                 assert!(!root.path().join(format!("{name}.cmd")).exists());
             }
             assert!(executable.exists());
+
+            let unrelated = root.path().join("phala-app.cmd");
+            fs::write(&unrelated, b"other").unwrap();
+            install(&executable).unwrap();
+            assert_eq!(fs::read(root.path().join("pap.cmd")).unwrap(), SCRIPT);
+            uninstall(&executable).unwrap();
+            assert!(!root.path().join("pap.cmd").exists());
+            assert_eq!(fs::read(unrelated).unwrap(), b"other");
+
             let alias = root.path().join("pap.cmd");
             fs::write(&alias, b"other").unwrap();
             assert!(install(&executable).is_err());
@@ -180,6 +193,8 @@ mod platform {
         /// Names the path this app had before an update renamed it.
         RenamedLink,
         Executable,
+        /// Another program's `phala-app`.
+        Unrelated,
     }
 
     pub fn status() -> Result<CommandRegistration, String> {
@@ -228,23 +243,7 @@ mod platform {
             );
         }
         let directory = resolve_directory(directory)?;
-        let commands = command_states(&executable, &directory)?;
-        for (path, state) in &commands {
-            if matches!(state, CommandState::Executable) {
-                return Err(format!(
-                    "{} is the executable itself and must be removed by its package or installer",
-                    path.display()
-                ));
-            }
-        }
-        for (path, state) in commands {
-            if matches!(state, CommandState::ManagedLink | CommandState::RenamedLink) {
-                fs::remove_file(&path).map_err(|_| format!("Cannot remove {}", path.display()))?;
-            }
-        }
-        if directory.exists() {
-            sync_directory(&directory)?;
-        }
+        unregister_commands(&executable, &directory)?;
 
         inspect(
             &executable,
@@ -264,7 +263,10 @@ mod platform {
         let installed = command_states(executable, directory)?
             .iter()
             .all(|(_, state)| {
-                matches!(state, CommandState::ManagedLink | CommandState::Executable)
+                matches!(
+                    state,
+                    CommandState::ManagedLink | CommandState::Executable | CommandState::Unrelated
+                )
             });
         Ok(CommandRegistration {
             executable: executable.to_path_buf(),
@@ -282,13 +284,18 @@ mod platform {
         desktop_core::distribution::commands()
             .map(|name| {
                 let path = directory.join(name);
-                command_state(executable, &path).map(|state| (path, state))
+                match command_state(executable, &path) {
+                    Err(_) if name == desktop_core::distribution::PHALA_APP => {
+                        Ok((path, CommandState::Unrelated))
+                    }
+                    state => state.map(|state| (path, state)),
+                }
             })
             .collect()
     }
 
     fn register_commands(executable: &Path, directory: &Path) -> Result<(), String> {
-        // Validate both names before creating either command.
+        // Validate every name before creating any command.
         let commands = command_states(executable, directory)?;
         let mut created: Vec<PathBuf> = Vec::new();
         for (path, state) in commands {
@@ -296,7 +303,9 @@ mod platform {
                 CommandState::Missing => {}
                 CommandState::RenamedLink => fs::remove_file(&path)
                     .map_err(|_| format!("Cannot replace {}", path.display()))?,
-                CommandState::ManagedLink | CommandState::Executable => continue,
+                CommandState::ManagedLink | CommandState::Executable | CommandState::Unrelated => {
+                    continue
+                }
             }
             if symlink(executable, &path).is_err() {
                 for path in created {
@@ -309,6 +318,27 @@ mod platform {
             created.push(path);
         }
         sync_directory(directory)
+    }
+
+    fn unregister_commands(executable: &Path, directory: &Path) -> Result<(), String> {
+        let commands = command_states(executable, directory)?;
+        for (path, state) in &commands {
+            if matches!(state, CommandState::Executable) {
+                return Err(format!(
+                    "{} is the executable itself and must be removed by its package or installer",
+                    path.display()
+                ));
+            }
+        }
+        for (path, state) in commands {
+            if matches!(state, CommandState::ManagedLink | CommandState::RenamedLink) {
+                fs::remove_file(&path).map_err(|_| format!("Cannot remove {}", path.display()))?;
+            }
+        }
+        if directory.exists() {
+            sync_directory(directory)?;
+        }
+        Ok(())
     }
 
     fn command_state(executable: &Path, command_path: &Path) -> Result<CommandState, String> {
@@ -454,7 +484,8 @@ mod platform {
         let directory = PathBuf::from("/usr/local/bin");
         match command_state(executable, &directory.join("private-ai-proxy")) {
             Ok(CommandState::ManagedLink | CommandState::Executable) => Some(directory),
-            Ok(CommandState::Missing | CommandState::RenamedLink) | Err(_) => None,
+            Ok(CommandState::Missing | CommandState::RenamedLink | CommandState::Unrelated)
+            | Err(_) => None,
         }
     }
 
@@ -463,7 +494,8 @@ mod platform {
         let directory = PathBuf::from("/usr/bin");
         match command_state(executable, &directory.join("private-ai-proxy")) {
             Ok(CommandState::ManagedLink | CommandState::Executable) => Some(directory),
-            Ok(CommandState::Missing | CommandState::RenamedLink) | Err(_) => None,
+            Ok(CommandState::Missing | CommandState::RenamedLink | CommandState::Unrelated)
+            | Err(_) => None,
         }
     }
 
@@ -491,7 +523,7 @@ mod platform {
 
         use tempfile::tempdir;
 
-        use super::{command_state, inspect, register_commands, CommandState};
+        use super::{command_state, inspect, register_commands, unregister_commands, CommandState};
 
         fn executable(root: &std::path::Path) -> std::path::PathBuf {
             let executable = root.join("runtime/private-ai-proxy");
@@ -573,6 +605,39 @@ mod platform {
             assert!(error.contains("Refusing to replace unrelated command"));
             assert_eq!(fs::read(directory.join("pap")).unwrap(), b"other");
             assert!(!directory.join("private-ai-proxy").exists());
+        }
+
+        #[test]
+        fn an_existing_registration_gains_phala_app_unless_another_program_has_it() {
+            let root = tempdir().unwrap();
+            let executable = executable(root.path());
+            for taken in [false, true] {
+                let directory = root.path().join(format!("bin-{taken}"));
+                fs::create_dir(&directory).unwrap();
+                for name in ["private-ai-proxy", "pap", "aci"] {
+                    std::os::unix::fs::symlink(&executable, directory.join(name)).unwrap();
+                }
+                let phala_app = directory.join("phala-app");
+                if taken {
+                    fs::write(&phala_app, b"other").unwrap();
+                }
+                let installed = || {
+                    inspect(&executable, &directory, None, false)
+                        .unwrap()
+                        .installed
+                };
+                assert_eq!(installed(), taken);
+                register_commands(&executable, &directory).unwrap();
+                assert!(installed());
+                if taken {
+                    assert_eq!(fs::read(&phala_app).unwrap(), b"other");
+                } else {
+                    assert_eq!(phala_app.canonicalize().unwrap(), executable);
+                }
+                unregister_commands(&executable, &directory).unwrap();
+                assert!(!directory.join("pap").exists());
+                assert_eq!(phala_app.exists(), taken);
+            }
         }
 
         #[test]
@@ -764,7 +829,7 @@ mod platform {
                 ));
             }
         }
-        for alias in windows_alias::names() {
+        for alias in windows_alias::required() {
             if let Some(found) = first_process_path_command(&format!("{alias}.exe")) {
                 if found.parent().and_then(|path| path.canonicalize().ok())
                     != executable.parent().map(Path::to_path_buf)

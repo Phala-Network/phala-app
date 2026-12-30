@@ -15,7 +15,23 @@ export interface ChatHost {
   readPdf?: ReadPdf;
   /**
    * Opens this device's encrypted storage for an account, for what the service
-   * does not get, such as drafts. Without it that lasts until the app closes.
+   * does not get, such as drafts. Called once at each start of the chat.
+   *
+   * - Return `sealedStorage(plainStorage(values, `${account}.`), key)`. It does
+   *   all the sealing; the platform supplies `key` and `values`.
+   * - `key`: AES-256-GCM, random, one for each account, imported as not
+   *   extractable. Its bytes rest only in the system's key store, bound to this
+   *   device: not synced and in no backup. The first call makes it; calls at the
+   *   same time, from two windows too, get the same one.
+   * - `values`: files private to the app, out of backups, without a small limit,
+   *   as they hold pictures. `setItem` replaces a value whole or not at all, and
+   *   resolves once it would survive the app being killed.
+   * - Make a new key only when the key store says that there is none. When it is
+   *   locked, refuses or fails, reject. Never replace a key that may still be
+   *   there, and never keep one anywhere else.
+   * - After a rejection, or without this function, drafts and queued messages
+   *   last until the app closes and nothing is written. That is safe, not an error.
+   * - Log neither key nor values.
    */
   openDevice?: (account: string) => Promise<ChatStorage>;
 }

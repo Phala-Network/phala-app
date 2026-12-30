@@ -168,7 +168,9 @@ pub async fn create_vault(
     subject: &str,
     new: NewVault<'_>,
 ) -> Result<()> {
-    require_recovery(new.wraps)?;
+    if new.wraps.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
     let mut tx = pool.begin().await?;
     sqlx::query("insert into people (issuer, subject) values ($1, $2) on conflict do nothing")
         .bind(issuer)
@@ -428,14 +430,6 @@ pub async fn unusual_people(pool: &PgPool) -> Result<(i64, i64)> {
     .await?)
 }
 
-fn require_recovery(wraps: &[KeyWrap]) -> Result<()> {
-    if wraps.iter().any(|wrap| wrap.kind == WrapKind::Recovery) {
-        Ok(())
-    } else {
-        Err(ErrorKind::InvalidRequest.into())
-    }
-}
-
 impl Writer {
     /// Replaces the account key with every wrap and chat key.
     pub async fn rotate_key(
@@ -453,7 +447,9 @@ impl Writer {
         if !shown.opens(&self.access_verifier) {
             return Err(ErrorKind::Locked.into());
         }
-        require_recovery(wraps)?;
+        if wraps.iter().all(|wrap| wrap.kind != WrapKind::Recovery) {
+            return Err(ErrorKind::InvalidRequest.into());
+        }
         let chats: Vec<Uuid> = sqlx::query_scalar(
             "select id from chats where vault_id = $1 and deleted_at is null order by id",
         )
@@ -525,13 +521,18 @@ impl Writer {
         if wrap.removal_verifier != hex::encode(Sha256::digest(secret)) {
             return Err(ErrorKind::Forbidden.into());
         }
-        let recoveries: i64 = sqlx::query_scalar(
-            "select count(*) from key_wraps where vault_id = $1 and kind = 'recovery'",
+        // One is always left that opens the vault on a new device, and once there is
+        // a recovery code, one of those.
+        let replaceable: bool = sqlx::query_scalar(
+            "select exists (select from key_wraps
+               where vault_id = $1 and id <> $2 and (kind = 'recovery' or $3 = 'passkey'))",
         )
         .bind(self.vault)
+        .bind(id)
+        .bind(wrap.kind)
         .fetch_one(&mut *self.tx)
         .await?;
-        if wrap.kind == WrapKind::Recovery && recoveries == 1 {
+        if !replaceable {
             return Err(ErrorKind::Conflict.into());
         }
         self.store_bytes(-(wrap.wrapped.len() as i64))?;

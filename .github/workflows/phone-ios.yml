@@ -60,12 +60,22 @@ jobs:
           restore-keys: phone-ios-
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with: { version: v0.10.0 }
+      # AXe 2 refuses touches when it has not read the screen within a second, which takes
+      # longer on these Macs. The older one has no such limit, and cannot turn the phone.
       - name: AXe, which touches and reads the simulator's screen
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/axe.tar.gz" https://github.com/cameroncooke/AXe/releases/download/v2.4.1/AXe-macOS-v2.4.1-universal.tar.gz
-          echo "8863d3a5dea5d03347dcea593591556b71dec601b307135e659ac1848eb951bb  $RUNNER_TEMP/axe.tar.gz" | shasum -a 256 -c
-          mkdir "$RUNNER_TEMP/axe" && tar -xzf "$RUNNER_TEMP/axe.tar.gz" -C "$RUNNER_TEMP/axe"
-          dirname "$(find "$RUNNER_TEMP/axe" -name axe -type f -perm +111 | head -1)" >> "$GITHUB_PATH"
+          mkdir "$RUNNER_TEMP/bin"
+          get() {
+            local file="$RUNNER_TEMP/axe-$1.tar.gz" folder="$RUNNER_TEMP/axe-$1"
+            curl -fsSL --retry 3 -o "$file" "https://github.com/cameroncooke/AXe/releases/download/v$1/AXe-macOS-v$1-universal.tar.gz"
+            echo "$2  $file" | shasum -a 256 -c
+            mkdir "$folder" && tar -xzf "$file" -C "$folder"
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$(find "$folder" -name axe -type f -perm +111 | head -1)" > "$RUNNER_TEMP/bin/$3"
+            chmod +x "$RUNNER_TEMP/bin/$3"
+          }
+          get 1.8.0 7b76340b72e90d0f211bc7c4636f15009076eff07acef2f2b632b175debd8834 axe
+          get 2.4.1 8863d3a5dea5d03347dcea593591556b71dec601b307135e659ac1848eb951bb axe-rotate
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Boot the simulator
         run: |
           axe --version

@@ -34,8 +34,8 @@ function Picture([string]$name) {
 }
 
 try {
-  # The first start builds the app's native module.
-  Find 'New chat' 1500 | Out-Null
+  # The first start compiles the program that opens the window, for most of an hour on a small machine.
+  Find 'New chat' 4200 | Out-Null
   $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
   foreach ($light in 1, 0) {
     Set-ItemProperty $theme AppsUseLightTheme $light -Type DWord

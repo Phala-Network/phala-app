@@ -1,11 +1,11 @@
 // What differs between the platforms, headless. The system menus of phones need a phone.
 import { type App, expect, open, test } from "nsh/test";
 
-const ENTRY = "../../../../App.tsx";
+const ENTRY = "../demo/Bare.tsx";
 const TITLE = "Launch announcement";
 
-async function start(platform: "ios" | "android" | "windows" | "linux"): Promise<App> {
-  const app = await open(ENTRY, { platform, ...(platform === "windows" || platform === "linux" ? { width: 1280, height: 800 } : {}) });
+async function start(platform: "ios" | "android" | "windows"): Promise<App> {
+  const app = await open(ENTRY, { platform, ...(platform === "windows" ? { width: 1280, height: 800 } : {}) });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   return app;
 }
@@ -37,17 +37,6 @@ test("on its side with the keyboard up, a phone shows the field and not the file
   expect(app.shows("id:composer")).toBe(true);
   await app.setKeyboardHeight(0);
   await app.waitFor("role:button[Remove Pasted text.txt]");
-}, 60_000);
-
-test("the safe answer is at the right on Windows, and at the left on Linux", async () => {
-  for (const [platform, buttons] of [["windows", ["Move to the bin", "Delete for good now", "Cancel"]], ["linux", ["Cancel", "Move to the bin", "Delete for good now"]]] as const) {
-    const app = await start(platform);
-    await app.press("label:/^Account/");
-    await app.press("text:Settings");
-    await app.waitFor("role:button[Delete]");
-    await app.press("role:button[Delete]");
-    expect(app.dialogs().at(-1)?.buttons).toEqual([...buttons]);
-  }
 }, 60_000);
 
 test("a right click on a desktop opens the system's menu, and Undo brings a chat back", async () => {

@@ -4,6 +4,10 @@
   "version": "0.0.1",
   "locales": ["zh"],
   "entry": "App.tsx",
+  "icon": {
+    "ios": "icon/iphone.png",
+    "android": { "foreground": "icon/android.png", "background": "#CDFA50", "monochrome": "icon/android.png" }
+  },
   "theme": "src/nsh/theme.json",
   "dependencies": {
     "phone-host": { "path": "../../ext/phone-host" },

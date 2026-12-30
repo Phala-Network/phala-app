@@ -22,7 +22,7 @@ async function stage(name, source, build, files) {
 }
 
 const phone = path.join(root, "phone"), probe = path.join(module, "probe");
-await stage("phone", phone, "test", [path.join(phone, "App.tsx")]);
+await stage("phone", phone, "test", [path.join(phone, "App.tsx"), path.join(phone, "icon")]);
 await stage("probe", probe, "probe", [
   path.join(probe, "App.tsx"), path.join(probe, ".cargo"), path.join(root, "../../services/chat/fixtures/sealed.json"),
 ]);

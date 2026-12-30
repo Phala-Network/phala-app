@@ -146,6 +146,12 @@ export function ChatPage(props: {
                   edit: (message) => { endEditing(); editing.set(message); },
                   retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); },
                   chooseModel: choosing.set,
+                  branch: selected().temporary ? undefined : (reply) => {
+                    endEditing();
+                    store.engine.branch(reply.id, t("branch.title", { title: selected().title }));
+                    announce(t("branch.done"));
+                    focusMessage();
+                  },
                   remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) endEditing(); }),
                   quote: (passage) => field?.quote(passage),
                   sayWish: (reply) => { endEditing(); wishing.set(reply); },

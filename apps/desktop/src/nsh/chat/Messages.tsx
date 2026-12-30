@@ -21,6 +21,8 @@ export interface MessageActions {
   sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
   switchVersion: (message: Message, step: number) => void;
+  /** Starts a new chat with everything up to a reply. A temporary chat has no such copy. */
+  branch?: (message: AssistantMessage) => void;
   remove: (message: Message) => void;
   quote: (passage: string) => void;
   openBilling: () => void;
@@ -75,6 +77,10 @@ function More(props: { message: Message; actions: MessageActions }) {
   return (
     <If when={!props.actions.busy()} else={<Action label={t("message.more")} icon={icons.ellipsis} disabled onPress={() => {}} />}>
       <Menu trigger={<MenuButton label={t("message.more")} icon={icons.ellipsis} />}>
+        <If when={props.message.role === "assistant" && textOf(props.message) && props.actions.branch}>
+          <MenuItem label={t("message.branch")} icon={icons.split} onSelect={() => props.actions.branch?.(props.message as AssistantMessage)} />
+          <MenuSeparator />
+        </If>
         <MenuItem label={t("message.delete")} icon={icons.trash} destructive onSelect={() => props.actions.remove(props.message)} />
       </Menu>
     </If>

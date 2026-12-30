@@ -58,6 +58,7 @@ import settings from "./icons/settings.svg";
 import shieldCheck from "./icons/shield-check.svg";
 import shieldX from "./icons/shield-x.svg";
 import shield from "./icons/shield.svg";
+import split from "./icons/split.svg";
 import squarePen from "./icons/square-pen.svg";
 import sun from "./icons/sun.svg";
 import textQuote from "./icons/text-quote.svg";
@@ -126,6 +127,7 @@ export const icons = {
   shield,
   shieldCheck,
   shieldX,
+  split,
   squarePen,
   sun,
   textQuote,

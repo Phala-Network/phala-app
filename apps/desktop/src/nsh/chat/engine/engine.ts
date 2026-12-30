@@ -730,6 +730,26 @@ export function createChatEngine(options: EngineOptions) {
       save(id);
     },
 
+    /** Opens a new chat that starts with a copy of this one, as it is shown, up to a reply. */
+    branch(replyId: string, title: string) {
+      const id = state.selectedId;
+      const conversation = find(id);
+      const path = conversation ? activePath(conversation) : [];
+      const at = path.findIndex((message) => message.id === replyId);
+      if (!conversation || conversation.temporary || at < 0 || streaming(id)) return;
+      let parentId: string | null = null;
+      const messages = path.slice(0, at + 1).filter(({ erased }) => !erased).map((message) => {
+        // Images are kept by their id, and each chat has its own.
+        const parts = message.parts.map((part) => part.type === "image" ? { ...part, id: newId() } : part);
+        const copy = { ...message, id: newId(), parentId, parts };
+        parentId = copy.id;
+        return copy;
+      });
+      const next = { ...empty(), title, messages };
+      show([next, ...state.conversations], next.id);
+      save(next.id);
+    },
+
     /** Shows the version `step` places after (or, negative, before) this one. */
     switchVersion(messageId: string, step: number) {
       const id = state.selectedId;

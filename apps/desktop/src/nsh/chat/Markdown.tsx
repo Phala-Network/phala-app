@@ -86,6 +86,8 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
+        // The code ends before the button that lies over it.
+        codeBlockScroll: CODE_SCROLL,
         codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
         // Without columns of its own the grid makes all alike. The head's look is on its cells, as its row reaches only over the grid's own.
         tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-t-0`,
@@ -96,6 +98,8 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
     />
   );
 }
+
+const CODE_SCROLL = "mr-10 pointer-coarse:mr-(--touch)";
 
 function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
   const { code } = props.block;
@@ -126,6 +130,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
           language: !colored() || (lines.length > COLORED && open()) ? undefined : props.block.language,
         }] }}
         codeBlockActions={[{ id: "copyAll", label: t("message.copyCode") }]}
+        classes={{ codeBlockScroll: CODE_SCROLL }}
         renderCodeBlockAction={() => <Icon source={copied() ? icons.check : icons.copy} size={14} />}
         onCodeBlockAction={() => void copy()}
       />

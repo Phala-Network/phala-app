@@ -59,7 +59,7 @@ try {
     launch();
     assert.equal((await step("samples")).same, true);
     const { state, before, copied } = await step("saved");
-    assert.deepEqual([state, before, copied], ["ready", null, null]);
+    assert.deepEqual([state, before, copied], ["ready", 0, null]);
     assert.equal((await step("signIn")).ok, true);
     assert.equal((await step("confirm")).error, "verification");
     assert.equal((await step("models")).error, "verification");
@@ -71,7 +71,7 @@ try {
   await test("the keys and the sign-in survive a restart, and the app is killed in a reply", async () => {
     launch();
     const { state, before, copied } = await step("saved");
-    assert.deepEqual([state, before, copied], ["ready", "private words 1", "7"]);
+    assert.deepEqual([state, before, copied], ["ready", 1, "7"]);
     for (const secret of ["private words", "mock-token"]) assert.deepEqual(phone.readable(secret), [], `a file has "${secret}"`);
     // Android backs up nothing of the app (allowBackup in nsh.json).
     if (platform === "ios") for (const folder of ["chats", "chat-copy"]) assert.ok(phone.excluded(folder), `backups have ${folder}`);
@@ -162,7 +162,7 @@ try {
     phone.install(app);
     launch();
     const { state, before } = await step("saved");
-    assert.deepEqual([state, before], ["ready", null]);
+    assert.deepEqual([state, before], ["ready", 0]);
     assert.equal((await step("signIn")).ok, true);
   });
 

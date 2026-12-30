@@ -87,7 +87,7 @@ export function BrandMark(props: { source: ImageAsset; large?: boolean; selected
   return <If when={props.source === icons.network} else={
     <Image src={props.source} accessibilityElementsHidden class={props.large ? "size-6 shrink-0" : "size-4 shrink-0"} style={{ objectFit: "contain" }} />
   }>
-    <Icon source={icons.network} muted color={props.selected ? token("primary-foreground") : undefined} />
+    <Icon source={icons.network} muted color={props.selected ? token("brand-foreground") : undefined} />
   </If>;
 }
 

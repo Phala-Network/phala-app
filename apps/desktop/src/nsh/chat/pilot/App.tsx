@@ -9,7 +9,7 @@ import { ChatPage } from "../ChatPage";
 import type { Appearance } from "../SettingsSheet";
 import { createChatStore } from "../store";
 import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleStorage } from "./mock";
-import { sampleService } from "./runs";
+import { sampleService, wait } from "./runs";
 import { samples, suggestions } from "./samples";
 
 const MODEL = "chat.model";
@@ -77,6 +77,7 @@ function Chat(props: {
   const storage = sampleStorage(props.account, props.state, Storage, Date.now());
   const store = createChatStore({
     account: props.account.id,
+    device: Storage,
     transport: sampleService({
       state: () => props.state, storage: Storage, chats: storage,
       models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
@@ -104,6 +105,8 @@ function Chat(props: {
     if (IN_STORAGE.includes(state)) return;
     await store.connect();
     if (IN_REPLY.includes(state)) {
+      // Coming from "Offline", the page checks the hardware by itself as well.
+      while (store.channel().state === "verifying") await wait(50, new AbortController().signal);
       store.engine.create();
       store.engine.send({ text: samples.quadratic.prompt }, store.model());
     } else if (state === "modelGone") store.engine.select("sample-kyoto");

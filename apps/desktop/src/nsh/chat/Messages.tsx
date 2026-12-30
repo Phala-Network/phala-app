@@ -88,10 +88,11 @@ export function Reply(props: {
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
+  const stopping = () => props.message.run.state === "cancelling";
   const text = () => textOf(props.message);
   const parts = () => props.message.parts;
   /** The part being written now. */
-  const active = (index: number) => streaming() && index === parts().length - 1;
+  const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
   /** Why the reply ends early, when it can go on from there. */
   const early = () => props.message.truncated ? "The reply reached the model's length limit."
     : props.message.status === "interrupted" ? "The service lost this reply before it was finished." : undefined;
@@ -107,8 +108,9 @@ export function Reply(props: {
       <Each of={parts().map((_, index) => index)}>
         {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} />}
       </Each>
-      <If when={streaming() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
+      <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text="Reconnecting. The reply continues in the meantime." /></If>
+      <If when={stopping()}><Note text="Stopping this reply." /></If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />

@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, network, signal } from "nsh";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
-import type { ChatStorage } from "./engine/storage";
+import type { ChatStorage, KeyValues } from "./engine/storage";
 import { nearlyFull } from "./engine/history";
 import { activePath } from "./engine/tree";
 import type { Attachment, ChatModel, ChatState, ChatTransport } from "./engine/types";
@@ -10,6 +10,8 @@ export interface ChatStoreOptions {
   storage: ChatStorage;
   /** The account's id at the service. */
   account: string;
+  /** This device's own storage. It holds no content. */
+  device: KeyValues;
   /** The model chosen last, for a new chat. */
   model?: string;
   onModelChange?: (id: string) => void;
@@ -36,6 +38,7 @@ export function createChatStore(options: ChatStoreOptions) {
     transport: options.transport,
     storage: options.storage,
     account: options.account,
+    device: options.device,
     onChange: (state) => publish(state),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
@@ -121,6 +124,8 @@ export function createChatStore(options: ChatStoreOptions) {
     /** Whether the next message may be more than the model reads. */
     nearlyFull: computed(() => nearlyFull(messages(), selectedModel())),
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
+    /** Whether the service has yet to confirm a stop. */
+    stopping: computed(() => messages().some((message) => message.role === "assistant" && message.run.state === "cancelling")),
     ready: computed(() => online() && !selected().body && state().channel.state === "verified" && Boolean(selectedModel())),
   };
 }

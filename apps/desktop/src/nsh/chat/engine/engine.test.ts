@@ -5,7 +5,7 @@ import { groupConversations, nearlyFull, searchConversations, toJson, toMarkdown
 import { displayMath } from "./markdown";
 import { applyEvent, beginRun } from "./reply";
 import { sseData } from "./sse";
-import { type ChatStorage, memoryStorage, memoryValues, plainStorage } from "./storage";
+import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { decode, encode, recordsOf } from "./stored";
 import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { chatModels, contextOf } from "./wire";
@@ -131,11 +131,11 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
   return { transport, storage, chats, requests: runs, cancelled, failures, refused };
 }
 
-async function ready(options: { client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof scripted> } = {}) {
+async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof scripted> } = {}) {
   const service = options.service ?? scripted(options.verify, options.storage);
   const { transport, requests, cancelled, failures } = service;
   const storage = options.client?.(service.storage) ?? service.storage;
-  const engine = createChatEngine({ transport, storage, account: "account", onChange: () => {}, retryDelay: () => 1, silence: options.silence });
+  const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, retryDelay: () => 1, silence: options.silence });
   await Promise.all([engine.verify(), engine.load()]);
   const conversation = () => engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!;
   const messages = () => activePath(conversation());
@@ -371,7 +371,8 @@ test("a refused start is an error, and a stop that cannot be delivered is tried 
     return cancel(id);
   };
   engine.stop();
-  expect([last().status, last().run.state]).toEqual(["stopped", "cancelling"]);
+  expect([last().status, last().run.state]).toEqual(["streaming", "cancelling"]);
+  expect(engine.send({ text: "two" }, "m")).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 30));
   expect([tries, last().run.state, requests.length]).toEqual([3, "over", 1]);
 });
@@ -428,6 +429,34 @@ test("only the service writes a reply while its run goes on, and the stored one 
   await settle();
   await engine.saved();
   expect([textOf(last()), last().status, last().truncated, service.refused, engine.state().history.unsaved]).toEqual(["Half and half", "done", true, [], undefined]);
+});
+
+test("a stop made offline outlives a restart, and is forgotten once the run ended", async () => {
+  const device = memoryValues();
+  const before = await ready({ device });
+  before.engine.send({ text: "one" }, "m");
+  await settle();
+  const [run] = before.requests;
+  run!.push({ type: "text", text: "Once" });
+  await settle();
+  const { cancel } = before.service.transport;
+  before.service.transport.cancel = async () => { throw new ChatError("network", "Offline."); };
+  before.engine.stop();
+  await settle();
+  before.engine.dispose();
+  run!.push({ type: "text", text: " upon" });
+  expect(await device.keys()).toEqual([`chat.stop.account.${run!.turn.id}`]);
+
+  const after = await ready({ device, service: before.service });
+  after.engine.select(before.conversation().id);
+  await settle();
+  expect([after.last().status, after.last().run.state, before.cancelled]).toEqual(["streaming", "cancelling", []]);
+  before.service.transport.cancel = cancel;
+  after.engine.reconnect();
+  await settle();
+  await after.engine.saved();
+  expect([textOf(after.last()), after.last().status, after.last().run.state]).toEqual(["Once upon", "stopped", "over"]);
+  expect([await device.keys(), after.service.refused]).toEqual([[], []]);
 });
 
 test("a message stopped before the service took it is kept, and never sent", async () => {

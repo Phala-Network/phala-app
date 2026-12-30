@@ -4,7 +4,7 @@ import records from "../../../../../../services/chat/fixtures/records.json" with
 import runs from "../../../../../../services/chat/fixtures/runs.json" with { type: "json" };
 import { createChatEngine } from "./engine";
 import { applyEvent, beginRun } from "./reply";
-import { memoryStorage } from "./storage";
+import { memoryStorage, memoryValues } from "./storage";
 import { decode, encode } from "./stored";
 import type { AssistantMessage, ChatTransport, RunEvent } from "./types";
 
@@ -46,7 +46,7 @@ for (const run of runs) {
       },
       check: async () => ({ state: "verified" }),
     };
-    const engine = createChatEngine({ transport, storage, account: "account", onChange: () => {} });
+    const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
     await Promise.all([engine.verify(), engine.load()]);
     await settle();
     await engine.saved();
@@ -73,7 +73,7 @@ test("contract: records are read, and written back without losing what this vers
     verify: async () => {}, listModels: async () => [], cancel: async () => {}, start: async () => ({ startedAt: 0, created: true }),
     follow: async function* () {}, check: async () => ({ state: "verified" }),
   };
-  const engine = createChatEngine({ transport, storage, account, onChange: () => {} });
+  const engine = createChatEngine({ transport, storage, account, device: memoryValues(), onChange: () => {} });
   await Promise.all([engine.verify(), engine.load()]);
   engine.setInstructions("Answer in French.");
   const { id } = engine.state().conversations.find(({ title }) => title === "A greeting")!;

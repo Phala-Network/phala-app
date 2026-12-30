@@ -155,7 +155,7 @@ export interface RunProgress {
   at: number;
   /**
    * Until it is `over`, only the service writes the stored reply.
-   * `cancelling`: the user stopped the reply here, and the service has not confirmed it yet.
+   * `cancelling`: the user stopped the reply here, and the service has not confirmed it yet. Never stored with the reply.
    */
   state: "open" | "cancelling" | "over";
 }

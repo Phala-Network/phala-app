@@ -127,7 +127,7 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
           <If when={store.streaming()} else={<IconButton primary label="Send" icon={icons.arrowUp} disabled={!canSend()} onPress={send} />}>
-            <IconButton label="Stop the reply" icon={icons.circleStop} onPress={store.engine.stop} />
+            <IconButton label={store.stopping() ? "Stopping the reply" : "Stop the reply"} icon={icons.circleStop} disabled={store.stopping()} onPress={store.engine.stop} />
           </If>
         </View>
       </View>

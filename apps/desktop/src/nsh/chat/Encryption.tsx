@@ -35,7 +35,19 @@ const STATES: Record<Verification["state"], { label: string; title: string; text
   },
 };
 
-const REPLY_FAILED = "This device could not verify the secure hardware for this reply. Do not rely on it being private.";
+/**
+ * What is known about a reply. The service compares the receipt with the text,
+ * and this device checks the service and the receipt: say no more than that.
+ */
+const REPLY: Record<Verification["state"], { title: string; text: string }> = {
+  verifying: { title: "Checking this reply", text: "This device is checking the signed receipt for this reply." },
+  verified: {
+    title: "From verified hardware",
+    text: "The service, which this device checked, confirmed that this reply came from verified hardware.",
+  },
+  failed: { title: "Verification failed", text: "This device could not verify the secure hardware for this reply. Do not rely on it being private." },
+  unreachable: { title: "Not checked yet", text: "This device could not check the signed receipt for this reply, because the service did not answer." },
+};
 
 export function EncryptionLock(props: {
   verification: Verification;
@@ -47,7 +59,7 @@ export function EncryptionLock(props: {
 }) {
   const open = signal(false);
   const state = () => STATES[props.verification.state];
-  const text = () => props.scope === "reply" && props.verification.state === "failed" ? REPLY_FAILED : state().text;
+  const about = () => (props.scope === "reply" ? REPLY : STATES)[props.verification.state];
   return (
     <>
       <PressTarget
@@ -61,11 +73,11 @@ export function EncryptionLock(props: {
         </If>
       </PressTarget>
       <If when={open()}>
-        <Sheet open title={state().title} onClose={() => open.set(false)}>
+        <Sheet open title={about().title} onClose={() => open.set(false)}>
           <View class="gap-3">
             <View class="flex-row gap-3">
               <View class="pt-0.5"><Icon source={state().icon} size={20} color={toneColor(state().tone)} /></View>
-              <Text class="min-w-0 flex-1 text-sm leading-6 text-foreground">{text()}</Text>
+              <Text class="min-w-0 flex-1 text-sm leading-6 text-foreground">{about().text}</Text>
             </View>
             <If when={props.verification.detail}>{(detail) => <Muted text={detail()} />}</If>
             <If when={props.sample}>{(sample) => (

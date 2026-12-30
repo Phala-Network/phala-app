@@ -72,7 +72,7 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
       renderCodeBlock={props.folds && ((block) => <CodeBlock block={block} folds={props.folds!} />)}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
-      onLinkPress={({ url }) => { if (!url.startsWith("#")) openLink(url); }}
+      onLinkPress={({ url }) => openLink(url)}
       markdown={citeSources(displayMath(props.text), props.sources ?? [])}
       options={{ streaming: props.streaming }}
       streamingCaret={props.streaming ? <Caret /> : undefined}

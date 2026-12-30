@@ -6,5 +6,5 @@ import { voices } from "../read-aloud-web";
 import { speech } from "../speech-web";
 import { ChatDemo, readChoices } from "./Demo";
 
-const { model } = await readChoices();
-await start((appearance) => <ChatDemo host={{ readPdf, openDevice, speech, voices }} model={model} appearance={appearance} />);
+// No top-level await: see `src/nsh/App.tsx`.
+void readChoices().then(({ model }) => start((appearance) => <ChatDemo host={{ readPdf, openDevice, speech, voices }} model={model} appearance={appearance} />));

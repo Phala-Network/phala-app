@@ -3,7 +3,7 @@ import { Picker, type PickedFile } from "nsh";
 import { readFile, stat } from "fs/promises";
 import { DocumentError, type DocumentText, fit, numbered, type PdfOptions, type ReadPdf, sizeOf, tidy } from "./documents/document";
 import { readOffice } from "./documents/office";
-import { toBase64 } from "./engine/sealed";
+import { toBase64 } from "./service/bytes";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
 import { isHeic, withoutMetadata } from "./image-metadata";
@@ -70,7 +70,7 @@ export async function pickFiles(limit: number): Promise<Source[]> {
     : { name: file.name, type: file.type, size: file.size, read: async () => new Uint8Array() });
 }
 
-export interface ReadOptions extends PdfOptions {
+interface ReadOptions extends PdfOptions {
   /** Without it, PDFs cannot be read here. */
   readPdf?: ReadPdf;
 }

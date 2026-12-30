@@ -5,6 +5,7 @@ import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { citeSources } from "./engine/markdown";
+import { proofOf } from "./engine/reply";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
@@ -154,7 +155,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   );
 }
 
-export type Unfolded = ReturnType<typeof createUnfolded>;
+type Unfolded = ReturnType<typeof createUnfolded>;
 
 /** Which thoughts and searches are shown whole, by message and place among its parts. List cells are reused, so it is kept outside of them. */
 export function createUnfolded() {
@@ -222,7 +223,7 @@ export function Reply(props: {
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
-        <If when={props.message.verification}>
+        <If when={proofOf(props.message)}>
           {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />}
         </If>
       </View>

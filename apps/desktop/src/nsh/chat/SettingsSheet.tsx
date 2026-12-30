@@ -4,8 +4,6 @@ import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } fr
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
-import { AskSetting } from "./AskSetting";
-import { askOffer } from "./AskWindow";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, languageOptions } from "../language";
 import { t } from "./i18n";
@@ -46,6 +44,7 @@ export function SettingsSheet(props: {
   onClose: () => void;
 }) {
   const { store } = props;
+  const AskSetting = store.askWindow?.Setting;
   const before = store.settings().instructions;
   const instructions = signal(before);
   // Like the other settings, they hold without a button of their own.
@@ -106,7 +105,7 @@ export function SettingsSheet(props: {
                 options={[{ value: "send", label: t("settings.enter.send") }, { value: "newline", label: t("settings.enter.newline") }]} />
             </SettingRow>
           </If>
-          <If when={askOffer()}><AskSetting /></If>
+          {AskSetting && <AskSetting />}
           <If when={noticePermission()}>
             {(permission) => (
               <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>

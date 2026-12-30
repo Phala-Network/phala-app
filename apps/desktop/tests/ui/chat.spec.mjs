@@ -143,7 +143,7 @@ test("a reply is read by a voice on the device, and never by a remote one", asyn
 
   // The voice is gone before the next words: they are not said by another.
   await page.evaluate((voices) => { window.setVoices(voices); window.endUtterance(); }, [REMOTE]);
-  await expect(page.getByText("This reply could not be read aloud.")).toBeVisible();
+  await expect(page.getByText("This reply could not be read aloud.", { exact: true })).toBeVisible();
   await expect(stop).toHaveCount(0);
   expect((await said()).filter((line) => !line.startsWith("Samantha"))).toEqual([]);
 

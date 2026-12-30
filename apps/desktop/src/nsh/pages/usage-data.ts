@@ -1,5 +1,5 @@
 import type { UsagePage } from "../../shared/contracts";
-import { formatDay } from "../../shared/lib/format";
+import { formatDay, type UsageMetric } from "../../shared/lib/format";
 import { t } from "../i18n";
 
 export const DATE_PRESETS = ["24h", "7d", "30d", "90d", "all"] as const;
@@ -41,7 +41,6 @@ export function usageDateLabel(range: UsageRange): string {
   return from && to ? `${formatDay(from.getTime())} – ${formatDay(to.getTime())}` : t("usage.customRange");
 }
 
-export type UsageMetric = "tokens" | "cost" | "requests";
 
 /** The theme's `chart-1`…`chart-10` tokens; unknown and other models take `chart-other`. */
 const SERIES_COLORS = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "chart-8", "chart-9", "chart-10"] as const;

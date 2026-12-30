@@ -23,7 +23,7 @@ export interface Kept {
   queue: readonly Queued[];
 }
 
-export interface DraftsOptions {
+interface DraftsOptions {
   /** Of this device only, and encrypted. Each place is a chat of its own in it. */
   storage: ChatStorage;
   /** Whether a chat has stored this message. */

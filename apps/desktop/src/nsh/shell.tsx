@@ -145,7 +145,7 @@ function PageContent(props: { children: JSX.Element }) {
 }
 
 /** Chat, as an entry adds it. It stays mounted, so a draft survives a look at another page. */
-export type ChatView = (props: { active: () => boolean; /** Brings it to the front. */ show: () => void }) => JSX.Element;
+type ChatView = (props: { active: () => boolean; /** Brings it to the front. */ show: () => void }) => JSX.Element;
 export interface Chat {
   view: ChatView;
   /** Its menu in the menu bar of macOS. `show` brings its page to the front. */

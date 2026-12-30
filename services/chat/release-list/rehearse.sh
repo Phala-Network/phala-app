@@ -275,7 +275,7 @@ signs ada 1
 event_is yes
 merge
 ci_signs
-client_sees "no gateway release is listed"
+client_sees "no release is listed"
 may_roll_out gateway-stable-2026-12-24 no
 
 step "A stolen CI key: the thief signs a timestamp far ahead, the holders replace the key"
@@ -300,7 +300,7 @@ timestamp.to_file(path)
 END
 }
 thief_signs
-client_sees "no gateway release is listed"
+client_sees "no release is listed"
 ci_signs
 client_sees "Rollback"
 rm "$work/online-test-key"
@@ -335,7 +335,7 @@ signs dee 1
 event_is yes
 merge
 ci_signs
-client_sees "no gateway release is listed"
+client_sees "no release is listed"
 thief_signs
 client_sees "Error: List("
 

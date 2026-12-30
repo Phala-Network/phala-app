@@ -36,14 +36,14 @@ export interface RecordCipher {
   openBlob(key: Uint8Array, place: BlobPlace, sealed: Uint8Array): Promise<Uint8Array>;
 }
 
-export interface RecordPlace {
+interface RecordPlace {
   vault: string;
   chat: string;
   record: string;
   revision: number;
 }
 
-export type BlobPlace = Omit<RecordPlace, "record" | "revision"> & { blob: string };
+type BlobPlace = Omit<RecordPlace, "record" | "revision"> & { blob: string };
 
 /** A gateway's report, and the nonce it answers. */
 export interface GatewayReport {
@@ -56,6 +56,17 @@ export interface Releases {
   service: readonly object[];
   /** The gateways' that may have signed a receipt. */
   gateway: readonly object[];
+}
+
+/** What the signed list says, until it expires. */
+export interface ListedReleases extends Releases {
+  expires: number;
+}
+
+/** Where the list is, and the root metadata that makes it believable. */
+export interface ReleaseList {
+  url: string;
+  root: object;
 }
 
 export interface ServicePlatform {
@@ -75,6 +86,11 @@ export class NotVerified extends ChatError {
     this.check = checks.find(({ passed }) => !passed)?.id;
   }
 }
+
+/** There is no list of releases that holds. */
+export const unreadableList = (reason: string, unreachable: boolean) => unreachable
+  ? new ChatError("network", "The signed list of releases could not be reached.")
+  : new NotVerified(`The signed list of releases cannot be used: ${reason}`);
 
 /** What an error of the channel leaves open: whether the request arrived. The web's verifier and the native module name them alike. */
 export function channelError({ code, status, message }: { code?: unknown; status?: unknown; message: string }, proof?: Pick<ChannelProof, "checks">): ChatError {

@@ -24,6 +24,9 @@ export const askKeys = {
   },
 };
 
+/** Whether the system gave the keys to the app. */
+export const refused = signal(false);
+
 /** The keys while they are chosen: the ones there are would open the window. */
 export const choosing = signal(false);
 

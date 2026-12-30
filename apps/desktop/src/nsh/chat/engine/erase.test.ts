@@ -1,15 +1,13 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { decode, encode, encodeMessage, recordsOf } from "./stored";
 import { activePath, textOf, versionsOf } from "./tree";
-import { ChatError, type ChatTransport, type Conversation, type Message, type MessagePart } from "./types";
+import { ChatError, type Conversation, type Message, type MessagePart } from "./types";
 import { contextOf } from "./wire";
 
-const transport: ChatTransport = {
-  verify: async () => {}, listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
-  start: () => Promise.reject(new ChatError("network", "None.")), follow: () => { throw new ChatError("network", "None."); }, cancel: async () => {},
-};
+const transport = idleService();
 const user = (id: string, parentId: string | null, createdAt: number, ...parts: MessagePart[]): Message =>
   ({ role: "user", id, parentId, createdAt, parts: [...parts, { type: "text", text: `Question ${id}` }] });
 const reply = (id: string, parentId: string, createdAt: number): Message => ({

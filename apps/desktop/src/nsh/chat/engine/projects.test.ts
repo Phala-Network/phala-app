@@ -1,25 +1,23 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine, type ProjectDraft } from "./engine";
+import { idleService } from "./idle-service";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath } from "./tree";
-import { CHANNEL_CHECKS, type ChatTransport, type Turn } from "./types";
+import type { Turn } from "./types";
 import { contextOf } from "./wire";
 
 const file = (id: string, text?: string): ProjectDraft["files"][number] => ({ id, name: `${id}.txt`, mediaType: "text/plain", size: 9, textSize: 9, text });
 
 async function device(storage: ChatStorage) {
   const sent: Turn[] = [];
-  const transport: ChatTransport = {
-    verify: async (_signal, report) => report({ at: 1, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
-    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
+  const transport = idleService({
     async start(turn) {
       sent.push(turn);
       for (const record of turn.store!.records) await storage.write(record);
       return { startedAt: 1, created: true };
     },
     async *follow() { yield { cursor: 1, at: 1, event: { type: "end", state: "done" } }; },
-    cancel: async () => {},
-  };
+  });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (text: string) => {

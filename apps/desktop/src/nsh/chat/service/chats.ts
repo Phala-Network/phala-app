@@ -23,7 +23,7 @@ interface WireChat extends Partial<WrappedKey> {
 const WAIT = 50;
 
 /** In place of a chat's id, all chats with all their records. */
-const ALL = "*";
+const ALL = "all";
 /** How many dates the service takes at once. */
 const DATES = 1000;
 
@@ -46,7 +46,7 @@ interface Changes {
 }
 
 /** What `RunStart.store` holds of a turn. */
-export interface SealedTurn {
+interface SealedTurn {
   chat_id: string;
   chat_key: string;
   new_chat?: WrappedKey;
@@ -76,6 +76,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const { send, ask } = service;
 
   // --- The copy ---
+  // Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
   const cursorAt = (chat = "") => `cursor/${chat}`;
   const chatAt = (chat: string) => `chat/${chat}`;
   const recordAt = (chat: string, id = "") => `record/${chat}/${id}`;

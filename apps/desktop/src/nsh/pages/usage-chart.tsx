@@ -3,10 +3,10 @@
 import { computed, signal, Text, token, View, windowSize, type JSX } from "nsh";
 import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
 import type { UsagePage } from "../../shared/contracts";
-import { formatCompact, formatCount, formatMoney } from "./format";
-import { modelChartData, parseDay, type ChartRow, type UsageMetric } from "./usage-data";
+import { formatCompact } from "./format";
+import { modelChartData, parseDay, type ChartRow } from "./usage-data";
 import { t } from "../i18n";
-import { inLanguage } from "../../shared/lib/format";
+import { formatUsageValue, inLanguage, type UsageMetric } from "../../shared/lib/format";
 
 const shortDay = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }));
 const shortMonth = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", year: "numeric" }));
@@ -18,10 +18,6 @@ export function UsageChartPlaceholder(): JSX.Element {
     <View class={`${PLOT_SIZE} rounded-md bg-muted`} />
     <View class="h-4 w-24 rounded-md bg-muted" />
   </View>;
-}
-
-export function formatUsageValue(metric: UsageMetric, value: number): string {
-  return metric === "cost" ? formatMoney(value) : formatCount(value);
 }
 
 function periodLabel(period: string, monthly: boolean): string {

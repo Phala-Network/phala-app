@@ -3,7 +3,7 @@
 // The picture's own data is copied as it is; only what is known to be needed to
 // show it stays: its colours, its animation and which side is up.
 
-export interface Picture {
+interface Picture {
   type: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
   bytes: Uint8Array;
 }

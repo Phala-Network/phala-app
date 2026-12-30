@@ -13,7 +13,7 @@ const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
 ]);
 
 /** The service refused. */
-export class ServiceError extends ChatError {
+class ServiceError extends ChatError {
   /** The service's own word, also where the chat has no kind for it: `locked`, `resync`, `wrongInstance`. */
   readonly code: string;
   readonly answer: Readonly<Record<string, any>>;
@@ -31,6 +31,8 @@ export const refusedWith = (error: unknown, code: string): error is ServiceError
 export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
   /** Sent as JSON, unless it is bytes. */
   body?: object | Uint8Array;
+  /** The media type of the bytes, if they are not sealed data. */
+  type?: string;
   /** The access secret of the vault meant. */
   secret?: string;
   /** Another instance than the usual one. */
@@ -47,19 +49,21 @@ export function createService(platform: ServicePlatform, address: string) {
   let home: Promise<string> | undefined;
 
   /** The list is not trusted: whichever instance is used proves itself first. */
-  const choose = async (): Promise<string> => {
-    let listed: { url: string; accepting: boolean }[];
+  const list = async (origin: string): Promise<{ url: string; accepting: boolean }[]> => {
     try {
-      const answer = await fetch(new URL("/v1/instances", address), { credentials: "omit", signal: AbortSignal.timeout(TIME_LIMIT) });
-      listed = (await answer.json()).instances;
+      const answer = await fetch(new URL("/v1/instances", origin), { credentials: "omit", signal: AbortSignal.timeout(TIME_LIMIT) });
+      const { instances }: { instances: { url: string; accepting: boolean }[] } = await answer.json();
+      return instances.filter(({ url }) => new URL(url).protocol === new URL(address).protocol);
     } catch {
       throw new ChatError("network", "The service could not be reached.");
     }
-    const usable = listed.filter(({ url }) => new URL(url).protocol === new URL(address).protocol);
-    const open = usable.filter(({ accepting }) => accepting);
-    const from = open.length ? open : usable;
-    if (!from.length) throw new ChatError("service", "The service has no instance now.");
-    return from[Math.floor(Math.random() * from.length)]!.url;
+  };
+  const oneOf = (listed: readonly { url: string }[]) => listed[Math.floor(Math.random() * listed.length)]?.url;
+  const choose = async (): Promise<string> => {
+    const listed = await list(address);
+    const chosen = oneOf(listed.filter(({ accepting }) => accepting)) ?? oneOf(listed);
+    if (!chosen) throw new ChatError("service", "The service has no instance now.");
+    return chosen;
   };
   const instance = () => home ??= choose().catch((error) => {
     home = undefined;
@@ -71,14 +75,14 @@ export function createService(platform: ServicePlatform, address: string) {
     return channel;
   };
 
-  const send = async ({ method, path, body, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
+  const send = async ({ method, path, body, type, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
     const origin = other ?? await instance();
     const bytes = body instanceof Uint8Array;
     let reply: SealedReply;
     try {
       reply = await channelTo(origin).send({
         method, path,
-        headers: { ...(body && { "content-type": bytes ? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }) },
+        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }) },
         body: body && (bytes ? body : utf8(JSON.stringify(body))),
       }, signal ?? AbortSignal.timeout(TIME_LIMIT));
     } catch (error) {
@@ -101,6 +105,15 @@ export function createService(platform: ServicePlatform, address: string) {
     send,
     /** Sends, and reads the answer's JSON. */
     ask: async <T>(ask: Ask): Promise<T> => JSON.parse(fromUtf8(await readAll((await send(ask)).body))),
+    /** After a refused run: goes to another instance if this one takes none before its update, which only it knows. False when it stays. */
+    async leaveDraining(): Promise<boolean> {
+      const from = await instance();
+      const listed = await list(from);
+      if (listed.find(({ url }) => url === from)?.accepting !== false) return false;
+      const next = oneOf(listed.filter(({ url, accepting }) => url !== from && accepting));
+      if (next) home = Promise.resolve(next);
+      return Boolean(next);
+    },
     /** Checks the service anew, even if it passed before. */
     async verify(signal: AbortSignal, report: (proof: ChannelProof) => void) {
       home = undefined;

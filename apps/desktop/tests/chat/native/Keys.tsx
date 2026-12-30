@@ -1,15 +1,15 @@
 // The ways to the account key that no page offers yet, against the service as it is.
 // Shows "Passed", or what went wrong.
-import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords } from "chat-host";
+import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases } from "chat-host";
 import { mount, signal, Text } from "nsh";
 import { nativeVaultDevice, type SealedValues } from "./src/nsh/chat/device-native";
 import { randomBytes } from "./src/nsh/chat/service/bytes";
 import { type KeyWrap, unwrapAccountKey, wrapAccountKey } from "./src/nsh/chat/service/keys";
-import { nativePlatform } from "./src/nsh/chat/service/platform-native";
+import { nativePlatform, nativeReleases } from "./src/nsh/chat/service/platform-native";
 import { createVaultStore, type Passkeys, type VaultState, type VaultStore } from "./src/nsh/chat/vault-store";
 import service from "./service.json";
 
-const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords };
+const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
 const device = () => {
   const kept = new Map<string, string>();
   const files: SealedValues = {
@@ -48,7 +48,7 @@ async function reach<S extends VaultState["state"]>(store: VaultStore, state: S,
 const check = (what: string, holds: boolean) => { if (!holds) throw new Error(what); };
 
 async function run() {
-  const platform = nativePlatform(host, service.releases);
+  const platform = nativePlatform(host, nativeReleases(host, service.releases));
   const newDevice = () => createVaultStore({ account: "keys-test", name: "Test", address: service.address, platform, device: device(), passkeys });
   const chat = crypto.randomUUID();
 
@@ -76,7 +76,7 @@ async function run() {
   check("The earlier code counts until the new one is saved.", (await there.session.storage.heads()).length === 1);
   await one.codeSaved();
   const replaced = await reach(one, "open", ({ code }) => !code);
-  check("The new key reads the chats.", (await replaced.session.storage.records(chat))[0]?.data === "kept");
+  check("The new key reads the chats.", (await replaced.session.storage.records([chat]))[0]?.data === "kept");
   await replaced.session.storage.write({ chat, id: chat, revision: 2, data: "changed" });
 
   // The other device notices with its next request, and its copy opens with the new code.

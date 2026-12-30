@@ -34,9 +34,18 @@ test("on its side with the keyboard up, a phone shows the field and not the file
   await app.waitFor("role:button[Remove Pasted text.txt]");
   await app.setKeyboardHeight(240);
   expect(app.shows("role:button[Remove Pasted text.txt]")).toBe(false);
-  expect(app.shows("id:composer")).toBe(true);
+  // One line, and sending beside it, above the keyboard.
+  for (const text of ["", "One.\n\nTwo.\n\nThree."]) {
+    await app.clear("id:composer");
+    await app.type("id:composer", text);
+    const field = app.layout("id:composer");
+    const send = app.layout("role:button[Send]");
+    if (!field || !send) throw new Error("not on screen");
+    expect([field.height <= 48, send.x >= field.x + field.width, send.y + send.height <= 393 - 240]).toEqual([true, true, true]);
+  }
   await app.setKeyboardHeight(0);
   await app.waitFor("role:button[Remove Pasted text.txt]");
+  await app.waitFor("label:/^Model/");
 }, 60_000);
 
 test("a right click on a desktop opens the system's menu, and Undo brings a chat back", async () => {

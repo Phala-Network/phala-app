@@ -1,6 +1,6 @@
 // Development and preview builds of the desktop app: Chat first, for now with
 // sample replies, then the pages of `App.tsx`. Releases never use this entry.
-import { askEntry } from "./chat/AskWindow";
+import { askEntry, askWindow } from "./chat/AskWindow";
 import { deviceValues, openNativeDevice } from "./chat/device-native";
 import { pdfReader } from "./chat/documents/pdf-native";
 import { restorePreferences } from "./chat/preferences";
@@ -13,5 +13,5 @@ import { start } from "./shell";
 
 const [{ model }, { ChatValues, LocalSpeech, LocalVoices, Microphone }] = await Promise.all([readChoices(), import("chat-host"), restorePreferences()]);
 start({ menu: chatMenu, tray: askEntry, view: (props) => (
-  <ChatDemo model={model} active={props.active} show={props.show} host={{ saveFile: api.saveFile, readPdf: api.readPdf && pdfReader(api.readPdf), speech: nativeSpeech(Microphone, LocalSpeech), voices: nativeVoices(LocalVoices), openDevice: openNativeDevice(deviceValues(ChatValues)) }} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
+  <ChatDemo model={model} active={props.active} show={props.show} host={{ askWindow, saveFile: api.saveFile, readPdf: api.readPdf && pdfReader(api.readPdf), speech: nativeSpeech(Microphone, LocalSpeech), voices: nativeVoices(LocalVoices), openDevice: openNativeDevice(deviceValues(ChatValues)) }} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
 ) });

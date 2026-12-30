@@ -13,7 +13,7 @@ import {
   type ChatSettings, type FilePart, type Memory, type Message, type MessagePart, type Project, type ProjectFile, type WholeProject, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
 } from "./types";
 
-export interface EngineOptions {
+interface EngineOptions {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -72,7 +72,7 @@ const PASSING: ReadonlySet<ChatErrorKind> = new Set(["network", "interrupted", "
 type End = Extract<ReplyEvent, { type: "end" }>;
 
 /** What a new chat is besides an ordinary one. */
-export type NewChat = Pick<Conversation, "temporary" | "project">;
+type NewChat = Pick<Conversation, "temporary" | "project">;
 
 /** The text of a file is there only when it is new. */
 export type ProjectDraft = Pick<Project, "name" | "instructions"> & { files: readonly (ProjectFile & { text?: string })[] };
@@ -828,9 +828,9 @@ export function createChatEngine(options: EngineOptions) {
       let fresh: Conversation[] = [];
       const refused: { title: string; kind: ChatErrorKind }[] = [];
       let over = false;
-      /** Not one by one, as each change draws the list again. */
+      /** Not one by one, as each change draws the list again. A live update may have listed some already. */
       const list = () => {
-        publish({ ...state, conversations: [...state.conversations, ...fresh] });
+        publish({ ...state, conversations: [...state.conversations, ...fresh.filter(({ id }) => !find(id))] });
         fresh = [];
       };
       /** False when the service takes no more. */

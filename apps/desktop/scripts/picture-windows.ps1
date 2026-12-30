@@ -34,8 +34,8 @@ function Picture([string]$name) {
 }
 
 try {
-  # The first start compiles the program that opens the window, for most of an hour on a small machine.
-  Find 'New chat' 4200 | Out-Null
+  # The first start compiles the program that opens the window, for about ten minutes on a small machine.
+  Find 'New chat' 2400 | Out-Null
   $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
   foreach ($light in 1, 0) {
     Set-ItemProperty $theme AppsUseLightTheme $light -Type DWord
@@ -47,8 +47,7 @@ try {
   }
   Press 'Account: Alex Chen'
   Press 'Settings'
-  Press 'Delete'
-  Picture 'question'
+  Picture 'settings'
 } catch {
   # What ran and which windows were open, for whoever looks into it.
   Get-Process | Where-Object StartTime -ge $app.StartTime | Format-Table Id, ProcessName, Responding, MainWindowTitle | Out-Host

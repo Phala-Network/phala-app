@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# What a script can tell of the rules for a gateway's compose in README.md.
+# What a script can tell of the rules for a compose in README.md. The last one is
+# not for the chat service, whose entries are named `chat-*`.
 #
 #   check-compose.sh <entry> <app_compose.json>
 #
@@ -23,6 +24,7 @@ jq -e '
 ' <<<"$compose" >/dev/null ||
     fail "$2" "has a value of the operator outside environment"
 
+case ${1##*/} in chat-*) echo "$2 passes"; exit ;; esac
 jq -e --arg signer "$signer" '
     .configs as $configs
     | [.services[] | .configs as $mounted | .environment // {}

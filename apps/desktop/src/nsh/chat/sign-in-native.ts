@@ -6,7 +6,7 @@ import type { Account, AccountProvider, AccountService } from "./account-store";
 import type { SealedValues } from "./device-native";
 
 /** The desktop app's side of it. */
-export type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "cancelAccountLogin" | "openTopUp"> & NonNullable<DesktopApi["chatSignIn"]>;
+type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "cancelAccountLogin" | "openTopUp"> & NonNullable<DesktopApi["chatSignIn"]>;
 
 interface Kept {
   account: Account;

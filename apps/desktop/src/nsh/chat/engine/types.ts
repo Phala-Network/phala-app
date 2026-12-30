@@ -2,7 +2,7 @@
 // Messages, events and error kinds are those of services/chat/openapi.yaml.
 import type { ChatRecord } from "./storage";
 
-export interface TextPart {
+interface TextPart {
   type: "text";
   text: string;
 }
@@ -68,7 +68,7 @@ export type Attachment = ImagePart | FilePart;
  * those of a tool part in the AI SDK (Vercel, Apache-2.0). Nothing makes or
  * shows one yet: the shape is fixed now so that saved chats need no change.
  */
-export type ToolPart = { type: "tool"; callId: string; name: string } & (
+type ToolPart = { type: "tool"; callId: string; name: string } & (
   | { state: "input-streaming"; input?: unknown }
   | { state: "input-available" | "approval-requested"; input: unknown }
   | { state: "approval-responded"; input: unknown; approved: boolean }
@@ -159,8 +159,8 @@ export class ChatError extends Error {
  * proven. Only `verified` lets anything be sent: there is no plaintext fallback.
  */
 export interface Verification {
-  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. */
-  state: "verifying" | "verified" | "failed" | "unreachable";
+  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. */
+  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven";
   /** Why it failed, in words for the user. */
   detail?: string;
 }
@@ -186,7 +186,7 @@ export interface ChannelProof {
   evidence: Readonly<Record<string, unknown>>;
 }
 
-export interface Channel extends Verification {
+interface Channel extends Verification {
   proof?: ChannelProof;
 }
 
@@ -208,7 +208,7 @@ export interface UserMessage extends MessageBase {
 export type ReplyStatus = "streaming" | "done" | "stopped" | "interrupted" | "error";
 
 /** How much of a run a reply already holds. It is saved with the text it stands for. */
-export interface RunProgress {
+interface RunProgress {
   id: string;
   /** The last event applied; 0 before the first. */
   cursor: number;
@@ -401,7 +401,7 @@ export type ReplyEvent =
   /** The last event of every run, and the only one when the service kept no others: the reply is stored by then. */
   | { type: "end"; state: "done" | "stopped" | "failed" | "interrupted"; error?: { kind: ChatErrorKind; message: string }; usage?: Usage };
 
-export interface StartedRun {
+interface StartedRun {
   /** By the service's clock. */
   startedAt: number;
   /** Whether this call made the run and stored its records. */

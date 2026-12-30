@@ -102,7 +102,7 @@ export function ReplyProofSheet(props: {
           <State verification={props.verification} text={t(`reply.${state()}.text`)} />
         </View>
         <Section title={t("protect.checks")}>
-          <Check title={t("receipt.signed")} text={t(state() === "verified" ? "receipt.signedText" : "receipt.signedAsk")} result={({ verified: "device", failed: "failed", verifying: "waiting", unreachable: "none" } as const)[state()]} />
+          <Check title={t("receipt.signed")} text={t(state() === "verified" ? "receipt.signedText" : "receipt.signedAsk")} result={({ verified: "device", failed: "failed", verifying: "waiting", unreachable: "none", unproven: "none" } as const)[state()]} />
           <Check title={t("receipt.belongs")} text={t(state() === "verified" ? "receipt.belongsText" : "receipt.belongsAsk")} result={state() === "verified" ? "service" : "none"} last />
         </Section>
         <Experts evidence={{ receipts: receipts() }} name="phala-chat-receipt" saveFile={props.saveFile}>
@@ -119,6 +119,7 @@ const MARKS: Record<Verification["state"], { icon: IconSource; tone: Tone; frame
   verified: { icon: icons.shieldCheck, tone: "success", frame: "border-success/30 bg-success/10" },
   failed: { icon: icons.shieldX, tone: "danger", frame: "border-destructive/30 bg-destructive/10" },
   unreachable: { icon: icons.wifiOff, tone: "warning", frame: "border-warning/30 bg-warning/10" },
+  unproven: { icon: icons.shield, tone: "warning", frame: "border-warning/30 bg-warning/10" },
 };
 
 function State(props: { verification: Verification; title?: string; text: string; children?: JSX.Element }) {

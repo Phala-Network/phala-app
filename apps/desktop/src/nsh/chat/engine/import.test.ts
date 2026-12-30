@@ -3,11 +3,12 @@ import { zip } from "../documents/zip-fixture";
 import { readExportFile } from "../import-file";
 import { deleteDate } from "./auto-delete";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { toJson } from "./history";
 import { type ImportedChats, originOf, readExport } from "./import";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf, versionsOf } from "./tree";
-import { CHANNEL_CHECKS, ChatError, type ChatTransport, type Conversation, type WholeProject } from "./types";
+import { ChatError, type Conversation, type WholeProject } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
 let made = 0;
@@ -79,11 +80,9 @@ test("the file may be the zip with numbered parts or the JSON itself, and anythi
 });
 
 async function started(storage: ChatStorage) {
-  const transport = {
-    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
-    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {}, check: async () => ({ state: "verified" }),
+  const transport = idleService({
     start: async () => ({ startedAt: 0, created: true }), follow: async function* () {},
-  } satisfies ChatTransport;
+  });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, now: () => options.now });
   await Promise.all([engine.verify(), engine.load()]);
   return engine;

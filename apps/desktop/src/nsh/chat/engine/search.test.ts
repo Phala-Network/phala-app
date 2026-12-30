@@ -1,12 +1,13 @@
 // Web search: what a reply keeps of it, and when a chat asks for it.
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { toMarkdown } from "./history";
 import { citeSources } from "./markdown";
-import { applyEvent, beginRun, receiptsToCheck, weakest } from "./reply";
+import { applyEvent, beginRun, proofOf, receiptsToCheck, weakest } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode } from "./stored";
-import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type Conversation, type ReplyEvent, type Source, type Turn } from "./types";
+import type { AssistantMessage, Conversation, ReplyEvent, Source, Turn } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 const source: Source = { n: 1, url: "https://example.com/a", title: "A" };
@@ -32,6 +33,9 @@ test("a reply keeps each query with what came of it, and a receipt for each call
 test("a reply with a call that has no receipt is not proven", () => {
   const reply = replyOf(...searched, ...written, { type: "end", state: "done" });
   expect(weakest(reply.responses, [{ state: "verified" }])).toBe(undefined);
+  expect(proofOf(reply)?.state).toBe("unproven");
+  // Its receipt may still come.
+  expect(proofOf(replyOf(...searched, ...written))).toBe(undefined);
 });
 
 test("a snapshot stands for the receipts before it as well", () => {
@@ -61,12 +65,10 @@ test("an exported chat says what its numbers mean", () => {
 test("a chat asks for searches only when the user turned them on and the model can, and remembers the choice", async () => {
   const turns: Turn[] = [];
   const storage = memoryStorage();
-  const transport: ChatTransport = {
-    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
-    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {}, check: async () => ({ state: "verified" }),
+  const transport = idleService({
     start: async (turn) => { turns.push(turn); return { startedAt: 0, created: true }; },
     follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
-  };
+  });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, searches: (model) => model === "can" });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); };

@@ -2,7 +2,9 @@
 // they load with the first use. chat-web/build.mjs builds them.
 import { host } from "nsh";
 import type { ChannelCheckId, ChannelProof } from "../engine/types";
-import { channelError, type Releases, type SealedChannel, type ServicePlatform } from "./channel";
+import type { KeyValues } from "../engine/storage";
+import { channelError, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
+import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import type { Transcript } from "./web/verifier.js";
 import wasm from "./web/records.wasm?url";
 
@@ -60,8 +62,15 @@ function openChannel(origin: string, releases: Releases, credential: () => Crede
   };
 }
 
-export const webPlatform = (releases: Releases, credential: () => Credential): ServicePlatform => ({
-  openChannel: (origin) => openChannel(origin, releases, credential),
+/** `values` keep what is known of the list. */
+export const webReleases = (releases: Releases | ReleaseList, values: KeyValues): AcceptedReleases =>
+  "url" in releases ? listedReleases(async () => {
+    const { readReleaseList } = await verifier();
+    return readReleaseList(releases, values).catch((error: Error) => { throw unreadableList(error.message, ["TypeError", "TimeoutError"].includes(error.name)); });
+  }) : fixedReleases(releases);
+
+export const webPlatform = (accepted: AcceptedReleases, credential: () => Credential): ServicePlatform => ({
+  openChannel: (origin) => listedChannel(accepted, (releases) => openChannel(origin, releases, credential)),
   cipher: {
     sealRecord: async (key, { vault, chat, record, revision }, content) => (await records()).sealRecord(key, vault, chat, record, revision, content),
     openRecord: async (key, { vault, chat, record, revision }, sealed) => (await records()).openRecord(key, vault, chat, record, revision, sealed),
@@ -73,10 +82,12 @@ export const webPlatform = (releases: Releases, credential: () => Credential): S
     // The report proved the key when the receipt was signed, and may have expired since.
     const servedAt = Number(receipt.served_at);
     const now = Math.min(Math.floor(Date.now() / 1000), Number.isSafeInteger(servedAt) ? servedAt : Infinity);
-    const { lines, verification } = await reportTranscript(report, nonce, { now, acceptedReleases: releases.gateway });
-    const bad = [...LINES.hardware, ...LINES.release].map((id) => lines.find((line) => line.id === id)).find((line) => line?.status !== "pass");
-    if (bad || !verification.keyset || !verification.workloadKeysetDigest) return bad?.detail ?? "The gateway's report is incomplete.";
-    const { ok, checks } = await verifyReceipt(receipt, verification.keyset, verification.workloadKeysetDigest);
-    return ok ? undefined : checks.find((check) => !check.ok)?.detail ?? "The signature is wrong.";
+    return refuted(accepted, async (acceptedReleases) => {
+      const { lines, verification } = await reportTranscript(report, nonce, { now, acceptedReleases });
+      const bad = [...LINES.hardware, ...LINES.release].map((id) => lines.find((line) => line.id === id)).find((line) => line?.status !== "pass");
+      if (bad || !verification.keyset || !verification.workloadKeysetDigest) return bad?.detail ?? "The gateway's report is incomplete.";
+      const { ok, checks } = await verifyReceipt(receipt, verification.keyset, verification.workloadKeysetDigest);
+      return ok ? undefined : checks.find((check) => !check.ok)?.detail ?? "The signature is wrong.";
+    });
   },
 });

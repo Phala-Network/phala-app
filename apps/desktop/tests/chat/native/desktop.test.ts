@@ -1,0 +1,23 @@
+// The whole desktop app: desktop.sh.
+import { expect, open, test } from "nsh/test";
+
+const long = { timeout: 30_000 };
+
+test("signs in with the browser flow, sends, and signs out", async () => {
+  const app = await open("./App.tsx", { platform: "linux", width: 1200, height: 800, network: "live" });
+  await app.waitFor("role:button[Continue with Phala]", long);
+  await app.press("role:button[Continue with Phala]");
+  await app.waitFor("role:button[Create recovery code]", long);
+  await app.press("role:button[Create recovery code]");
+  await app.press("role:button[I have saved it]");
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
+  await app.type("id:composer", "Hello from the desktop");
+  await app.press("role:button[Send]");
+  await app.waitFor("text:You said: Hello from the desktop", long);
+  // On real hardware the gateway is a stand-in, which nothing proves.
+  await app.waitFor("label:/^(Encrypted|Not verified|Not proven)\\. About this reply/", long);
+  await app.press("label:/^Account: /");
+  await app.press("text:Sign out");
+  await app.waitFor("role:button[Continue with Phala]", long);
+  expect(app.shows("text:You said: Hello from the desktop")).toBe(false);
+}, 180_000);

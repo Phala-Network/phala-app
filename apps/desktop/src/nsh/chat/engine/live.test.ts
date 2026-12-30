@@ -1,14 +1,13 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { encodeMessage, recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
-import { CHANNEL_CHECKS, type ChatTransport, type Conversation, type Message } from "./types";
+import type { Conversation, Message } from "./types";
 
 /** Stores what comes with a run, and a reply of one word with it, as the service does. */
-const answering = (storage: ChatStorage): ChatTransport => ({
-  verify: async (_, report) => report({ checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })) } as never),
-  listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }), cancel: async () => {},
+const answering = (storage: ChatStorage) => idleService({
   async start({ id, model, store }) {
     const { chat, records, reply } = store!;
     const over: Message = {
@@ -107,5 +106,15 @@ test("new, renamed, binned and deleted chats, and the settings, show on another 
   await until(() => Boolean(there!.now()?.binnedUntil));
   here!.engine.emptyBin();
   await until(() => !there!.now());
+  for (const { engine } of [here!, there!]) engine.dispose();
+});
+
+test("an import shows each chat once, here and on another device", async () => {
+  const [here, there] = await devices(2);
+  const chats = Array.from({ length: 8 }, (_, at): Conversation => ({ ...chat, id: `c${at}`, title: `Imported ${at}` }));
+  await here!.engine.importChats(chats, [], new AbortController().signal, () => {});
+  const listed = ({ engine }: NonNullable<typeof here>) => engine.state().conversations.filter(({ title }) => title.startsWith("Imported")).map(({ id }) => id).sort();
+  await until(() => listed(there!).length >= chats.length);
+  for (const device of [here!, there!]) expect(listed(device)).toEqual(chats.map(({ id }) => id));
   for (const { engine } of [here!, there!]) engine.dispose();
 });

@@ -72,7 +72,9 @@ pub async fn serve(vendor: &Vendor) -> (SocketAddr, Value) {
         .route("/v1/aci/attestation", get(attestation))
         .route("/v1/aci/receipts/{id}", get(receipt))
         .route("/v1/models", get(models))
+        .route("/v1/accepted-releases", get(accepted_releases))
         .route("/v1/chat/completions", post(completions))
+        .route("/v1/audio/transcriptions", post(transcriptions))
         .layer(axum::extract::DefaultBodyLimit::disable())
         .with_state(gateway);
     let port = Port(listener, Arc::new(config).into());
@@ -108,6 +110,12 @@ fn now() -> u64 {
         .as_secs()
 }
 
+fn new_id() -> String {
+    let mut id = [0; 8];
+    getrandom::fill(&mut id).unwrap();
+    hex::encode(id)
+}
+
 fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
@@ -116,7 +124,10 @@ async fn attestation(
     State(gateway): State<Gateway>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Json<Value> {
-    Json(gateway.machine.report(&query["nonce"], gateway.keyset))
+    let mut report = gateway.machine.report(&query["nonce"], gateway.keyset);
+    report["service_capabilities"]["supported_multipart_constraint_endpoints"] =
+        json!(["/v1/audio/transcriptions"]);
+    Json(report)
 }
 
 async fn receipt(State(gateway): State<Gateway>, Path(id): Path<String>) -> Response {
@@ -126,31 +137,53 @@ async fn receipt(State(gateway): State<Gateway>, Path(id): Path<String>) -> Resp
     }
 }
 
+/// The list of releases that it holds its models to: all of them but `loose`.
+async fn accepted_releases() -> Json<Value> {
+    let models = [
+        "echo", "slow", "long", "forged", "unproven", "poor", "small", "curious", "speech",
+    ];
+    Json(json!({
+        "verified_at": now(),
+        "list": {
+            "schema": "accepted-releases/v1",
+            "workloads": { "scripts": { "models": models, "enforce": true } },
+        },
+    }))
+}
+
 async fn models() -> Json<Value> {
     let sized = |id: &str, name: &str, size: u32| json!({ "id": id, "name": name, "input_modalities": ["text", "image"], "context_length": size });
     let model = |id, name| sized(id, name, 100_000);
+    let mut curious = model("curious", "Curious");
+    curious["supported_features"] = json!(["tools"]);
     Json(json!({ "data": [
         model("echo", "Echo"),
         model("slow", "Slow"),
         model("long", "Long"),
         model("forged", "Forged receipt"),
+        model("unproven", "No receipt"),
         model("poor", "No credit"),
+        model("loose", "Any machine"),
         sized("small", "Small", 1_000),
+        curious,
     ] }))
 }
 
 impl Gateway {
-    fn sign(&self, id: &str, model: &str, sent: &[u8], received: &[u8]) -> Value {
+    /// Makes the receipt that is asked for by this id.
+    fn sign(&self, id: String, endpoint: &str, model: &str, sent: &[u8], received: &[u8]) {
         let mut receipt = json!({
             "api_version": "aci/1",
             "receipt_id": id,
             "model": model,
             "workload_keyset_digest": workload_keyset_digest(&self.keyset).unwrap(),
-            "endpoint": "/v1/chat/completions",
+            "endpoint": endpoint,
             "method": "POST",
             "served_at": now(),
             "event_log": [
                 { "type": "request.received", "body_hash": hash(sent) },
+                { "type": "route.selected", "target_route_id": format!("stand-in:{model}") },
+                { "type": "upstream.verified", "result": "verified", "required": true },
                 { "type": "response.returned", "body_hash": hash(received) },
             ],
             "key_id": "receipts",
@@ -164,14 +197,15 @@ impl Gateway {
             signature[0] ^= 1;
         }
         receipt["signature"] = hex::encode(signature).into();
-        receipt
+        self.receipts.lock().unwrap().insert(id, receipt);
     }
 }
 
 /// `echo` repeats the last message at once, `slow` counts to 60 in twelve seconds
 /// and `long` to 60 in four minutes, with a pause of 80 seconds after 30.
-/// `forged` signs its receipt wrongly and `poor` has no credit. For `small` a character
-/// is a token, and it tells how the first question it reads begins.
+/// `forged` signs its receipt wrongly, `unproven` gives none and `poor` has no credit. For `small` a character
+/// is a token, and it tells how the first question it reads begins. `curious` searches
+/// for the question if it may, and then repeats what it found.
 async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     let last = request["messages"]
@@ -218,9 +252,12 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
             word.map_or(String::new(), |word| format!(" I know the word {word}")),
         )
     };
-    let mut id = [0; 8];
-    getrandom::fill(&mut id).unwrap();
-    let id = hex::encode(id);
+    // What `curious` wants to search for, until it has found something.
+    let query = (model == "curious"
+        && request["tools"].is_array()
+        && sent.last().is_some_and(|last| last["role"] == "user"))
+    .then(|| json!({ "query": asked }).to_string());
+    let id = new_id();
     let receipt_id = id.clone();
     let stream = async_stream::stream! {
         let mut received = Vec::new();
@@ -241,14 +278,19 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
                 tokio::time::sleep(Duration::from_millis(wait)).await;
                 yield event(delta(json!({ "content": format!("n{number} ") })));
             }
+        } else if let Some(query) = &query {
+            let call = json!({ "index": 0, "id": "call", "type": "function", "function": { "name": "web_search", "arguments": query } });
+            yield event(delta(json!({ "tool_calls": [call] })));
         } else {
             yield event(delta(json!({ "content": format!("You said: {asked}{begins}") })));
         }
-        yield event(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }).to_string());
+        let reason = if query.is_some() { "tool_calls" } else { "stop" };
+        yield event(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }).to_string());
         yield event(json!({ "choices": [], "usage": { "prompt_tokens": used, "completion_tokens": 7 } }).to_string());
         let done = event("[DONE]".into());
-        let receipt = gateway.sign(&receipt_id, &model, &body, &received);
-        gateway.receipts.lock().unwrap().insert(receipt_id.clone(), receipt);
+        if model != "unproven" {
+            gateway.sign(receipt_id, "/v1/chat/completions", &model, &body, &received);
+        }
         yield done;
     };
     let headers = [
@@ -256,4 +298,24 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         (HeaderName::from_static("x-receipt-id"), id),
     ];
     (headers, Body::from_stream(stream)).into_response()
+}
+
+/// Hears the same in every recording, and tells its media type.
+async fn transcriptions(State(gateway): State<Gateway>, body: Bytes) -> impl IntoResponse {
+    let form = String::from_utf8_lossy(&body);
+    let kind = form.split("Content-Type: ").nth(1);
+    let kind = kind
+        .and_then(|rest| rest.lines().next())
+        .unwrap_or_default();
+    let answer = json!({ "text": format!("Spoken as {kind}."), "usage": { "type": "duration", "seconds": 1 } });
+    let answer = answer.to_string();
+    let id = new_id();
+    gateway.sign(
+        id.clone(),
+        "/v1/audio/transcriptions",
+        "speech",
+        &body,
+        answer.as_bytes(),
+    );
+    ([(HeaderName::from_static("x-receipt-id"), id)], answer)
 }

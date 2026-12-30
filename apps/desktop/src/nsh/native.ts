@@ -87,6 +87,7 @@ export async function createBackend(): Promise<Backend> {
     selectProfileBackup: () => invoke("select_profile_backup"),
     saveProfileExport: () => invoke("export_profiles"),
     saveDiagnosticsExport: () => invoke("export_diagnostics"),
+    saveFile: (name, content) => invoke("save_file", { name, content }),
     requestNotificationPermission: () => invoke("request_notification_permission"),
     openNotificationSettings: () => invoke("open_notification_settings"),
     revealSettingsFile: () => invoke("reveal_settings_file"),

@@ -389,6 +389,10 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
             prepare_exit().await;
             desktop::restart();
         }
+        "save_file" => {
+            let dialog = SaveDialog::new().file_name(field::<String>(&params, "name")?);
+            save(dialog, field(&params, "content")?).await?
+        }
         "select_profile_backup" => {
             let dialog = OpenDialog::files()
                 .title("Import Profile Configurations")
@@ -429,7 +433,24 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                 "reveal_settings_file" => reveal_path(value.as_str().ok_or(FAILED)?)
                     .await
                     .map_err(|_| "Cannot show the settings file")?,
-                "export_profiles" | "export_diagnostics" => save(&name, value).await?,
+                "export_profiles" | "export_diagnostics" => {
+                    let (title, file) = if name == "export_profiles" {
+                        (
+                            "Export Profiles (No Keys)",
+                            "private-ai-proxy-profiles.json",
+                        )
+                    } else {
+                        (
+                            "Export Redacted Diagnostics",
+                            "private-ai-proxy-diagnostics.json",
+                        )
+                    };
+                    let dialog = SaveDialog::new()
+                        .title(title)
+                        .file_name(file)
+                        .filter(FileFilter::new("JSON", ["json"]));
+                    save(dialog, value.as_str().ok_or(FAILED)?.to_owned()).await?
+                }
                 "stop_all_and_quit" => {
                     clipboard::release();
                     desktop::quit();
@@ -450,22 +471,8 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
     }
     Ok(Value::Null)
 }
-async fn save(name: &str, value: Value) -> Result<(), String> {
-    let (title, file) = if name == "export_profiles" {
-        (
-            "Export Profiles (No Keys)",
-            "private-ai-proxy-profiles.json",
-        )
-    } else {
-        (
-            "Export Redacted Diagnostics",
-            "private-ai-proxy-diagnostics.json",
-        )
-    };
-    let dialog = SaveDialog::new()
-        .title(title)
-        .file_name(file)
-        .filter(FileFilter::new("JSON", ["json"]));
+/// Writes where the user chooses. NSH's `writeFile` stops at 8 MiB.
+async fn save(dialog: SaveDialog, content: String) -> Result<(), String> {
     if let Some(path) = pick_save_path(dialog)
         .await
         .map_err(|_| "Cannot open save panel")?
@@ -473,12 +480,7 @@ async fn save(name: &str, value: Value) -> Result<(), String> {
         runtime()?
             .spawn_blocking(move || {
                 let mut output = std::fs::File::create(path)?;
-                output.write_all(
-                    value
-                        .as_str()
-                        .ok_or(std::io::ErrorKind::InvalidData)?
-                        .as_bytes(),
-                )?;
+                output.write_all(content.as_bytes())?;
                 output.sync_all()
             })
             .await

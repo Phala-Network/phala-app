@@ -3,6 +3,7 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { nearlyFull } from "./engine/history";
 import { activePath } from "./engine/tree";
+import { downloadFile, type SaveFile } from "./save-file";
 import type { Attachment, ChatModel, ChatState, ChatTransport } from "./engine/types";
 
 export interface ChatStoreOptions {
@@ -19,6 +20,8 @@ export interface ChatStoreOptions {
   selected?: string;
   /** Whether the device has a connection. */
   online?: () => boolean;
+  /** Saves a file where the user chooses. Without it nothing can be exported. */
+  saveFile?: SaveFile;
 }
 
 export interface ComposerDraft {
@@ -99,6 +102,7 @@ export function createChatStore(options: ChatStoreOptions) {
   };
 
   return {
+    saveFile: options.saveFile ?? downloadFile,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, messages: { length }, body }) => !temporary && (body || length))),
     channel: () => state().channel,

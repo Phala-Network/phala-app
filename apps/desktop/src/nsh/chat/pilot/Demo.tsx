@@ -5,6 +5,7 @@ import { notify } from "../../ui/Notifications";
 import { type Account, type AccountStore, createAccountStore } from "../account-store";
 import { SignInPage } from "../Account";
 import { ChatPage } from "../ChatPage";
+import type { SaveFile } from "../save-file";
 import type { AppearanceSetting } from "../SettingsSheet";
 import { createChatStore } from "../store";
 import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleStorage } from "./mock";
@@ -71,6 +72,7 @@ function Chat(props: {
   onModel: (id: string) => void;
   appearance: AppearanceSetting;
   active?: () => boolean;
+  saveFile?: SaveFile;
 }) {
   const storage = sampleStorage(props.account, props.state, Storage, Date.now());
   const store = createChatStore({
@@ -85,6 +87,7 @@ function Chat(props: {
     model: props.model,
     onModelChange: props.onModel,
     online: () => props.state !== "offline",
+    saveFile: props.saveFile,
   });
   effect(() => {
     const { id, temporary, messages: { length } } = store.selected();
@@ -126,7 +129,7 @@ function Chat(props: {
 /** What this device remembers of the demo. */
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
-export function ChatDemo(props: { model: string; appearance: AppearanceSetting; active?: () => boolean }) {
+export function ChatDemo(props: { model: string; appearance: AppearanceSetting; active?: () => boolean; saveFile?: SaveFile }) {
   const accounts = createAccountStore(mockAccounts(() => notify("Demo: this opens the billing page of your account.", "neutral")));
   const state = signal<DemoState>("normal");
   const model = signal(props.model);
@@ -144,7 +147,7 @@ export function ChatDemo(props: { model: string; appearance: AppearanceSetting; 
             }}
             onRestart={() => { state.set("normal"); round.set(round() + 1); }}
             model={model()} onModel={(id) => { model.set(id); void Storage.setItem(MODEL, id); }}
-            appearance={props.appearance} active={props.active} />
+            appearance={props.appearance} active={props.active} saveFile={props.saveFile} />
         )}
       </Each>
     </If>

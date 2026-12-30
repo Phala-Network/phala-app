@@ -1,0 +1,250 @@
+//! The runs this instance holds in memory, and how much that may be.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::error::{Error, ErrorKind, Result};
+use crate::reply::ReplyLog;
+
+/// What runs and their followers may hold on this instance.
+const INSTANCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
+/// What the finished runs of one account may hold. The oldest go first.
+const ACCOUNT_BYTES: usize = 16 * 1024 * 1024;
+const FOLLOWERS: usize = 16;
+/// Memory is counted in these units.
+const UNIT: usize = 1024;
+
+pub type RunKey = (Uuid, Uuid);
+
+/// A share of the instance's memory, given back when dropped.
+pub struct Room(OwnedSemaphorePermit);
+
+impl Room {
+    /// Keeps this much and gives the rest back.
+    fn shrink(&mut self, bytes: usize) {
+        let spare = self.0.num_permits().saturating_sub(units(bytes));
+        drop(self.0.split(spare));
+    }
+}
+
+fn units(bytes: usize) -> usize {
+    bytes.div_ceil(UNIT)
+}
+
+/// A run this instance holds, until some time after its end.
+pub struct ActiveRun {
+    pub log: watch::Sender<ReplyLog>,
+    /// Asks the run to end.
+    pub stop: CancellationToken,
+    room: Mutex<Room>,
+    followers: Arc<Semaphore>,
+    finished: OnceLock<Instant>,
+}
+
+/// Held by whoever follows a run.
+pub struct Follower {
+    _place: OwnedSemaphorePermit,
+    _room: Room,
+}
+
+impl ActiveRun {
+    pub fn new(log: ReplyLog, room: Room) -> Self {
+        Self {
+            log: watch::Sender::new(log),
+            stop: CancellationToken::new(),
+            room: Mutex::new(room),
+            followers: Arc::new(Semaphore::new(FOLLOWERS)),
+            finished: OnceLock::new(),
+        }
+    }
+
+    /// Gives back what the run does not hold any more.
+    pub fn shrink(&self, bytes: usize) {
+        let mut room = self.room.lock().expect("the room lock is never poisoned");
+        room.shrink(bytes);
+    }
+}
+
+pub struct Registry {
+    runs: Mutex<HashMap<RunKey, Arc<ActiveRun>>>,
+    memory: Arc<Semaphore>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self::with_memory(INSTANCE_BYTES)
+    }
+}
+
+impl Registry {
+    fn with_memory(bytes: usize) -> Self {
+        Self {
+            runs: Mutex::default(),
+            memory: Arc::new(Semaphore::new(bytes / UNIT)),
+        }
+    }
+
+    fn runs(&self) -> MutexGuard<'_, HashMap<RunKey, Arc<ActiveRun>>> {
+        self.runs
+            .lock()
+            .expect("the registry lock is never poisoned")
+    }
+
+    pub fn get(&self, key: RunKey) -> Option<Arc<ActiveRun>> {
+        self.runs().get(&key).cloned()
+    }
+
+    pub fn insert(&self, key: RunKey, run: Arc<ActiveRun>) {
+        self.runs().insert(key, run);
+    }
+
+    pub fn remove(&self, key: RunKey) -> Option<Arc<ActiveRun>> {
+        self.runs().remove(&key)
+    }
+
+    pub fn held(&self) -> Vec<RunKey> {
+        self.runs().keys().copied().collect()
+    }
+
+    pub fn held_by(&self, account: Uuid) -> Vec<RunKey> {
+        let runs = self.runs();
+        runs.keys()
+            .filter(|key| key.0 == account)
+            .copied()
+            .collect()
+    }
+
+    pub fn unfinished(&self) -> Vec<RunKey> {
+        let runs = self.runs();
+        let open = runs.iter().filter(|(_, run)| !run.log.borrow().ended());
+        open.map(|(key, _)| *key).collect()
+    }
+
+    /// Takes a share of the memory. Finished runs give way, the oldest first.
+    pub fn room(&self, bytes: usize) -> Result<Room> {
+        let full = || Error::from(ErrorKind::Service).retry_after(5);
+        let wanted = u32::try_from(units(bytes)).map_err(|_| full())?;
+        loop {
+            if let Ok(permit) = self.memory.clone().try_acquire_many_owned(wanted) {
+                return Ok(Room(permit));
+            }
+            let mut runs = self.runs();
+            let oldest = runs
+                .iter()
+                .filter_map(|(key, run)| Some((*run.finished.get()?, *key)))
+                .min();
+            let (_, key) = oldest.ok_or_else(full)?;
+            runs.remove(&key);
+        }
+    }
+
+    pub fn follow(&self, run: &ActiveRun) -> Result<Follower> {
+        let place = run
+            .followers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::from(ErrorKind::RateLimit).retry_after(5))?;
+        // It is sent a copy of the reply so far.
+        let room = self.room(run.log.borrow().weight())?;
+        Ok(Follower {
+            _place: place,
+            _room: room,
+        })
+    }
+
+    /// The run is over. Its log stays for a while, if the account has room.
+    pub fn finish(&self, key: RunKey, run: &ActiveRun) {
+        run.shrink(run.log.borrow().weight());
+        run.finished.get_or_init(Instant::now);
+        let mut runs = self.runs();
+        let mut finished: Vec<_> = runs
+            .iter()
+            .filter(|(other, _)| other.0 == key.0)
+            .filter_map(|(key, run)| {
+                let ended = *run.finished.get()?;
+                Some((ended, *key, run.log.borrow().weight()))
+            })
+            .collect();
+        finished.sort_unstable();
+        let mut bytes = 0;
+        for (_, key, weight) in finished.into_iter().rev() {
+            bytes += weight;
+            if bytes > ACCOUNT_BYTES {
+                runs.remove(&key);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: usize = 1024 * 1024;
+
+    fn hold(registry: &Registry, account: Uuid, text: usize) -> Result<(RunKey, Arc<ActiveRun>)> {
+        let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
+        log.continue_parts(vec![
+            serde_json::json!({ "type": "text", "text": "x".repeat(text) }),
+        ]);
+        let key = (account, Uuid::new_v4());
+        let run = Arc::new(ActiveRun::new(log, registry.room(text + MIB)?));
+        registry.insert(key, run.clone());
+        Ok((key, run))
+    }
+
+    #[test]
+    fn finished_runs_give_way_and_running_ones_do_not() {
+        let registry = Registry::with_memory(8 * MIB);
+        let account = Uuid::new_v4();
+        let (first, run) = hold(&registry, account, MIB).unwrap();
+        registry.finish(first, &run);
+        drop(run);
+        let running: Vec<_> = (0..3)
+            .map(|_| hold(&registry, account, MIB).unwrap().0)
+            .collect();
+        assert!(registry.get(first).is_some());
+        let (last, _) = hold(&registry, account, MIB).unwrap();
+        assert!(registry.get(first).is_none(), "the finished run gave way");
+        let refused = hold(&registry, account, MIB).err().unwrap();
+        assert_eq!(refused.kind, ErrorKind::Service);
+        assert!(running.iter().all(|key| registry.get(*key).is_some()));
+        // What ends gives its memory back.
+        registry.remove(last);
+        assert!(hold(&registry, account, MIB).is_ok());
+    }
+
+    #[test]
+    fn an_account_keeps_its_newest_finished_runs() {
+        let registry = Registry::default();
+        let (account, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut keys = Vec::new();
+        for account in [other].into_iter().chain([account; 20]) {
+            let (key, run) = hold(&registry, account, MIB).unwrap();
+            registry.finish(key, &run);
+            keys.push(key);
+        }
+        let kept = registry.held_by(account).len();
+        assert!((10..=16).contains(&kept), "{kept}");
+        assert!(registry.get(keys[1]).is_none() && registry.get(keys[20]).is_some());
+        assert_eq!(registry.held_by(other).len(), 1);
+    }
+
+    #[test]
+    fn a_run_has_a_limited_number_of_followers() {
+        let registry = Registry::default();
+        let (_, run) = hold(&registry, Uuid::new_v4(), 1).unwrap();
+        let mut followers: Vec<_> = (0..FOLLOWERS)
+            .map(|_| registry.follow(&run).unwrap())
+            .collect();
+        let refused = registry.follow(&run).err().unwrap();
+        assert_eq!(refused.kind, ErrorKind::RateLimit);
+        followers.pop();
+        assert!(registry.follow(&run).is_ok());
+    }
+}

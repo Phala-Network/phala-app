@@ -50,7 +50,8 @@ pub struct Upstream {
 }
 
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
-/// apart), `finish:<reason>`, `endless`, `broken` (fails after some text) and `poor` (no credit).
+/// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
+/// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text) and `poor` (no credit).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -136,6 +137,12 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         };
         let delta = |delta: Value| json!({ "choices": [{ "delta": delta, "finish_reason": null }] });
         yield event(delta(json!({ "reasoning_content": "Thinking." })));
+        if model == "flood" {
+            loop {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                yield Bytes::from(vec![b'x'; 64 * 1024]);
+            }
+        }
         let (words, pace) = match model.as_str() {
             "slow" => (100, 20),
             "endless" => (usize::MAX, 20),
@@ -143,7 +150,12 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         };
         for word in 0..words {
             tokio::time::sleep(Duration::from_millis(pace)).await;
-            yield event(delta(json!({ "content": format!("word{word} ") })));
+            let text = if model == "noisy" {
+                "\u{1}".repeat(64 * 1024)
+            } else {
+                format!("word{word} ")
+            };
+            yield event(delta(json!({ "content": text })));
         }
         if model == "broken" {
             yield event(json!({ "error": { "message": "PLANTED upstream text", "code": "internal" } }));

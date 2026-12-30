@@ -10,6 +10,7 @@ mod error;
 mod gateway;
 mod issuer;
 mod ohttp;
+mod registry;
 mod reply;
 mod routes;
 mod runs;
@@ -84,7 +85,7 @@ struct State {
     config: Config,
     pool: PgPool,
     issuers: Vec<Arc<issuer::Issuer>>,
-    registry: runs::Registry,
+    registry: registry::Registry,
     /// Accounts that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
 }
@@ -116,7 +117,7 @@ pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartErro
     let app = App(Arc::new(State {
         config,
         issuers,
-        registry: runs::Registry::default(),
+        registry: registry::Registry::default(),
         changed: broadcast::channel(1024).0,
         pool,
     }));
@@ -140,6 +141,13 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
                 if let Ok(account) = note.payload().parse() {
                     // Nobody may be waiting.
                     let _ = app.changed.send(account);
+                    let held = app.registry.held_by(account);
+                    if !held.is_empty() {
+                        let app = app.clone();
+                        // A failure is logged where it happens. The next
+                        // renewal of the leases looks again.
+                        tokio::spawn(async move { runs::drop_deleted(&app, &held).await });
+                    }
                 }
             }
             // The listener connects again by itself. Who waits looks again soon.

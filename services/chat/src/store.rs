@@ -13,6 +13,7 @@ use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -21,8 +22,11 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 pub const CHANGED: &str = "chat_account_changed";
 
 pub const RECORD_LIMIT: usize = 1024 * 1024;
+/// What fits a record before it is sealed.
+pub const RECORD_CONTENT_LIMIT: usize = RECORD_LIMIT - OVERHEAD;
 pub const BLOB_LIMIT: usize = 10 * 1024 * 1024;
 pub const ACCOUNT_LIMIT: i64 = 2 * 1024 * 1024 * 1024;
+pub const WRAPS_LIMIT: usize = 64;
 const CHANGES_PAGE: usize = 500;
 const CHANGES_BYTES: i64 = 8 * 1024 * 1024;
 
@@ -163,13 +167,23 @@ pub async fn delete_account(pool: &PgPool, account: Uuid) -> Result<()> {
     Ok(())
 }
 
-pub async fn key_wraps(pool: &PgPool, account: Uuid) -> Result<Vec<KeyWrap>> {
-    Ok(sqlx::query_as(
+/// The version of the account key and the wraps of that very key.
+pub async fn keys(pool: &PgPool, account: Uuid) -> Result<(i32, Vec<KeyWrap>)> {
+    let mut tx = pool.begin().await?;
+    // While this lock is held, no writer changes either.
+    let version = sqlx::query_scalar("select key_version from accounts where id = $1 for share")
+        .bind(account)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ErrorKind::NotFound)?;
+    let wraps = sqlx::query_as(
         "select id, kind, wrapped, removal_verifier from key_wraps where account_id = $1 order by created_at, id",
     )
     .bind(account)
-    .fetch_all(pool)
-    .await?)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((version, wraps))
 }
 
 pub async fn read_blob(pool: &PgPool, account: Uuid, chat: Uuid, id: Uuid) -> Result<Vec<u8>> {
@@ -203,7 +217,7 @@ pub async fn changes(
         return Err(ErrorKind::Resync.into());
     }
     let index: Vec<(i64, i64)> = sqlx::query_as(
-        "select seq, 0::bigint as size from chats
+        "select seq, coalesce(octet_length(wrapped_key), 0)::bigint as size from chats
            where account_id = $1 and seq > $2 and ($3::uuid is null or id = $3)
          union all
          select seq, octet_length(ciphertext)::bigint from records
@@ -221,10 +235,10 @@ pub async fn changes(
     let taken = index
         .iter()
         .take(CHANGES_PAGE)
-        .take_while(|(_, size)| {
-            let first = bytes == 0;
+        .enumerate()
+        .take_while(|(at, (_, size))| {
             bytes += size;
-            first || bytes <= CHANGES_BYTES
+            *at == 0 || bytes <= CHANGES_BYTES
         })
         .count();
     let Some(&(last, _)) = index[..taken].last() else {
@@ -274,7 +288,7 @@ const RUN: &str =
 /// A run whose instance stopped renewing its lease is over.
 async fn expire_runs(pool: &PgPool) -> Result<()> {
     sqlx::query(
-        "update runs set state = 'interrupted', ended_at = now() where state = 'running' and lease_until < now()",
+        "update runs set state = 'interrupted', ended_at = now() where state = 'running' and lease_until < clock_timestamp()",
     )
     .execute(pool)
     .await?;
@@ -323,7 +337,8 @@ pub async fn interrupt_instance(pool: &PgPool, instance: &str) -> Result<()> {
     Ok(())
 }
 
-/// Renews the leases of these runs and returns those that are still running.
+/// Renews the leases of these runs and returns those that are still running. A
+/// lease that ran out is never renewed: someone may have written since.
 pub async fn renew_leases(
     pool: &PgPool,
     runs: &[(Uuid, Uuid)],
@@ -331,13 +346,30 @@ pub async fn renew_leases(
 ) -> Result<Vec<(Uuid, Uuid)>> {
     let (accounts, ids): (Vec<_>, Vec<_>) = runs.iter().copied().unzip();
     Ok(sqlx::query_as(
-        "update runs set lease_until = now() + make_interval(secs => $3)
-         where state = 'running' and (account_id, id) in (select * from unnest($1::uuid[], $2::uuid[]))
+        "update runs set lease_until = clock_timestamp() + make_interval(secs => $3)
+         where state = 'running' and lease_until >= clock_timestamp() and (account_id, id) in (select * from unnest($1::uuid[], $2::uuid[]))
          returning account_id, id",
     )
     .bind(accounts)
     .bind(ids)
     .bind(lease_seconds)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Which of these runs belong to a chat or an account that was deleted.
+pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(Uuid, Uuid)>> {
+    let (accounts, ids): (Vec<_>, Vec<_>) = runs.iter().copied().unzip();
+    Ok(sqlx::query_as(
+        "select held.account_id, held.id
+         from unnest($1::uuid[], $2::uuid[]) as held (account_id, id)
+         left join runs on runs.account_id = held.account_id and runs.id = held.id
+         left join chats on chats.account_id = runs.account_id and chats.id = runs.chat_id
+           and chats.deleted_at is null
+         where runs.id is null or (runs.chat_id is not null and chats.id is null)",
+    )
+    .bind(accounts)
+    .bind(ids)
     .fetch_all(pool)
     .await?)
 }
@@ -380,9 +412,12 @@ pub struct Writer {
     seq: i64,
     key_version: i32,
     stored_bytes: i64,
+    /// Kept free for the replies being written.
+    reserved_bytes: i64,
 }
 
 impl Writer {
+    /// Takes the account's lock. Runs whose lease ran out are over from here on.
     pub async fn begin(pool: &PgPool, account: Uuid) -> Result<Self> {
         let mut tx = pool.begin().await?;
         let (seq, key_version, stored_bytes) = sqlx::query_as(
@@ -392,12 +427,26 @@ impl Writer {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ErrorKind::NotFound)?;
+        sqlx::query(
+            "update runs set state = 'interrupted', ended_at = now()
+             where account_id = $1 and state = 'running' and lease_until < clock_timestamp()",
+        )
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+        let replies: i64 = sqlx::query_scalar(
+            "select count(*) from runs where account_id = $1 and state = 'running' and chat_id is not null",
+        )
+        .bind(account)
+        .fetch_one(&mut *tx)
+        .await?;
         Ok(Self {
             tx,
             account,
             seq,
             key_version,
             stored_bytes,
+            reserved_bytes: replies * RECORD_LIMIT as i64,
         })
     }
 
@@ -428,10 +477,24 @@ impl Writer {
     /// Refuses to grow a full account.
     fn store_bytes(&mut self, change: i64) -> Result<()> {
         self.stored_bytes += change;
-        if change > 0 && self.stored_bytes > ACCOUNT_LIMIT {
+        if change > 0 {
+            self.require_space()?;
+        }
+        Ok(())
+    }
+
+    fn require_space(&self) -> Result<()> {
+        if self.stored_bytes + self.reserved_bytes > ACCOUNT_LIMIT {
             return Err(ErrorKind::StorageFull.into());
         }
         Ok(())
+    }
+
+    /// Keeps space for a run's reply, so that what the model writes, and the
+    /// user pays for, can be stored.
+    pub fn reserve_reply(&mut self) -> Result<()> {
+        self.reserved_bytes += RECORD_LIMIT as i64;
+        self.require_space()
     }
 
     /// Creates a chat. The same chat with the same key again changes nothing.
@@ -451,6 +514,7 @@ impl Writer {
             Some(_) => return Err(ErrorKind::Conflict.into()),
             None => {}
         }
+        self.store_bytes(wrapped_key.len() as i64)?;
         let seq = self.next_seq();
         sqlx::query("insert into chats (account_id, id, wrapped_key, key_version, seq) values ($1, $2, $3, $4, $5)")
             .bind(self.account)
@@ -463,7 +527,8 @@ impl Writer {
         Ok(())
     }
 
-    async fn require_chat(&mut self, id: Uuid) -> Result<()> {
+    /// Refuses a chat that is deleted or never was.
+    pub async fn require_chat(&mut self, id: Uuid) -> Result<()> {
         let live: Option<bool> = sqlx::query_scalar(
             "select deleted_at is null from chats where account_id = $1 and id = $2",
         )
@@ -498,6 +563,10 @@ impl Writer {
                 "delete from blobs where account_id = $1 and chat_id = $2",
                 "select coalesce(sum(octet_length(ciphertext)), 0)::bigint from blobs where account_id = $1 and chat_id = $2",
             ),
+            (
+                "update chats set wrapped_key = null, deleted_at = now() where account_id = $1 and id = $2",
+                "select octet_length(wrapped_key)::bigint from chats where account_id = $1 and id = $2",
+            ),
         ] {
             let freed: i64 = sqlx::query_scalar(measure)
                 .bind(self.account)
@@ -512,12 +581,14 @@ impl Writer {
                 .await?;
         }
         let seq = self.next_seq();
-        sqlx::query("update chats set wrapped_key = null, seq = $3, updated_at = now(), deleted_at = now() where account_id = $1 and id = $2")
-            .bind(self.account)
-            .bind(id)
-            .bind(seq)
-            .execute(&mut *self.tx)
-            .await?;
+        sqlx::query(
+            "update chats set seq = $3, updated_at = now() where account_id = $1 and id = $2",
+        )
+        .bind(self.account)
+        .bind(id)
+        .bind(seq)
+        .execute(&mut *self.tx)
+        .await?;
         Ok(())
     }
 
@@ -546,8 +617,7 @@ impl Writer {
         }
         self.require_chat(chat).await?;
         let writing: bool = sqlx::query_scalar(
-            "select exists (select from runs where account_id = $1 and chat_id = $2 and record_id = $3
-               and state = 'running' and lease_until >= now())",
+            "select exists (select from runs where account_id = $1 and chat_id = $2 and record_id = $3 and state = 'running')",
         )
         .bind(self.account)
         .bind(chat)
@@ -568,20 +638,24 @@ impl Writer {
         self.put_record(chat, id, revision, ciphertext).await
     }
 
-    /// Writes the reply of a run. The caller has checked the revision before it.
-    /// A full account still gets the end of a reply it has paid for.
+    /// Writes the next revision of a run's reply, if this one is stored now.
+    /// The space was reserved when the run began.
     pub async fn write_reply(
         &mut self,
         chat: Uuid,
         id: Uuid,
-        revision: i64,
+        stored: i64,
         ciphertext: &[u8],
         replaced: usize,
     ) -> Result<()> {
+        if ciphertext.len() > RECORD_LIMIT {
+            return Err(ErrorKind::TooLarge.into());
+        }
         self.stored_bytes += ciphertext.len() as i64 - replaced as i64;
-        self.put_record(chat, id, revision, ciphertext).await
+        self.put_record(chat, id, stored + 1, ciphertext).await
     }
 
+    /// Writes a record over the revision before this one, and no other.
     async fn put_record(
         &mut self,
         chat: Uuid,
@@ -590,19 +664,25 @@ impl Writer {
         ciphertext: &[u8],
     ) -> Result<()> {
         let seq = self.next_seq();
-        sqlx::query(
+        let statement = if revision == 1 {
             "insert into records (account_id, chat_id, id, revision, seq, ciphertext) values ($1, $2, $3, $4, $5, $6)
-             on conflict (account_id, chat_id, id) do update
-               set revision = excluded.revision, seq = excluded.seq, ciphertext = excluded.ciphertext, updated_at = now()",
-        )
-        .bind(self.account)
-        .bind(chat)
-        .bind(id)
-        .bind(revision)
-        .bind(seq)
-        .bind(ciphertext)
-        .execute(&mut *self.tx)
-        .await?;
+             on conflict do nothing"
+        } else {
+            "update records set revision = $4, seq = $5, ciphertext = $6, updated_at = now()
+             where account_id = $1 and chat_id = $2 and id = $3 and revision = $4 - 1"
+        };
+        let written = sqlx::query(statement)
+            .bind(self.account)
+            .bind(chat)
+            .bind(id)
+            .bind(revision)
+            .bind(seq)
+            .bind(ciphertext)
+            .execute(&mut *self.tx)
+            .await?;
+        if written.rows_affected() != 1 {
+            return Err(ErrorKind::Conflict.into());
+        }
         Ok(())
     }
 
@@ -669,6 +749,16 @@ impl Writer {
             return Err(ErrorKind::Conflict.into());
         }
         self.key_version = version;
+        let replaced: i64 = sqlx::query_scalar(
+            "select (select coalesce(sum(octet_length(wrapped)), 0) from key_wraps where account_id = $1)
+                  + (select coalesce(sum(octet_length(wrapped_key)), 0) from chats where account_id = $1)",
+        )
+        .bind(self.account)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        let keys: usize = chat_keys.values().map(Vec::len).sum();
+        self.store_bytes(-replaced)?;
+        self.store_bytes(keys as i64)?;
         sqlx::query("delete from key_wraps where account_id = $1")
             .bind(self.account)
             .execute(&mut *self.tx)
@@ -722,6 +812,7 @@ impl Writer {
         if wrap.kind == WrapKind::Recovery && recoveries == 1 {
             return Err(ErrorKind::Conflict.into());
         }
+        self.store_bytes(-(wrap.wrapped.len() as i64))?;
         sqlx::query("delete from key_wraps where account_id = $1 and id = $2")
             .bind(self.account)
             .bind(id)
@@ -739,6 +830,14 @@ impl Writer {
     }
 
     async fn insert_wrap(&mut self, wrap: &KeyWrap) -> Result<()> {
+        let wraps: i64 = sqlx::query_scalar("select count(*) from key_wraps where account_id = $1")
+            .bind(self.account)
+            .fetch_one(&mut *self.tx)
+            .await?;
+        if wraps >= WRAPS_LIMIT as i64 {
+            return Err(ErrorKind::TooLarge.into());
+        }
+        self.store_bytes(wrap.wrapped.len() as i64)?;
         sqlx::query(
             "insert into key_wraps (account_id, id, key_version, kind, wrapped, removal_verifier) values ($1, $2, $3, $4, $5, $6)",
         )
@@ -753,12 +852,7 @@ impl Writer {
         Ok(())
     }
 
-    /// The run of this id, once dead ones have been told apart.
     pub async fn run(&mut self, id: Uuid) -> Result<Option<Run>> {
-        sqlx::query("update runs set state = 'interrupted', ended_at = now() where account_id = $1 and state = 'running' and lease_until < now()")
-            .bind(self.account)
-            .execute(&mut *self.tx)
-            .await?;
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{RUN} where account_id = $1 and id = $2"
         )))

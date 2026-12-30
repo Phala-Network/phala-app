@@ -10,7 +10,7 @@ import { type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
-import { createService, inVault } from "./service/service";
+import { createService, inVault, refusedWith } from "./service/service";
 import { serviceTransport } from "./service/transport";
 import { accepts, addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, Tampered, unlock, type Vault } from "./service/vaults";
 
@@ -116,6 +116,8 @@ export function createVaultStore({ account, name, address, platform, device, pas
   let chats: VaultChats | undefined;
   /** The code shown is to take the place of the one before. */
   let replacing = false;
+  /** The service may know the new key already, and this device not yet. */
+  let renewing = false;
 
   const show = (next: VaultState) => { if (!closed) state.set(next); };
   const setsOf = (current?: string) => vaults.map(({ id, createdOn, usedOn, deletesOn }): ChatSet =>
@@ -126,7 +128,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
   const lacksCode = (vault: string) => vaults.some(({ id, wraps }) => id === vault && !wraps.some(({ kind }) => kind === "recovery"));
 
   const open = (key: AccountKey, canAddPasskey = false) => {
-    const inside = inVault(service, accessSecret(key).then(({ secret }) => secret), () => void check());
+    const inside = inVault(service, accessSecret(key).then(({ secret }) => secret), () => {
+      // Chats that are open no more may still wait for an answer.
+      if (chats === storage && !renewing) void check();
+    });
     const storage = chats = vaultChats({ service: inside, key, cipher: platform.cipher, copy: device.openCopy(key.vault) });
     show({
       state: "open", vaults: setsOf(key.vault), canAddPasskey, codeMissing: lacksCode(key.vault),
@@ -276,10 +281,19 @@ export function createVaultStore({ account, name, address, platform, device, pas
       if (!key) return;
       const wrap = await wrapWithCode(current.code, key.vault, raw);
       if (isNew) {
-        const next = await replaceKey(service, key, raw, [wrap], chats!.wrapFor);
-        replacing = false;
-        await read();
-        return unlocked(next, raw);
+        renewing = true;
+        try {
+          await unlocked(await replaceKey(service, key, raw, [wrap], chats!.wrapFor), raw);
+          replacing = false;
+        } catch (failure) {
+          if (!refusedWith(failure, "locked")) throw failure;
+          // Another device was first, or an earlier try arrived and only its answer was lost.
+          replacing = false;
+          await check();
+        } finally {
+          renewing = false;
+        }
+        return;
       }
       await addWrap(service, key, wrap);
       atHand = undefined;

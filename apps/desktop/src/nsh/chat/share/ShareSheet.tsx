@@ -23,7 +23,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
   const { store } = props;
   const { id } = props.conversation;
   const current = () => store.conversations().find((chat) => chat.id === id);
-  /** As they were when the sheet opened: what comes later is not in the preview, so it is not in the copy. */
+  /** As they were when the user looked: what comes later is not in the preview, so it is not in the copy. */
   const frozen = signal<{ title: string; messages: readonly Message[] } | undefined>(undefined);
   const unread = signal(false);
   const pictures = signal(true);
@@ -33,12 +33,26 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
   const trouble = signal("");
   const made = signal<{ link: string; until: number } | undefined>(undefined);
 
-  void store.engine.readAll([id]).catch(() => {}).then(() => {
+  const preview = () => {
     const chat = untracked(current);
-    if (!chat || chat.body) unread.set(true);
-    else frozen.set({ title: chat.title, messages: activePath(chat) });
-  });
-  const messages = () => sharedMessages(frozen()?.messages ?? [], { pictures: pictures(), files: files(), modelName: (model) => modelName(store.models(), model) });
+    const readable = chat && !chat.binnedUntil && !chat.body ? chat : undefined;
+    unread.set(!readable);
+    frozen.set(readable && { title: readable.title, messages: activePath(readable) });
+  };
+  void store.engine.refresh(id).catch(() => {}).then(preview);
+  const shared = (messages: readonly Message[] = []) => sharedMessages(messages, { pictures: pictures(), files: files(), modelName: (model) => modelName(store.models(), model) });
+  const messages = () => shared(frozen()?.messages);
+  /** Whether the chat still begins with what the preview shows. More may have been written since. */
+  const unchanged = () => {
+    const chat = current();
+    if (!chat || chat.binnedUntil || chat.body || chat.title !== frozen()?.title) return false;
+    const now = shared(activePath(chat));
+    return messages().every((message, at) => JSON.stringify(message) === JSON.stringify(now[at]));
+  };
+  const lookAgain = () => {
+    preview();
+    trouble.set(t("share.changed"));
+  };
   const has = (type: "image" | "file") => frozen()?.messages.some(({ parts }) => parts.some((part) => part.type === type));
 
   const why = (error: unknown) => {
@@ -52,14 +66,19 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
     busy.set(true);
     trouble.set("");
     try {
+      const readTo = await store.engine.refresh(id);
+      if (!unchanged()) return lookAgain();
       const sharedAt = Date.now();
       const expiresAt = sharedAt + Number(expiry()) * DAY;
       const copy = pack({ title: frozen()!.title, sharedAt, expiresAt, messages: messages() });
       if (copy.length + SEAL > maxBytes) return trouble.set(t("share.tooLarge", { size: formatBytes(copy.length), limit: formatBytes(maxBytes) }));
-      made.set({ link: await store.links.create(id, copy, expiresAt), until: expiresAt });
+      made.set({ link: await store.links.create(id, copy, expiresAt, readTo), until: expiresAt });
       announce(t("share.ready"));
     } catch (error) {
-      trouble.set(why(error));
+      if (!(error instanceof ChatError && error.kind === "conflict")) return trouble.set(why(error));
+      // A message was deleted in this very moment.
+      await store.engine.refresh(id).catch(() => {});
+      lookAgain();
     } finally {
       busy.set(false);
     }

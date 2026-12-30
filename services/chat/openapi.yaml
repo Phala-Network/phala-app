@@ -739,20 +739,22 @@ paths:
       summary: Store a sealed copy of a chat for whoever has its link
       description: >-
         SPEC.md §2 has the form of the copy and how its id and key come from the
-        link. Repeating it with the same `sealed_link` changes nothing. The chat must
-        exist and not be in the bin. All its links end when it is binned or
-        deleted, or when one of its messages is erased.
+        link. Repeating it with the same `sealed_link` changes nothing while the link works.
+        An id is used once: however its link ended, nobody can store a copy under it
+        again. The chat must exist and not be in the bin. All its links end when it is
+        binned or deleted, or when one of its messages is erased.
       parameters:
         - {name: chat, in: query, required: true, schema: {$ref: "#/components/schemas/Id"}}
         - {name: sealed_link, in: query, required: true, description: "The link's secret, sealed with the chat's key as a blob with this id: 73 bytes in lowercase hex.", schema: {type: string, pattern: "^[0-9a-f]{146}$"}}
         - {name: expires_at, in: query, required: true, description: Ahead by 30 days at most., schema: {type: string, format: date-time}}
+        - {name: read_to, in: query, required: true, description: The cursor up to which the client had read this chat's changes when it made the copy., schema: {type: integer, minimum: 0}}
       requestBody:
         required: true
         content: {application/octet-stream: {}}
       responses:
         "204": {description: Stored. From now on the link works.}
         "409":
-          description: Another copy has this id, or its link has ended.
+          description: The id was used before, or a message of the chat was erased after `read_to`.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         default: {$ref: "#/components/responses/Error"}
     delete:
@@ -775,7 +777,8 @@ paths:
       description: >-
         The one content served outside the sealed channel: it is ciphertext, and its key
         is only in the link. Web pages get it at the origin of `shares.page` alone. The
-        answer is never cached. A service without `shares.page` does not have it.
+        answer is never cached. A service without `shares.page` does not have it. `HEAD`
+        is refused with 405.
       responses:
         "200":
           description: The ciphertext.

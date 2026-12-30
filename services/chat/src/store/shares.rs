@@ -33,6 +33,8 @@ pub struct NewShare<'a> {
     pub chat: Uuid,
     pub sealed_link: &'a [u8],
     pub expires_at: OffsetDateTime,
+    /// Up to here the client had read the chat's changes when it made the copy.
+    pub read_to: i64,
     pub ciphertext: &'a [u8],
 }
 
@@ -61,7 +63,8 @@ pub async fn read_share<T>(
          join chats on chats.vault_id = shares.vault_id and chats.id = chat_id
          join vaults on vaults.id = shares.vault_id
          where shares.id = $1 and ended_at is null and removed_at is null and expires_at > now()
-           and chats.deleted_at is null and binned_until is null and vaults.deleted_at is null";
+           and chats.deleted_at is null and binned_until is null
+           and (delete_at is null or delete_at > now()) and vaults.deleted_at is null";
     let size: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "select octet_length(ciphertext) {from}"
     )))
@@ -89,7 +92,8 @@ pub(super) async fn end_expired(pool: &PgPool) -> Result<()> {
 }
 
 impl Writer {
-    /// Makes a link to a copy. The same one again changes nothing.
+    /// Makes a link to a copy. The same one again changes nothing while it works. An id
+    /// is used once: its link may end in many ways, and none makes it free again.
     pub async fn create_share(&mut self, new: NewShare<'_>) -> Result<()> {
         if new.ciphertext.len() > SHARE_LIMIT {
             return Err(ErrorKind::TooLarge.into());
@@ -107,7 +111,8 @@ impl Writer {
         }
         self.require_open(new.chat).await?;
         let same: Option<bool> = sqlx::query_scalar(
-            "select vault_id = $2 and chat_id = $3 and sealed_link = $4 and ended_at is null
+            "select vault_id = $2 and chat_id = $3 and sealed_link = $4
+               and ended_at is null and removed_at is null and expires_at > now()
              from shares where id = $1",
         )
         .bind(new.id)
@@ -120,6 +125,14 @@ impl Writer {
             Some(true) => return Ok(()),
             Some(false) => return Err(ErrorKind::Conflict.into()),
             None => {}
+        }
+        self.require_unerased(new.chat, new.read_to).await?;
+        let unused = sqlx::query("insert into share_ids (id) values ($1) on conflict do nothing")
+            .bind(new.id)
+            .execute(&mut *self.tx)
+            .await?;
+        if unused.rows_affected() == 0 {
+            return Err(ErrorKind::Conflict.into());
         }
         let links: i64 = sqlx::query_scalar(
             "select count(*) from shares where vault_id = $1 and ended_at is null and expires_at > now()",
@@ -144,9 +157,9 @@ impl Writer {
             return Err(Error::from(ErrorKind::RateLimit).retry_after(60 * 60));
         }
         self.store_bytes(cost(new.ciphertext.len()))?;
-        let inserted = sqlx::query(
+        sqlx::query(
             "insert into shares (id, vault_id, chat_id, sealed_link, expires_at, ciphertext)
-             values ($1, $2, $3, $4, $5, $6) on conflict do nothing",
+             values ($1, $2, $3, $4, $5, $6)",
         )
         .bind(new.id)
         .bind(self.vault)
@@ -156,9 +169,6 @@ impl Writer {
         .bind(new.ciphertext)
         .execute(&mut *self.tx)
         .await?;
-        if inserted.rows_affected() == 0 {
-            return Err(ErrorKind::Conflict.into());
-        }
         Ok(())
     }
 

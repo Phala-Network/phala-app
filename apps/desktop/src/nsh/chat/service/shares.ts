@@ -20,8 +20,11 @@ export interface SharedLink {
 export interface Shares {
   /** The newest first. */
   list(): Promise<SharedLink[]>;
-  /** Seals the copy and makes a link to it. */
-  create(chat: string, copy: Bytes, expiresAt: number): Promise<Bytes>;
+  /**
+   * Seals the copy and makes a link to it. `readTo`: how far the chat was read for it.
+   * `ChatError` with `conflict` when a message was deleted since.
+   */
+  create(chat: string, copy: Bytes, expiresAt: number, readTo: number): Promise<Bytes>;
   /** Nobody new can open it from here on. */
   end(id: string): Promise<void>;
   endAll(): Promise<void>;
@@ -63,12 +66,12 @@ export function vaultShares({ service, vault, cipher, keyOf }: {
         createdAt: Date.parse(share.created_at), expiresAt: Date.parse(share.expires_at),
       })));
     },
-    async create(chat, copy, expiresAt) {
+    async create(chat, copy, expiresAt, readTo) {
       const key = await keyOf(chat);
       if (!key) throw new Error("The chat has no key.");
       const secret = newSecret();
       const { id, sealed } = await sealCopy(secret, copy);
-      const query = new URLSearchParams({ chat, sealed_link: toHex(await cipher.sealBlob(key, place(chat, id), secret)), expires_at: new Date(expiresAt).toISOString() });
+      const query = new URLSearchParams({ chat, sealed_link: toHex(await cipher.sealBlob(key, place(chat, id), secret)), expires_at: new Date(expiresAt).toISOString(), read_to: String(readTo) });
       await service.send({ method: "PUT", path: `/v1/shares/${id}?${query}`, body: sealed });
       return secret;
     },

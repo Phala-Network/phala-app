@@ -1,7 +1,13 @@
+-- The id of every link ever made, for good, so that no address is ever used again.
+-- Nothing says whose it was, or of what.
+create table share_ids (
+  id uuid primary key
+);
+
 -- A copy of a chat that anybody with its link may read. The key is in the link.
 create table shares (
   -- Made from the secret in the link, so that only who has the link knows it.
-  id uuid primary key,
+  id uuid primary key references share_ids,
   vault_id uuid not null,
   chat_id uuid not null,
   -- The link's secret, sealed with the chat's key for the owner's devices.

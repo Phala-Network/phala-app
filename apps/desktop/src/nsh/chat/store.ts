@@ -123,7 +123,7 @@ export function createChatStore(options: ChatStoreOptions) {
       const [listed, offered] = await Promise.all([options.transport.listModels(lifetime.signal), options.transport.features(lifetime.signal).catch((): Features => ({}))]);
       batch(() => { models.set(listed); features.set(offered); expired.set(false); });
       // Known in time for the question before a chat goes.
-      void links.refresh().catch(() => {});
+      if (offered.shares) void links.refresh().catch(() => {});
     } catch (error) {
       expired.set(error instanceof ChatError && error.kind === "unauthorized");
       // The picker keeps what it had; checking again reads them again.

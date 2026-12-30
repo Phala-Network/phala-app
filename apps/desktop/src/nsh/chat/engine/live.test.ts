@@ -87,6 +87,22 @@ test("what one device writes shows in the chat that is open on another", async (
   for (const { engine } of [here!, there!]) engine.dispose();
 });
 
+test("a chat that is read again has nothing of a message that another device deleted", async () => {
+  const [here, there] = await devices(2);
+  await there!.engine.refresh("chat");
+  expect(texts(there!.now())).toEqual(["Question"]);
+  here!.engine.select("chat");
+  await here!.engine.readAll(["chat"]);
+  here!.engine.send({ text: "More" }, "m");
+  await until(() => texts(here!.now()).join() === "Question,More,Yes");
+  await here!.engine.saved();
+  await here!.engine.erase(activePath(here!.now()!)[1]!.id, false);
+  // Without waiting for the news of it.
+  await there!.engine.refresh("chat");
+  expect(there!.now()!.messages.map(({ erased }) => Boolean(erased))).toEqual([false, true, false]);
+  for (const { engine } of [here!, there!]) engine.dispose();
+});
+
 test("new, renamed, binned and deleted chats, and the settings, show on another device", async () => {
   const [here, there] = await devices(2);
   await there!.engine.readAll(["chat"]);

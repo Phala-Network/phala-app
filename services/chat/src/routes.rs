@@ -765,6 +765,7 @@ struct NewShareQuery {
     sealed_link: Vec<u8>,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
+    read_to: i64,
 }
 
 async fn create_share(
@@ -783,6 +784,7 @@ async fn create_share(
         chat: query.chat,
         sealed_link: &query.sealed_link,
         expires_at: query.expires_at,
+        read_to: query.read_to,
         ciphertext: &ciphertext,
     };
     writer.create_share(new).await?;

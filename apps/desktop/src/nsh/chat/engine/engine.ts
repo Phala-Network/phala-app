@@ -742,6 +742,17 @@ export function createChatEngine(options: EngineOptions) {
       for (let from = 0; from < ids.length; from += AT_ONCE) await read(...ids.slice(from, from + AT_ONCE));
     },
 
+    /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. */
+    async refresh(id: string): Promise<number> {
+      const head = (await storage.heads()).find(({ chat }) => chat === id);
+      await storage.records([id], () => Infinity);
+      // Before the messages are taken over: whatever was deleted up to there is not among them.
+      const readTo = await storage.readTo(id);
+      if (head) await take([{ chat: id, head }]);
+      await read(id);
+      return readTo;
+    },
+
     /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time. Nothing of it stays here. */
     async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>) => void) {
       const ids = state.conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
@@ -880,14 +891,14 @@ export function createChatEngine(options: EngineOptions) {
       save(id);
     },
 
-    /** Puts a chat into the bin. A reply being written goes on, so that nothing is missing when the chat is restored. */
-    bin(id: string) {
+    /** Puts a chat into the bin. A reply being written goes on, so that nothing is missing when the chat is restored. Tells whether it went there. */
+    async bin(id: string) {
       const conversation = find(id);
-      if (!conversation || conversation.temporary || conversation.binnedUntil) return;
+      if (!conversation || conversation.temporary || conversation.binnedUntil) return false;
       // The service tells the exact time.
       change(id, (current) => ({ ...current, binnedUntil: now() + BIN }));
       if (id === state.selectedId) leave();
-      records.bin(id);
+      return records.bin(id);
     },
 
     /** Puts every chat into the bin, those this version cannot read included. */

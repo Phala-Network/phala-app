@@ -13,7 +13,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Path, State},
-    http::{HeaderName, HeaderValue, header},
+    http::{HeaderName, HeaderValue, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
     routing::get,
@@ -118,7 +118,7 @@ pub fn feature(page: &HeaderValue) -> Value {
 /// The way for the reading page at this origin, and no other page.
 pub fn router(app: App, page: HeaderValue) -> Router {
     Router::new()
-        .route("/v1/shares/{share}/content", get(content))
+        .route("/v1/shares/{share}/content", get(content).head(no_head))
         .layer(middleware::from_fn(routes::log))
         .layer(middleware::map_response(unkept))
         .layer(CorsLayer::new().allow_origin(page))
@@ -134,6 +134,11 @@ async fn unkept(response: Response) -> impl IntoResponse {
         (robots, "noindex"),
     ];
     (headers, response)
+}
+
+/// It would cost as much as the copy, and tell nobody anything.
+async fn no_head() -> impl IntoResponse {
+    (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "GET")])
 }
 
 async fn content(State(app): State<App>, id: Result<Path<Uuid>, impl Sized>) -> Result<Response> {

@@ -9,7 +9,7 @@ import { choose } from "../../../ui/alert";
 import { Choices } from "../../../ui/Choices";
 import { Notifications } from "../../../ui/Notifications";
 import { t } from "../../i18n";
-import { openLink } from "../../open-link";
+import { askBeforeOpening, openNow } from "../../open-link";
 import type { SharedChat } from "../copy";
 import { SharedChatView } from "../SharedChatView";
 import { type Reading, readLink, textOfTrouble, type Trouble } from "./read";
@@ -23,8 +23,21 @@ interface ShareConfig {
 
 const dayOf = (time: number) => new Date(time).toLocaleDateString(t("language.tag"), { year: "numeric", month: "long", day: "numeric" });
 
+/** An address longer than this is cut, so that the answers stay in view. */
+const ADDRESS = 300;
+
+/** The text of a link may name another address than the one it leads to. */
+const mayLeave = async (url: string) => {
+  const { href, host: site, pathname } = new URL(url);
+  return Boolean(await choose({
+    title: t("share.page.leave"), description: `${t("share.page.leaveAbout", { site: site || pathname })}\n\n${href.length > ADDRESS ? `${href.slice(0, ADDRESS)}…` : href}`, cancel: t("common.cancel"),
+    answers: [{ id: "open", label: t("share.page.leaveOpen") }],
+  }));
+};
+
 export async function startShare({ services, report }: ShareConfig) {
   applyPlatform();
+  askBeforeOpening(mayLeave);
   const address = String(await host.call("page.address"));
   const reading = signal<Reading | undefined>(undefined);
   const read = async () => {
@@ -46,7 +59,10 @@ export async function startShare({ services, report }: ShareConfig) {
         <View class="flex-1 bg-background">
           <Head lang={t("language.tag")} meta={[{ name: "robots", content: "noindex, nofollow" }, { name: "referrer", content: "no-referrer" }]} />
           <If when={chat()} else={<Without trouble={trouble()} onRetry={() => void read()} />}>
-            {(shared) => <SharedChatView messages={shared().messages} header={<About chat={shared()} id={reading()?.id} report={report} />} />}
+            {(shared) => <>
+              <Note id={reading()?.id} report={report} />
+              <SharedChatView messages={shared().messages} header={<About chat={shared()} />} />
+            </>}
           </If>
           <Notifications noField />
           <Choices />
@@ -65,24 +81,30 @@ function Without(props: { trouble?: Trouble; onRetry: () => void }) {
   );
 }
 
-/** What stands above the messages: which chat, and what is known of it. */
-function About(props: { chat: SharedChat; id?: string; report?: string }) {
+/** What stands above the messages, and goes with them. */
+function About(props: { chat: SharedChat }) {
+  return (
+    <View class="w-full max-w-3xl gap-1 self-center px-4 pb-3 pt-4">
+      <Text role="header" accessibilityLevel={1} class="select-text text-xl font-semibold leading-7 text-foreground">{props.chat.title}</Text>
+      <Text class="text-xs leading-4 text-muted-foreground">{t("share.page.dates", { made: dayOf(props.chat.sharedAt), until: dayOf(props.chat.expiresAt) })}</Text>
+    </View>
+  );
+}
+
+/** What is known of the copy. It stays in view, however far one reads. */
+function Note(props: { id?: string; report?: string }) {
   const report = async (to: string) => {
     const answer = await choose({ title: t("share.page.report"), description: t("share.page.reportAbout"), cancel: t("common.cancel"), answers: [{ id: "open", label: t("share.page.reportOpen") }] });
-    if (answer) openLink(`mailto:${to}?subject=${encodeURIComponent(t("share.page.reportSubject"))}&body=${encodeURIComponent(t("share.page.reportBody", { id: props.id ?? "" }))}`);
+    if (answer) openNow(`mailto:${to}?subject=${encodeURIComponent(t("share.page.reportSubject"))}&body=${encodeURIComponent(t("share.page.reportBody", { id: props.id ?? "" }))}`);
   };
   return (
-    <View class="w-full max-w-3xl gap-3 self-center px-4 pb-3 pt-4">
-      <View class="gap-1">
-        <Text role="header" accessibilityLevel={1} class="select-text text-xl font-semibold leading-7 text-foreground">{props.chat.title}</Text>
-        <Text class="text-xs leading-4 text-muted-foreground">{t("share.page.dates", { made: dayOf(props.chat.sharedAt), until: dayOf(props.chat.expiresAt) })}</Text>
-      </View>
-      <View class="flex-row items-start gap-2.5 rounded-(--radius-group) border border-border bg-card px-3 py-2.5">
-        <View class="pt-0.5"><Icon source={icons.info} muted /></View>
-        <View class="min-w-0 flex-1 gap-2">
-          <Text class="text-sm leading-5 text-foreground">{t("share.page.about")}</Text>
-          <If when={props.report}>{(to) => <View class="flex-row"><Button size="xs" label={t("share.page.report")} onPress={() => void report(to())} /></View>}</If>
+    <View class="border-b border-border bg-card">
+      <View class="w-full max-w-3xl flex-row flex-wrap items-center gap-x-3 gap-y-2 self-center px-4 py-2.5">
+        <View class="min-w-64 flex-1 flex-row items-start gap-2.5">
+          <View class="pt-0.5"><Icon source={icons.info} muted /></View>
+          <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">{t("share.page.about")}</Text>
         </View>
+        <If when={props.report}>{(to) => <Button size="xs" label={t("share.page.report")} onPress={() => void report(to())} />}</If>
       </View>
     </View>
   );

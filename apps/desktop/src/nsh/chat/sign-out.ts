@@ -16,11 +16,12 @@ export async function askSignOut({ accounts, vault, unsent, links, onSaveCode }:
   if (vault?.state().state === "new") return accounts.signOut();
   const way = vault?.wayBack() ?? "unknown";
   const lacksCode = onSaveCode && (way === "passkey" || way === "none");
-  await links?.fresh();
+  // Where the chats are closed, so is the list.
+  const listed = await links?.fresh() ?? false;
   const shared = links?.active().length ?? 0;
   const answer = await choose({
     title: t("signOut.title"),
-    description: [t("signOut.about"), t(`signOut.way.${way}`), ...unsent === false ? [] : [t(unsent ? "signOut.unsent" : "signOut.maybeUnsent")], ...shared ? [t("signOut.links", { count: shared })] : []].join("\n\n"),
+    description: [t("signOut.about"), t(`signOut.way.${way}`), ...unsent === false ? [] : [t(unsent ? "signOut.unsent" : "signOut.maybeUnsent")], ...shared ? [t("signOut.links", { count: shared })] : [], ...listed ? [] : [t("signOut.maybeLinks")]].join("\n\n"),
     cancel: t("common.cancel"),
     answers: [...lacksCode ? [{ id: "code" as const, label: t("vault.code") }] : [], ...shared ? [{ id: "links" as const, label: t("signOut.endLinks"), destructive: true }] : [], { id: "out", label: t("common.signOut"), destructive: true }],
   });

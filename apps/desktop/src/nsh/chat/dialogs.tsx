@@ -29,11 +29,12 @@ const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archi
 /** No question before it, as it can be undone, unless links end with it: they do not come back. */
 export async function binConversations(store: ChatStore, chats: readonly Conversation[], onLeave?: () => void) {
   const ids = chats.map(({ id }) => id);
+  await store.links.fresh();
   const ends = store.links.warning(ids);
   if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
   onLeave?.();
-  store.links.forget(new Set(ids));
-  for (const { id } of chats) store.engine.bin(id);
+  // A chat that could not go there keeps its links.
+  for (const id of ids) void store.engine.bin(id).then((binned) => { if (binned) store.links.forget(new Set([id])); });
   said("bin.moved", "bin.movedMany", chats, () => {
     void Promise.all(chats.map(({ id }) => restore(store, id))).then((back) => { if (chats.length === 1 && back[0]) store.engine.select(chats[0]!.id); });
   });

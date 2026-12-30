@@ -14,7 +14,7 @@ pub fn in_days(days: i64) -> String {
 
 pub fn path(share: Uuid, chat: Uuid, expires_at: &str) -> String {
     let link = hex::encode([5; 73]);
-    format!("/v1/shares/{share}?chat={chat}&sealed_link={link}&expires_at={expires_at}")
+    format!("/v1/shares/{share}?chat={chat}&sealed_link={link}&expires_at={expires_at}&read_to=0")
 }
 
 /// Makes a link to this copy, for a week. The status and the kind of a refusal.
@@ -100,6 +100,11 @@ async fn a_stranger_reads_a_copy_until_its_link_ends(pool: PgPool) {
     let unknown = refusal(Uuid::new_v4().to_string()).await;
     assert_eq!(unknown.0, 404);
     assert_eq!(refusal("nonsense".into()).await, unknown);
+    // Asking for the headers alone gets none of it, and counts as no opening.
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let address = format!("{}/v1/shares/{id}/content", device.instance);
+    let head = client.head(address).header("origin", SHARE_PAGE);
+    assert_eq!(head.send().await.unwrap().status(), 405);
     for over in ["expires_at", "removed_at"] {
         let set = |to: &str| format!("update shares set {over} = {to}");
         let was = if over == "expires_at" {
@@ -189,6 +194,12 @@ async fn a_link_ends_with_what_it_was_made_of(pool: PgPool) {
         .await;
     assert_eq!(erased.status, 204);
     assert!(!works(&links[2]).await);
+    // A copy from before that may hold the message, and is refused.
+    let next = path(Uuid::new_v4(), of.id, &in_days(7));
+    assert_eq!(device.send("PUT", &next, b"copy").await.status, 409);
+    let read_to = device.changes("").await["cursor"].clone();
+    let next = next.replace("read_to=0", &format!("read_to={read_to}"));
+    assert_eq!(device.send("PUT", &next, b"copy").await.status, 204);
 
     // The others are as they were, until all end at once.
     assert!(works(&links[3]).await && works(&links[4]).await);
@@ -205,6 +216,76 @@ async fn a_link_ends_with_what_it_was_made_of(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+/// However a link ends, and whoever knows its id and content.
+#[sqlx::test(migrations = false)]
+async fn an_address_is_used_once(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let stranger = Device::new(&device.instance, "redpill", "sk-bob").await;
+    stranger.make_vault().await;
+    let theirs = a_chat(&stranger).await;
+    let run = async |statement: &'static str| {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    };
+    let left = async || -> i64 {
+        let count = sqlx::query_scalar("select count(*) from shares");
+        count.fetch_one(&pool).await.unwrap()
+    };
+    // Every instance begins with it.
+    let upkeep = async || {
+        let _other = Instance::start(&upstream, &pool).await;
+        let done = async {
+            while left().await > 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(10), done);
+        done.await.expect("the upkeep removes it");
+    };
+    for end in ["one", "all", "removed", "expiry", "date", "chat", "vault"] {
+        let chat = a_chat(&device).await;
+        let id = Uuid::new_v4();
+        assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
+        assert_eq!(open(&device.instance, id).await.status(), 200);
+        let delete = async |path: String| {
+            assert_eq!(device.send("DELETE", &path, b"").await.status, 204);
+        };
+        match end {
+            "one" => delete(format!("/v1/shares/{id}")).await,
+            "all" => delete("/v1/shares".into()).await,
+            "removed" => {
+                run("update shares set removed_at = now()").await;
+                let again = share(&device, id, chat.id, b"copy").await;
+                assert_eq!(again, (409, json!("conflict")));
+                delete(format!("/v1/shares/{id}")).await;
+            }
+            "expiry" => {
+                run("update shares set expires_at = now()").await;
+                let again = share(&device, id, chat.id, b"copy").await;
+                assert_eq!(again, (409, json!("conflict")));
+                upkeep().await;
+            }
+            "date" => {
+                run("update chats set delete_at = now() where id in (select chat_id from shares)")
+                    .await;
+                // From that moment, before anything is cleared away.
+                assert_eq!(open(&device.instance, id).await.status(), 404);
+                upkeep().await;
+            }
+            "chat" => delete(format!("/v1/chats/{}", chat.id)).await,
+            _ => delete("/v1/vault".into()).await,
+        }
+        assert_eq!(left().await, 0, "{end}");
+        let taken = share(&stranger, id, theirs.id, b"another").await;
+        assert_eq!(taken, (409, json!("conflict")), "{end}");
+        if end != "vault" {
+            let own = a_chat(&device).await;
+            let taken = share(&device, id, own.id, b"copy").await;
+            assert_eq!(taken, (409, json!("conflict")), "{end}");
+        }
+        assert_eq!(open(&device.instance, id).await.status(), 404, "{end}");
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -261,9 +342,10 @@ async fn links_have_limits(pool: PgPool) {
     sqlx::query(yesterday).execute(&pool).await.unwrap();
     assert_eq!(next().await.0, 204);
     sqlx::query(
-        "insert into shares (id, vault_id, chat_id, sealed_link, ciphertext, expires_at)
-         select gen_random_uuid(), vault_id, chat_id, sealed_link, 'x', expires_at
-         from generate_series(1, 98), (select * from shares limit 1) one",
+        "with new as (insert into share_ids select gen_random_uuid() from generate_series(1, 98) returning id)
+         insert into shares (id, vault_id, chat_id, sealed_link, ciphertext, expires_at)
+         select new.id, vault_id, chat_id, sealed_link, 'x', expires_at
+         from new, (select * from shares limit 1) one",
     )
     .execute(&pool)
     .await

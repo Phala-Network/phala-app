@@ -475,17 +475,19 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       }
     }),
 
-    /** The chat is back in the list when this fails. */
-    bin: (id: string) => enqueue(id, async () => {
+    /** The chat is back in the list when this fails. Tells whether it is in the bin. */
+    bin: (id: string) => new Promise<boolean>((resolve) => enqueue(id, async () => {
       try {
         const binnedUntil = await storage.bin(id);
         // Unless it was taken out again meanwhile.
         update(id, (conversation) => conversation.binnedUntil ? { ...conversation, binnedUntil } : conversation);
+        resolve(true);
       } catch (error) {
         update(id, (conversation) => ({ ...conversation, binnedUntil: undefined }));
+        resolve(false);
         throw error;
       }
-    }),
+    })),
 
     /** Tells whether the chat is out of the bin, or `gone` for good. */
     restore: (id: string) => new Promise<"restored" | "gone" | "failed">((resolve) => enqueue(id, () => storage.restore(id).then(() => resolve("restored"), (error) => {

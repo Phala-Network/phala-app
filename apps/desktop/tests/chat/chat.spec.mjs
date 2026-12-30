@@ -112,7 +112,7 @@ test("a reply goes on while the page is closed, and another device follows it on
 
   await useModel(page, "Slow");
   await send(page, "Count");
-  await expect(page.getByText(/\bn3\b/)).toBeVisible();
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
   const context = page.context();
   await page.close();
 
@@ -140,14 +140,14 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
   await setUp(page, newUser());
   await useModel(page, "Slow");
   await send(page, "Count");
-  await expect(page.getByText(/\bn3\b/)).toBeVisible();
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
   await page.context().setOffline(true);
   await page.waitForTimeout(1000);
   await page.context().setOffline(false);
   await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
 
   await send(page, "Again");
-  await expect(page.getByText(/\bn3\b/)).toHaveCount(2);
+  await expect(page.getByText(/\bn3\b/).nth(1)).toBeVisible();
   await page.getByRole("button", { name: "Stop the reply" }).click();
   const stopped = page.getByTestId("transcript").getByText("You stopped this reply.");
   await expect(stopped).toBeVisible();
@@ -260,4 +260,18 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   await expect(page.getByText(/^State: failed/)).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
+});
+
+test("signing out ends the key, and the chats open again after signing in", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const revoked = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith("/redpill/key"));
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Sign out").click();
+  expect((await revoked).status()).toBe(204);
+  await signIn(page, user);
+  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(page.getByText("You said: Before")).toBeVisible();
 });

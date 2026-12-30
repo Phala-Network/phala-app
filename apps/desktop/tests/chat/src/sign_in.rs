@@ -1,11 +1,15 @@
 //! Both issuers: a page to sign in at, OAuth with PKCE (RFC 7636), and who a
 //! key belongs to. Anybody signs in as whom they like.
 
-use std::net::SocketAddr;
+use std::{
+    collections::HashSet,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Form, Json, Router,
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -17,6 +21,9 @@ use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 
+/// RedPill's keys that are activated and not revoked.
+type Keys = Arc<Mutex<HashSet<String>>>;
+
 pub async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -24,9 +31,11 @@ pub async fn serve() -> SocketAddr {
         .route("/{issuer}/authorize", get(ask).post(agree))
         .route("/{issuer}/token", post(token))
         .route("/redpill/account", get(redpill_account))
-        .route("/redpill/key", post(redpill_key))
+        .route("/redpill/key", post(redpill_key).delete(redpill_revoke))
+        .route("/redpill/key/activate", post(redpill_activate))
         .route("/phala/self", get(phala_self))
-        .layer(CorsLayer::permissive());
+        .layer(CorsLayer::permissive())
+        .with_state(Keys::default());
     tokio::spawn(async move { axum::serve(listener, router).await });
     address
 }
@@ -117,8 +126,10 @@ fn bearer<'a>(headers: &'a HeaderMap, kinds: &[&str]) -> Option<&'a str> {
     kinds.iter().find_map(|kind| token.strip_prefix(kind))
 }
 
-async fn redpill_account(headers: HeaderMap) -> Response {
-    match bearer(&headers, &["signed-in-", "sk-"]) {
+async fn redpill_account(State(keys): State<Keys>, headers: HeaderMap) -> Response {
+    let key = bearer(&headers, &["sk-"]).filter(|key| keys.lock().unwrap().contains(*key));
+    let user = key.and_then(|key| key.split('.').next());
+    match user.or(bearer(&headers, &["signed-in-"])) {
         Some(user) => Json(json!({
             "user_id": user, "user_name": user, "organization_name": "Personal",
             "workspaces": [{ "id": 1, "name": "Default", "is_default": true }],
@@ -131,10 +142,27 @@ async fn redpill_account(headers: HeaderMap) -> Response {
 async fn redpill_key(headers: HeaderMap, Json(request): Json<Value>) -> Response {
     match bearer(&headers, &["signed-in-"]) {
         Some(user) if request["workspace_id"] == 1 && request["installation_id"].is_string() => {
-            Json(json!({ "api_key": format!("sk-{user}"), "account_id": user, "workspace_id": 1 }))
-                .into_response()
+            let mut id = [0; 8];
+            getrandom::fill(&mut id).unwrap();
+            let key = format!("sk-{user}.{}", hex::encode(id));
+            Json(json!({ "api_key": key, "account_id": user, "workspace_id": 1 })).into_response()
         }
         _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn redpill_activate(State(keys): State<Keys>, headers: HeaderMap) -> StatusCode {
+    let Some(key) = bearer(&headers, &["sk-"]) else {
+        return StatusCode::UNAUTHORIZED;
+    };
+    keys.lock().unwrap().insert(key.to_owned());
+    StatusCode::NO_CONTENT
+}
+
+async fn redpill_revoke(State(keys): State<Keys>, headers: HeaderMap) -> StatusCode {
+    match bearer(&headers, &["sk-"]) {
+        Some(key) if keys.lock().unwrap().remove(key) => StatusCode::NO_CONTENT,
+        _ => StatusCode::UNAUTHORIZED,
     }
 }
 

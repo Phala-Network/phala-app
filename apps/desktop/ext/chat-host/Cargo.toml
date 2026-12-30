@@ -1,0 +1,30 @@
+[package]
+name = "chat-host"
+version = "0.1.0"
+description = "The chat service from an app: the sealed channel, the encryption of chats, and their copy on the device"
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+# For tests alone: trusts the hardware described in the file CHAT_TEST_ROOT. No release build compiles it.
+test-root = ["chat-channel/test-root", "dep:base64"]
+
+[dependencies]
+base64 = { version = "0.23", optional = true }
+chat-channel = { path = "../../chat-channel" }
+chat-records = { path = "../../chat-records" }
+nsh-core = "=0.10.0"
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+uuid = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"

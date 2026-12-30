@@ -1,9 +1,10 @@
 // Chats from the exports of ChatGPT and Claude, and from our own. What the first two leave unsaid was
 // learned from LibreChat (MIT, https://github.com/danny-avila/LibreChat, packages/api/src/conversations
 // and packages/api/src/import): which nodes ChatGPT never showed, and how the messages follow each other.
+import { MAX_MEMORY } from "./memory";
 import { cleanTitle } from "./reply";
 import { reveal, textOf } from "./tree";
-import type { AssistantMessage, Conversation, ImportSource, Message, MessagePart, WholeProject } from "./types";
+import { type AssistantMessage, type Conversation, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
 
@@ -12,6 +13,9 @@ export interface ImportedChats {
   chats: Conversation[];
   /** Those that the chats name as theirs. */
   projects: WholeProject[];
+  /** What every reply was told, in an export of ours. */
+  instructions: string;
+  memories: Memory[];
   /** Images, recordings and files whose content does not come along. */
   files: number;
   /** Documents written beside a chat: canvases and artifacts. */
@@ -71,7 +75,7 @@ export function readExport(content: unknown, options: ImportOptions): ImportedCh
   if (!first) return undefined;
   const source: ImportSource = isRow(first.mapping) ? "ChatGPT" : "Claude";
   const read = source === "ChatGPT" ? chatGpt : claude;
-  const result: ImportedChats = { source, chats: [], projects: [], files: 0, documents: 0, unreadable: 0 };
+  const result: ImportedChats = { source, chats: [], projects: [], instructions: "", memories: [], files: 0, documents: 0, unreadable: 0 };
   for (const item of content) {
     const exported = isRow(item) ? read(item, options) : undefined;
     if (!exported) {
@@ -89,9 +93,18 @@ export function readExport(content: unknown, options: ImportOptions): ImportedCh
 }
 
 /** The file is checked like any other: someone may have changed it. */
-function ownExport({ version, conversations, projects }: Row, options: ImportOptions): ImportedChats | undefined {
+function ownExport({ version, conversations, projects, settings }: Row, options: ImportOptions): ImportedChats | undefined {
   if (version !== 1 || !Array.isArray(conversations)) return undefined;
-  const result: ImportedChats = { source: "Phala", chats: [], projects: rows(projects).flatMap(ownProject), files: 0, documents: 0, unreadable: 0 };
+  const { instructions, memories } = row(settings);
+  const result: ImportedChats = {
+    source: "Phala", chats: [], projects: rows(projects).flatMap(ownProject), files: 0, documents: 0, unreadable: 0,
+    instructions: (words(instructions) ?? "").trim().slice(0, MAX_INSTRUCTIONS),
+    // The messages they were kept from get new ids.
+    memories: rows(memories).flatMap(({ text, createdAt }) => {
+      const kept = words(text);
+      return kept && kept.length <= MAX_MEMORY ? { id: options.newId(), text: kept, createdAt: Number(createdAt) || options.now } : [];
+    }),
+  };
   for (const item of conversations) {
     const chat = ownChat(row(item), options);
     if (chat) result.chats.push(chat);

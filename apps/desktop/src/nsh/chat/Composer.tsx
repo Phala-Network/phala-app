@@ -1,4 +1,4 @@
-import { announce, keyboardFrame, platform, Scroll, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, keyboardFrame, platform, Scroll, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
@@ -95,7 +95,7 @@ export interface MessageField {
 /** Writes a new message, or changes `editing`. */
 export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
-  problems.set([]);
+  cleanup(() => problems.set([]));
   const edited = signal(props.editing?.text ?? "");
   let input: InputRef | undefined;
 

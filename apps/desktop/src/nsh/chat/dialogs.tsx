@@ -133,11 +133,10 @@ export async function exportConversation(store: ChatStore, { id }: Conversation)
 export async function exportAll(store: ChatStore) {
   await store.engine.readAll();
   // A backup that silently misses a chat is worse than none.
-  if (store.conversations().some(({ body }) => body)) return notify(t("export.someUnread"), "danger");
   const projects = await store.engine.wholeProjects().catch(() => undefined);
-  if (!projects) return notify(t("export.someUnread"), "danger");
+  if (!projects || store.conversations().some(({ body }) => body)) return notify(t("export.someUnread"), "danger");
   const now = Date.now();
-  await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), projects, now));
+  await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), projects, store.settings(), now));
 }
 
 /** Asks for the new name in the system's alert. Where that has no field, `sheet` opens ours. */

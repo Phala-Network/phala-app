@@ -328,9 +328,77 @@ paths:
     delete:
       operationId: deleteChat
       tags: [sealed]
-      summary: Cancel the chat's run and delete its key, records and blobs
+      summary: Cancel the chat's runs and delete its key, records and blobs for good
+      description: Works in the bin too, as "delete now". It cannot be undone.
       responses:
         "204": {description: Deleted. An id-only marker tells other devices.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/bin:
+    parameters: [{$ref: "#/components/parameters/Chat"}]
+    put:
+      operationId: binChat
+      tags: [sealed]
+      summary: Put a chat into the bin
+      description: |
+        The service deletes it for good 30 days later (`binned_until`), with or
+        without a device online. Until then nothing of it is lost: its key, records
+        and blobs stay readable, still count as stored bytes, and any device can
+        restore it. Repeating the call changes nothing, the date included.
+
+        A chat in the bin takes no new run, record or blob: `binned`. A run that is
+        under way goes on and is saved; a client that wants it stopped cancels it
+        first. The chat of the settings cannot be binned: `invalidRequest`.
+      responses:
+        "200":
+          description: The chat, with `binned_until`.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Chat"}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: restoreChat
+      tags: [sealed]
+      summary: Take a chat out of the bin
+      description: Its `delete_at` stays. Of a chat that is not in the bin nothing changes; one that is gone is `notFound`.
+      responses:
+        "200":
+          description: The chat.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Chat"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/delete-at:
+    post:
+      operationId: setDeleteAt
+      tags: [sealed]
+      summary: Set when chats are deleted by themselves
+      description: |
+        For the user's setting "delete chats after …". The service learns a date for
+        each chat and neither the setting nor its reason. At that time it deletes the
+        chat for good, not into the bin, with or without a device online.
+
+        The setting itself is `StoredSettings.autoDeleteDays`. The client works the date
+        out: the time of the last message plus so many days, rounded up to midnight
+        UTC. It sends a new date with every message, in `RunStart.store.delete_at`, and
+        calls this when the user changes the setting or exempts a chat.
+
+        All of one call is set together. Chats that are deleted or unknown are passed
+        over. Of two devices the later call wins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chats]
+              properties:
+                chats:
+                  type: array
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [id, delete_at]
+                    properties:
+                      id: {$ref: "#/components/schemas/Id"}
+                      delete_at: {$ref: "#/components/schemas/DeleteAt"}
+      responses:
+        "204": {description: Set.}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}/records/{record}:
     parameters:
@@ -429,6 +497,29 @@ paths:
 
         The start itself writes the reply record, empty and `streaming`, as the
         revision after `base_revision`. The client does not write it.
+
+        **Compaction.** A run of kind `compaction` summarises the earlier messages of a
+        long chat, so that later runs can send the summary in their place. It is a run
+        like any other: billed, followed, cancelled and proven in the same way, and it
+        goes on when the client leaves. No message is changed or removed.
+
+        - `messages` is the context up to and including the last message to cover,
+          exactly as a client would send it for an answer, so with an earlier
+          compaction in it if there is one. The service adds the instruction to
+          summarise.
+        - `store.reply.parent_id` is that last message, a finished reply. The result
+          is a `StoredCompaction` under `store.reply.record_id`, always a new record.
+          `append`, a `base_revision` or `title` is `invalidRequest`.
+        - It does not take the chat's place for a reply: a chat may have one active
+          run of each kind, so the user can go on writing. It counts among the
+          account's active runs.
+        - Without `store`, for a temporary chat, the summary is only in the events.
+
+        When to ask: after a reply whose `usage` (input and output) is over three
+        quarters of the model's `context_length`, for all but the last two questions
+        and their replies. The next message then never has to wait. After
+        `contextTooLong`, for example with a smaller model, the client compacts a
+        part that fits and then sends again.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/RunStart"}}}
@@ -597,6 +688,17 @@ components:
         key_version: {type: integer}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        delete_at: {type: string, format: date-time, description: When the service deletes the chat by itself. Absent when never.}
+        binned_until:
+          type: string
+          format: date-time
+          description: >-
+            Present while the chat is in the bin. The service deletes it for good at
+            this time or at `delete_at`, whichever is first, within an hour.
+    DeleteAt:
+      type: [string, "null"]
+      format: date-time
+      description: At least an hour ahead, else `invalidRequest`; `null` for never.
     RecordWrite:
       type: object
       required: [revision, ciphertext]
@@ -617,6 +719,7 @@ components:
       type: object
       required: [model, messages]
       properties:
+        kind: {$ref: "#/components/schemas/RunKind"}
         model: {type: string, maxLength: 256, description: At most 256 bytes.}
         messages:
           type: array
@@ -637,6 +740,7 @@ components:
             chat_id: {$ref: "#/components/schemas/Id"}
             chat_key: {$ref: "#/components/schemas/Bytes", description: "The 32-byte chat key. Held in memory until the reply is saved."}
             new_chat: {$ref: "#/components/schemas/ChatKey", description: Creates the chat in the same transaction.}
+            delete_at: {$ref: "#/components/schemas/DeleteAt", description: "Sets the chat's `delete_at` in the same transaction. Absent: it stays."}
             reply:
               type: object
               required: [record_id, parent_id, created_at]
@@ -664,11 +768,13 @@ components:
                   - type: object
                     required: [id]
                     properties: {id: {$ref: "#/components/schemas/Id"}}
+    RunKind: {type: string, enum: [reply, compaction], default: reply}
     Run:
       type: object
-      required: [id, instance, state, started_at]
+      required: [id, kind, instance, state, started_at]
       properties:
         id: {$ref: "#/components/schemas/Id"}
+        kind: {$ref: "#/components/schemas/RunKind"}
         started_at: {type: integer, description: Service time in Unix milliseconds.}
         instance: {type: string, format: uri}
         state:
@@ -752,7 +858,7 @@ components:
         | Chat id | Record id | Value |
         | --- | --- | --- |
         | a chat | the same id | `StoredSummary` |
-        | a chat | any other | `StoredUserMessage` or `StoredReply`, by `role`; `value.id` is the record id |
+        | a chat | any other | `StoredUserMessage`, `StoredReply` or `StoredCompaction`, by `role`; `value.id` is the record id |
         | the account id | the account id | `StoredSettings` |
 
         Members and parts are only ever added. Whoever rewrites a record keeps every
@@ -767,6 +873,7 @@ components:
           anyOf:
             - {$ref: "#/components/schemas/StoredUserMessage"}
             - {$ref: "#/components/schemas/StoredReply"}
+            - {$ref: "#/components/schemas/StoredCompaction"}
             - {$ref: "#/components/schemas/StoredSummary"}
             - {$ref: "#/components/schemas/StoredSettings"}
     StoredUserMessage:
@@ -783,7 +890,7 @@ components:
       type: object
       required: [role, id, parentId, createdAt, model, status, parts, responses, run]
       properties:
-        role: {const: assistant}
+        role: {enum: [assistant, compaction], description: "`assistant`; `compaction` only in a `StoredCompaction`."}
         id: {$ref: "#/components/schemas/Id"}
         parentId: {$ref: "#/components/schemas/Id"}
         createdAt: {type: integer}
@@ -824,6 +931,38 @@ components:
             cursor: {type: integer, minimum: 0}
             at: {type: integer, description: The time of that event.}
             state: {type: string, enum: [open, over]}
+    StoredCompaction:
+      description: |
+        A summary of the messages from the first one down to `parentId`. It has every
+        member of `StoredReply` but `title`, with the same meaning; only `role` differs.
+        Its text parts are the summary.
+
+        It is no message: it stands beside the tree, is never a version of anything
+        and never a parent. Clients ignore a `role` they do not know.
+
+        **Which one counts.** Going up from the message to answer, the first message
+        that a usable compaction names as `parentId`. Usable means `status` is `done`,
+        `truncated` is absent and there is text. Of several under one message the
+        newest `createdAt` counts. Another version of an earlier message has another
+        path, and so is not affected.
+
+        **In a request.** The covered messages are left out. The text of the first
+        message after them, which is the user's, then begins with
+
+        `Summary of the earlier conversation:⏎⏎<summary>⏎⏎The conversation goes on with this message:⏎⏎`
+
+        where ⏎ is a newline. Instructions stay in their own message, unchanged.
+
+        **On the screen.** All messages stay. Under the message `parentId` stands a
+        divider, "Earlier messages summarised", that opens to show the text. While it
+        is `streaming`: "Summarising…". A failed or stopped one shows nothing.
+
+        A client does not continue or rewrite a reply that a compaction covers; a
+        retry makes a new version, as always.
+      allOf:
+        - {$ref: "#/components/schemas/StoredReply"}
+      properties:
+        role: {const: compaction}
     StoredSummary:
       description: What a list shows of a chat, so its messages can stay unread.
       type: object
@@ -844,6 +983,7 @@ components:
       type: object
       properties:
         instructions: {type: string}
+        autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message. Absent: never."}
     Part:
       description: One piece of a message, in the order it was written. Replies have `text` and `reasoning`.
       anyOf:
@@ -882,6 +1022,7 @@ components:
         - notFound
         - invalidRequest
         - conflict
+        - binned
         - tooLarge
         - storageFull
         - quota

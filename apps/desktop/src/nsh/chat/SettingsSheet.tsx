@@ -23,6 +23,7 @@ export function SettingsSheet(props: {
   accounts: AccountStore;
   account: Account;
   appearance: AppearanceSetting;
+  onArchive: () => void;
   onBin: () => void;
   /** The app has other pages, which these settings do not reach. */
   chatOnly?: boolean;
@@ -88,6 +89,9 @@ export function SettingsSheet(props: {
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </Row>
           </If>
+          <Row title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
+            <Button label={t("common.open")} accessibilityLabel={t("archive.title")} disabled={!store.archived().length} onPress={props.onArchive} />
+          </Row>
           <Row title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
             <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />
           </Row>

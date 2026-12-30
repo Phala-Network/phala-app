@@ -228,6 +228,8 @@ export interface Conversation {
   /** The user wrote the title, so no automatic one replaces it. */
   renamed?: boolean;
   pinned?: boolean;
+  /** Out of the list until something is sent in it. */
+  archived?: boolean;
   /** Kept in memory only, and gone once the user leaves it. */
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */

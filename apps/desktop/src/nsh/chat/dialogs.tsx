@@ -19,10 +19,27 @@ export async function restore(store: ChatStore, id: string) {
   return result === "restored";
 }
 
+/** Says what was done with one chat, or with how many, and offers to undo it. */
+const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archive.movedMany", chats: readonly Conversation[], undo: () => void) =>
+  notify(chats.length === 1 ? t(one, { title: chats[0]!.title }) : t(many, { count: chats.length }), "success", { label: t("common.undo"), onPress: undo });
+
 /** No question before it, as it can be undone. */
-export function binConversation(store: ChatStore, { id, title }: Conversation) {
-  store.engine.bin(id);
-  notify(t("bin.moved", { title }), "success", { label: t("common.undo"), onPress: () => void restore(store, id).then((back) => { if (back) store.engine.select(id); }) });
+export function binConversations(store: ChatStore, chats: readonly Conversation[]) {
+  for (const { id } of chats) store.engine.bin(id);
+  said("bin.moved", "bin.movedMany", chats, () => {
+    void Promise.all(chats.map(({ id }) => restore(store, id))).then((back) => { if (chats.length === 1 && back[0]) store.engine.select(chats[0]!.id); });
+  });
+}
+
+export function archiveConversations(store: ChatStore, chats: readonly Conversation[]) {
+  for (const { id } of chats) store.engine.archive(id, true);
+  said("archive.moved", "archive.movedMany", chats, () => {
+    for (const { id, pinned } of chats) {
+      store.engine.archive(id, false);
+      if (pinned) store.engine.pin(id, true);
+    }
+    if (chats.length === 1) store.engine.select(chats[0]!.id);
+  });
 }
 
 export async function deleteForGood(store: ChatStore, { id, title }: Conversation) {

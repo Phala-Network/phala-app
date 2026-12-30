@@ -21,13 +21,15 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
-Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Memory is taken before anything is built from a request, and the reply a run continues may hold 16 MiB of it. Bodies from the gateway and issuers have limits too.
+Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Memory is taken before anything is built from a request, and the reply a run continues may hold 16 MiB of it. Bodies from the gateway and issuers have limits too. A sealed request takes from the same memory as it arrives, before anyone is known: at most 32 MiB, within 5 min, never silent for 20 s. Only runs and blobs may exceed 4 MiB; that shows once a request is open.
 
 ## 2. Encryption
 
 **Channel.** The gateway's OHTTP E2EE v3 and ACI report, unchanged: `createOhttpFetch` on web, the `ohttp` crate on desktop. Credential, path and body are sealed; there is no fallback.
 
 **One deliberate difference: each instance creates its sealing key in memory at boot, never from KMS.** KMS gives the gateway's keys to every release its policy later admits, which could open recorded traffic. Ours die with the instance. So each instance has its own address, which also routes follow and cancel.
+
+**Proof.** An instance serves nobody before its machine has given it a quote. For a client's nonce it returns an ACI report whose quote binds the sealing key. The report lists no TLS key, as nothing private is served outside the seal, and no receipt key, as receipts are the gateway's.
 
 **Keys.**
 
@@ -56,10 +58,13 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 
 ## 3. Models and accounts
 
-- The gateway connection is TLS pinned to its attested key, using our Rust client plus the release list (§6). Requests send `aci_verified: true`; models come from TEE-only hostnames, for both brands.
+- Before anything is sent, the gateway must show a fresh report that passes five checks: quote signed by the hardware vendor, nonce and keyset bound, not expired, one listed release matched as a whole (§6), and the TLS key of this very connection attested. Otherwise nothing is sent. The key is pinned, and the check repeats every 10 min and whenever the key changes. Hardware whose firmware the vendor calls outdated is accepted with a warning in the log.
+- Key custody needs no check of its own: the release names the KMS that gave the gateway its keys.
+- Requests send `aci_verified: true`; models come from TEE-only hostnames, for both brands.
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
-- An account is `(issuer, user id)`. The two brands are not merged. Only sign-in keys work, as pasted keys may be shared.
-- An issuer must return a stable user id and the client that issued the key.
+- An account is `(issuer, user id)`. The two brands are not merged. The id must be stable: without one the sign-in is refused, and a user name is never used instead.
+- Chats belong to the person, in every workspace; a run is billed to the workspace of the key.
+- Phala keys without a `client_id` are refused, as keys made by hand may be shared. That guards against mistakes and is no security boundary: a client chooses its own `client_id`.
 - Gateway receipts live one hour in one replica's memory, so the service fetches each at once and checks body hashes. The client checks signature, keyset and verified upstream, but cannot tell that a receipt belongs to this text (§7).
 
 ## 4. Storage
@@ -99,11 +104,11 @@ The database is a managed Postgres near the instances, with verified TLS and 7-d
 - The compose has no pre-launch script and no SSH access, and runs on the production OS.
 - Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only.
 
-**Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `tough` (Rust) and `tuf-browser` (web). Entries reuse the gateway's `measurements.json` fields: compose hash, OS image, boot registers, VM shape.
+**Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `tough` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service has no TLS keys.
 
 - It covers chat *and gateway* releases. The service enforces the gateway entries.
 - Clients refresh daily and refuse unlisted releases or an expired list.
-- Gateway releases, Rapid included, must be listed before rollout or chat stops.
+- Gateway releases, Rapid included, must be listed before rollout or chat stops. So must a new TLS key. During a rollout both releases answer, so both stay listed.
 
 Two of three people sign with hardware keys, never the release author alone. CI signs only the daily timestamp. We review `tuf-browser` ourselves before launch.
 
@@ -122,6 +127,7 @@ Remaining risks:
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
 - Whoever controls the gateway's key policy could admit a bad gateway release holding the same keys.
 - **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
+- **A leaked sign-in key** must expose ciphertext, metadata and deletion, not text: stored chats cannot be read without the account key held on the user's devices. Its holder can delete chats or the account and overwrite records and key wraps. *Not yet true for replies in progress:* following a run asks for the sign-in key alone, so its holder can read a reply while it is written and up to 10 min after. This must be closed before launch.
 - Hardware attacks, bugs in reviewed code, compromised devices, undetected rollback on a new device.
 
 We may say: "Messages are encrypted on your device and opened only inside verified secure hardware. Chats are stored encrypted, and we do not have your key." Not "nobody can ever read them", nor anonymity.
@@ -153,7 +159,25 @@ Needed from outside:
 
 - DNS for `chat.phala.com`. It is one configuration value; changing it later invalidates every passkey.
 - OAuth client, redirect address and allowed origin at RedPill and Phala.
-- A stable user id from each issuer (§3).
-- npm release of the verifier with `/ohttp`; OS-image check in both verifiers.
+- A stable user id from Phala (§3).
+- npm release of the verifier with `/ohttp` and the release check of §6.
 - Database, two instances, signers with hardware keys.
 - Privacy and terms text.
+
+### What we may say
+
+Public text may use a sentence only when its row says "enforced" and the release that enforces it runs in production. Tests are in `tests/service.rs` unless named otherwise.
+
+| Claim | What enforces it | Test that proves it | State |
+| --- | --- | --- | --- |
+| Your reply finishes after you close the page | Runs belong to the instance, not the connection | `the_client_leaves_and_the_reply_is_there_on_return` | Enforced |
+| Chats are stored encrypted | Records are sealed with the chat key; the database gets only §4 | `no_content_reaches_the_logs_or_the_database`, `moved_or_edited_ciphertext_fails` | Enforced |
+| Temporary chats are never saved | A run without `store` writes only its run row | `no_content_reaches_the_logs_or_the_database` | Enforced |
+| We do not store your sign-in key | It is held in memory, and cached only as a hash | `no_content_reaches_the_logs_or_the_database` | Enforced |
+| Deleting a chat removes its content, from backups after 7 days | One transaction removes rows and stops runs; backup expiry is a database setting | `nothing_of_a_deleted_chat_can_be_followed`, `deleting_a_chat_stops_its_run_on_another_instance` | Not yet: backups |
+| The gateway is checked before anything is sent | §3, five checks, nothing sent otherwise | `nothing_is_sent_to_a_gateway_that_does_not_prove_itself`, `a_quote_that_no_hardware_signed_is_refused`, `a_gateway_with_a_new_key_proves_itself_again` | Not yet: signed release list, real hardware |
+| Messages are encrypted on your device | The service takes only sealed requests; clients must seal | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed` | Not yet: clients |
+| Messages are opened only inside verified secure hardware | The service's proof (§2), the client's check of it, the gateway's check of the model | `an_instance_proves_the_key_it_opens_requests_with`, `a_machine_that_cannot_prove_itself_serves_nobody` | Not yet: signed release list, clients, real hardware |
+| We do not have your key | The API has no field for the account key; clients must keep it | None | Not yet: clients |
+| A new device needs your passkey or recovery code | Key wraps (§2) | `keys_rotate_as_a_whole` covers storage only | Not yet: clients |
+| A leaked sign-in key does not reveal your messages | Stored chats need the account key; following a run must need more than the sign-in key | None | Not yet: replies in progress (§7) |

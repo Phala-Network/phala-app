@@ -2,7 +2,7 @@
 
 Runs the replies of Phala Chat and keeps the chats, encrypted. [SPEC.md](SPEC.md) has the design, [openapi.yaml](openapi.yaml) the API and [fixtures](fixtures/README.md) samples that clients replay too.
 
-There is no server to deploy yet: the parts that prove the hardware to clients, and check the gateway's, come next.
+The service proves its hardware to clients and checks the gateway's before it sends anything. There is no server program yet; it comes with the deployment (SPEC §6).
 
 ## Develop
 
@@ -14,4 +14,4 @@ cargo test                      # each test makes a database of its own
 cargo run --example local       # send, leave, come back, read
 ```
 
-The gateway and the issuers are stand-ins in `tests/common`.
+The gateway, the issuers and the machine are stand-ins in `tests/common`. The machine's quote is a recorded one with other contents, so no hardware signed it. The feature `stand-ins` lets tests skip that signature, and only that; a release build refuses the feature.

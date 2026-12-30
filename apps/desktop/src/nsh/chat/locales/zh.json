@@ -115,6 +115,7 @@
   "attach.tooMany": "一条消息最多可添加 %{count} 个附件。",
   "attach.password": "%{name} 设有密码。请移除密码后重新添加。",
   "attach.unpacked": "%{name} 太大，无法在此设备上打开。",
+  "attach.phoneLimit": "%{name} 太大，手机上无法读取。上限为 20 MB 和 500 页。",
   "attach.damaged": "%{name} 已损坏，无法读取。",
   "attach.tooSlow": "读取 %{name} 用时过长。请减少页数，或粘贴其中的文字。",
   "attach.noText": "%{name} 中没有文字。如果是扫描件，请将页面作为图片添加。",

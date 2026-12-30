@@ -72,9 +72,9 @@ jobs:
             ${{ env.CARGO_TARGET_DIR }}/*/*/.fingerprint
             ${{ env.CARGO_TARGET_DIR }}/*/*/deps
             ${{ env.CARGO_TARGET_DIR }}/*/*/build
-          key: pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock') }}
+          key: pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}
           restore-keys: |
-            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock') }}-partial-
+            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}-partial-
             pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-
       - name: Install Linux desktop dependencies
         run: |
@@ -122,6 +122,9 @@ jobs:
           cargo fmt --manifest-path ext/pap-host/Cargo.toml -- --check
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo fmt --manifest-path ext/pdf-reader/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml -- -D warnings
+          cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
       # CycloneDX SBOMs that the release job attests. They are generated on
       # every run so that a tool change fails here rather than on a release
       # tag. `--target all` covers every platform's dependencies.
@@ -207,6 +210,7 @@ jobs:
           cargo clippy --locked --all-targets --package private-ai-proxy -- -D warnings
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
       - *save-rust-cache
 
   version:

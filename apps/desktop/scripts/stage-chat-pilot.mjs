@@ -30,5 +30,15 @@ const { compilerOptions } = JSON.parse(await readFile(path.join(root, "src/nsh/t
 await writeFile(path.join(app, "tsconfig.json"), JSON.stringify({
   extends: "./.nsh/tsconfig.json", compilerOptions, include: ["*.tsx", "src/nsh/chat/**/*"],
 }));
-for (const entry of ["App", "Phone"]) await writeFile(path.join(app, `${entry}.tsx`), `import "./src/nsh/chat/pilot/${entry}";\n`);
+await writeFile(path.join(app, "App.tsx"), 'import "./src/nsh/chat/pilot/App";\n');
+// The phone app has another entry and links the PDF reader, which takes Rust to build.
+if (process.argv.includes("--phone")) {
+  await writeFile(path.join(app, "Phone.tsx"), 'import "./src/nsh/chat/pilot/Phone";\n');
+  await cp(path.join(root, "ext/pdf-reader"), path.join(app, "ext/pdf-reader"), { recursive: true, filter: (file) => path.basename(file) !== "target" });
+  const manifest = path.join(app, "nsh.json");
+  await writeFile(manifest, JSON.stringify({
+    ...JSON.parse(await readFile(manifest, "utf8")),
+    dependencies: { "pdf-reader": { path: "./ext/pdf-reader", version: "0.17.0", targets: ["ios", "android"] } },
+  }, null, 2));
+}
 console.log(app);

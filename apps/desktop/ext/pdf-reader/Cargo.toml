@@ -1,0 +1,39 @@
+[package]
+name = "pdf-reader"
+version = "0.17.0"
+edition = "2021"
+publish = false
+description = "Reads the text of PDFs for the chat: a process of its own on the desktop, a module on phones"
+
+[workspace]
+
+[features]
+default = ["module"]
+# The NSH module for iPhone and Android.
+module = ["dep:nsh-core"]
+# The program for the desktop, which nothing else needs these for.
+program = ["dep:cap", "dep:seccompiler", "dep:libc"]
+# A program of the App Store build starts inside the app's sandbox.
+mac-app-store = []
+
+[[bin]]
+name = "phala-pdf-reader"
+path = "src/main.rs"
+required-features = ["program"]
+
+[dependencies]
+pdf_oxide = { version = "=0.3.82", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+nsh-core = { version = "=0.10.0", optional = true }
+cap = { version = "0.1", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2", optional = true }
+seccompiler = { version = "0.5", optional = true }
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = true
+strip = true

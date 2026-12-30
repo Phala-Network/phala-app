@@ -4,6 +4,7 @@
 // The verifier's `acceptedReleases` is not on npm yet, so it is built from a fixed
 // commit with `verifier.patch`, which is proposed there. `verifier-transcript.patch`
 // adds what was checked to a result and to a refusal, for the protection view.
+// The TUF client that reads the signed list of releases comes from npm.
 // Without a lockfile there, the date fixes what npm installs.
 //
 // --test-root <file>: trusts the stand-in hardware described there ({"root", "pccs"})
@@ -17,6 +18,7 @@ import { parseArgs } from "node:util";
 const REPOSITORY = "https://github.com/Dstack-TEE/private-ai-gateway";
 const COMMIT = "6a2e0fee6456c8134b7fb2bd7abe64722d97e4e7";
 const PATCHES = ["verifier.patch", "verifier-transcript.patch"].map((name) => path.join(import.meta.dirname, name));
+const TUF = "@freedomofpress/tuf-browser@0.3.0";
 const INSTALLED_BEFORE = "2026-12-29";
 
 const here = import.meta.dirname;
@@ -30,7 +32,7 @@ async function source() {
   const patches = await Promise.all(PATCHES.map((patch) => readFile(patch, "utf8")));
   const kept = path.join(root, ".nsh/verifier");
   const mark = path.join(kept, "built-from");
-  const from = `${COMMIT}\n${INSTALLED_BEFORE}\n${patches.join("")}`;
+  const from = `${COMMIT}\n${TUF}\n${INSTALLED_BEFORE}\n${patches.join("")}`;
   if (await readFile(mark, "utf8").catch(() => "") === from) return kept;
   const clone = await mkdtemp(path.join(tmpdir(), "verifier-"));
   try {
@@ -41,7 +43,7 @@ async function source() {
     // Out of the repository, whose workspace would take the dependencies.
     await rm(kept, { recursive: true, force: true });
     await cp(path.join(clone, "clients/verifier-ts"), kept, { recursive: true });
-    run(kept, "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", `--before=${INSTALLED_BEFORE}`);
+    run(kept, "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", `--before=${INSTALLED_BEFORE}`, TUF);
     await writeFile(mark, from);
   } finally {
     await rm(clone, { recursive: true, force: true });
@@ -68,7 +70,7 @@ const trusting = ({ root: certificate, pccs }) => ({
 });
 
 const verifier = await source();
-await cp(path.join(here, "verifier.ts"), path.join(verifier, "verifier.ts"));
+for (const file of ["verifier.ts", "release-list.ts"]) await cp(path.join(here, file), path.join(verifier, file));
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 await build({

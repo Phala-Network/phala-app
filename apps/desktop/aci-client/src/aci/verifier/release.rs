@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use aci_verify::dstack::{dstack_app_id, VerifiedEventLog};
 use dcap_qvl::quote::Report;
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use super::quote::parse_quote_evidence;
 use crate::aci::types::WorkloadKeyset;
@@ -28,10 +28,11 @@ pub struct GatewayRelease {
     tls: Option<BTreeMap<String, Sha256Hex>>,
 }
 
+const SEALED_SERVICE: &str = "sealed-service-measurements/v1";
 /// The keyset's name for a key that requests are sealed to (OHTTP E2EE).
 const SEALING_KEY: &str = "ohttp-mlkem768-x25519-hkdf-sha256-aes-256-gcm";
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct Sha256Hex(#[serde(with = "hex::serde")] [u8; 32]);
 
 #[derive(Debug, thiserror::Error)]
@@ -53,7 +54,7 @@ struct Machine {
     os: Os,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct App {
     #[serde(with = "hex::serde")]
     compose_hash: [u8; 32],
@@ -61,12 +62,13 @@ struct App {
     app_id: [u8; 20],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct Kms {
+    #[serde(with = "hex::serde")]
     ca_public_key: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct Os {
     image: String,
     #[serde(with = "hex::serde")]
@@ -113,14 +115,14 @@ impl GatewayRelease {
                 let file: File<KmsV1> = serde_json::from_slice(measurements)?;
                 (file.release, file.app, file.kms.root_key, file.os, file.tls)
             }
-            "gateway-measurements/v2" | "sealed-service-measurements/v1" => {
+            "gateway-measurements/v2" | SEALED_SERVICE => {
                 let file: File<KmsV2> = serde_json::from_slice(measurements)?;
                 let ca_public_key = file.kms.ca_public_key;
                 (file.release, file.app, ca_public_key, file.os, file.tls)
             }
             _ => return Err(GatewayReleaseError::Schema(schema)),
         };
-        let sealed = schema == "sealed-service-measurements/v1";
+        let sealed = schema == SEALED_SERVICE;
         if sealed && tls.is_some() {
             return Err(GatewayReleaseError::SealedServiceTls);
         }
@@ -147,6 +149,25 @@ impl GatewayRelease {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Whether it is one of a service that requests are sealed to.
+    pub fn is_sealed_service(&self) -> bool {
+        self.tls.is_none()
+    }
+
+    /// All that is compared, as a `measurements.json`.
+    pub fn to_measurements(&self) -> Value {
+        let Machine { app, kms, os } = &self.machine;
+        let mut file = json!({ "release": self.name, "app": app, "kms": kms, "os": os });
+        file["schema"] = match &self.tls {
+            Some(tls) => {
+                file["tls"] = json!(tls);
+                "gateway-measurements/v2".into()
+            }
+            None => SEALED_SERVICE.into(),
+        };
+        file
     }
 
     /// Whether this release answers at a hostname.
@@ -527,6 +548,10 @@ mod tests {
         entry.as_object_mut().unwrap().remove("tls");
         let service = release(&entry.to_string());
         assert!(!service.lists("tee.redpill.ai"));
+        for release in [&service, &release(STABLE_RELEASE)] {
+            let file = release.to_measurements().to_string();
+            assert_eq!(&GatewayRelease::parse(file.as_bytes()).unwrap(), release);
+        }
 
         let (report, nonce) = recorded();
         let listed = [service.clone()];

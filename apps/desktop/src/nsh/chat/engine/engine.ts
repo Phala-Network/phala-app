@@ -828,9 +828,9 @@ export function createChatEngine(options: EngineOptions) {
       let fresh: Conversation[] = [];
       const refused: { title: string; kind: ChatErrorKind }[] = [];
       let over = false;
-      /** Not one by one, as each change draws the list again. */
+      /** Not one by one, as each change draws the list again. A live update may have listed some already. */
       const list = () => {
-        publish({ ...state, conversations: [...state.conversations, ...fresh] });
+        publish({ ...state, conversations: [...state.conversations, ...fresh.filter(({ id }) => !find(id))] });
         fresh = [];
       };
       /** False when the service takes no more. */

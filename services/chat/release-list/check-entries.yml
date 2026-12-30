@@ -35,6 +35,6 @@ jobs:
         working-directory: app/apps/desktop
       - run: |
           shopt -s nullglob
-          for entry in list/targets/gateway-*.json; do
+          for entry in list/targets/*.json; do
             app/services/chat/release-list/check-compose.sh "$entry" "list/composes/${entry##*/}"
           done

@@ -1,4 +1,5 @@
-//! The signed list of gateway releases: a TUF repository. A release is accepted
+//! The signed list of releases, those of the gateway and of the chat service: a
+//! TUF repository. A release is accepted
 //! while its file is listed, so that taking it off the list withdraws it.
 
 use std::fs::{self, File};
@@ -21,6 +22,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// For the whole list, so that a slow host cannot hold it back for long.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const GATEWAY: &str = "gateway-";
+const SERVICE: &str = "chat-";
 /// An entry is about 2 KiB.
 const ENTRY_LIMIT: u64 = 64 * 1024;
 /// Holds the highest version of the entries that was ever accepted. A file of our
@@ -43,6 +45,8 @@ pub struct ReleaseList {
 #[derive(Clone, Debug)]
 pub struct ListedReleases {
     pub gateways: Vec<GatewayRelease>,
+    /// Those of the chat service, which requests are sealed to.
+    pub services: Vec<GatewayRelease>,
     /// After this the list says nothing any more.
     pub expires: SystemTime,
     /// After this it needs new signatures of the holders. CI alone renews the rest.
@@ -63,10 +67,39 @@ pub enum ReleaseListError {
     #[error("the state of the release list cannot be kept in {0}: {1}")]
     State(PathBuf, io::Error),
     #[error("the release list holds {name}, which is not understood: {error}")]
-    Entry {
-        name: String,
-        error: GatewayReleaseError,
-    },
+    Entry { name: String, error: EntryError },
+}
+
+impl ReleaseListError {
+    /// Whether the list could not be got, which says nothing against it.
+    pub fn is_unreachable(&self) -> bool {
+        matches!(self, Self::Slow | Self::List(Error::Transport { .. }))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EntryError {
+    #[error(transparent)]
+    Release(#[from] GatewayReleaseError),
+    #[error("it is a release of another kind than its name says")]
+    Kind,
+}
+
+/// Reads an entry as every client does. Nothing for one that is not for them: a
+/// new kind gets a new name, so that older clients go on.
+pub fn read_entry(name: &str, file: &[u8]) -> Result<Option<GatewayRelease>, EntryError> {
+    if !is_known(name) {
+        return Ok(None);
+    }
+    let release = GatewayRelease::parse(file)?;
+    if release.is_sealed_service() != name.starts_with(SERVICE) {
+        return Err(EntryError::Kind);
+    }
+    Ok(Some(release))
+}
+
+fn is_known(name: &str) -> bool {
+    name.starts_with(GATEWAY) || name.starts_with(SERVICE)
 }
 
 impl ReleaseList {
@@ -127,19 +160,23 @@ impl ReleaseList {
         let names: Vec<_> = targets
             .targets
             .keys()
-            .filter(|name| name.starts_with(GATEWAY))
+            .filter(|name| is_known(name))
             .cloned()
             .collect();
-        let mut gateways = Vec::with_capacity(names.len());
+        let mut releases = Vec::with_capacity(names.len());
         for name in names {
-            let entry = list.get_target(&name, now).await?;
-            let release = GatewayRelease::parse(&entry);
-            gateways.push(release.map_err(|error| ReleaseListError::Entry { name, error })?);
+            let file = list.get_target(&name, now).await?;
+            let release = read_entry(&name, &file);
+            releases.extend(release.map_err(|error| ReleaseListError::Entry { name, error })?);
         }
+        let (services, gateways) = releases
+            .into_iter()
+            .partition(GatewayRelease::is_sealed_service);
         // Before anybody relies on it.
         self.accept(offered).map_err(|error| self.lost(error))?;
         Ok(ListedReleases {
             gateways,
+            services,
             expires,
             signed_until,
             root_forbidden: false,

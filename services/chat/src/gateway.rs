@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use sse_stream::{Sse, SseByteStream};
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::ErrorKind;
@@ -224,6 +225,7 @@ impl Gateway {
             // Leaves room for a model that reasons first.
             "max_tokens": 1000,
             "provider": { "aci_verified": true },
+            "prompt_cache_key": Uuid::new_v4(),
         }))
         .map_err(|_| ErrorKind::InvalidRequest)?;
         let response = self.post(credential, model, Zeroizing::new(body)).await?;
@@ -337,11 +339,18 @@ impl ReplyRequest {
     }
 
     /// The body, with these messages besides, and the tool that the model may use.
-    pub fn body(&self, added: &[Value], tool: Option<Value>) -> Zeroizing<Vec<u8>> {
+    pub fn body(
+        &self,
+        added: &[Value],
+        tool: Option<Value>,
+        cache_key: &str,
+    ) -> Zeroizing<Vec<u8>> {
         let mut rest = json!({
             "stream": true,
             "stream_options": { "include_usage": true },
             "provider": { "aci_verified": true },
+            // Without one, the gateway would make its routing key from the content.
+            "prompt_cache_key": cache_key,
         });
         if let Some(tool) = tool {
             rest["tools"] = json!([tool]);

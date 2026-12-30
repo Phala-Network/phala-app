@@ -6,15 +6,17 @@
 
 mod gateway;
 mod guest;
+mod operator;
 mod sign_in;
+mod web_search;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
+    Config, GatewayRelease, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
     Timing,
 };
 use serde_json::json;
-use sqlx::postgres::PgConnectOptions;
+use sqlx::{PgPool, postgres::PgConnectOptions};
 use test_hardware::{Machine, Vendor};
 use tokio::net::{TcpListener, UnixListener};
 
@@ -38,6 +40,8 @@ async fn main() {
         .unwrap();
     let (gateway, gateway_release) = gateway::serve(&vendor).await;
     let issuers = sign_in::serve().await;
+    let provider = web_search::serve().await;
+    let operator = operator::serve(PgPool::connect_lazy_with(database.clone())).await;
 
     let machine = Machine::running(&vendor, "chat");
     let service_release = machine.measurements(None);
@@ -52,11 +56,7 @@ async fn main() {
         .iter()
         .map(|listener| format!("http://{}", listener.local_addr().unwrap()))
         .collect();
-    let issuer = |kind, identity: &str| IssuerConfig {
-        kind,
-        identity: format!("http://{issuers}{identity}").parse().unwrap(),
-        gateway: format!("https://{gateway}/v1").parse().unwrap(),
-    };
+    let identity = |path: &str| format!("http://{issuers}{path}").parse().unwrap();
     for (listener, instance) in listeners.into_iter().zip(&instances) {
         let config = Config {
             instance: instance.clone(),
@@ -72,10 +72,17 @@ async fn main() {
             ]),
             // Only the service's own check of the gateway. The client checks all.
             quotes: QuoteCheck::Unsigned,
+            gateway: format!("https://{gateway}/v1").parse().unwrap(),
             issuers: vec![
-                issuer(IssuerKind::Redpill, "/redpill/account"),
-                issuer(IssuerKind::Phala, "/phala/self"),
+                (IssuerKind::Redpill, identity("/redpill/account")),
+                (IssuerKind::Phala, identity("/phala/self")),
             ],
+            transcription_model: Some("speech".into()),
+            search: Some(SearchConfig {
+                address: format!("http://{provider}/search").parse().unwrap(),
+                key: "test".to_owned().into(),
+                per_day: 50,
+            }),
             origins: vec![web.parse().unwrap()],
             timing: Timing::default(),
         };
@@ -94,6 +101,7 @@ async fn main() {
             },
         },
         "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },
+        "operator": format!("http://{operator}/draining"),
     });
     std::fs::write(settings, written.to_string()).unwrap();
     println!("ready");

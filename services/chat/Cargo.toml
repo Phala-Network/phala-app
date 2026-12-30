@@ -29,6 +29,7 @@ dcap-qvl = { version = "0.7", default-features = false, features = ["std"] }
 futures-util = "0.3"
 getrandom = "0.4"
 hex = { version = "0.4", features = ["serde"] }
+hkdf = "0.12"
 http-body-util = "0.1"
 httpdate = "1"
 hyper = { version = "1", features = ["http1", "server"] }
@@ -62,7 +63,6 @@ phala-chat-service = { path = ".", features = ["stand-ins"] }
 ed25519-dalek = "3"
 jiff = { version = "1", default-features = false, features = ["std"] }
 sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
-hkdf = "0.12"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 bhttp = "0.8"

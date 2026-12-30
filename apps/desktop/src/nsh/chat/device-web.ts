@@ -43,6 +43,9 @@ async function draftsKey(account: string): Promise<CryptoKey> {
 /** Drafts and what else the service does not get. */
 export const openDevice = async (account: string): Promise<ChatStorage> => sealedStorage(plainStorage(valuesOf(`${account}.`)), await draftsKey(account));
 
+/** What is known of the signed list of releases. */
+export const releaseValues = valuesOf("releases/");
+
 const accountKeyAt = (account: string) => `account key/${account}`;
 
 export const vaultDevice: VaultDevice = {

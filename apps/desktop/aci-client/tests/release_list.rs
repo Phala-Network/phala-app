@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
-use aci_client::aci::release_list::ReleaseListError;
+use aci_client::aci::release_list::{EntryError, ReleaseListError};
 use aci_client::aci::verifier::GatewayRelease;
 use list_host::{day, root, sha256, Edition, Host, CI, HOLDERS, RAPID, STABLE};
 use sigstore_tuf::Error;
@@ -14,6 +14,15 @@ async fn listed(host: &Host) -> Result<Vec<String>, ReleaseListError> {
     let list = host.list.fetch().await?;
     let names = list.gateways.iter().map(|release| release.name().into());
     Ok(names.collect())
+}
+
+/// A release of a service that requests are sealed to.
+fn service() -> Vec<u8> {
+    let mut file: serde_json::Value = serde_json::from_slice(STABLE).unwrap();
+    file.as_object_mut().unwrap().remove("tls");
+    file["schema"] = "sealed-service-measurements/v1".into();
+    file["release"] = "chat-1".into();
+    file.to_string().into_bytes()
 }
 
 async fn refusal(host: &Host) -> Error {
@@ -28,7 +37,8 @@ async fn a_release_is_accepted_while_it_is_listed() {
     let host = Host::new().await;
     host.publish(Edition {
         entries: &[
-            ("chat-1.json", b"for other programs"),
+            ("chat-1.json", &service()),
+            ("later-1.json", b"for other programs"),
             ("gateway-rapid.json", RAPID),
             ("gateway-stable.json", STABLE),
         ],
@@ -38,6 +48,8 @@ async fn a_release_is_accepted_while_it_is_listed() {
     let names: Vec<_> = list.gateways.iter().map(|release| release.name()).collect();
     let named = |file| GatewayRelease::parse(file).unwrap().name().to_owned();
     assert_eq!(names, [named(RAPID), named(STABLE)]);
+    let services: Vec<_> = list.services.iter().map(GatewayRelease::name).collect();
+    assert_eq!(services, ["chat-1"]);
     // The timestamp is the first to run out, then what the holders signed.
     let days = |at: SystemTime| at.duration_since(SystemTime::now()).unwrap().as_secs() / 86_400;
     assert_eq!((days(list.expires), days(list.signed_until)), (1, 89));
@@ -185,7 +197,8 @@ async fn the_saved_list_holds_like_the_fetched_one() {
     host.publish(Edition::default());
     let fetched = host.list.fetch().await.unwrap();
     host.files.lock().unwrap().clear();
-    host.list.fetch().await.unwrap_err();
+    let missed = host.list.fetch().await.unwrap_err();
+    assert!(!missed.is_unreachable(), "{missed:?}");
     let saved = host.list.saved().await.unwrap();
     assert_eq!(saved.expires, fetched.expires);
     assert_eq!(saved.gateways.len(), fetched.gateways.len());
@@ -264,17 +277,25 @@ async fn an_entry_other_than_the_signed_one_is_refused() {
 }
 
 #[tokio::test]
-async fn an_entry_that_is_not_understood_spoils_the_list() {
-    let host = Host::new().await;
-    host.publish(Edition {
-        entries: &[("gateway-new.json", b"{}"), ("gateway-stable.json", STABLE)],
-        ..Edition::default()
-    });
-    let refusal = listed(&host).await.unwrap_err();
-    assert!(
-        matches!(&refusal, ReleaseListError::Entry { name, .. } if name == "gateway-new.json"),
-        "{refusal:?}"
-    );
+async fn an_entry_that_is_not_understood_or_of_another_kind_spoils_the_list() {
+    for (entry, file, other_kind) in [
+        ("gateway-new.json", &b"{}"[..], false),
+        ("gateway-new.json", &service(), true),
+        ("chat-new.json", STABLE, true),
+    ] {
+        let host = Host::new().await;
+        host.publish(Edition {
+            entries: &[(entry, file), ("gateway-stable.json", STABLE)],
+            ..Edition::default()
+        });
+        match listed(&host).await.unwrap_err() {
+            ReleaseListError::Entry { name, error } => {
+                assert_eq!(name, entry);
+                assert_eq!(matches!(error, EntryError::Kind), other_kind, "{error:?}");
+            }
+            refusal => panic!("{refusal:?}"),
+        }
+    }
 }
 
 #[tokio::test]

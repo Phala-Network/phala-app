@@ -42,12 +42,11 @@ done
 
 docker run --rm --init --cpus 4 --user "$(id -u):$(id -g)" -e HOME=/tmp "${mounts[@]}" --network "container:$name-db" --entrypoint bash "$image" -ec "
   cd apps/desktop
-  node -e '
-    const { service, hardware } = JSON.parse(require(\"fs\").readFileSync(\".nsh/run/settings.json\", \"utf8\"));
-    require(\"fs\").writeFileSync(\".nsh/run/service.json\", JSON.stringify(service));
-    require(\"fs\").writeFileSync(\".nsh/run/hardware.json\", JSON.stringify(hardware));'
+  node tests/chat/settings.mjs .nsh/run
   node chat-web/build.mjs --test-root .nsh/run/hardware.json
-  node scripts/stage-chat.mjs --service .nsh/run/service.json
+  node --test chat-web/release-list.test.mjs
+  node scripts/stage-chat.mjs --service .nsh/run/web.json
   (cd .nsh/chat && nsh check . && nsh package . --target web --out ../run/web)
+  cp -r .nsh/run/list .nsh/run/web/Phala/list
   npx playwright test --config tests/chat/playwright.config.mjs ${1:+--grep \"$1\"}
 " || { status=$?; docker logs "$name-service" 2>&1 | tail -20; exit "$status"; }

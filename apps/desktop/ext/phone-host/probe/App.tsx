@@ -192,7 +192,13 @@ async function run() {
   await attempt("lock", lock);
   await attempt("copied", async () => {
     await PhoneClipboard.copySecret("private words copied");
-    return { same: await Clipboard.readText() === "private words copied" };
+    // Android lets an app read it only once its window has the focus, which the lock's screen had.
+    let read = await Clipboard.readText();
+    for (let left = 20; left && !read; left--) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      read = await Clipboard.readText();
+    }
+    return { same: read === "private words copied" };
   });
   await attempt("pressed", notified);
   await files();

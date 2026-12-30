@@ -14,6 +14,7 @@ use chat_service::{
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::net::TcpListener;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -30,6 +31,10 @@ struct Settings {
     issuers: Vec<IssuerSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
+    /// A throwaway machine whose database is beside it. Anywhere else the
+    /// connection to the database must be TLS with a verified certificate.
+    #[serde(default)]
+    test_machine: bool,
     /// The `measurements.json` of each accepted gateway release.
     releases: Vec<Box<RawValue>>,
 }
@@ -72,10 +77,16 @@ async fn serve() -> Result<(), Failure> {
     let settings = std::fs::read(path.ok_or("usage: phala-chat-service <settings.json>")?)?;
     let settings: Settings = serde_json::from_slice(&settings)?;
     let database = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
-    // Its own message could repeat the address, which holds the password.
-    let pool = PgPool::connect(&database)
+    // Their own messages could repeat the address, which holds the password.
+    let mut database: PgConnectOptions = database
+        .parse()
+        .map_err(|_| "DATABASE_URL is not a database's address")?;
+    if !settings.test_machine {
+        database = database.ssl_mode(PgSslMode::VerifyFull);
+    }
+    let pool = PgPool::connect_with(database)
         .await
-        .map_err(|_| "the database could not be reached")?;
+        .map_err(|_| "the database could not be reached, or did not prove itself")?;
     let releases = settings.releases.iter();
     let releases = releases.map(|release| GatewayRelease::parse(release.get().as_bytes()));
     let origins = settings.origins.iter();

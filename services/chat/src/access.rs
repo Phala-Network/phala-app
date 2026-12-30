@@ -1,6 +1,8 @@
 //! The access secret. It shows that a device holds the account key, because it
 //! is derived from it: a sign-in key alone opens nothing.
 
+use std::sync::Arc;
+
 use axum::http::HeaderMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use sha2::{Digest, Sha256};
@@ -21,7 +23,45 @@ impl AccessSecret {
 
     /// Whether this is the secret of which only the hash is stored.
     pub fn opens(&self, verifier: &[u8]) -> bool {
-        Sha256::digest(&self.0[..]).ct_eq(verifier).into()
+        self.verifier().ct_eq(verifier).into()
+    }
+
+    fn verifier(&self) -> [u8; 32] {
+        Sha256::digest(&self.0[..]).into()
+    }
+}
+
+/// Who a request comes from, by what the request itself proved: its credential
+/// to the issuer, and its secret. Nothing here is from the database.
+#[derive(Clone)]
+pub struct Owner {
+    issuer: &'static str,
+    subject: Arc<str>,
+    verifier: [u8; 32],
+}
+
+impl Owner {
+    pub fn new(issuer: &'static str, subject: Arc<str>, secret: &AccessSecret) -> Self {
+        Self {
+            issuer,
+            subject,
+            verifier: secret.verifier(),
+        }
+    }
+
+    pub fn is(&self, other: &Self) -> bool {
+        self.issuer == other.issuer
+            && self.subject == other.subject
+            && bool::from(self.verifier.ct_eq(&other.verifier))
+    }
+
+    #[cfg(test)]
+    pub fn alice() -> Self {
+        Self::new(
+            "redpill",
+            "alice".into(),
+            &AccessSecret(Zeroizing::new([1; 32])),
+        )
     }
 }
 

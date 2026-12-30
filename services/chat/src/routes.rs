@@ -27,7 +27,7 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::access::AccessSecret;
+use crate::access::{AccessSecret, Owner};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
@@ -165,6 +165,7 @@ impl FromRequestParts<App> for Caller {
 struct Holder {
     caller: Caller,
     account: Account,
+    owner: Owner,
 }
 
 impl FromRequestParts<App> for Holder {
@@ -182,7 +183,12 @@ impl FromRequestParts<App> for Holder {
             verifier.is_some_and(|verifier| secret.opens(verifier))
         });
         let account = opened.ok_or(ErrorKind::Locked)?;
-        Ok(Self { caller, account })
+        let owner = Owner::new(caller.issuer.name(), caller.subject.clone(), &secret);
+        Ok(Self {
+            caller,
+            account,
+            owner,
+        })
     }
 }
 
@@ -191,18 +197,27 @@ impl FromRequestParts<App> for Holder {
 struct Member {
     caller: Caller,
     account: Uuid,
+    owner: Owner,
 }
 
 impl FromRequestParts<App> for Member {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let Holder { caller, account } = Holder::from_request_parts(parts, app).await?;
+        let Holder {
+            caller,
+            account,
+            owner,
+        } = Holder::from_request_parts(parts, app).await?;
         if account.kept_until.is_some() {
             return Err(ErrorKind::Replaced.into());
         }
         let account = account.id;
-        Ok(Self { caller, account })
+        Ok(Self {
+            caller,
+            account,
+            owner,
+        })
     }
 }
 
@@ -320,7 +335,9 @@ async fn start_fresh(State(app): State<App>, caller: Caller) -> Result<Response>
 }
 
 async fn restore_account(State(app): State<App>, holder: Holder) -> Result<Response> {
-    let Holder { caller, account } = holder;
+    let Holder {
+        caller, account, ..
+    } = holder;
     let issuer = caller.issuer.name();
     store::restore_account(&app.pool, issuer, &caller.subject, account.id).await?;
     session_of(&app, &caller).await
@@ -573,8 +590,15 @@ async fn start_run(
     Params(id): Params<Uuid>,
     Content(body): Content,
 ) -> Result<Response> {
-    let Member { caller, account } = member;
-    let started = runs::start(app, caller.issuer, caller.credential, account, id, body).await?;
+    let Member {
+        caller,
+        account,
+        owner,
+    } = member;
+    let Caller {
+        issuer, credential, ..
+    } = caller;
+    let started = runs::start(app, issuer, credential, owner, account, id, body).await?;
     Ok(match started {
         Started::Now(run) => (StatusCode::CREATED, Json(run)).into_response(),
         Started::Before(run) => Json(run).into_response(),
@@ -593,7 +617,7 @@ async fn cancel_run(
     member: Member,
     Params(id): Params<Uuid>,
 ) -> Result<Response> {
-    Ok(Json(runs::cancel(&app, member.account, id).await?).into_response())
+    Ok(Json(runs::cancel(&app, &member.owner, member.account, id).await?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -613,7 +637,7 @@ async fn follow_run(
     if app.registry.get(key).is_some() {
         runs::drop_deleted(&app, &[key]).await?;
     }
-    if let Some(active) = app.registry.get(key) {
+    if let Some(active) = app.registry.get_as(&member.owner, key)? {
         let follower = app.registry.follow(&active)?;
         return Ok(Sse::new(events(active, follower, query.after))
             .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
@@ -737,7 +761,11 @@ mod tests {
         ] {
             log.push(1, event);
         }
-        let active = Arc::new(ActiveRun::new(log, app.registry.room(1).unwrap()));
+        let active = Arc::new(ActiveRun::new(
+            Owner::alice(),
+            log,
+            app.registry.room(1).unwrap(),
+        ));
         app.registry.insert((account, id), active.clone());
         let follower = app.registry.follow(&active).unwrap();
         let mut body = Sse::new(events(active.clone(), follower, 0))

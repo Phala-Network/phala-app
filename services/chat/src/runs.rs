@@ -16,6 +16,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout, time
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::access::Owner;
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Exchange, reply_request};
@@ -144,6 +145,7 @@ pub async fn start(
     app: App,
     issuer: Arc<Issuer>,
     credential: Zeroizing<String>,
+    owner: Owner,
     account: Uuid,
     id: Uuid,
     body: Bytes,
@@ -222,7 +224,7 @@ pub async fn start(
     }
     writer.commit().await?;
 
-    let active = Arc::new(ActiveRun::new(log, room));
+    let active = Arc::new(ActiveRun::new(owner, log, room));
     app.registry.insert((account, id), active.clone());
     let job = Job {
         app: app.clone(),
@@ -488,8 +490,8 @@ pub async fn drop_deleted(app: &App, held: &[RunKey]) -> Result<()> {
 
 /// Stops a run and waits until what arrived is saved. An unknown id is taken,
 /// so that it never starts.
-pub async fn cancel(app: &App, account: Uuid, id: Uuid) -> Result<Run> {
-    if let Some(run) = app.registry.get((account, id)) {
+pub async fn cancel(app: &App, owner: &Owner, account: Uuid, id: Uuid) -> Result<Run> {
+    if let Some(run) = app.registry.get_as(owner, (account, id))? {
         run.stop.cancel();
         let mut log = run.log.subscribe();
         // The run holds the sender until it has ended.
@@ -955,7 +957,11 @@ mod tests {
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();
         let log = ReplyLog::new(key.1, 0, "model".into(), None);
-        let active = Arc::new(ActiveRun::new(log, app.registry.room(1).unwrap()));
+        let active = Arc::new(ActiveRun::new(
+            Owner::alice(),
+            log,
+            app.registry.room(1).unwrap(),
+        ));
         app.registry.insert(key, active.clone());
 
         supervise(app.clone(), key, active.clone(), async {
@@ -973,7 +979,7 @@ mod tests {
     #[test]
     fn memory_is_taken_before_a_reply_is_built() {
         const MIB: usize = 1024 * 1024;
-        let registry = Registry::with_memory(8 * MIB);
+        let registry = Registry::with_memory(8 * MIB, 0);
         let kind = |parts: String| {
             let body = format!(r#"{{"model":"m","messages":[{{"role":"user"}}],"parts":{parts}}}"#);
             let mut room = registry.room(0).unwrap();

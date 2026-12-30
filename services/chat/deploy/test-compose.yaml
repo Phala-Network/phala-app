@@ -41,6 +41,7 @@ configs:
     content: |
       {
         "listen": "0.0.0.0:8080",
+        "test_machine": true,
         "instance": "https://INSTANCE",
         "instances": [
           "https://INSTANCE"

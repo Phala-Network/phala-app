@@ -35,6 +35,9 @@ const SEALED_LIMIT: usize = REQUEST_LIMIT + REQUEST_LIMIT / 16 + 64 * 1024;
 /// How long a request may take to arrive, and how long nothing of it may.
 const RECEIVE_TIME: Duration = Duration::from_secs(5 * 60);
 const SILENCE: Duration = Duration::from_secs(20);
+/// So much of each request does not count as an upload. Whoever fills the share of
+/// uploads keeps only other large ones waiting.
+const SMALL: usize = 64 * 1024;
 /// A request is held sealed and open, and its body once more to be read.
 const COPIES: usize = 2;
 /// How many seconds a sealed request's `Date` may be off.
@@ -171,7 +174,8 @@ async fn receive(mut body: Body, registry: &Registry) -> Result<(Bytes, Room), R
         return Err(too_large());
     }
     let refused = |error: Error| error.into_response();
-    let mut room = registry.room(0).map_err(refused)?;
+    let mut small = registry.room(0).map_err(refused)?;
+    let mut large = registry.upload(0).map_err(refused)?;
     let mut chunks = Vec::new();
     let mut length = 0;
     let reading = async {
@@ -185,13 +189,18 @@ async fn receive(mut body: Body, registry: &Registry) -> Result<(Bytes, Room), R
                 return Err(too_large());
             }
             // A chunk of any size costs its place in the list too.
-            let cost = COPIES * chunk.len() + size_of::<Bytes>();
-            room.grow(registry.room(cost).map_err(refused)?);
+            let cost = chunk.len() + size_of::<Bytes>();
+            if length <= SMALL {
+                small.grow(registry.room(cost).map_err(refused)?);
+            } else {
+                large.grow(registry.upload(cost).map_err(refused)?);
+            }
             chunks.push(chunk);
         }
         Ok(())
     };
     timeout(RECEIVE_TIME, reading).await.map_err(too_slow)??;
+    let room = registry.room(COPIES * length).map_err(refused)?;
     Ok((chunks.concat().into(), room))
 }
 
@@ -265,7 +274,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn requests_of_strangers_take_a_bounded_share_for_a_bounded_time() {
-        let registry = Registry::with_memory(8 * MIB);
+        let registry = Registry::with_memory(8 * MIB, 4 * MIB);
         let status = async |chunks| {
             let refused = receive(body(chunks), &registry).await.err().unwrap();
             refused.status()
@@ -277,6 +286,13 @@ mod tests {
         assert_eq!(both, [408, 503]);
         // Nothing of either is left.
         assert!(registry.room(8 * MIB).is_ok());
+        assert!(registry.upload(4 * MIB).is_ok());
+        // Slow uploads take all there is for them. Runs and small requests go on.
+        let uploads = registry.upload(4 * MIB).unwrap();
+        assert_eq!(status(1).await, 503);
+        assert!(registry.room(7 * MIB).is_ok());
+        assert!(receive(Body::from(vec![1; SMALL]), &registry).await.is_ok());
+        drop(uploads);
         let whole = Body::from(vec![1; MIB]);
         let (bytes, room) = receive(whole, &registry).await.unwrap();
         assert_eq!(bytes.len(), MIB);
@@ -287,7 +303,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_that_says_it_is_too_large_is_not_read() {
-        let registry = Registry::with_memory(8 * MIB);
+        let registry = Registry::with_memory(8 * MIB, 0);
         let refused = receive(Body::from(vec![0; SEALED_LIMIT + 1]), &registry).await;
         assert_eq!(refused.err().unwrap().status(), 413);
     }

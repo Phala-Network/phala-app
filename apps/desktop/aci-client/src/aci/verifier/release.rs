@@ -137,6 +137,11 @@ impl GatewayRelease {
         &self.name
     }
 
+    /// Whether this release answers at a hostname.
+    pub fn lists(&self, host: &str) -> bool {
+        self.tls.contains_key(host)
+    }
+
     /// Whether the keyset holds this release's TLS key for each of its
     /// hostnames, and no other.
     fn serves(&self, keyset: &WorkloadKeyset) -> bool {

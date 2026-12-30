@@ -26,11 +26,13 @@ mod reply;
 mod request;
 mod routes;
 mod runs;
+mod search;
 mod server;
 mod store;
 mod title;
+mod transcription;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use aci_client::aci::release_list::ReleaseList;
@@ -39,6 +41,7 @@ pub use aci_client::aci::types::SourceProvenance;
 pub use aci_client::aci::verifier::GatewayRelease;
 use aci_ohttp::OhttpGatewayKey;
 use axum::{Router, http::HeaderValue};
+use reqwest::Url;
 use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
@@ -47,9 +50,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use guest::GuestError;
-pub use issuer::{IssuerConfig, IssuerKind};
+pub use issuer::{ISSUERS, IssuerKind};
 pub use link::QuoteCheck;
 pub use releases::ReleaseSource;
+pub use search::{PROVIDER_ADDRESS, SearchConfig};
 pub use server::serve;
 
 use releases::Releases;
@@ -66,7 +70,16 @@ pub struct Config {
     /// The gateway releases that may see prompts.
     pub releases: ReleaseSource,
     pub quotes: QuoteCheck,
-    pub issuers: Vec<IssuerConfig>,
+    /// The API root of the gateway, over `https`. It takes the credentials of
+    /// every issuer.
+    pub gateway: Url,
+    /// `ISSUERS`, or stand-ins.
+    pub issuers: Vec<(IssuerKind, Url)>,
+    /// Turns recordings into text, by its id at the gateway. Without one the
+    /// service does not offer it.
+    pub transcription_model: Option<String>,
+    /// Without it no run may search the web.
+    pub search: Option<SearchConfig>,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
     pub timing: Timing,
@@ -81,6 +94,8 @@ pub struct Timing {
     pub run_limit: Duration,
     /// How long a run's events stay after its end.
     pub log_kept: Duration,
+    /// How long an instance that is asked to end lets its runs go on.
+    pub stop_within: Duration,
 }
 
 impl Default for Timing {
@@ -91,6 +106,8 @@ impl Default for Timing {
             save_every: Duration::from_secs(5),
             run_limit: Duration::from_secs(30 * 60),
             log_kept: Duration::from_secs(10 * 60),
+            // dstack's machine gives all containers together 90 s.
+            stop_within: Duration::from_secs(75),
         }
     }
 }
@@ -107,7 +124,7 @@ pub enum StartError {
     Guest(#[from] GuestError),
     #[error("the source is not named")]
     Incomplete,
-    #[error("a gateway's address is not one that can be checked")]
+    #[error("the gateway's address is not one that can be checked")]
     Gateway,
     #[error("no randomness for the sealing key")]
     Random,
@@ -125,13 +142,41 @@ struct State {
     instance: String,
     timing: Timing,
     database: store::Database,
-    issuers: Vec<Arc<issuer::Issuer>>,
+    gateway: gateway::Gateway,
+    issuers: Vec<issuer::Issuer>,
+    transcription_model: Option<String>,
+    search: Option<search::Search>,
     allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
     answers: allowances::Budget,
     /// Vaults that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
+    stage: Mutex<Stage>,
+}
+
+/// Where an instance is in its life. It starts runs only while it is open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    Open,
+    /// An operator marked it in the database, and may take that back.
+    Draining,
+    /// The process was asked to end.
+    Ending,
+}
+
+impl State {
+    fn is_open(&self) -> bool {
+        *self.stage.lock().expect("the lock is never poisoned") == Stage::Open
+    }
+
+    fn enter(&self, stage: Stage) {
+        let mut now = self.stage.lock().expect("the lock is never poisoned");
+        if *now != stage && *now != Stage::Ending {
+            tracing::info!(?stage, "this instance");
+            *now = stage;
+        }
+    }
 }
 
 impl std::ops::Deref for App {
@@ -144,24 +189,36 @@ impl std::ops::Deref for App {
 
 #[cfg(test)]
 impl App {
-    /// An instance without issuers, HTTP or background work.
+    /// An instance without issuers or background work. No release lists its gateway.
     fn idle(pool: sqlx::PgPool, timing: Timing) -> Self {
+        let gateway = "https://gateway.invalid/v1".parse().unwrap();
+        let link = link::Link::new(gateway, Releases::default(), QuoteCheck::Vendor);
         Self(Arc::new(State {
             instance: "here".into(),
             timing,
             database: store::Database::new((*pool.connect_options()).clone()),
+            gateway: gateway::Gateway::new(link.unwrap()),
             issuers: Vec::new(),
+            transcription_model: None,
+            search: None,
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
             changed: broadcast::channel(1).0,
+            stage: Mutex::new(Stage::Open),
         }))
     }
 }
 
-/// Starts an instance and returns its router, for `serve`. The sealing key is
-/// made here, is held in memory only, and is gone with the process.
-pub async fn start(config: Config, database: PgConnectOptions) -> Result<Router, StartError> {
+/// An instance that has proven itself, for `serve`.
+pub struct Instance {
+    app: App,
+    router: Router,
+}
+
+/// Starts an instance. The sealing key is made here, is held in memory only, and
+/// is gone with the process.
+pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instance, StartError> {
     if config.source.is_unknown() {
         return Err(StartError::Incomplete);
     }
@@ -190,19 +247,23 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Router,
     let issuers = config
         .issuers
         .into_iter()
-        .map(|issuer| {
-            issuer::Issuer::new(issuer, http.clone(), releases.clone(), config.quotes).map(Arc::new)
-        })
-        .collect::<Option<_>>()
-        .ok_or(StartError::Gateway)?;
+        .map(|(kind, identity)| issuer::Issuer::new(kind, identity, http.clone()))
+        .collect();
+    let link = link::Link::new(config.gateway, releases.clone(), config.quotes);
     let app = App(Arc::new(State {
         instance: config.instance,
         timing: config.timing,
+        gateway: gateway::Gateway::new(link.ok_or(StartError::Gateway)?),
         issuers,
+        transcription_model: config.transcription_model,
+        search: config
+            .search
+            .map(|search| search::Search::new(search, http)),
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
         changed: broadcast::channel(1024).0,
+        stage: Mutex::new(Stage::Open),
         database,
     }));
     let mut listener = PgListener::connect_with(&app.database.leases).await?;
@@ -210,18 +271,18 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Router,
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
     tokio::spawn(hourly(app.clone(), releases));
-    Ok(ohttp::router(
-        key,
-        proof,
-        config.instances,
-        app,
-        config.origins,
-    ))
+    let router = ohttp::router(key, proof, config.instances, app.clone(), config.origins);
+    Ok(Instance { app, router })
 }
 
 /// Service time in Unix milliseconds.
 fn now_ms() -> i64 {
     (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+/// The same in Unix seconds.
+fn now() -> u64 {
+    OffsetDateTime::now_utc().unix_timestamp().unsigned_abs()
 }
 
 async fn pass_on_changes(app: App, mut listener: PgListener) {

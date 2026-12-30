@@ -408,12 +408,35 @@ pub(super) async fn purge_vaults(pool: &PgPool) -> Result<()> {
         "delete from people where (issuer, subject) in (
            select issuer, subject from people
            where not exists (select from unnest(vaults_made) at where at > now() - make_interval(hours => $1))
+             and (searched_on is null or searched_on < (now() at time zone 'utc')::date)
            for update skip locked)",
     )
     .bind(VAULTS_MADE_HOURS)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Counts one more search of this person today, in UTC. False if they have made
+/// as many as they may.
+pub async fn count_search(
+    pool: &PgPool,
+    (issuer, subject): (&str, &str),
+    per_day: i32,
+) -> Result<bool> {
+    let counted = sqlx::query(
+        "insert into people (issuer, subject, searches, searched_on)
+         values ($1, $2, 1, (now() at time zone 'utc')::date)
+         on conflict (issuer, subject) do update set searched_on = excluded.searched_on,
+           searches = case when people.searched_on = excluded.searched_on then people.searches else 0 end + 1
+         where people.searched_on is distinct from excluded.searched_on or people.searches < $3",
+    )
+    .bind(issuer)
+    .bind(subject)
+    .bind(per_day)
+    .execute(pool)
+    .await?;
+    Ok(counted.rows_affected() > 0)
 }
 
 /// How many people have more vaults than anyone needs, and how many can make no

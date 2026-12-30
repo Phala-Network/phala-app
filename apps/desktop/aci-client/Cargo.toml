@@ -27,6 +27,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
 thiserror = "2"
+tokio = { version = "1", features = ["time"] }
 url = "2"
 webpki-roots = "1"
 x509-parser = "0.18"

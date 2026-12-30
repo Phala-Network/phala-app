@@ -3,7 +3,7 @@ import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/b
 import type { UsagePage, UsageQuery } from "../shared/contracts";
 import { api, desktopUsageFilters, isWeb, state, webAddress } from "./session";
 import { AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, Segmented, Select, Stat, SURFACE } from "./ui";
-import { formatCount } from "../shared/lib/format";
+import { formatCount, protectedShare } from "../shared/lib/format";
 import { agentName, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { agentsView } from "./pages/agents";
 import { receiptSheet, UsageList } from "./pages/receipt";
@@ -262,7 +262,7 @@ function UsageStats(props: { page?: UsagePage }): JSX.Element {
       { label: t("common.requests"), value: s ? formatCount(s.requests) : "—", detail: s ? [t("usage.rejected", { count: formatCount(failedOrRejected) }), formatMediaUsage(s)].filter(Boolean).join(" · ") : "—" },
       { label: t("common.tokens"), value: s ? formatTokens(s.inputTokens + s.outputTokens) : "—", detail: s ? t("usage.inOut", { input: formatTokens(s.inputTokens), output: formatTokens(s.outputTokens) }) : "—" },
       { label: t("common.cost"), value: s ? formatMoney(s.costUsd) : "—", detail: t("usage.reported") },
-      { label: t("outcome.protected"), value: forwarded() ? `${Math.round(((s?.protected ?? 0) / forwarded()) * 100)}%` : "—", detail: s ? t("usage.responses", { count: formatCount(s.protected), total: formatCount(forwarded()) }) : "—" },
+      { label: t("outcome.protected"), value: forwarded() ? protectedShare(s?.protected ?? 0, forwarded()) : "—", detail: s ? t("usage.responses", { count: formatCount(s.protected), total: formatCount(forwarded()) }) : "—" },
     ];
   };
   return (

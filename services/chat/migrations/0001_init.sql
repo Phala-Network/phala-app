@@ -25,11 +25,15 @@ create table vaults (
 create unique index vaults_opened on vaults (issuer, subject, access_verifier) where deleted_at is null;
 create index vaults_deleted on vaults (deleted_at) where deleted_at is not null;
 
--- What limits making vaults. Apart from them, so that deleting one resets nothing.
+-- What limits making vaults, and searches. Apart from vaults, so that deleting one
+-- resets nothing.
 create table people (
   issuer text not null,
   subject text not null,
   vaults_made timestamptz[] not null default '{}',
+  -- Of the web, on this day in UTC.
+  searches int not null default 0,
+  searched_on date,
   primary key (issuer, subject)
 );
 
@@ -114,3 +118,11 @@ create unique index runs_one_per_chat on runs (vault_id, chat_id, kind) where st
 create index runs_running on runs (instance) where state = 'running';
 create index runs_created on runs (created_at);
 create index runs_recent on runs (vault_id, created_at);
+
+-- An operator is about to update these instances: they start no run any more.
+create table draining (
+  instance text primary key,
+  -- The instance's answer: how many runs it still had, and when.
+  unfinished integer,
+  seen_at timestamptz
+);

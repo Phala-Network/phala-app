@@ -167,10 +167,10 @@ function CliCommand(): JSX.Element {
     const directory = parentDirectory(current.commandPath);
     if (current.systemManaged) return `Managed by the system package at ${directory}.`;
     if (!current.installed) return `Default location: ${directory}`;
-    return current.onPath ? `Installed at ${directory}. This app can run phala-app; your terminal’s PATH may differ.` : `Installed at ${directory}. Add this directory to your terminal’s PATH.`;
+    return current.onPath ? `Installed at ${directory}. This app can run ${current.command}; your terminal’s PATH may differ.` : `Installed at ${directory}. Add this directory to your terminal’s PATH.`;
   };
   return <>
-    <Row title="phala-app command" description={description()}>
+    <Row title={`${registration()?.command ?? "phala-app"} command`} description={description()}>
       <If when={registration() && !registration()?.systemManaged}>
         <Button label={ops.busy() ? "Working…" : registration()?.installed ? "Remove" : "Install"} loading={ops.busy()} onPress={() => void ops.run(async () => {
           const current = registration();

@@ -3,7 +3,8 @@
 `phala-app` is the command-line interface of Phala. It manages the same
 per-user background service as the desktop app, without an open window, and
 includes the ACI verification commands. [CLI distribution](cli-distribution.md)
-describes the files of an installation.
+describes the files of an installation. Releases up to 0.17.0 and Homebrew
+have only the [old names](#old-names); there, type `pap` instead.
 
 For help with Phala, email [support@redpill.ai](mailto:support@redpill.ai).
 
@@ -86,14 +87,12 @@ changing shell configuration. Other supported shells are listed in its help.
 
 The command used to be called `pap` and `private-ai-proxy`. Both names, and
 `aci`, still run the same executable with the same commands, so existing
-scripts keep working. Releases up to 0.17.0 have only these names.
+scripts keep working.
 
 - `--version` prints `phala-app <version>` for `phala-app` and
   `private-ai-proxy <version>` for the other names.
 - `completions` registers the name you run, for example
   `pap completions bash` for `pap`.
-- On an interactive terminal outside `--json` and `--json-events`, `aci` prints
-  a one-line note pointing to `phala-app`.
 - If another program already has a `phala-app` file in the command directory,
   installing and updating leave it alone and register only the old names.
 

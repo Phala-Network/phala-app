@@ -211,6 +211,7 @@ read_managed_link() {
 }
 
 old_executable=""
+SHOWN_COMMAND=phala-app
 # shellcheck disable=SC2086
 for command_name in $COMMANDS; do
   command_path="$BIN_DIR/$command_name"
@@ -221,6 +222,7 @@ for command_name in $COMMANDS; do
       if ! read_managed_link "$command_path"; then
         printf 'Skipping the phala-app command: %s. Run %s/private-ai-proxy instead.\n' "$link_error" "$BIN_DIR" >&2
         COMMANDS="private-ai-proxy pap aci"
+        SHOWN_COMMAND=private-ai-proxy
       fi
       continue
     fi
@@ -282,7 +284,7 @@ if [ "$restart_backend" = true ]; then
   # A failed restart may leave the old backend running from its version directory.
   PATH="$BIN_DIR:$PATH" "$BIN_DIR/private-ai-proxy" service installer-restart ||
     fail "cannot restart the existing Phala service. Version $VERSION is installed." \
-      "Run 'phala-app start' if protection is down." \
+      "Run '$SHOWN_COMMAND start' if protection is down." \
       "If the old background service is still running, rerun this installer with the same options."
 fi
 
@@ -296,14 +298,14 @@ if [ -n "$old_executable" ]; then
 fi
 
 printf 'Installed Phala %s\n' "$VERSION"
-case " $COMMANDS " in
-  *' phala-app '*) printf 'Command: %s/phala-app\n' "$BIN_DIR" ;;
-esac
+printf 'Command: %s/%s\n' "$BIN_DIR" "$SHOWN_COMMAND"
 case ":${PATH:-}:" in
   *:"$BIN_DIR":*) ;;
   *) printf 'Add %s to PATH, then open a new shell.\n' "$BIN_DIR" ;;
 esac
-printf 'Next:\n'
-printf '  phala-app profiles login <id>     sign in to RedPill or Phala (or: phala-app profiles add)\n'
-printf '  phala-app start                   verify the service and start protection\n'
-printf '  phala-app agents connect <agent>  route a coding agent through it (phala-app agents list)\n'
+cat <<NEXT
+Next:
+  $SHOWN_COMMAND profiles login <id>     sign in to RedPill or Phala (or: $SHOWN_COMMAND profiles add)
+  $SHOWN_COMMAND start                   verify the service and start protection
+  $SHOWN_COMMAND agents connect <agent>  route a coding agent through it ($SHOWN_COMMAND agents list)
+NEXT

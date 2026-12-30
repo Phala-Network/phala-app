@@ -153,7 +153,7 @@ esac
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual((await readdir(versions)).sort(), ["0.0.1", version]);
   assert.match(result.stderr, /fixture restart error/);
-  assert.match(result.stderr, /Run 'phala-app start' if protection is down/);
+  assert.match(result.stderr, foreignPhalaApp ? /Run 'private-ai-proxy start' if/ : /Run 'phala-app start' if/);
   assert.match(result.stderr, /If the old background service is still running, rerun this installer with the same options/);
   for (const name of ["private-ai-proxy", ...aliases]) {
     if (foreignPhalaApp && name === "phala-app") continue;

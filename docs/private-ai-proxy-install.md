@@ -25,6 +25,10 @@ with `--version 0.16.0` on the install script, or with
 `npm install --global private-ai-proxy@0.16.0`. If you run the Intel build on
 an Apple silicon Mac, reinstall to get the arm64 build.
 
+**Command name** — This guide uses `phala-app`, which the first release after
+0.17.0 adds. In 0.17.0 and earlier, on every install channel, type `pap`
+instead.
+
 Install commands default to the stable release. The update and uninstall
 instructions apply to 0.12.0 and later. If you are upgrading from 0.1 or an
 early 0.2 prerelease,
@@ -208,7 +212,8 @@ Trust for an item installed by its fully qualified name persists, so later
 upgrades continue to work. Older Homebrew versions do not have tap trust; the
 fully qualified one-line commands still work there.
 
-Homebrew owns upgrades
+The Formula installs the command as `pap` and has no `phala-app`. With Homebrew,
+type `pap` wherever this guide says `phala-app`. Homebrew owns upgrades
 and removal for both the Formula and Cask installations.
 
 The tap carries stable releases only and can trail GitHub Releases while a
@@ -219,7 +224,7 @@ or when you need a release the tap does not have yet.
 
 ```sh
 npm install --global private-ai-proxy
-phala-app --help
+phala-app --help   # pap --help in 0.17.0 and earlier
 ```
 
 npm installs the native executables for the current operating system and CPU
@@ -462,7 +467,7 @@ recognizes both automatic and manual repository setups when the source is enable
 | Arch package with the pacman repository | Run `sudo pacman -Syu`. |
 | Arch package without the pacman repository | Run `phala-app update` for both desktop and CLI-only installs. For manual installation, follow [Verify Linux packages](#verify-linux-packages). |
 | npm, pnpm, Bun, or Yarn Classic | Run `phala-app update` and follow the command for your package manager. The npm command uses the prefix where this copy is installed. On Windows, stop the background service with the first command before running the package manager to unlock the executable. |
-| Homebrew | For the CLI, run `phala-app update` to see the formula upgrade command. For the app, run `brew upgrade --cask dstack-tee/private-ai/private-ai-proxy`. |
+| Homebrew | For the CLI, run `pap update` to see the formula upgrade command. For the app, run `brew upgrade --cask dstack-tee/private-ai/private-ai-proxy`. |
 | Windows PowerShell installer | Run `phala-app update`. After the CLI exits, the verified installer replaces it in its existing installation directory. |
 | Desktop app | Check for updates in Settings > About. For Mac App Store installs, use the App Store. |
 

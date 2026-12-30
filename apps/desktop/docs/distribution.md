@@ -268,7 +268,7 @@ that reads repository secrets, so limit write access to release maintainers.
 | `linux-repos.yml` | `LINUX_SIGNING_KEY`, `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT` |
 | `desktop-aur.yml` | optional: `AUR_SSH_PRIVATE_KEY` | |
 | `desktop-winget.yml` | optional: `WINGET_TOKEN` | optional: `WINGET_FORK_OWNER` |
-| `desktop-e2e.yml` | optional: `PAP_E2E_API_KEY` (without it, no live requests and no release gate) | |
+| `desktop-e2e.yml` | `PAP_E2E_API_KEY`, required by the [pre-tag gate](#pre-tag-live-e2e-gate); without it, other runs only skip the live requests | |
 | `private-ai-proxy-npm.yml` | none ([trusted publishing](../npm/README.md#trusted-publishing)) | |
 
 ### Release runbook
@@ -302,6 +302,9 @@ Run the full [live E2E candidate gate](#live-end-to-end-test) on the current
 ```sh
 gh workflow run desktop-e2e.yml --ref main
 ```
+
+The gate needs the `PAP_E2E_API_KEY` secret. Without it, **Release gate** is
+skipped, which is not a pass.
 
 Set `run_id` to the dispatch's run ID and check **Release gate**:
 
@@ -364,8 +367,11 @@ Homebrew skips on betas or while the tap update is pending.
 1. Run the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) on `main`.
 2. Run `release-pr` ([Running release-please](#running-release-please)), then
    review and merge the beta PR once its CI passes.
-3. Run `github-release`. It creates the beta tag, which starts `Desktop release`.
-4. [Confirm the published artifacts](#confirming-published-artifacts).
+3. Check that `Desktop release` is enabled, because a disabled workflow ignores
+   the tag. `gh workflow list --all` shows its state;
+   `gh workflow enable desktop-release.yml` enables it.
+4. Run `github-release`. It creates the beta tag, which starts `Desktop release`.
+5. [Confirm the published artifacts](#confirming-published-artifacts).
 
 #### Promoting a beta to stable
 
@@ -410,7 +416,8 @@ lists only the commits since the last beta, so curate the notes before merging.
    After a rerun that refreshes the PR, redo the curated PR body,
    `CHANGELOG.md`, and `release_notes.txt` edits.
 5. Save both update feeds, which [stopping a bad stable
-   release](#stopping-a-bad-stable-release) restores, then merge the PR and run
+   release](#stopping-a-bad-stable-release) restores, then merge the PR, check that
+   [`Desktop release` is enabled](#releasing-a-beta) and run
    [`github-release`](#running-release-please):
 
    ```sh

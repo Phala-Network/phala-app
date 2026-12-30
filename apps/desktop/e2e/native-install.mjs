@@ -452,8 +452,8 @@ async function uninstall() {
     }
   }
   assert.ok(!backendPid || !processExists(backendPid), "The installed backend process survived uninstall");
-  for (const name of windows ? [commandName, "pap.cmd", "aci.cmd", "private-ai-proxy-service.exe", "private-ai-proxy-helper.exe", desktopName]
-    : [commandName, "pap", "aci"]) {
+  for (const name of windows ? [commandName, "phala-app.cmd", "pap.cmd", "aci.cmd", "private-ai-proxy-service.exe", "private-ai-proxy-helper.exe", desktopName]
+    : [commandName, "phala-app", "pap", "aci"]) {
     assert.ok(!exists(path.join(commands, name)), `Uninstall left the ${name} command or executable`);
   }
   if (windows) {

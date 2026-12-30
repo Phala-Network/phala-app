@@ -15,6 +15,16 @@ fn current_executable() -> Result<PathBuf, String> {
     Ok(executable)
 }
 
+/// `phala-app`, unless another program has that name.
+fn shown_command(phala_app_taken: bool) -> String {
+    if phala_app_taken {
+        desktop_core::distribution::CLI
+    } else {
+        desktop_core::distribution::PHALA_APP
+    }
+    .into()
+}
+
 #[cfg(any(windows, test))]
 mod windows_alias {
     use std::fs::{self, OpenOptions};
@@ -113,6 +123,14 @@ mod windows_alias {
             && alias_path(executable, PHALA_APP, "cmd").exists()
     }
 
+    /// Whether another program's file runs as `phala-app` from this directory.
+    #[cfg(any(windows, test))]
+    pub(super) fn phala_app_taken(executable: &Path) -> bool {
+        let shim = alias_path(executable, PHALA_APP, "cmd");
+        alias_path(executable, PHALA_APP, "exe").exists()
+            || (shim.exists() && !matches(&shim).unwrap_or(false))
+    }
+
     /// The aliases that another program's command conflicts with.
     pub(super) fn required() -> impl Iterator<Item = &'static str> {
         desktop_core::distribution::aliases().filter(|&name| name != PHALA_APP)
@@ -155,8 +173,10 @@ mod windows_alias {
             assert!(executable.exists());
 
             let unrelated = root.path().join("phala-app.cmd");
+            assert!(!phala_app_taken(&executable));
             fs::write(&unrelated, b"other").unwrap();
             install(&executable).unwrap();
+            assert!(phala_app_taken(&executable));
             assert_eq!(fs::read(root.path().join("pap.cmd")).unwrap(), SCRIPT);
             uninstall(&executable).unwrap();
             assert!(!root.path().join("pap.cmd").exists());
@@ -184,7 +204,7 @@ mod platform {
     use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, PermissionsExt};
     use std::path::{Component, Path, PathBuf};
 
-    use super::{current_executable, CommandRegistration};
+    use super::{current_executable, shown_command, CommandRegistration};
 
     #[derive(Debug)]
     enum CommandState {
@@ -260,15 +280,18 @@ mod platform {
         system_managed: bool,
     ) -> Result<CommandRegistration, String> {
         let command_path = directory.join("private-ai-proxy");
-        let installed = command_states(executable, directory)?
+        let states = command_states(executable, directory)?;
+        let installed = states.iter().all(|(_, state)| {
+            matches!(
+                state,
+                CommandState::ManagedLink | CommandState::Executable | CommandState::Unrelated
+            )
+        });
+        let taken = states
             .iter()
-            .all(|(_, state)| {
-                matches!(
-                    state,
-                    CommandState::ManagedLink | CommandState::Executable | CommandState::Unrelated
-                )
-            });
+            .any(|(_, state)| matches!(state, CommandState::Unrelated));
         Ok(CommandRegistration {
+            command: shown_command(taken),
             executable: executable.to_path_buf(),
             command_path,
             installed,
@@ -628,6 +651,16 @@ mod platform {
                 assert_eq!(installed(), taken);
                 register_commands(&executable, &directory).unwrap();
                 assert!(installed());
+                assert_eq!(
+                    inspect(&executable, &directory, None, false)
+                        .unwrap()
+                        .command,
+                    if taken {
+                        "private-ai-proxy"
+                    } else {
+                        "phala-app"
+                    }
+                );
                 if taken {
                     assert_eq!(fs::read(&phala_app).unwrap(), b"other");
                 } else {
@@ -678,7 +711,7 @@ mod platform {
         },
     };
 
-    use super::{current_executable, windows_alias, CommandRegistration};
+    use super::{current_executable, shown_command, windows_alias, CommandRegistration};
 
     const ENVIRONMENT_KEY: &str = "Environment";
     const PATH_VALUE: &str = "Path";
@@ -775,7 +808,10 @@ mod platform {
             .iter()
             .any(|entry| same_path_text(entry, &directory))
             && windows_alias::all_match(&executable);
+        let taken = windows_alias::phala_app_taken(&executable)
+            || reject_alias_conflict(&executable, desktop_core::distribution::PHALA_APP).is_err();
         Ok(CommandRegistration {
+            command: shown_command(taken),
             executable: PathBuf::from(path_text(&executable)?),
             command_path: PathBuf::from(path_text(&command_path)?),
             installed,
@@ -827,26 +863,31 @@ mod platform {
             }
         }
         for alias in windows_alias::required() {
-            if let Some(found) = first_process_path_command(&format!("{alias}.exe")) {
-                if found.parent().and_then(|path| path.canonicalize().ok())
-                    != executable.parent().map(Path::to_path_buf)
-                {
-                    return Err(format!(
-                        "An unrelated {alias}.exe is already on PATH at {}",
-                        found.display()
-                    ));
-                }
+            reject_alias_conflict(executable, alias)?;
+        }
+        Ok(())
+    }
+
+    fn reject_alias_conflict(executable: &Path, alias: &str) -> Result<(), String> {
+        if let Some(found) = first_process_path_command(&format!("{alias}.exe")) {
+            if found.parent().and_then(|path| path.canonicalize().ok())
+                != executable.parent().map(Path::to_path_buf)
+            {
+                return Err(format!(
+                    "An unrelated {alias}.exe is already on PATH at {}",
+                    found.display()
+                ));
             }
-            if let Some(found) = first_process_path_command(&format!("{alias}.cmd")) {
-                if found.parent().and_then(|path| path.canonicalize().ok())
-                    != executable.parent().map(Path::to_path_buf)
-                    || !windows_alias::matches(&found)?
-                {
-                    return Err(format!(
-                        "An unrelated {alias}.cmd is already on PATH at {}",
-                        found.display()
-                    ));
-                }
+        }
+        if let Some(found) = first_process_path_command(&format!("{alias}.cmd")) {
+            if found.parent().and_then(|path| path.canonicalize().ok())
+                != executable.parent().map(Path::to_path_buf)
+                || !windows_alias::matches(&found)?
+            {
+                return Err(format!(
+                    "An unrelated {alias}.cmd is already on PATH at {}",
+                    found.display()
+                ));
             }
         }
         Ok(())

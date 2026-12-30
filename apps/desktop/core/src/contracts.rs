@@ -701,6 +701,9 @@ impl Default for StartConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandRegistration {
+    /// The command name to show: `phala-app`, or `private-ai-proxy` while
+    /// another program has that name.
+    pub command: String,
     pub executable: std::path::PathBuf,
     pub command_path: std::path::PathBuf,
     pub installed: bool,

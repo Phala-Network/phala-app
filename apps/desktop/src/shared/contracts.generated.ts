@@ -380,7 +380,12 @@ export type DownloadEvent = { "event": "Started", "data": { contentLength: numbe
  * A `phala-app cli status|install|uninstall` result; the desktop shell reads it
  * from the CLI's JSON output.
  */
-export type CommandRegistration = { executable: string, commandPath: string, installed: boolean, onPath: boolean,
+export type CommandRegistration = {
+/**
+ * The command name to show: `phala-app`, or `private-ai-proxy` while
+ * another program has that name.
+ */
+command: string, executable: string, commandPath: string, installed: boolean, onPath: boolean,
 /**
  * The system package owns this command and controls its removal.
  */
@@ -389,7 +394,12 @@ systemManaged: boolean, };
  * The `phala-app` command registration the renderer shows, with the error from
  * the desktop app's automatic registration attempt, if any.
  */
-export type CliRegistration = { startupError?: string, executable: string, commandPath: string, installed: boolean, onPath: boolean,
+export type CliRegistration = { startupError?: string,
+/**
+ * The command name to show: `phala-app`, or `private-ai-proxy` while
+ * another program has that name.
+ */
+command: string, executable: string, commandPath: string, installed: boolean, onPath: boolean,
 /**
  * The system package owns this command and controls its removal.
  */

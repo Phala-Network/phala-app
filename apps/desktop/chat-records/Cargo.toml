@@ -22,7 +22,7 @@ zeroize = "1"
 # Randomness from the browser.
 getrandom = { version = "0.4", features = ["wasm_js"] }
 # The web build takes the version in Cargo.lock.
-wasm-bindgen = "0.2.129"
+wasm-bindgen = "0.2"
 
 [dev-dependencies]
 base64 = "0.22"

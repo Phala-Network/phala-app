@@ -168,7 +168,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
       error.set(await task() ?? undefined);
     } catch (failure) {
       if (failure instanceof Tampered) show({ state: "tampered" });
-      else error.set("failed");
+      else { console.error(failure); error.set("failed"); }
     } finally {
       busy.set(false);
     }

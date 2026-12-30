@@ -17,7 +17,11 @@ const PART: &str = ".part";
 
 /// Where all copies are.
 pub fn copies() -> Option<PathBuf> {
-    Some(data_dir()?.join("chat-copy"))
+    let dir = data_dir();
+    // An app that nsh tests without a window has none. Each is a device of its own.
+    #[cfg(feature = "test-root")]
+    let dir = dir.or_else(|| Some(std::env::temp_dir().join(Uuid::new_v4().to_string())));
+    Some(dir?.join("chat-copy"))
 }
 
 /// The copy of a vault's chats on this device: values as files, one each. They

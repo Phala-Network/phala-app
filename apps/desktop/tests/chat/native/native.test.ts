@@ -2,7 +2,7 @@
 import { type App, expect, open, test } from "nsh/test";
 
 async function start(): Promise<App> {
-  return open("./App.tsx", { platform: "linux", width: 1280, height: 800 });
+  return open("./App.tsx", { platform: "linux", width: 1280, height: 800, network: "live" });
 }
 
 test("a chat made in the native app opens in another one with the recovery code", async () => {

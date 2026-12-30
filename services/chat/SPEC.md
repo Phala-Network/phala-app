@@ -96,7 +96,7 @@ Together an instance takes at most about 6 GiB of memory (§6). What these limit
 
 The service holds chat key, credential and text in memory until the reply and receipt are saved, then zeroizes its buffers; library copies may linger. No swap or core dumps.
 
-**Unlock.** A passkey wraps the account key: HKDF-SHA256 of its WebAuthn PRF output gives an AES-256-GCM key. openapi.yaml (`KeyWrap`) has the exact record. The recovery code is 128 random bits, through HKDF-SHA256 to AES-256-GCM; setup requires saving it.
+**Unlock.** A passkey wraps the account key: HKDF-SHA256 of its WebAuthn PRF output gives an AES-256-GCM key. openapi.yaml (`KeyWrap`) has the exact record. The recovery code is 128 random bits, through HKDF-SHA256 to AES-256-GCM. A vault may start with a passkey alone, so that a person can chat at once; until they save a recovery code, losing the passkey loses the vault, and the client goes on offering one. The service never removes the last wrap, nor the last recovery wrap.
 
 | Client | New device |
 | --- | --- |

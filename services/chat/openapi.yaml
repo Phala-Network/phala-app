@@ -204,7 +204,9 @@ paths:
                 wraps:
                   type: array
                   minItems: 1
-                  description: At least one is a recovery wrap.
+                  description: >-
+                    One of any kind is enough. While none is a recovery wrap, the client
+                    offers to add one: who loses the passkey loses the vault.
                   items: {$ref: "#/components/schemas/KeyWrap"}
                 seen:
                   type: array
@@ -428,7 +430,7 @@ paths:
       operationId: removeWrap
       tags: [sealed]
       summary: Remove a wrap
-      description: The last recovery wrap cannot be removed.
+      description: "`conflict` for the last recovery wrap, and for the last wrap of any kind: nothing would open the vault on a new device."
       requestBody:
         required: true
         content:

@@ -1150,6 +1150,33 @@ async fn keys_rotate_as_a_whole(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_vault_always_keeps_a_way_in(pool: PgPool) {
+    let (_, home, _) = setup(&pool).await;
+    let device = Device::new(home.address, "redpill", "sk-bob").await;
+    let make = |wraps: Value| json!({ "access_verifier": device.access_verifier(), "wraps": wraps, "seen": [] });
+    let vault = format!("/v1/vaults/{}", device.vault);
+    let (passkey, recovery) = (wrap("passkey", b"secret"), wrap("recovery", b"secret"));
+    assert_eq!(device.put(&vault, &make(json!([]))).await.status, 400);
+    assert_eq!(
+        device.put(&vault, &make(json!([passkey]))).await.status,
+        204
+    );
+
+    let path = |wrap: &Value| format!("/v1/keys/1/wraps/{}", wrap["id"].as_str().unwrap());
+    let body = json!({ "removal_secret": BASE64.encode(b"secret") }).to_string();
+    let remove = async |wrap: &Value| {
+        let path = path(wrap);
+        device.send("DELETE", &path, body.as_bytes()).await.status
+    };
+    assert_eq!(remove(&passkey).await, 409);
+    assert_eq!(device.put(&path(&recovery), &recovery).await.status, 204);
+    // A passkey can now go, and even with one the last recovery code cannot.
+    assert_eq!(remove(&recovery).await, 409);
+    assert_eq!(remove(&passkey).await, 204);
+    assert_eq!(remove(&recovery).await, 409);
+}
+
+#[sqlx::test(migrations = false)]
 async fn vaults_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     let (upstream, _home, alice) = setup(&pool).await;
     let chat = ChatOnDevice::new(&alice);

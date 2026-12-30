@@ -33,7 +33,10 @@ test("signs in with the browser flow, sends, switches the account and back, and 
   await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
   expect(app.shows("text:You said: Hello from the desktop")).toBe(false);
   await switchAccount();
-  await app.waitFor("text:You said: On its way", long);
+  // No code is asked for: the key is still here.
+  await app.waitFor("text:A title from the model", long);
+  await app.press("text:A title from the model");
+  await app.waitFor("text:You said: Hello from the desktop", long);
   await app.press("label:/^Account: /");
   await app.press("text:Sign out");
   await app.press("role:button[Sign out]");

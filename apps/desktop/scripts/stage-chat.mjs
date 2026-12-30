@@ -66,6 +66,8 @@ if (service) {
   const settings = JSON.parse(await readFile(service, "utf8"));
   // The page may reach nothing else: the service, the list of releases, the sign-ins, and the certificates that the verifier checks the hardware with.
   const { instances = [], ...real } = settings;
+  const address = instances.find((host) => !/^(\*\.)?[a-z0-9.-]+$/i.test(host));
+  if (address !== undefined) throw new Error(`\`instances\` names hosts, without https:// or a port: ${address}`);
   const { releases } = real;
   const reached = [real.address, ...(releases.url ? [releases.url] : []), ...Object.values(real.signIn).flatMap(({ token, account, key }) => key ? [token, account, key] : [token, account])];
   const manifest = path.join(app, "nsh.json");

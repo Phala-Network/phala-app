@@ -1,4 +1,4 @@
-import { keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, keymap, platform, signal, Text, untracked, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
@@ -44,9 +44,12 @@ export function SettingsSheet(props: {
   onClose: () => void;
 }) {
   const { store } = props;
-  const instructions = signal(store.settings().instructions);
-  const changed = () => instructions().trim() !== store.settings().instructions;
-  const saved = signal(false);
+  const before = store.settings().instructions;
+  const instructions = signal(before);
+  // Like the other settings, they hold without a button of their own.
+  cleanup(() => untracked(() => {
+    if (instructions().trim() !== before) store.engine.setInstructions(instructions());
+  }));
   const days = () => store.settings().autoDeleteDays;
   /** Another version of the app may offer other times. */
   const choices = () => [...new Set([...AUTO_DELETE, days() ?? 7])].sort((a, b) => a - b);
@@ -74,10 +77,7 @@ export function SettingsSheet(props: {
           <View class="gap-2">
             <Text class="px-0.5 text-sm text-muted-foreground">{t("settings.instructionsAbout")}</Text>
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
-              onChange={(value) => { instructions.set(value); saved.set(false); }} />
-            <View class="flex-row justify-end">
-              <Button variant="primary" label={saved() ? t("common.saved") : t("common.save")} disabled={!changed()} onPress={() => { store.engine.setInstructions(instructions()); saved.set(true); }} />
-            </View>
+              onChange={instructions.set} />
           </View>
         </Section>
         <Section title={t("settings.general")}>

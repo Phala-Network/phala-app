@@ -14,11 +14,12 @@ import { appVersion, releaseChannel, versionRelease } from "./release-channel.mj
 // Tag pushes (through desktop-release.yml) are releases; a manual run at a tag
 // builds test packages. macOS build numbers must increase across uploads
 // (TN2420): Desktop release runs once per tag, re-runs keep the number, and
-// the count starts above the hand-numbered builds 1-17.
+// the count starts above every build uploaded before the app had its own
+// repository (the last was 169).
 export function desktopRelease({ version, event, ref, refName, packageOnly, runNumber }) {
   if (event !== "push" || !ref.startsWith("refs/tags/desktop-v")) return { version };
   if (refName !== `desktop-v${version}` || packageOnly) throw new Error(`${refName} must fully verify the committed version ${version}`);
-  return { version, channel: versionRelease(version).channel, app_store_build_number: `${runNumber + 100}` };
+  return { version, channel: versionRelease(version).channel, app_store_build_number: `${runNumber + 200}` };
 }
 
 // Validation and TestFlight package the stable version a beta leads to.
@@ -72,7 +73,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (version !== committed) writeFileSync(config, `${JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), version }, null, 2)}\n`);
     append(env.GITHUB_ENV, { APP_VERSION: version });
   } else if (command === "npm") {
-    const release = JSON.parse(gh("release", "view", env.RELEASE_TAG, "--repo", env.GITHUB_REPOSITORY, "--json", "isDraft,tagName"));
+    const release = JSON.parse(gh("release", "view", env.RELEASE_TAG, "--repo", readFileSync(new URL("../packaging/release-repository.txt", import.meta.url), "utf8").trim(), "--json", "isDraft,tagName"));
     append(env.GITHUB_OUTPUT, npmRelease({ tag: env.RELEASE_TAG, release, publish: env.PUBLISH === "true", ref: env.GITHUB_REF }));
     if (env.PUBLISH === "true") assertInMain(env.RELEASE_TAG);
   } else {

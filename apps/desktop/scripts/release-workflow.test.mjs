@@ -105,10 +105,6 @@ test("only release tags publish, after every package, in order", async () => {
   assert.ok(stageInstallers >= 0 && stageInstallers < gate);
   const upload = steps.findIndex((run) => run.includes("gh release upload"));
   assert.ok(gate < upload);
-  // Provenance and SBOM attestations exist before any asset is public.
-  const attestations = direct.jobs.release.steps.flatMap((step, index) => (step.uses?.startsWith("actions/attest@") ? [{ index, ...step.with }] : []));
-  for (const attestation of attestations) assert.ok(gate < attestation.index && attestation.index < upload);
-  assert.ok(attestations.some((attestation) => attestation["subject-checksums"] === "release/SHA256SUMS"));
   // The download links join the notes after the assets they link are
   // attached, and before the release is public.
   const notes = steps.findIndex((run) => run.includes("release-notes.mjs"));
@@ -117,17 +113,28 @@ test("only release tags publish, after every package, in order", async () => {
   assert.ok(upload < verifyInstallers && verifyInstallers < publish);
   assert.ok(upload < notes && notes < publish);
 
-  // The release job attests exactly the SBOMs that verify (which also runs
-  // on pull requests) generates, from outside the published directory.
-  assert.ok(needs("release").includes("verify"));
-  const generate = direct.jobs.verify.steps.find((step) => step.name === "Generate SBOMs").run;
-  const generated = [...new Set(generate.match(/[\w-]+\.cdx\.json/g))].sort();
-  const uploaded = direct.jobs.verify.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@") && step.with.path.endsWith("/sbom/"));
-  const downloaded = direct.jobs.release.steps.find((step) => step.uses?.startsWith("actions/download-artifact@") && step.with.name === uploaded.with.name);
-  const attested = attestations.flatMap((attestation) => attestation["sbom-path"] ?? []);
-  assert.notEqual(downloaded.with.path, "release");
-  assert.deepEqual(attested.map((file) => path.posix.relative(downloaded.with.path, file)).sort(), generated);
-  assert.equal(generated.length, 3);
+  // Assets, notes and publication go to the public repository with the App
+  // token, scoped to that repository; the source release follows on its own.
+  const token = direct.jobs.release.steps.find((step) => step.id === "app-token");
+  assert.deepEqual(Object.fromEntries(Object.entries(token.with).filter(([name]) => /^(owner|repositories|permission-)/.test(name))), {
+    owner: "${{ steps.public.outputs.owner }}", repositories: "${{ steps.public.outputs.name }}", "permission-contents": "write",
+  });
+  for (const step of [upload, verifyInstallers, notes, publish]) {
+    assert.equal(direct.jobs.release.steps[step].env.GH_TOKEN, "${{ steps.app-token.outputs.token }}");
+  }
+  assert.deepEqual(needs("publish-source-release"), ["version", "release"]);
+  assert.equal(direct.jobs["publish-source-release"].env.GH_REPO, "${{ github.repository }}");
+});
+
+test("the release job drafts the public release once and never reuses a published one", async () => {
+  const { jobs } = await readWorkflow("desktop-native.yml");
+  const attach = jobs.release.steps.find((step) => step.name === "Attach the assets to the public draft release");
+  const run = (draft) => execFileSync("bash", ["-c", `gh() { if [[ "$2" == --paginate ]]; then echo "$DRAFT"; else echo "gh $*"; fi; }\n${attach.run}`], {
+    env: { PATH: process.env.PATH, GH_REPO: "example/public", TAG: "desktop-v0.3.0", VERSION: "0.3.0", DRAFT: draft }, encoding: "utf8",
+  });
+  assert.match(run(""), /^gh api --silent repos\/example\/public\/releases -f tag_name=desktop-v0\.3\.0 .*draft=true\ngh release upload/);
+  assert.match(run("true"), /^gh release upload/);
+  assert.throws(() => run("false"));
 });
 
 test("TestFlight binds the upload to reviewed main and leaves room for the next stable build", async () => {
@@ -154,7 +161,7 @@ test("TestFlight binds the upload to reviewed main and leaves room for the next 
     });
     const candidate = (changes, overrides) => run(resolve, JSON.stringify({ workflow_runs: [{ ...release, ...changes }] }), overrides);
     candidate({});
-    assert.equal(await readFile(output, "utf8"), "tag=desktop-v0.3.0-beta.1\nbuild_number=104.2\n");
+    assert.equal(await readFile(output, "utf8"), "tag=desktop-v0.3.0-beta.1\nbuild_number=204.2\n");
     assert.throws(() => candidate({}, { MAIN_SHA: "stale" }));
     assert.throws(() => candidate({}, { GITHUB_REF: "refs/heads/topic" }));
     assert.throws(() => candidate({ conclusion: "failure" }));
@@ -224,7 +231,6 @@ test("successful stable uploads call App Store review with the uploaded version 
   assert.equal(job.needs, "release-notes");
   assert.equal(job.if, "${{ !inputs.dry_run || github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' }}");
   assert.equal(job.env.REVIEW_WHATS_NEW, "${{ needs.release-notes.outputs.whats_new }}");
-  assert.equal(job.environment, "app-store-review");
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.deepEqual(review.concurrency, {
     group: "desktop-mac-app-store-review",
@@ -529,7 +535,6 @@ test("desktop workflows keep their artifact names", async () => {
     }
   }
   assert.deepEqual(uploads, [
-    "desktop-sbom",
     "desktop-package-${{ matrix.platform }}",
     "private-ai-proxy-mac-app-store-${{ inputs.build_number || format('validate-only-{0}', github.run_number) }}",
     "private-ai-proxy-npm-${{ steps.release.outputs.version }}",

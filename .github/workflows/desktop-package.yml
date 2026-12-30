@@ -106,8 +106,6 @@ jobs:
   package:
     name: Package (${{ matrix.platform }})
     needs: prepare
-    environment:
-      name: ${{ inputs.channel != '' && 'desktop-release' || 'desktop-build' }}
     env:
       # Empty for test packages.
       RELEASE_CHANNEL: ${{ inputs.channel }}

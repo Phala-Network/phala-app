@@ -236,7 +236,7 @@ backend's session-preserving `pap service restart`.
 Pull requests and dispatches off `main` run without a key. They check the
 installed aliases, backend start and restart, `pap doctor`, uninstall, and
 that cleanup preserves an existing OpenCode configuration. Schedule and
-dispatch on `main` also use `PAP_E2E_API_KEY` from `desktop-e2e` to verify a
+dispatch on `main` also use the `PAP_E2E_API_KEY` secret to verify a
 profile and exercise OpenCode before and after restart. These runs leave
 OpenCode connected and check that uninstall restores the original config and
 removes the PAP-created provider. Pass `skip_request: true` to dispatch just

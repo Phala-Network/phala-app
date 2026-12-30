@@ -91,16 +91,14 @@ jobs:
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml --features mac-app-store
 
   # A manual run's build number, 99999.<run number>, is above every release
-  # build (100 + <Desktop release run number>), since ASC may compare a new
+  # build (200 + <Desktop release run number>), since ASC may compare a new
   # build with earlier uploads, and never equal to one. It is never uploaded.
-  # The mac-app-store environment admits only main and release tags, so a
-  # manual run on another branch only verifies.
+  # A manual run on a branch other than main only verifies.
   package:
     if: inputs.build_number != '' || (inputs.validate_package && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')))
     needs: verify
     runs-on: xcode-27
     timeout-minutes: 120
-    environment: mac-app-store
     outputs:
       version: ${{ steps.upload.outputs.version }}
       build_number: ${{ steps.upload.outputs.build_number }}
@@ -139,9 +137,9 @@ jobs:
       - name: Validate App Store Connect upload settings
         shell: bash
         env:
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY: ${{ secrets.MAC_APP_STORE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.MAC_APP_STORE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.MAC_APP_STORE_API_PRIVATE_KEY }}
         run: |
           python3 - <<'PYTHON'
           import os, re
@@ -252,8 +250,8 @@ jobs:
       - name: Prepare App Store Connect key
         shell: bash
         env:
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY: ${{ secrets.MAC_APP_STORE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.MAC_APP_STORE_API_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           key_root="$RUNNER_TEMP/app-store-connect"
@@ -266,9 +264,9 @@ jobs:
       - name: Check asc authentication and resolve App Store app
         shell: bash
         env: &asc-app-store-connect
-          ASC_KEY_ID: ${{ secrets.APPLE_API_KEY }}
-          ASC_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
-          ASC_PRIVATE_KEY_PATH: ${{ env.APPLE_API_KEY_ROOT }}/private_keys/AuthKey_${{ secrets.APPLE_API_KEY }}.p8
+          ASC_KEY_ID: ${{ secrets.MAC_APP_STORE_API_KEY }}
+          ASC_ISSUER_ID: ${{ secrets.MAC_APP_STORE_API_ISSUER }}
+          ASC_PRIVATE_KEY_PATH: ${{ env.APPLE_API_KEY_ROOT }}/private_keys/AuthKey_${{ secrets.MAC_APP_STORE_API_KEY }}.p8
           ASC_BYPASS_KEYCHAIN: '1'
           ASC_STRICT_AUTH: '1'
           ASC_TELEMETRY_DISABLED: '1'
@@ -292,8 +290,8 @@ jobs:
       - name: Validate with App Store Connect
         shell: bash
         env:
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.MAC_APP_STORE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.MAC_APP_STORE_API_KEY }}
         run: |
           set -euo pipefail
           cd "$APPLE_API_KEY_ROOT"

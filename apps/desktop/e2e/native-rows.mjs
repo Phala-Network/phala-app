@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
 import { artifactName } from "../scripts/release-artifacts.mjs";
 import { versionRelease } from "../scripts/release-channel.mjs";
 
-const { GITHUB_OUTPUT, GITHUB_REPOSITORY, ROW, TAG, EXPLICIT_TAG, PACKAGE_SOURCE } = process.env;
+const { GITHUB_OUTPUT, ROW, TAG, EXPLICIT_TAG, PACKAGE_SOURCE } = process.env;
 assert.ok(PACKAGE_SOURCE === "artifacts" || PACKAGE_SOURCE === "published", "Expected a native package source");
 const rows = [
   ["macos-arm64", "macos-26", "dmg"],
@@ -28,7 +28,8 @@ const published = publishedSource && explicitTag ? [...desktop] : [];
 const candidates = publishedSource ? selected.filter((row) => !desktop.includes(row) && row.method !== "winget") : [];
 if (candidates.length) {
   const { version, prerelease } = versionRelease(TAG.slice("desktop-v".length));
-  const release = JSON.parse(execFileSync("gh", ["release", "view", TAG, "--repo", GITHUB_REPOSITORY,
+  const release = JSON.parse(execFileSync("gh", ["release", "view", TAG, "--repo",
+    readFileSync(new URL("../packaging/release-repository.txt", import.meta.url), "utf8").trim(),
     "--json", "assets"], { encoding: "utf8" }));
   const assets = new Set(release.assets.map(({ name }) => name));
   for (const row of candidates) {

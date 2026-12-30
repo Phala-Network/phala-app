@@ -22,7 +22,7 @@ replies, usage records, fail-closed behavior, restoration and token revocation.
 Environment:
   PAP_E2E_API_KEY  RedPill API key (required). It reaches only the stdin of
                    `pap profiles add` inside the container.
-  GH_REPO          Repository for --tag. Default: Dstack-TEE/private-ai-gateway
+  GH_REPO          Repository for --tag. Default: ../packaging/release-repository.txt
 
   *_VERSION       Override a versions.env default with an exact release version.
 
@@ -117,7 +117,7 @@ mkdir "$work/pkg"
 if [[ -n "$deb" ]]; then
   cp "$deb" "$(dirname "$deb")/SHA256SUMS" "$work/pkg/"
 else
-  repo="${GH_REPO:-Dstack-TEE/private-ai-gateway}"
+  repo="${GH_REPO:-$(cat "$e2e_dir/../packaging/release-repository.txt")}"
   if [[ -z "$tag" ]]; then
     tag="$(gh release list --repo "$repo" --exclude-drafts --limit 100 --json tagName \
       --jq '[.[].tagName | select(startswith("desktop-v"))][0] // empty')"

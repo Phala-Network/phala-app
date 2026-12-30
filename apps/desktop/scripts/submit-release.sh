@@ -45,7 +45,7 @@ if [[ "$target" == aur && "$mode" == --submit ]]; then
 fi
 
 desktop="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-repository="${GITHUB_REPOSITORY:-Dstack-TEE/private-ai-gateway}"
+repository="$(cat "$desktop/packaging/release-repository.txt")"
 build=(docker build --quiet --platform linux/amd64 --file "$desktop/packaging/release-submit.Dockerfile")
 volume="$(docker volume create)"
 trap 'docker volume rm "$volume" >/dev/null' EXIT

@@ -20,7 +20,7 @@ test("TestFlight packages the pending stable version only on matching main", () 
 
 test("release requests resolve only from their release tags", () => {
   const tag = { event: "push", ref: "refs/tags/desktop-v0.3.0", refName: "desktop-v0.3.0", packageOnly: false, runNumber: 4 };
-  assert.deepEqual(desktopRelease({ ...tag, version: "0.3.0" }), { version: "0.3.0", channel: "stable", app_store_build_number: "104" });
+  assert.deepEqual(desktopRelease({ ...tag, version: "0.3.0" }), { version: "0.3.0", channel: "stable", app_store_build_number: "204" });
   assert.deepEqual(desktopRelease({ ...tag, version: "0.3.0", event: "workflow_dispatch", packageOnly: true }), { version: "0.3.0" });
   for (const bad of [{ version: "0.3.1" }, { version: "0.3.0", packageOnly: true }]) assert.throws(() => desktopRelease({ ...tag, ...bad }), /must fully verify/);
 

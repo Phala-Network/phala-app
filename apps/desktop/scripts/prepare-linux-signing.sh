@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 public_key="$1"
-: "${LINUX_SIGNING_KEY:?Set LINUX_SIGNING_KEY in the desktop-release environment}"
+: "${LINUX_SIGNING_KEY:?Set the LINUX_SIGNING_KEY repository secret}"
 if [[ ! -s "$public_key" ]] || ! head -n 1 "$public_key" | grep -qxF -- '-----BEGIN PGP PUBLIC KEY BLOCK-----'; then
   echo "Missing or invalid Linux release public key: $public_key" >&2
   exit 1

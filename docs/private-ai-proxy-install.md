@@ -115,8 +115,8 @@ version without the `desktop-v` prefix. For a beta such as `X.Y.Z-beta.1`, set
 the channel to `beta`. Run the commands in a fresh directory with `gpg` and
 `gpgv` available.
 
-Download the installer, the signed checksum list, and the public key from the
-same tag. Before continuing, confirm that the key file shows a single primary
+Download the installer and the signed checksum list from the same release, and
+the public key from the package host. Before continuing, confirm that the key file shows a single primary
 key with fingerprint `1857 9A14 41C5 278F B2B1 A943 060C 5C65 1FC4 6140`.
 
 #### macOS and Linux release asset
@@ -133,7 +133,7 @@ tag="desktop-v$version"
   for file in install-private-ai-proxy.sh SHA256SUMS SHA256SUMS.asc; do
     curl -fsSLo "$file" "$repo/releases/download/$tag/$file"
   done
-  curl -fsSLo linux-signing-key.asc "$repo/raw/$tag/apps/desktop/packaging/linux-signing-key.asc"
+  curl -fsSLo linux-signing-key.asc https://pkg.redpill.ai/key.asc
   gpg --show-keys --with-fingerprint linux-signing-key.asc
 )
 ```
@@ -160,7 +160,7 @@ $tag = "desktop-v$version"
 foreach ($file in 'install-private-ai-proxy.ps1', 'SHA256SUMS', 'SHA256SUMS.asc') {
     Invoke-WebRequest -UseBasicParsing "$repo/releases/download/$tag/$file" -OutFile $file
 }
-Invoke-WebRequest -UseBasicParsing "$repo/raw/$tag/apps/desktop/packaging/linux-signing-key.asc" -OutFile linux-signing-key.asc
+Invoke-WebRequest -UseBasicParsing https://pkg.redpill.ai/key.asc -OutFile linux-signing-key.asc
 gpg --show-keys --with-fingerprint linux-signing-key.asc
 ```
 
@@ -178,8 +178,8 @@ if ($actual -ne $entries[0].Substring(0, 64)) { throw 'Installer checksum mismat
 powershell -ExecutionPolicy Bypass -File .\install-private-ai-proxy.ps1 -Channel $channel -Version $version -VerifiedChecksums (Join-Path $PWD.Path 'SHA256SUMS')
 ```
 
-You can also verify GitHub build provenance with `gh attestation verify`.
-Pass the local installer path, `--repo Dstack-TEE/private-ai-gateway`, and
+For releases up to 0.17.0, you can also verify GitHub build provenance with
+`gh attestation verify`. Pass the local installer path, `--repo Dstack-TEE/private-ai-gateway`, and
 `--source-ref refs/tags/desktop-vX.Y.Z` with your exact release tag.
 
 ## Homebrew
@@ -399,8 +399,7 @@ and Arch packages for the desktop app and CLI, and portable CLI archives.
 ### Verify Linux packages
 
 Download `SHA256SUMS` and `SHA256SUMS.asc` alongside the packages. Download the
-Linux public key as `linux-signing-key.asc` from the build commit linked in
-the release notes. Verify that its primary fingerprint matches
+[Linux public key](https://pkg.redpill.ai/key.asc) as `linux-signing-key.asc`. Verify that its primary fingerprint matches
 `1857 9A14 41C5 278F B2B1 A943 060C 5C65 1FC4 6140` before using it.
 
 ```bash

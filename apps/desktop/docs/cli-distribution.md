@@ -243,9 +243,8 @@ release; `package_only` skips the full verification.
   assets, including `SHA256SUMS` and its OpenPGP signature `SHA256SUMS.asc`.
   Follow the [Linux verification steps](../../../docs/private-ai-proxy-install.md#verify-linux-packages)
   to verify the checksum list and downloaded assets.
-  `gh attestation verify <file> --repo Dstack-TEE/private-ai-gateway` checks
-  their build provenance. With `--predicate-type https://cyclonedx.org/bom` it
-  checks a package's CycloneDX SBOM attestations instead.
+  Releases up to 0.17.0 also have build provenance and SBOM attestations for
+  `gh attestation verify <file> --repo Dstack-TEE/private-ai-gateway`.
 - Public assets use `private-ai-proxy-<version>-<platform>-<arch>.<format>` or
   `private-ai-proxy-cli-<version>-<platform>-<arch>.<format>`.
 - Stable Phala releases become the repository's Latest release. Beta releases
@@ -253,8 +252,8 @@ release; `package_only` skips the full verification.
   the beta updater feed when they are newer than its latest beta.
 
 Windows Authenticode signing is optional. When `WINDOWS_CERTIFICATE` (a base64
-PFX) and `WINDOWS_CERTIFICATE_PASSWORD` are configured in the protected
-environment, CI imports the certificate only for the Windows package job. Tauri
+PFX) and `WINDOWS_CERTIFICATE_PASSWORD` are configured as repository
+secrets, CI imports the certificate only for the Windows package job. Tauri
 signs the application, bundled executables, and NSIS installer during packaging;
 CI verifies the resulting signatures and removes the certificate afterward.
 Unsigned Windows builds are valid release artifacts but may trigger stronger

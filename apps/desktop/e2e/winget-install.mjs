@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { appVersion } from "../scripts/release-channel.mjs";
 import { wingetAssets, writeWingetManifests } from "../scripts/winget-manifests.mjs";
 import { processExists, serviceStdio, waitFor } from "./install-lifecycle.mjs";
 
-const { GITHUB_REPOSITORY, GITHUB_SHA, LOCALAPPDATA, PAP_E2E_PLATFORM, RUNNER_TEMP } = process.env;
+const { LOCALAPPDATA, PAP_E2E_PLATFORM, RUNNER_TEMP } = process.env;
 assert.equal(PAP_E2E_PLATFORM, `windows-${process.arch}`);
 const version = appVersion();
 const execute = promisify(execFile);
@@ -84,7 +84,7 @@ try {
     server.listen(0, "127.0.0.1", resolve);
   });
   const manifests = await writeWingetManifests(scratch, {
-    version, repository: GITHUB_REPOSITORY, revision: GITHUB_SHA,
+    version, repository: readFileSync(new URL("../packaging/release-repository.txt", import.meta.url), "utf8").trim(), revision: "main",
   }, [...assets.values()].map((asset) => ({ ...asset, url: `http://127.0.0.1:${server.address().port}/${asset.name}` })));
 
   for (const manifest of manifests) {

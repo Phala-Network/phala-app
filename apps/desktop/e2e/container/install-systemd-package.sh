@@ -11,7 +11,7 @@ upgrade_signed_rpm() {
   local package="$1" output status=0
   local policy="${PAP_E2E_RPM_POLICY:-stock}"
   local missing_key='key ID e90a5ec37b792504: NOKEY'
-  local release_key=https://raw.githubusercontent.com/Dstack-TEE/private-ai-gateway/main/apps/desktop/packaging/linux-signing-key.asc
+  local release_key=https://pkg.redpill.ai/key.asc
   local -a upgrade=(rpm)
   if [[ "$policy" == signature ]]; then
     upgrade+=(--define '_pkgverify_level signature')

@@ -5,12 +5,14 @@ import { fileURLToPath } from "node:url";
 import { artifactName, desktopPackages } from "./release-artifacts.mjs";
 import { releaseChannel } from "./release-channel.mjs";
 
-// release-please writes the changelog as the draft release's notes; the
-// release job puts the download links above it and the integrity details
-// below it. The markers let a rerun replace both instead of adding more.
+// release-please writes the changelog as the notes of its draft in the source
+// repository. The public release repeats it without links to that private
+// repository, with the download links above it and the integrity details below
+// it. The markers let a rerun replace both instead of adding more.
 const downloadsBlock = "desktop-downloads";
 const integrityBlock = "desktop-integrity";
 const macAppStore = "https://apps.apple.com/app/private-ai-proxy/id6814051406";
+const packageHost = (await readFile(new URL("../packaging/linux-repository-url.txt", import.meta.url), "utf8")).trim();
 const linuxPrimaryFingerprint = "1857 9A14 41C5 278F B2B1 A943 060C 5C65 1FC4 6140";
 
 const platformTitles = {
@@ -74,22 +76,29 @@ export async function releaseSections(directory, repository, commit) {
   ];
   const checksums = `[SHA-256 checksums](${link("SHA256SUMS")})`;
   if (files.has("SHA256SUMS.asc")) {
-    const key = `https://github.com/${repository}/blob/${commit}/apps/desktop/packaging/linux-signing-key.asc`;
     integrity.push(
-      `- Verify the [OpenPGP signature](${link("SHA256SUMS.asc")}) on ${checksums} with the [Linux release public key](${key}) (primary fingerprint \`${linuxPrimaryFingerprint}\`), then run \`sha256sum --ignore-missing -c SHA256SUMS\` in the download directory.`,
+      `- Verify the [OpenPGP signature](${link("SHA256SUMS.asc")}) on ${checksums} with the [Linux release public key](${packageHost}/key.asc) (primary fingerprint \`${linuxPrimaryFingerprint}\`), then run \`sha256sum --ignore-missing -c SHA256SUMS\` in the download directory.`,
       "- RPMs have embedded signatures. Arch packages have matching `.pkg.tar.zst.sig` assets. Both use the Linux release key.",
     );
   } else {
     integrity.push(`- Run \`sha256sum --ignore-missing -c SHA256SUMS\` in the download directory to verify files against the ${checksums}.`);
   }
-  integrity.push(
-    `- Build provenance and SBOMs: \`gh attestation verify <file> --repo ${repository}\`.`,
-    "- Automatic updates verify Tauri signatures before installation.",
-  );
+  integrity.push("- Automatic updates verify Tauri signatures before installation.");
   if (dmg) integrity.push("- macOS desktop packages are Developer ID signed and notarized.");
-  integrity.push(`- Build commit: [\`${commit.slice(0, 7)}\`](https://github.com/${repository}/commit/${commit})`);
+  integrity.push(`- Built from commit \`${commit.slice(0, 7)}\` of the app's private source repository. This release's tag and GitHub's "Source code" archives hold the public gateway's source, not the app's.`);
 
   return { downloads: block(downloadsBlock, downloads), integrity: block(integrityBlock, integrity) };
+}
+
+/**
+ * The changelog without links to the private `source` repository: references
+ * to its commits, issues and pull requests go, other links keep their text.
+ */
+export function publicChangelog(notes, source) {
+  const link = `\\[[^\\]]*\\]\\(https://github\\.com/${source.replaceAll(".", "\\.")}[^)]*\\)`;
+  return notes
+    .replace(new RegExp(` \\(${link}(?:, ${link})*\\)|,? closes ${link}(?:,? ${link})*`, "g"), "")
+    .replace(new RegExp(link, "g"), (match) => match.slice(1, match.indexOf("](")));
 }
 
 /** The download links, then `notes` without any sections an earlier run added, then the integrity details. */
@@ -123,10 +132,10 @@ async function readStdin() {
 }
 
 // Reads the current notes on stdin and prints them with the release sections:
-// node release-notes.mjs <artifact-directory> <owner/repository> <commit> < notes.md
+// node release-notes.mjs <artifact-directory> <owner/repository> <source owner/repository> <commit> < notes.md
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
-  const [directory, repository, commit] = process.argv.slice(2);
+  const [directory, repository, source, commit] = process.argv.slice(2);
   const sections = await releaseSections(directory, repository, commit);
-  process.stdout.write(withReleaseSections(await readStdin(), sections));
+  process.stdout.write(withReleaseSections(publicChangelog(await readStdin(), source), sections));
 }

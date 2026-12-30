@@ -44,6 +44,12 @@ After the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) passes, merging the
 PR tags the merge commit `desktop-v<version>` and creates a draft GitHub
 release with that changelog section as its notes.
 
+This repository is private, so it only builds and signs. Everything people
+download is a public release in the repository named in
+`packaging/release-repository.txt`, which installed apps, install scripts, npm,
+AUR, WinGet and Homebrew already use. The tag and draft here record the source;
+the release job creates a second, public draft there and publishes it.
+
 - **Beta** is the default: versions go `x.y.z-beta.1`, `-beta.2`, and so on
   (release-please `versioning: prerelease`). After a stable release, a `fix`
   proposes `x.y.(z+1)-beta.1` and a `feat` proposes `x.(y+1).0-beta.1`. A
@@ -92,33 +98,30 @@ needs a fresh submission because every item in the previous completed submission
 was removed. Apple publishes the stable version after approval. See the
 [Mac App Store runbook](mac-app-store.md#submit-and-rollback) for dry runs and recovery.
 
-The stable App Store build's CFBundleVersion is `100 + <Desktop release run number>`.
+The stable App Store build's CFBundleVersion is `200 + <Desktop release run number>`.
 A Mac app's build number must increase with every upload, across versions, and
 is at most three integers and 18 characters
 ([TN2420](https://developer.apple.com/library/archive/technotes/tn2420/_index.html)).
 The run number increases only on release tags, and a re-run keeps it. Beta
-tags use a run number but upload nothing. The offset starts above the hand-numbered builds 1–17, as Xcode Cloud's
+tags use a run number but upload nothing. The offset starts above the builds
+uploaded before the app had its own repository (up to 169), as Xcode Cloud's
 [next build number](https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds)
 does for existing Mac apps.
 
 Once every package and, for a stable release, the App Store upload have
 succeeded, the Direct release proceeds:
 
-1. attaches the signed packages, the tagged CLI install scripts, `latest.json`,
-   `SHA256SUMS` and `SHA256SUMS.asc` to the draft. It downloads the attached
-   scripts and compares them byte for byte with the tagged source.
-   Every file in `SHA256SUMS` gets a signed SLSA build provenance attestation
-   (`gh attestation verify <file> --repo Dstack-TEE/private-ai-gateway`).
-   `SHA256SUMS.asc` is the OpenPGP signature on the checksum list and has no
-   provenance attestation of its own.
-   Each package also gets CycloneDX SBOM attestations (add
-   `--predicate-type https://cyclonedx.org/bom`): every package for the CLI
-   crates and the web UI renderer's runtime npm dependencies, which the CLI
-   service embeds, and each desktop package for the desktop shell crate too.
-   The renderer SBOM omits devDependencies, such as the build-time CSS
-   tooling. The verify job generates the SBOMs on every run; they are not
-   release assets;
-2. publishes it (stable releases become Latest);
+1. creates a draft in the public release repository, or reuses the one an
+   earlier attempt left, and attaches the signed packages, the tagged CLI
+   install scripts, `latest.json`, `SHA256SUMS` and `SHA256SUMS.asc`. It
+   downloads the attached scripts and compares them byte for byte with the
+   tagged source. The notes are the changelog of the draft here without its
+   links to this private repository;
+2. publishes it (stable releases become Latest), then publishes the draft here
+   in a separate job. Publishing creates the public `desktop-v<version>` tag on
+   the newest commit of that repository's default branch. The app's source is
+   not there, so the tag and GitHub's "Source code" archives hold the gateway's
+   source, as the release notes say;
 3. advances the authoritative updater feeds on the package host and verifies
    each uploaded version through the public endpoint. Stable releases then run
    the upload-only bridge for the legacy GitHub stable feed as a separate
@@ -153,7 +156,7 @@ the current Linux, macOS and Windows packages. The live agent jobs use the
 same-run Linux x64 desktop DEB. The no-tag run also reports Homebrew, hosted
 installer and npm rows as `published stable <version> channel check` jobs.
 A `tag` dispatch pins published rows to that release where the channel
-supports it. The `desktop-e2e` environment supplies the live key only on
+supports it. The workflow passes the live key only on
 `main`. Agent versions default to `latest` in `e2e/versions.env`;
 the harness resolves and reports exact releases before installing them.
 The systemd package, hosted shell script, npm and Windows NSIS rows upgrade
@@ -181,19 +184,24 @@ the release build. The Homebrew tap's `update.yml`
 uses the same App, so its update pull requests run the tap's tests. Until both
 settings below exist, the workflow fails with a message naming them.
 
-1. Create a GitHub App owned by the Dstack-TEE organization. Disable its
+The release job and the legacy feed bridge also use it to write to the public
+release repository, with a token limited to that repository and to Contents.
+
+1. Create a GitHub App that can be installed in both organizations (a private
+   App can be installed only by its owner). Disable its
    webhook. It needs these repository permissions, with nothing else beyond the
    mandatory Metadata read:
    - Contents: read and write (release commits, tags, draft releases);
    - Pull requests: read and write (the release PR);
    - Issues: read and write (release PR labels).
-2. Install it only on `Dstack-TEE/private-ai-gateway` and
-   `Dstack-TEE/homebrew-private-ai`.
-3. In the `desktop-release` environment, store the App's client ID as the
-   variable `DESKTOP_RELEASE_APP_CLIENT_ID` and a private key (the whole `.pem`)
-   as the secret `DESKTOP_RELEASE_APP_PRIVATE_KEY`. Keep the environment's
-   deployment rules to `main` and `desktop-v*`, so other branches cannot mint
-   the token. The tap stores the same variable and secret at repository level.
+2. Install it only on `Phala-Network/phala-app`,
+   `Dstack-TEE/private-ai-gateway` and `Dstack-TEE/homebrew-private-ai`.
+   In `Dstack-TEE/private-ai-gateway`, let it bypass the ruleset that protects
+   `desktop-v*` tags.
+3. Store the App's client ID as the repository variable
+   `DESKTOP_RELEASE_APP_CLIENT_ID` and a private key (the whole `.pem`)
+   as the repository secret `DESKTOP_RELEASE_APP_PRIVATE_KEY`, here and in the
+   tap.
 
 To rotate the key:
 
@@ -205,6 +213,30 @@ To rotate the key:
 
 Installation tokens last one hour and are minted per run, so nothing else
 expires.
+
+### Secrets and variables
+
+Environment secrets, variables and deployment rules are not available to a
+private repository on GitHub Free
+([Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)),
+so everything is a repository secret or variable. Workflows pass each secret
+only to the steps that use it, and jobs that publish run only on `main` or a
+`desktop-v*` tag. Anyone who can push a branch here can still write a workflow
+that reads them, so limit write access to release maintainers.
+
+| Workflow | Secrets | Variables |
+| --- | --- | --- |
+| `desktop-release-please.yml` | `DESKTOP_RELEASE_APP_PRIVATE_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
+| `desktop-native.yml` (release job) | `DESKTOP_RELEASE_APP_PRIVATE_KEY`, `LINUX_SIGNING_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
+| `desktop-package.yml` | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `LINUX_SIGNING_KEY`, `TAURI_SIGNING_PRIVATE_KEY`; optional: `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | `TAURI_UPDATER_PUBLIC_KEY` |
+| `desktop-mac-app-store.yml` | `MAC_APP_STORE_API_ISSUER`, `MAC_APP_STORE_API_KEY`, `MAC_APP_STORE_API_PRIVATE_KEY`, `MAC_APP_STORE_APPLICATION_CERTIFICATE`, `MAC_APP_STORE_APPLICATION_CERTIFICATE_PASSWORD`, `MAC_APP_STORE_INSTALLER_CERTIFICATE`, `MAC_APP_STORE_INSTALLER_CERTIFICATE_PASSWORD`, `MAC_APP_STORE_PROVISIONING_PROFILE` | `MAC_APP_STORE_APPLICATION_IDENTITY`, `MAC_APP_STORE_INSTALLER_IDENTITY` |
+| `desktop-mac-app-store-review.yml` | `ASC_REVIEW_ISSUER_ID`, `ASC_REVIEW_KEY_ID`, `ASC_REVIEW_PRIVATE_KEY` | |
+| `desktop-update-feed.yml` | `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY`; bridge: `DESKTOP_RELEASE_APP_PRIVATE_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT`; bridge: `DESKTOP_RELEASE_APP_CLIENT_ID` |
+| `linux-repos.yml` | `LINUX_SIGNING_KEY`, `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT` |
+| `desktop-aur.yml` | optional: `AUR_SSH_PRIVATE_KEY` | |
+| `desktop-winget.yml` | optional: `WINGET_TOKEN` | optional: `WINGET_FORK_OWNER` |
+| `desktop-e2e.yml` | `PAP_E2E_API_KEY` | |
+| `private-ai-proxy-npm.yml` | none ([trusted publishing](../npm/README.md#trusted-publishing)) | |
 
 ### Release runbook
 
@@ -275,15 +307,12 @@ installing the previous stable version before an upgrade.
 Compare the tag commit with the pre-tag run's head SHA. The release
 PR should add only the expected version and changelog changes. The release
 workflow builds and signs packages from the tagged source. Verify the
-published files against the signed checksum manifest and check the provenance
-of each file in that manifest against the tag.
+published files against the signed checksum manifest.
 [Package verification instructions](../../../docs/private-ai-proxy-install.md#verify-linux-packages)
 
-Set `tag` to the published desktop tag and `file` to the local path of a
-downloaded artifact:
+Set `tag` to the published desktop tag:
 
 ```sh
-gh attestation verify "$file" --repo Dstack-TEE/private-ai-gateway --source-ref "refs/tags/$tag"
 gh workflow run desktop-e2e.yml --ref main -f tag="$tag" -f skip_request=true
 gh run watch --exit-status   # choose the published-artifact confirmation run
 ```
@@ -328,7 +357,7 @@ lists only the commits since the last beta, so curate the notes before merging.
    For a PR-based promotion, squash-merge a PR that touches `apps/desktop` with `gh pr merge <number> --squash --body 'Release-As: <version>'`, then dispatch `Desktop release PR` if needed.
 
 4. Curate the release PR (`gh pr list --label "autorelease: pending"`) using the
-   previous stable release (`gh release view desktop-v<previous>`) or its
+   previous stable release (`gh release view desktop-v<previous> --repo Dstack-TEE/private-ai-gateway`) or its
    `CHANGELOG.md` entry as the template. Use the beta entries to cover the
    changes since that stable release.
    - Keep the PR header and footer. Make the `## [<version>]` heading link compare
@@ -392,6 +421,21 @@ lists only the commits since the last beta, so curate the notes before merging.
    The npm workflow advances `beta` to the stable wrapper when it is newer
    ([Dist-tags](../npm/README.md#dist-tags-and-version-ranges)).
 
+#### If publishing the public release fails
+
+GitHub refuses to tag a commit that changes workflow files with a token that
+lacks the Workflows permission
+([Create a release](https://docs.github.com/en/rest/releases/releases#create-a-release)).
+If the newest commit of the public repository is one, an administrator there
+creates the tag, which publication then uses, and **Re-run failed jobs**
+finishes the release:
+
+```sh
+repo=$(cat apps/desktop/packaging/release-repository.txt)
+gh api "repos/$repo/git/refs" -f ref=refs/tags/desktop-v<version> \
+  -f sha="$(gh api "repos/$repo/commits/HEAD" --jq .sha)"
+```
+
 #### If the App Store job fails on the tag
 
 The release job needs the App Store job, so nothing is published: the draft
@@ -423,7 +467,7 @@ update feed.
 1. Stop any in-flight promotion of the bad release before restoring the saved
    feeds. Clients that already installed the release will keep it until a
    newer version is available. With the package bucket endpoint, bucket name
-   and write credentials used by the `desktop-release` environment, restore
+   and write credentials that the release workflow uses, restore
    the package-host objects with revalidation enabled:
 
    ```sh
@@ -446,7 +490,8 @@ update feed.
        --jq '.draft == false and .immutable == false')" = true ]; then
      mkdir -p feeds/legacy-stable
      cp feeds/legacy-stable.json feeds/legacy-stable/latest.json
-     gh release upload desktop-updates-stable feeds/legacy-stable/latest.json --clobber
+     gh release upload desktop-updates-stable feeds/legacy-stable/latest.json --clobber \
+       --repo Dstack-TEE/private-ai-gateway
    else
      echo "Legacy stable feed is unavailable for rollback" >&2
    fi
@@ -458,7 +503,7 @@ update feed.
    Find the latest beta tag with:
 
    ```sh
-   gh release list --exclude-drafts --json tagName,isPrerelease \
+   gh release list --repo Dstack-TEE/private-ai-gateway --exclude-drafts --json tagName,isPrerelease \
      --jq '[.[] | select(.isPrerelease and (.tagName | startswith("desktop-v")))][0].tagName'
    ```
 
@@ -467,7 +512,7 @@ update feed.
    `jq -r .version "feeds/$channel/latest.json" > "feeds/$channel/latest-version"`.
 
 2. Make the previous stable release Latest again:
-   `gh release edit desktop-v<previous> --latest`.
+   `gh release edit desktop-v<previous> --latest --repo Dstack-TEE/private-ai-gateway`.
 3. From a maintainer's npm login, move the npm tags back:
    `npm dist-tag add private-ai-proxy@<previous> latest`. If `beta` was moved to
    `<version>`, move it back with
@@ -505,8 +550,8 @@ Windows installers and CLI ZIPs.
 The maintainer creates an organization-owned fork of
 [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs). Set
 `WINGET_FORK_OWNER` to that organization and `WINGET_TOKEN` to a classic PAT
-with `public_repo` and write access to the fork. Set both in the
-`desktop-release` environment. The workflow logs a skip when either is absent.
+with `public_repo` and write access to the fork. Set both in
+this repository. The workflow logs a skip when either is absent.
 Before Komac validation, the workflow and manual command check for open PRs
 in `microsoft/winget-pkgs` for each package identifier. An open PR for any
 version skips that package and logs the PR URL. The other package can still
@@ -564,7 +609,7 @@ GH_TOKEN="$(gh auth token)" AUR_SSH_KEY_FILE="$HOME/.ssh/aur" \
 
 AUR starts at package release `1`. For a packaging revision of the same
 desktop version, pass `--pkgrel N` with the next release number. In CI,
-the `desktop-release` environment supplies the key via `AUR_SSH_PRIVATE_KEY`.
+the repository secret `AUR_SSH_PRIVATE_KEY` supplies the key.
 
 ## Updates by installation
 
@@ -750,11 +795,11 @@ Stable and beta releases use the same OpenPGP v4 RSA-4096 signing subkey.
 Use SHA-512 for key self-signatures. Keep the certify-only primary key offline
 with an offline backup and revocation certificate. Release workflows triggered
 by tags fail until the armored public certificate is committed as
-`apps/desktop/packaging/linux-signing-key.asc` and `LINUX_SIGNING_KEY` is set in
-the GitHub `desktop-release` environment to the unprotected armored export of
+`apps/desktop/packaging/linux-signing-key.asc` and the repository secret
+`LINUX_SIGNING_KEY` is set to the unprotected armored export of
 just the signing subkey. Keep the primary secret key out of CI. The Linux jobs
 verify the subkey against the public certificate and clean up their temporary
-signing files. Test packages from `desktop-build` remain unsigned.
+signing files. Test packages remain unsigned.
 
 RPM updaters first look for the primary fingerprint in the RPM keyring. On
 older RPM versions, the updater derives the legacy key package name from the
@@ -786,7 +831,7 @@ environment `prod`, at `/linux-package-signing`.
    `latest.json` and removes those signature files.
 3. It hashes the published files, including the Arch signatures and CLI
    install scripts, into `SHA256SUMS`, then signs that file as `SHA256SUMS.asc`
-   before attesting and uploading the release.
+   before uploading the release.
 
 The OpenPGP signatures carry signing timestamps. Signed RPMs are
 not bit-reproducible even when package entry times are fixed.
@@ -798,7 +843,7 @@ shows how to verify release assets.
 [Publish Linux package repositories](../../../.github/workflows/linux-repos.yml)
 runs after the desktop release publishes its assets. It can also be dispatched
 from the default branch to rebuild the repositories. It uses the
-`desktop-release` environment's existing OpenPGP signing key,
+release's OpenPGP signing key,
 `PKG_REPO_R2_ACCESS_KEY_ID`, and `PKG_REPO_R2_SECRET_ACCESS_KEY` along with the
 `PKG_REPO_R2_ENDPOINT` and `PKG_REPO_R2_BUCKET` variables. The repository URL in
 `packaging/linux-repository-url.txt` is shared by the DEB and RPM installers
@@ -850,7 +895,7 @@ The packages share the upstream dependencies and preserve the uninstall hook.
 They record `aur` as their package manager.
 
 The AUR account must own or co-maintain both pkgbases and have a dedicated
-SSH key. Add the private key as `AUR_SSH_PRIVATE_KEY` in `desktop-release`.
+SSH key. Add the private key as the repository secret `AUR_SSH_PRIVATE_KEY`.
 The publication job skips when the secret is absent. For packaging-only
 fixes, dispatch the workflow with the existing stable tag and a higher
 `pkgrel`. Validate any
@@ -870,21 +915,21 @@ primary to extend it in place. With both fingerprints from the offline keyring,
 run `gpg --cert-digest-algo SHA512 --quick-set-expire "$primary_fpr" 3y "$subkey_fpr"`. Export
 the updated public certificate and a fresh signing-subkey-only secret export.
 Update the public certificate and subkey export in Infisical, then update the
-committed certificate, the recorded expiry above, and the GitHub environment
+committed certificate, the recorded expiry above, and the GitHub repository
 secret before tagging the next release. This keeps both fingerprints stable.
 Tell RPM users to refresh the imported certificate so their RPM keyring sees
 the extended expiry or a new subkey.
 
 If a subkey is compromised, use the offline primary to revoke it and issue a
-new signing subkey. Replace the environment secret, publish the updated public
+new signing subkey. Replace the repository secret, publish the updated public
 certificate with the revocation, and tell users to refresh their trusted key
 before upgrading. Older RPM versions may require removing the stored copy
 before importing the updated certificate. If the primary is compromised,
 publish its revocation and announce and distribute the replacement primary
 fingerprint through an authenticated channel. Update the pinned fingerprint
 in `core/src/updates.rs`, plus the fingerprint
-in this guide, the install guide, and `scripts/release-notes.mjs`. Each release
-links to the certificate from its build commit for historical verification.
+in this guide, the install guide, and `scripts/release-notes.mjs`. Release
+notes link to the certificate on the package host (`key.asc`).
 
 A feed advances only after its release is public and every manifest URL
 responds, so a feed never names an unpublished asset. Assets are replaced one

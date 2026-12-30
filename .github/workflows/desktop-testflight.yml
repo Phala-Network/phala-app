@@ -37,14 +37,14 @@ jobs:
             echo 'TestFlight requires the reviewed main SHA.' >&2
             exit 1
           fi
-          # Stable builds use 100 + the release run number. A dotted suffix
+          # Stable builds use 200 + the release run number. A dotted suffix
           # keeps candidates below the next tag, even across repeated builds.
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-release.yml/runs?per_page=1" |
             jq -er --arg run "$GITHUB_RUN_NUMBER" '
               .workflow_runs[0]
               | select(.event == "push" and .conclusion == "success")
               | select(.head_branch | test("^desktop-v[0-9]+[.][0-9]+[.][0-9]+-beta[.][0-9]+$"))
-              | "tag=\(.head_branch)", "build_number=\(100 + .run_number).\($run)"
+              | "tag=\(.head_branch)", "build_number=\(200 + .run_number).\($run)"
             ' >> "$GITHUB_OUTPUT"
 
   upload:

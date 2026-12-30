@@ -182,7 +182,7 @@ impl Installation {
             Self::Homebrew | Self::Npm | Self::Pnpm | Self::Bun | Self::Yarn
         )
     }
-    /// Whether `pap update` installs releases here without root, another
+    /// Whether `phala-ai update` installs releases here without root, another
     /// package manager or replacing files in use.
     fn updates_unattended(self) -> bool {
         self == Self::InstallScript
@@ -914,7 +914,7 @@ pub fn step(words: &[&str]) -> Result<String, String> {
 
 /// The first of the steps shown for a manual upgrade. It ends protection and
 /// restores connected agents, as stopping by hand should.
-pub const STOP_STEP: &str = "private-ai-proxy --yes service stop";
+pub const STOP_STEP: &str = "phala-ai --yes service stop";
 
 pub struct PreparedReleaseUpdate {
     directory: tempfile::TempDir,
@@ -1258,7 +1258,7 @@ fn upgrade_steps(
         | Installation::Rpm
         | Installation::Deb
         | Installation::WindowsInstallScript
-        | Installation::InstallScript => (vec!["private-ai-proxy update".into()], None),
+        | Installation::InstallScript => (vec!["phala-ai update".into()], None),
         Installation::Winget => (vec![winget_upgrade()], None),
         Installation::Homebrew => (vec![format!("brew upgrade {HOMEBREW_FORMULA}")], None),
         Installation::Npm | Installation::Pnpm | Installation::Bun | Installation::Yarn => {
@@ -1587,10 +1587,7 @@ mod tests {
                 installation.updates_unattended(),
                 installation == Installation::InstallScript
             );
-            assert_eq!(
-                steps(installation, "0.1.8-beta.2").0,
-                ["private-ai-proxy update"]
-            );
+            assert_eq!(steps(installation, "0.1.8-beta.2").0, ["phala-ai update"]);
         }
         assert_eq!(steps(Installation::DesktopApp, "0.1.8"), (Vec::new(), None));
         let release = ReleaseAssets::new(root, "0.1.8").unwrap();
@@ -1679,7 +1676,8 @@ flock -n "$PAP_TEST_INSTANCE_LOCK" true"#,
         // Existing links can spell the install root through a symlink.
         let old_root = root.join("install alias");
         symlink(&install, &old_root).unwrap();
-        for name in distribution::commands() {
+        // Releases up to 0.17.0 installed no phala-ai command.
+        for name in distribution::commands().filter(|&name| name != distribution::PHALA_AI) {
             symlink(
                 old_root.join("versions/0.1.7/private-ai-proxy"),
                 bin.join(name),

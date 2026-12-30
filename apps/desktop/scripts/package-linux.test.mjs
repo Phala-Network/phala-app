@@ -112,6 +112,7 @@ test("the Native Shell payload and dependencies ship with signed updater package
     assert.equal(output("dpkg-deb", ["-f", deb, "Replaces"]), "private-ai-proxy-cli");
     assert.match(debListing(deb), /\.\/usr\/bin\/private-ai-proxy -> \.\.\/lib\/org\.dstack\.private-ai-proxy\/private-ai-proxy$/m);
     assert.match(debListing(deb), /\.\/usr\/bin\/pap -> private-ai-proxy$/m);
+    assert.match(debListing(deb), /\.\/usr\/bin\/phala-ai -> private-ai-proxy$/m);
     assert.match(debListing(deb), /\.\/usr\/bin\/aci -> private-ai-proxy$/m);
     assert.match(debListing(deb), /\.\/usr\/share\/applications\/org\.dstack\.private-ai-proxy\.desktop$/m);
     const tauri = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.conf.json"), "utf8"));
@@ -181,6 +182,7 @@ test("CLI packages keep executables in libexec, alias symlinks", { skip: !nfpmAv
     assert.match(listing, /-rw-r--r-- root\/root .* \.\/usr\/share\/keyrings\/private-ai-proxy-archive-keyring\.gpg$/m);
     assert.match(listing, /\.\/usr\/bin\/private-ai-proxy -> \.\.\/libexec\/private-ai-proxy\/private-ai-proxy$/m);
     assert.match(listing, /\.\/usr\/bin\/pap -> private-ai-proxy$/m);
+    assert.match(listing, /\.\/usr\/bin\/phala-ai -> private-ai-proxy$/m);
     assert.match(listing, /\.\/usr\/bin\/aci -> private-ai-proxy$/m);
     for (const name of binaries) assert.match(listing, new RegExp(`-rwxr-xr-x root/root .* \\./usr/libexec/private-ai-proxy/${name}$`, "m"));
     // An optional user unit that nothing enables.

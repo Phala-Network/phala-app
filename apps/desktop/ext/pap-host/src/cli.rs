@@ -14,25 +14,25 @@ use tokio::io::AsyncReadExt;
 static STARTUP: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
 const INSTALL: [&str; 3] = ["cli", "install", "--json"];
 
-/// `pap cli` only reads and writes a few local files; one still running after
+/// `phala-ai cli` only reads and writes a few local files; one still running after
 /// this is stuck, and holding the registration lock.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// `pap cli --json` prints one small JSON object.
+/// `phala-ai cli --json` prints one small JSON object.
 const MAX_OUTPUT: u64 = 64 * 1024;
 
 async fn run(arguments: &[&str]) -> Result<CommandRegistration, String> {
     let directory = std::env::current_exe()
         .ok()
         .and_then(|executable| executable.parent().map(ToOwned::to_owned))
-        .ok_or("The bundled pap command is unavailable in this installation")?;
+        .ok_or("The bundled phala-ai command is unavailable in this installation")?;
     let mut command = tokio::process::Command::new(
         directory.join(format!("private-ai-proxy{}", std::env::consts::EXE_SUFFIX)),
     );
     command.args(arguments);
     let stdout = output(command, TIMEOUT).await?;
     serde_json::from_slice(&stdout)
-        .map_err(|_| "The pap command returned an invalid response".to_string())
+        .map_err(|_| "The phala-ai command returned an invalid response".to_string())
 }
 
 /// The output of `command` once it succeeds. One that writes more than
@@ -52,11 +52,11 @@ async fn output(
     command.creation_flags(0x0800_0000);
     let mut child = command
         .spawn()
-        .map_err(|_| "The pap command could not complete")?;
+        .map_err(|_| "The phala-ai command could not complete")?;
     let stdout = child
         .stdout
         .take()
-        .ok_or("The pap command could not complete")?;
+        .ok_or("The phala-ai command could not complete")?;
     let finished = tokio::time::timeout(timeout, async {
         let mut output = Vec::new();
         stdout.take(MAX_OUTPUT + 1).read_to_end(&mut output).await?;
@@ -69,11 +69,11 @@ async fn output(
     let error = match finished {
         Ok(Ok(Some((status, output)))) if status.success() => return Ok(output),
         Ok(Ok(Some(_))) => {
-            return Err("The pap command could not update command-line access".to_string())
+            return Err("The phala-ai command could not update command-line access".to_string())
         }
-        Ok(Ok(None)) => "The pap command returned an invalid response",
-        Ok(Err(_)) => "The pap command could not complete",
-        Err(_) => "The pap command did not finish in time",
+        Ok(Ok(None)) => "The phala-ai command returned an invalid response",
+        Ok(Err(_)) => "The phala-ai command could not complete",
+        Err(_) => "The phala-ai command did not finish in time",
     };
     let _ = child.kill().await;
     Err(error.to_string())
@@ -88,7 +88,7 @@ fn stable_location() -> Result<(), String> {
         .map_err(|_| "Cannot locate the installed application".to_string())?;
     if desktop_core::paths::transient_macos_app_path(&executable) {
         return Err(
-            "Move Phala to a stable location before installing the pap command".to_string(),
+            "Move Phala to a stable location before installing the phala-ai command".to_string(),
         );
     }
     Ok(())

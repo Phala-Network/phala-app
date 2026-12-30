@@ -78,7 +78,7 @@ esac
   const invalid = run("0.13.0\n0.13.1");
   assert.ifError(invalid.error);
   assert.equal(invalid.status, 1, invalid.stderr);
-  assert.equal(invalid.stderr.trimEnd(), "private-ai-proxy installer: invalid version for the stable channel");
+  assert.equal(invalid.stderr.trimEnd(), "Phala installer: invalid version for the stable channel");
 });
 
 test("Unix installer uses arm64 under Rosetta and stops on Intel Macs", async (t) => {
@@ -99,6 +99,16 @@ test("Unix installer uses arm64 under Rosetta and stops on Intel Macs", async (t
 });
 
 test("Unix installer preserves the previous version and reports recovery after a restart failure", { skip: !supportedUnix }, async (t) => {
+  await installWithFailingRestart(t, aliases);
+});
+
+test("Unix installer accepts an archive without phala-ai and keeps another program's phala-ai", { skip: !supportedUnix }, async (t) => {
+  const { binDir, result } = await installWithFailingRestart(t, ["pap", "aci"], "another program");
+  assert.equal(await readFile(path.join(binDir, "phala-ai"), "utf8"), "another program");
+  assert.match(result.stderr, /Skipping the phala-ai command/);
+});
+
+async function installWithFailingRestart(t, archiveAliases, foreignPhalaAi) {
   const root = await mkdtemp(path.join(os.tmpdir(), "pap-installer-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const installDir = path.join(root, "install");
@@ -110,6 +120,7 @@ test("Unix installer preserves the previous version and reports recovery after a
   const oldCli = path.join(oldDir, "private-ai-proxy");
   await writeFile(oldCli, "#!/bin/sh\nexit 99\n", { mode: 0o755 });
   await symlink(oldCli, path.join(binDir, "pap"));
+  if (foreignPhalaAi) await writeFile(path.join(binDir, "phala-ai"), foreignPhalaAi);
 
   const version = "0.0.2";
   const base = `private-ai-proxy-cli-${version}-${unixPlatform}-${process.arch}`;
@@ -128,7 +139,7 @@ esac
   for (const name of binaries) {
     await writeFile(path.join(source, name), name === "private-ai-proxy" ? cli : "", { mode: 0o755 });
   }
-  for (const alias of aliases) await symlink("private-ai-proxy", path.join(source, alias));
+  for (const alias of archiveAliases) await symlink("private-ai-proxy", path.join(source, alias));
   execFileSync("tar", ["-czf", archive, base], { cwd: root });
   const digest = createHash("sha256").update(await readFile(path.join(root, archive))).digest("hex");
   await writeFile(checksums, `${digest}  ${archive}\n`);
@@ -142,9 +153,11 @@ esac
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual((await readdir(versions)).sort(), ["0.0.1", version]);
   assert.match(result.stderr, /fixture restart error/);
-  assert.match(result.stderr, /Run 'pap start' if protection is down/);
+  assert.match(result.stderr, foreignPhalaAi ? /Run 'private-ai-proxy start' if/ : /Run 'phala-ai start' if/);
   assert.match(result.stderr, /If the old background service is still running, rerun this installer with the same options/);
   for (const name of ["private-ai-proxy", ...aliases]) {
+    if (foreignPhalaAi && name === "phala-ai") continue;
     assert.equal(execFileSync(path.join(binDir, name), ["--version"], { encoding: "utf8" }).trim(), `private-ai-proxy ${version}`);
   }
-});
+  return { binDir, result };
+}

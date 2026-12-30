@@ -17,7 +17,7 @@ const scriptPath = fileURLToPath(import.meta.url);
 const appRoot = path.resolve(path.dirname(scriptPath), "..");
 
 const packagers = { deb: ".deb", rpm: ".rpm", archlinux: ".pkg.tar.zst" };
-// `pap` and the legacy `aci` are symlinks, so the executable sees the alias
+// The aliases are symlinks, so the executable sees the alias
 // in argv[0].
 export const aliasLinks = aliases.map((alias) => ({ src: "private-ai-proxy", dst: `/usr/bin/${alias}`, type: "symlink" }));
 const installer = path.join(appRoot, "src-tauri/installer");
@@ -58,7 +58,7 @@ export const linuxPackages = {
   },
   cli: {
     name: cliName,
-    description: `${tauri.productName} command line client and user backend`,
+    description: "Phala command line client and user backend",
     other: desktopName,
     provides: false,
     depends: { deb: [], rpm: [], archlinux: [] },

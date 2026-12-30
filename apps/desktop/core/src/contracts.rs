@@ -592,7 +592,7 @@ impl AppState {
         self.proxy_url = None;
         self.error = Some(error);
         // Every desktop distribution, the App Store one included, offers to
-        // start the service again; not every one has the `pap` command.
+        // start the service again; not every one has the CLI.
         self.endpoint_error = Some("The background service stopped.".into());
     }
 
@@ -696,11 +696,14 @@ impl Default for StartConfig {
     }
 }
 
-/// A `pap cli status|install|uninstall` result; the desktop shell reads it
+/// A `phala-ai cli status|install|uninstall` result; the desktop shell reads it
 /// from the CLI's JSON output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandRegistration {
+    /// The command name to show: `phala-ai`, or `private-ai-proxy` while
+    /// another program has that name.
+    pub command: String,
     pub executable: std::path::PathBuf,
     pub command_path: std::path::PathBuf,
     pub installed: bool,
@@ -710,7 +713,7 @@ pub struct CommandRegistration {
     pub system_managed: bool,
 }
 
-/// The `pap` command registration the renderer shows, with the error from
+/// The `phala-ai` command registration the renderer shows, with the error from
 /// the desktop app's automatic registration attempt, if any.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -99,7 +99,7 @@ fn every_agent_switches_conservatively_and_reconnects_without_namespace_conflict
                         0o600
                     );
                     // Exercise the exact POSIX credential command, including hostile
-                    // path characters, without any PAP executable or container access.
+                    // path characters, without any Phala executable or container access.
                     let command = agent_credential_command(
                         Path::new("missing-helper"),
                         agent,

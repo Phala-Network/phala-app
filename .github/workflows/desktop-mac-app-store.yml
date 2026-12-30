@@ -19,6 +19,18 @@ on:
       build_number:
         description: Uploaded App Store CFBundleVersion
         value: ${{ jobs.package.outputs.build_number }}
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-mac-app-store.yml'
+      - '.github/actions/desktop-node/**'
+      - 'apps/desktop/**'
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/desktop-mac-app-store.yml'
+      - '.github/actions/desktop-node/**'
+      - 'apps/desktop/**'
   workflow_dispatch:
     inputs:
       validate_package:
@@ -93,12 +105,14 @@ jobs:
   # A manual run's build number, 99999.<run number>, is above every release
   # build (200 + <Desktop release run number>), since ASC may compare a new
   # build with earlier uploads, and never equal to one. It is never uploaded.
-  # A manual run on a branch other than main only verifies.
+  # The mac-app-store environment admits only main and release tags, so a
+  # manual run on another branch only verifies.
   package:
     if: inputs.build_number != '' || (inputs.validate_package && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')))
     needs: verify
     runs-on: xcode-27
     timeout-minutes: 120
+    environment: mac-app-store
     outputs:
       version: ${{ steps.upload.outputs.version }}
       build_number: ${{ steps.upload.outputs.build_number }}

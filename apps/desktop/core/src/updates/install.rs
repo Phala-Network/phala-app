@@ -1,5 +1,5 @@
 //! Installs the newer release for the web UI by running this installation's
-//! own `pap update`, as Tailscale's daemon runs `tailscale update --yes`
+//! own `phala-ai update`, as Tailscale's daemon runs `tailscale update --yes`
 //! (`feature/clientupdate`): the request names no version, source or path, and
 //! the CLI owns every update step.
 
@@ -47,7 +47,7 @@ pub async fn install() -> Result<(), CallError> {
         Ok(Err(error)) => error,
         Err(_) => "The updater stopped unexpectedly.".into(),
     };
-    Err(format!("{error} You can run `pap update` on the host instead.").into())
+    Err(format!("{error} You can run `phala-ai update` on the host instead.").into())
 }
 
 fn ensure_installable(notice: &UpdateNotice) -> Result<(), CallError> {
@@ -174,7 +174,7 @@ fn systemd_run(program: &Path, environment: impl Fn(&str) -> Option<OsString>) -
     command
 }
 
-/// The error `pap --json` reported last. The rest of its output, such as the
+/// The error `phala-ai --json` reported last. The rest of its output, such as the
 /// installer's, stays in the log.
 fn reported_error(output: &str) -> Option<String> {
     let message = output.lines().rev().find_map(|line| {

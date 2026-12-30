@@ -170,7 +170,7 @@ fn path_mismatch(
     }
     let fix = agent_environment_hint(source, supervised);
     Ok(Some(format!(
-        "{source} selects a different config for {}. Your shell's agent reads {shell:?}. PAP uses {backend:?}. {fix}",
+        "{source} selects a different config for {}. Your shell's agent reads {shell:?}. Phala uses {backend:?}. {fix}",
         agent.name()
     )))
 }
@@ -187,7 +187,7 @@ fn canonical_config_path(path: &Path) -> Option<PathBuf> {
 fn validation_mismatch(agent: Agent, source: &str, supervised: bool) -> String {
     let fix = agent_environment_hint(source, supervised);
     format!(
-        "{source} is set in one environment only. PAP cannot verify that {} uses the same configuration in this shell. {fix}",
+        "{source} is set in one environment only. Phala cannot verify that {} uses the same configuration in this shell. {fix}",
         agent.name()
     )
 }

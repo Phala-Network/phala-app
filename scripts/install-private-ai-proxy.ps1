@@ -112,11 +112,16 @@ try {
             "$Base/",
             "$Base/aci.cmd",
             "$Base/pap.cmd",
+            "$Base/phala-ai.cmd",
             "$Base/private-ai-proxy.exe",
             "$Base/private-ai-proxy-helper.exe",
             "$Base/private-ai-proxy-service.exe"
         )
         $ActualEntries = @($Zip.Entries | ForEach-Object { $_.FullName } | Sort-Object)
+        # Archives up to 0.17.0 have no phala-ai command.
+        if ($ActualEntries -notcontains "$Base/phala-ai.cmd") {
+            $ExpectedEntries = @($ExpectedEntries | Where-Object { $_ -ne "$Base/phala-ai.cmd" })
+        }
         $Difference = @(Compare-Object ($ExpectedEntries | Sort-Object) $ActualEntries)
         if ($Difference.Count -ne 0 -or $ActualEntries.Count -ne $ExpectedEntries.Count) {
             throw "Archive contains unexpected paths"
@@ -180,7 +185,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Cannot register the Phala CLI in the user PATH" }
     $InstalledVersion = (& (Join-Path $InstallDir "pap.cmd") --version).Trim()
     if ($LASTEXITCODE -ne 0 -or $InstalledVersion -ne "private-ai-proxy $Version") {
-        throw "Installed pap command failed its version check"
+        throw "Installed phala-ai command failed its version check"
     }
 
     if ($RestartBackend) {

@@ -1,11 +1,11 @@
 # Phala CLI distribution
 
-Phala has one CLI, `pap`; [CLI](cli.md) lists its commands and
-aliases. The desktop app packages and the standalone CLI packages contain the
+Phala has one CLI, `phala-ai`; [CLI](cli.md) lists its commands and
+[old names](cli.md#old-names). The desktop app packages and the standalone CLI packages contain the
 same three executables, and none ships a separate `aci` executable:
 
 - `private-ai-proxy`: canonical CLI executable, background service client and integrated ACI
-  verifier (normally invoked as `pap serve`).
+  verifier (normally invoked as `phala-ai serve`).
 - `private-ai-proxy-service`: persistent per-user background service.
 - `private-ai-proxy-helper`: local agent credential helper.
 
@@ -18,7 +18,7 @@ lookup.
 
 | Platform | Desktop app package | Executable location | CLI registration |
 | --- | --- | --- | --- |
-| Windows | NSIS | The three executables are siblings in the selected app directory | The installer calls `private-ai-proxy cli install`. It records ownership only when it inserts a current-user PATH entry. |
+| Windows | NSIS | The three executables are siblings in the selected app directory | The installer calls `private-ai-proxy.exe cli install`. It records ownership only when it inserts a current-user PATH entry. |
 | macOS | arm64 DMG app | `Phala.app/Contents/MacOS` | The app registers the bundled CLI automatically on startup without elevation. |
 | Linux | DEB, RPM, or Arch package | `/usr/bin` | The package manager owns all three paths; no registration command is required. |
 
@@ -26,9 +26,9 @@ When updating a Windows desktop installation in place and the installed CLI supp
 the installer stops the running background service in update mode and starts it
 from the upgraded installation. This preserves the protection session and agent
 settings. A stopped background service stays stopped. The standalone uninstall
-hook calls `private-ai-proxy --yes service disable --for-uninstall`, then
-`private-ai-proxy --yes service stop`, before removing files. It then calls
-`private-ai-proxy --yes stop --offline --for-uninstall`, which restores agents that a background service
+hook calls `phala-ai --yes service disable --for-uninstall`, then
+`phala-ai --yes service stop`, before removing files. It then calls
+`phala-ai --yes stop --offline --for-uninstall`, which restores agents that a background service
 that was not running left pointed at the Local API and completes uninstall
 provider cleanup. For an in-app update, the app stops the background service in update
 mode, keeping agents pointed at the Local API for the next background service. The
@@ -55,7 +55,7 @@ retrying after the app is moved. Removing the command there disables automatic
 registration until the user installs it again.
 
 With the background service running, CLI-only users can disable the same preference with
-`pap --yes settings set auto-cli-registration false` before `pap cli uninstall`.
+`phala-ai --yes settings set auto-cli-registration false` before `phala-ai cli uninstall`.
 
 The registration is idempotent and never replaces an unrelated command. To
 register manually without opening the app:
@@ -64,8 +64,8 @@ register manually without opening the app:
 "/Applications/Phala.app/Contents/MacOS/private-ai-proxy" cli install
 ```
 
-The preferred command path is `~/.local/bin/pap`; `private-ai-proxy` and `aci`
-are installed beside it. All three resolve to the canonical executable.
+The command path is `~/.local/bin/phala-ai`; the [old names](cli.md#old-names)
+are installed beside it. All of them resolve to the canonical executable.
 Registration does not edit shell startup files, so the user
 must add `~/.local/bin` to PATH if needed. `--directory` accepts an existing,
 current-user-owned directory that is not writable by other users.
@@ -75,27 +75,27 @@ administrator context; `private-ai-proxy` never requests elevation itself.
 ## Standalone CLI
 
 Every platform publishes a portable archive containing the three sibling
-executables plus the `pap` and `aci` shortcuts. The optional web UI renderer
+executables plus the `phala-ai` shortcut and the [old names](cli.md#old-names). The optional web UI renderer
 is embedded in `private-ai-proxy-service`; it adds no loose runtime files or
 native desktop shell. Windows uses ZIP with `.cmd` forwarding scripts; macOS and Linux archives use tar.gz with
 symlinks.
 
 Extract each version into a fresh directory rather than overlaying older files.
-Run `pap cli install` from a stable extracted location when PATH registration
+Run `phala-ai cli install` from a stable extracted location when PATH registration
 is wanted.
 
-Every alias tells the executable its name, so `aci` can print its legacy note.
-Symlinks (Linux packages, archives and `pap cli install` on macOS and Linux)
-carry it in `argv[0]`, and the npm package's `aci` entry passes it as `argv0`
+Every alias tells the executable its name, so help, completions and `--version` can use it.
+Symlinks (Linux packages, archives and `phala-ai cli install` on macOS and Linux)
+carry it in `argv[0]`, and the npm package's `phala-ai` and `aci` entries pass it as `argv0`
 to the native binary. A `.cmd` script cannot set `argv[0]`, so the Windows
 shims, written like npm's `cmd-shim` with `setlocal` and `%~dp0`, set
 `PRIVATE_AI_PROXY_ALIAS=%~n0` for the executable instead; processes the CLI
-starts never inherit it, including system curl (`pap curl` replaces the CLI
+starts never inherit it, including system curl (`phala-ai curl` replaces the CLI
 process on Unix and starts and waits for curl on Windows).
 
 Linux also publishes CLI-only DEB, RPM, and Arch Linux packages. They install the three real
 executables under `/usr/libexec/private-ai-proxy` and package-owned
-`/usr/bin/private-ai-proxy`, `pap` and `aci` symlinks. This relies on `private-ai-proxy` canonicalizing itself before it
+`/usr/bin` symlinks for `phala-ai` and the old names. This relies on `private-ai-proxy` canonicalizing itself before it
 locates `private-ai-proxy-service`. [nfpm](https://nfpm.goreleaser.com/) builds
 every Linux package, desktop app and CLI-only, in all three formats
 (`scripts/package-linux.mjs`). The desktop app package includes the CLI, so it
@@ -119,20 +119,20 @@ available. If the home directory cannot be determined, commands fail with
 
 Installed Linux desktop packages and direct macOS app bundles automatically
 register the background service with the user's service manager. On supported CLI installations the first
-successful `pap start` registers it. The background service starts at login and after a
+successful `phala-ai start` registers it. The background service starts at login and after a
 crash. A shutdown signal while supervised preserves its protection session
 and agent routing, and protection resumes after verification on the next start.
-`pap service disable` stops the background service, ends protection, restores agents, and
+`phala-ai service disable` stops the background service, ends protection, restores agents, and
 turns off supervision. Before uninstalling a supervised desktop app or CLI,
-run `pap service disable --for-uninstall`. The uninstall form removes provider
-entries PAP created while preserving pre-existing provider settings.
+run `phala-ai service disable --for-uninstall`. The uninstall form removes provider
+entries Phala created while preserving pre-existing provider settings.
 
 Automatic registration skips shells with agent or proxy settings such as
-`HTTPS_PROXY`, `ALL_PROXY`, or `NO_PROXY`. The desktop app or `pap start` reports
+`HTTPS_PROXY`, `ALL_PROXY`, or `NO_PROXY`. The desktop app or `phala-ai start` reports
 the variables that caused the skip once per installation. Configure those
 variables in the service manager's environment first, then run
-`pap service enable` to opt in. PAP path overrides keep automatic supervision
-off and require the default PAP paths for `pap service enable`.
+`phala-ai service enable` to opt in. Phala path overrides keep automatic supervision
+off and require the default Phala paths for `phala-ai service enable`.
 
 | Installation | Registration | Runs |
 | --- | --- | --- |
@@ -143,25 +143,25 @@ off and require the default PAP paths for `pap service enable`.
 
 `<command>` is the entry on `PATH` that links to the installed command, which
 install scripts and Homebrew keep across upgrades, or else the command's own
-path, which npm keeps within the same global prefix. `pap start` registers by
-itself when one of those holds. For an archive used directly, run `pap service
+path, which npm keeps within the same global prefix. `phala-ai start` registers by
+itself when one of those holds. For an archive used directly, run `phala-ai service
 enable`. Before moving an archive or changing the npm global prefix, run
-`pap service disable` from the old installation, then `pap service enable`
+`phala-ai service disable` from the old installation, then `phala-ai service enable`
 from the new one. If the old installation is already gone, remove its
 registration after checking which command it runs.
 
-PAP owns a generated unit or plist only when its contents and file identity
-match the ownership record in PAP's data directory. An identical file created
+Phala owns a generated unit or plist only when its contents and file identity
+match the ownership record in Phala's data directory. An identical file created
 by hand, managed by another tool, or generated by an earlier draft build counts
 as user-owned. To switch an earlier draft registration to the new build, unload
 or disable it with the service manager, remove the confirmed old registration,
-and run `pap service enable`. PAP uses the installed systemd unit for native
+and run `phala-ai service enable`. Phala uses the installed systemd unit for native
 packages and leaves that package file in place when disabling supervision.
-On macOS, PAP checks the plist source and arguments of the loaded job before
+On macOS, Phala checks the plist source and arguments of the loaded job before
 starting or unloading it.
 
 Before moving the macOS app, turn off **Start background service at login** or run
-`pap service disable` from the app bundle at its current location. Moving the
+`phala-ai service disable` from the app bundle at its current location. Moving the
 bundle while enrolled leaves the LaunchAgent pointing at the old location,
 which the moved app reports as foreign. Move the app back and disable the
 service before moving it again. If the old location is unavailable, inspect
@@ -170,34 +170,34 @@ it points to your old Phala app. Unload the job with
 `launchctl bootout "gui/$(id -u)/org.dstack.private-ai-proxy.backend"` if it
 is loaded, delete that plist, and turn the setting on from the new location.
 
-PAP leaves a mask, per-service drop-in, or foreign registration alone. Global
+Phala leaves a mask, per-service drop-in, or foreign registration alone. Global
 policies such as Fedora's shutdown timeout can coexist with supervision.
 Effective overrides to execution or to the restart policy prevent adoption.
 Where no user manager is reachable, commands launch the background service directly.
-Once the manager is available, `pap start` or `pap service enable` can hand
+Once the manager is available, `phala-ai start` or `phala-ai service enable` can hand
 that background service over to the already enabled service. If the manager rejects the
-start or the replacement misses the readiness deadline, PAP restarts the
+start or the replacement misses the readiness deadline, Phala restarts the
 detached background service when no replacement is running. It preserves the session and
 still reports the manager error. Without systemd lingering,
-the manager starts at login. PAP leaves the lingering setting alone.
+the manager starts at login. Phala leaves the lingering setting alone.
 
-`pap stop` ends protection and leaves the background service running. `pap service stop`
+`phala-ai stop` ends protection and leaves the background service running. `phala-ai service stop`
 stops the background service and ends protection. After a supervised shutdown, it can
 also restore agents and clear the saved session offline. The service manager
 treats an IPC stop as a clean exit. The background service starts again the next time the user manager
-starts or when you run `pap service start`. If port 4180 is busy, the background service
+starts or when you run `phala-ai service start`. If port 4180 is busy, the background service
 remains available for status and configuration so you can free the port or
 choose another. Rerunning the install script for a release that supports
 installer restarts keeps the protection session and agent routing, as
-`pap update` does on macOS and Linux. The Unix script switches the command
+`phala-ai update` does on macOS and Linux. The Unix script switches the command
 links before restarting the background service. If the restart fails, the new version
-is already installed. Run `pap start` if protection is down. If the old background service
+is already installed. Run `phala-ai start` if protection is down. If the old background service
 is still running, rerun the installer with the same options.
 
 The PowerShell script stops the background service in update mode before replacing its
 directory and starts the new background service afterward. An idle installation stays idle.
-Earlier target releases, including 0.12.0, still use `pap service stop`.
-Run `pap start` after installing one of those targets to turn protection back on.
+Earlier target releases, including 0.12.0, still use `phala-ai service stop`.
+Run `phala-ai start` after installing one of those targets to turn protection back on.
 
 A plain `systemctl --user restart` would find that background service holding the instance
 lock: the unit's background service exits with status 75 (already running), and
@@ -219,7 +219,8 @@ not configure a provider or access credentials.
 
 ## Release Contract
 
-Releases are cut by merging the release-please PR. The release tag then builds
+Releases are cut by merging the release-please PR and
+[tagging it](distribution.md#running-release-please). The release tag then builds
 and publishes the GitHub release, the updater feeds, the Mac App Store build
 (stable only) and npm; see
 [Release orchestration](distribution.md#release-orchestration) and
@@ -243,8 +244,10 @@ release; `package_only` skips the full verification.
   assets, including `SHA256SUMS` and its OpenPGP signature `SHA256SUMS.asc`.
   Follow the [Linux verification steps](../../../docs/private-ai-proxy-install.md#verify-linux-packages)
   to verify the checksum list and downloaded assets.
-  Releases up to 0.17.0 also have build provenance and SBOM attestations for
-  `gh attestation verify <file> --repo Dstack-TEE/private-ai-gateway`.
+  `gh attestation verify <file> --repo Phala-Network/phala-app` checks
+  their build provenance. With `--predicate-type https://cyclonedx.org/bom` it
+  checks a package's CycloneDX SBOM attestations instead. Releases up to 0.17.0
+  were built in, and need, `--repo Dstack-TEE/private-ai-gateway`.
 - Public assets use `private-ai-proxy-<version>-<platform>-<arch>.<format>` or
   `private-ai-proxy-cli-<version>-<platform>-<arch>.<format>`.
 - Stable Phala releases become the repository's Latest release. Beta releases
@@ -276,7 +279,7 @@ how every installation updates.
 | DEB | Downloads configure the signed APT repository by default. Use `apt upgrade` after refreshing the package lists. |
 | RPM | Downloads configure the repository on DNF systems. Use `dnf upgrade`. On openSUSE, add the repository manually and use `zypper update`. |
 
-`pap update` shows the upgrade command for both automatic and manual
+`phala-ai update` shows the upgrade command for both automatic and manual
 repository setups. See the [APT](../../../docs/private-ai-proxy-install.md#apt-on-debian-and-ubuntu)
 and [DNF and Zypper](../../../docs/private-ai-proxy-install.md#dnf-and-zypper)
 instructions for opting out.

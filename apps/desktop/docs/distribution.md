@@ -34,21 +34,21 @@ remain at native API and process boundaries, not throughout product components.
 
 Versions, changelog and tags come from
 [release-please](https://github.com/googleapis/release-please)
-(`release-please-config.json`, `.release-please-manifest.json`). On every push
-to `main` that touches `apps/desktop`, `Desktop release PR` keeps a release PR
-open. The PR carries the next version in `package.json`,
+(`release-please-config.json`, `.release-please-manifest.json`). A maintainer
+[runs its CLI](#running-release-please) to open or refresh the release PR and,
+after merging it, to tag the release. The PR carries the next version in `package.json`,
 `src-tauri/tauri.conf.json`, the workspace `Cargo.toml` (every crate inherits
 its `version`) and `Cargo.lock`, plus the new `CHANGELOG.md` section built from
 Conventional Commit titles.
-After the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) passes, merging the
-PR tags the merge commit `desktop-v<version>` and creates a draft GitHub
-release with that changelog section as its notes.
+After the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) passes and the PR is
+merged, `github-release` tags the merge commit `desktop-v<version>` and creates
+a draft GitHub release with that changelog section as its notes.
 
-This repository is private, so it only builds and signs. Everything people
-download is a public release in the repository named in
-`packaging/release-repository.txt`, which installed apps, install scripts, npm,
-AUR, WinGet and Homebrew already use. The tag and draft here record the source;
-the release job creates a second, public draft there and publishes it.
+This repository builds and signs. The downloads are a release in the repository
+named in `packaging/release-repository.txt`, because installed apps and CLIs,
+install scripts, npm, AUR, WinGet and Homebrew use that address. The tag and
+draft here record the source; the release job creates a second draft there and
+publishes it.
 
 - **Beta** is the default: versions go `x.y.z-beta.1`, `-beta.2`, and so on
   (release-please `versioning: prerelease`). After a stable release, a `fix`
@@ -61,9 +61,7 @@ the release job creates a second, public draft there and publishes it.
   going from `<version>-beta.N` to `<version>` needs a commit on `main` whose
   message has the footer `Release-As: <version>`
   ([release-please: Release-As](https://github.com/googleapis/release-please#how-do-i-change-the-version-number)).
-  An empty commit, as in the release-please README example, pushes nothing
-  under `apps/desktop/`, so run `Desktop release PR` from the Actions tab
-  (`workflow_dispatch`) afterwards. The next release PR then proposes `<version>`.
+  The next `release-pr` run then proposes `<version>`.
   A pull request cannot carry an empty commit: GitHub's rebase merge drops it
   and marks the pull request merged with `main` unchanged. Through a pull
   request, put the footer in the squash commit message of a real change.
@@ -75,13 +73,42 @@ the release job creates a second, public draft there and publishes it.
   for example to list a `refactor` PR's user-visible fixes. release-please uses
   the text after the first occurrence of the start marker in the body, so do
   not mention the marker anywhere else in the PR description, and separate
-  entries with blank lines. Then run `Desktop release PR` manually to refresh
+  entries with blank lines. Then run `release-pr` again to refresh
   the release PR.
 - **Shared crates**: `aci-protocol` and `aci-verify` come from
   [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at the commit pinned in `cli/Cargo.toml` and
   `runtime/Cargo.toml`. To take a change, update both `rev` values and
   `Cargo.lock` in one commit whose Conventional Commit title describes the
   user-visible change.
+
+### Running release-please
+
+Use the release-please version that the pinned action in
+`desktop-release-please.yml` contains, with a maintainer's token that can write
+contents, pull requests and issues in this repository. Unlike
+events created with `GITHUB_TOKEN`, a push or pull request made with it starts
+workflows, so the release PR runs CI and the tag starts the release.
+
+```sh
+release_please() {
+  npx --yes release-please@17.6.0 "$@" \
+    --token="$(gh auth token)" \
+    --repo-url=Phala-Network/phala-app \
+    --target-branch=main \
+    --config-file=apps/desktop/release-please-config.json \
+    --manifest-file=apps/desktop/.release-please-manifest.json
+}
+
+release_please release-pr --dry-run   # show the version and changelog
+release_please release-pr             # open or refresh the release PR
+release_please github-release         # after merging it: tag and draft the release
+```
+
+`github-release` acts on the merged release PR labelled `autorelease: pending`.
+Run it before the next `release-pr`. The options are described in the
+[release-please CLI reference](https://github.com/googleapis/release-please/blob/main/docs/cli.md).
+
+`desktop-release-please.yml`, which does the same with a GitHub App token, stays in the tree but is disabled on GitHub.
 
 The tag starts `Desktop release` (`desktop-release.yml`), which runs only for
 release tags and calls `Desktop Native Shell` (`desktop-native.yml`) at the tagged
@@ -115,8 +142,17 @@ succeeded, the Direct release proceeds:
    earlier attempt left, and attaches the signed packages, the tagged CLI
    install scripts, `latest.json`, `SHA256SUMS` and `SHA256SUMS.asc`. It
    downloads the attached scripts and compares them byte for byte with the
-   tagged source. The notes are the changelog of the draft here without its
-   links to this private repository;
+   tagged source. Every file in `SHA256SUMS` gets a signed SLSA build provenance
+   attestation (`gh attestation verify <file> --repo Phala-Network/phala-app`).
+   `SHA256SUMS.asc` is the OpenPGP signature on the checksum list and has no
+   provenance attestation of its own.
+   Each package also gets CycloneDX SBOM attestations (add
+   `--predicate-type https://cyclonedx.org/bom`): every package for the CLI
+   crates and the web UI renderer's runtime npm dependencies, which the CLI
+   service embeds, and each desktop package for the desktop shell crate too.
+   The renderer SBOM omits devDependencies, such as the build-time CSS
+   tooling. The verify job generates the SBOMs on every run; they are not
+   release assets. The notes are the changelog of the draft here;
 2. publishes it (stable releases become Latest), then publishes the draft here
    in a separate job. Publishing creates the public `desktop-v<version>` tag on
    the newest commit of that repository's default branch. The app's source is
@@ -177,25 +213,22 @@ the window is reachable, and the profile and settings are retained.
 
 ### Release GitHub App
 
-Workflows never start from events that `GITHUB_TOKEN` creates. `Desktop release
-PR` therefore acts as a GitHub App, so its release PR runs CI and its tag starts
-the release build. The Homebrew tap's `update.yml`
+The release job and the legacy feed bridge act as a GitHub App to write to the
+public release repository, with a token limited to that repository and to
+Contents. The Homebrew tap's `update.yml`
 ([`Dstack-TEE/homebrew-private-ai`](https://github.com/Dstack-TEE/homebrew-private-ai))
-uses the same App, so its update pull requests run the tap's tests. Until both
-settings below exist, the workflow fails with a message naming them.
+uses the same App, so its update pull requests run the tap's tests. The App is
+private to `Dstack-TEE`, so it cannot be installed on this repository;
+[release-please](#running-release-please) runs with a maintainer's token
+instead.
 
-The release job and the legacy feed bridge also use it to write to the public
-release repository, with a token limited to that repository and to Contents.
-
-1. Create a GitHub App that can be installed in both organizations (a private
-   App can be installed only by its owner). Disable its
+1. Create a GitHub App in `Dstack-TEE`. Disable its
    webhook. It needs these repository permissions, with nothing else beyond the
    mandatory Metadata read:
-   - Contents: read and write (release commits, tags, draft releases);
-   - Pull requests: read and write (the release PR);
-   - Issues: read and write (release PR labels).
-2. Install it only on `Phala-Network/phala-app`,
-   `Dstack-TEE/private-ai-gateway` and `Dstack-TEE/homebrew-private-ai`.
+   - Contents: read and write (tags and releases, tap branches);
+   - Pull requests: read and write (the tap's update pull requests).
+2. Install it only on `Dstack-TEE/private-ai-gateway` and
+   `Dstack-TEE/homebrew-private-ai`.
    In `Dstack-TEE/private-ai-gateway`, let it bypass the ruleset that protects
    `desktop-v*` tags.
 3. Store the App's client ID as the repository variable
@@ -207,8 +240,7 @@ To rotate the key:
 
 1. Generate a new private key in the App settings.
 2. Replace the secret here and in the tap.
-3. Confirm the next `Desktop release PR` run and a manual run of the tap's
-   `update.yml` succeed.
+3. Confirm the next release and a manual run of the tap's `update.yml` succeed.
 4. Delete the old key in the App settings.
 
 Installation tokens last one hour and are minted per run, so nothing else
@@ -216,17 +248,18 @@ expires.
 
 ### Secrets and variables
 
-Environment secrets, variables and deployment rules are not available to a
-private repository on GitHub Free
-([Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)),
-so everything is a repository secret or variable. Workflows pass each secret
-only to the steps that use it, and jobs that publish run only on `main` or a
-`desktop-v*` tag. Anyone who can push a branch here can still write a workflow
-that reads them, so limit write access to release maintainers.
+Everything is a repository secret or variable. Workflows pass each secret only
+to the steps that use it. Jobs that publish run in an
+[environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+(`desktop-release`, `mac-app-store`, `app-store-review` or `npm`) whose
+deployment rules admit only `main` and `desktop-v*` tags, and live tests run in
+`desktop-e2e`, which admits only `main`. Test packages use `desktop-build`,
+which has no rules. Anyone who can push a branch here can still write a workflow
+that reads repository secrets, so limit write access to release maintainers.
 
 | Workflow | Secrets | Variables |
 | --- | --- | --- |
-| `desktop-release-please.yml` | `DESKTOP_RELEASE_APP_PRIVATE_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
+| `desktop-release-please.yml` (disabled) | `DESKTOP_RELEASE_APP_PRIVATE_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
 | `desktop-native.yml` (release job) | `DESKTOP_RELEASE_APP_PRIVATE_KEY`, `LINUX_SIGNING_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
 | `desktop-package.yml` | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `LINUX_SIGNING_KEY`, `TAURI_SIGNING_PRIVATE_KEY`; optional: `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | `TAURI_UPDATER_PUBLIC_KEY` |
 | `desktop-mac-app-store.yml` | `MAC_APP_STORE_API_ISSUER`, `MAC_APP_STORE_API_KEY`, `MAC_APP_STORE_API_PRIVATE_KEY`, `MAC_APP_STORE_APPLICATION_CERTIFICATE`, `MAC_APP_STORE_APPLICATION_CERTIFICATE_PASSWORD`, `MAC_APP_STORE_INSTALLER_CERTIFICATE`, `MAC_APP_STORE_INSTALLER_CERTIFICATE_PASSWORD`, `MAC_APP_STORE_PROVISIONING_PROFILE` | `MAC_APP_STORE_APPLICATION_IDENTITY`, `MAC_APP_STORE_INSTALLER_IDENTITY` |
@@ -235,7 +268,7 @@ that reads them, so limit write access to release maintainers.
 | `linux-repos.yml` | `LINUX_SIGNING_KEY`, `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT` |
 | `desktop-aur.yml` | optional: `AUR_SSH_PRIVATE_KEY` | |
 | `desktop-winget.yml` | optional: `WINGET_TOKEN` | optional: `WINGET_FORK_OWNER` |
-| `desktop-e2e.yml` | `PAP_E2E_API_KEY` | |
+| `desktop-e2e.yml` | `PAP_E2E_API_KEY`, required by the [pre-tag gate](#pre-tag-live-e2e-gate); without it, other runs only skip the live requests | |
 | `private-ai-proxy-npm.yml` | none ([trusted publishing](../npm/README.md#trusted-publishing)) | |
 
 ### Release runbook
@@ -246,7 +279,7 @@ version, and `<next-patch>` the patch version after `<version>`.
 
 #### Checking and restoring the package-host feeds
 
-The **Resolve the published stable desktop release** job in the manual
+The **Resolve the published stable desktop release** job in the nightly
 **Desktop live E2E** workflow checks both `latest.json` and `latest-version`
 on each channel. The stable files must match the latest published stable
 desktop release. The beta files must be at least as new as the greater of the
@@ -270,6 +303,9 @@ Run the full [live E2E candidate gate](#live-end-to-end-test) on the current
 gh workflow run desktop-e2e.yml --ref main
 ```
 
+The gate needs the `PAP_E2E_API_KEY` secret. Without it, **Release gate** is
+skipped, which is not a pass.
+
 Set `run_id` to the dispatch's run ID and check **Release gate**:
 
 ```sh
@@ -283,7 +319,7 @@ agent jobs, Linux systemd installs, macOS DMG installs, Windows NSIS installs
 and the Windows script rows. Record the run and its head SHA. Run the gate again if
 `main` advances before the release PR is merged.
 
-Manual runs without a tag report independently failing published
+The nightly and manual no-tag runs report independently failing published
 channels under `published stable <version> channel check`. Read **Release
 gate** for the candidate verdict and the channel jobs for the published
 version's results. Check the upgrade logs for the previous stable version.
@@ -307,12 +343,15 @@ installing the previous stable version before an upgrade.
 Compare the tag commit with the pre-tag run's head SHA. The release
 PR should add only the expected version and changelog changes. The release
 workflow builds and signs packages from the tagged source. Verify the
-published files against the signed checksum manifest.
+published files against the signed checksum manifest and check the provenance
+of each file in that manifest against the tag.
 [Package verification instructions](../../../docs/private-ai-proxy-install.md#verify-linux-packages)
 
-Set `tag` to the published desktop tag:
+Set `tag` to the published desktop tag and `file` to the local path of a
+downloaded artifact:
 
 ```sh
+gh attestation verify "$file" --repo Phala-Network/phala-app --source-ref "refs/tags/$tag"
 gh workflow run desktop-e2e.yml --ref main -f tag="$tag" -f skip_request=true
 gh run watch --exit-status   # choose the published-artifact confirmation run
 ```
@@ -326,9 +365,13 @@ Homebrew skips on betas or while the tap update is pending.
 #### Releasing a beta
 
 1. Run the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) on `main`.
-2. Review and merge the beta PR from `Desktop release PR`. release-please
-   creates the beta tag and starts `Desktop release`.
-3. [Confirm the published artifacts](#confirming-published-artifacts).
+2. Run `release-pr` ([Running release-please](#running-release-please)), then
+   review and merge the beta PR once its CI passes.
+3. Check that `Desktop release` is enabled, because a disabled workflow ignores
+   the tag. `gh workflow list --all` shows its state;
+   `gh workflow enable desktop-release.yml` enables it.
+4. Run `github-release`. It creates the beta tag, which starts `Desktop release`.
+5. [Confirm the published artifacts](#confirming-published-artifacts).
 
 #### Promoting a beta to stable
 
@@ -343,18 +386,10 @@ lists only the commits since the last beta, so curate the notes before merging.
    workflow on the reviewed main commit for signed Mac testing. Complete the
    [signed Mac and TestFlight gates](mac-app-store.md#signed-mac-and-testflight-gates)
    before merging the stable release PR.
-3. Push an empty commit with the stable version in a `Release-As` footer, then
-   run `Desktop release PR`, because an empty commit does not match its path
-   filter:
-
-   ```sh
-   git switch main && git pull --ff-only
-   git commit --allow-empty -m "chore(desktop): release <version>" -m "Release-As: <version>"
-   git push origin main
-   gh workflow run desktop-release-please.yml --ref main
-   ```
-
-   For a PR-based promotion, squash-merge a PR that touches `apps/desktop` with `gh pr merge <number> --squash --body 'Release-As: <version>'`, then dispatch `Desktop release PR` if needed.
+3. Put the stable version in a `Release-As` footer on `main`: squash-merge a PR
+   that touches `apps/desktop` with
+   `gh pr merge <number> --squash --body 'Release-As: <version>'`. Then run
+   [`release-pr`](#running-release-please).
 
 4. Curate the release PR (`gh pr list --label "autorelease: pending"`) using the
    previous stable release (`gh release view desktop-v<previous> --repo Dstack-TEE/private-ai-gateway`) or its
@@ -376,12 +411,14 @@ lists only the commits since the last beta, so curate the notes before merging.
      the first line, then one plain, user-facing sentence per line for changes
      relevant to Mac App Store users.
 
-   When `Desktop release PR` refreshes the PR, release-please rewrites the body
+   When `release-pr` refreshes the PR, release-please rewrites the body
    and force-updates the release branch from `main`, dropping manual commits.
    After a rerun that refreshes the PR, redo the curated PR body,
    `CHANGELOG.md`, and `release_notes.txt` edits.
 5. Save both update feeds, which [stopping a bad stable
-   release](#stopping-a-bad-stable-release) restores, then merge the PR:
+   release](#stopping-a-bad-stable-release) restores, then merge the PR, check that
+   [`Desktop release` is enabled](#releasing-a-beta) and run
+   [`github-release`](#running-release-please):
 
    ```sh
    pkg=$(cat apps/desktop/packaging/linux-repository-url.txt)
@@ -450,7 +487,7 @@ release, the feeds and npm are unchanged.
 - Otherwise, or if App Store Connect already lists the build or a pending
   upload, keep the notes, delete the draft release and its tag, land the fix on `main` and release
   `<next-patch>` with the steps above. release-please has already recorded
-  `<version>` on `main` and does not tag it again. Its empty commit needs the
+  `<version>` on `main` and does not tag it again. The commit that asks for it needs the
   footer `Release-As: <next-patch>`; without it, prerelease versioning proposes
   `<next-patch>-beta.1`.
 
@@ -532,7 +569,7 @@ update feed.
 after stable desktop releases. It derives the package identifiers from the
 Tauri publisher and product name and uses the released x64 and ARM64 NSIS
 installers and CLI ZIPs. The portable manifest adds the CLI directory to PATH,
-where the ZIP supplies `private-ai-proxy`, `pap`, and `aci` alongside the
+where the ZIP supplies `phala-ai` and its [old names](cli.md#old-names) alongside the
 service and helper executables. The desktop Cargo workspace links the
 MSVC CRT statically. Windows packaging checks the CLI ZIP and the installed NSIS
 payload for Redistributable DLL imports. The Windows npm packages repack the
@@ -541,7 +578,7 @@ same verified CLI binaries.
 The NSIS post-install hook gives CLI registration 30 seconds to complete. It
 suppresses Windows loader dialogs and releases the startup lock before finishing
 the installation. If registration fails, the installer details show how to
-retry with `private-ai-proxy cli install` from the installed executable.
+retry with `phala-ai cli install` from the installed executable.
 
 WinGet packaging requires the release assets `SHA256SUMS` and
 `SHA256SUMS.asc`. It verifies the OpenPGP signature before checking the
@@ -614,7 +651,7 @@ the repository secret `AUR_SSH_PRIVATE_KEY` supplies the key.
 ## Updates by installation
 
 Direct installations with an in-app updater follow the saved update channel (the desktop app's
-**Update channel** toggle, or `pap settings set update-channel beta|stable`); without a saved
+**Update channel** toggle, or `phala-ai settings set update-channel beta|stable`); without a saved
 choice it follows the channel of the running build. Each client reads one
 static Tauri manifest at `https://pkg.redpill.ai/desktop/<channel>/latest.json`. Stable releases
 are published to both feeds (as electron-builder's
@@ -701,21 +738,21 @@ agent settings.
 | --- | --- | --- | --- |
 | macOS DMG app | `darwin-<arch>` (`.app.tar.gz`) | In-app: the NSH updater replaces the app bundle | The owned backend is stopped first. The relaunched app starts the new backend using the same LaunchAgent when enabled |
 | Windows desktop via WinGet | WinGet or the signed NSIS updater | Upgrade with WinGet or in the desktop app | Close the desktop window for package manager upgrades. On supported installs, the setup restarts a running backend and resumes protection. A stopped backend stays stopped |
-| Windows CLI via WinGet | WinGet stable package | `pap update` prints the WinGet upgrade command | Existing processes must close before upgrading |
+| Windows CLI via WinGet | WinGet stable package | `phala-ai update` prints the WinGet upgrade command | Existing processes must close before upgrading |
 | Windows NSIS (current user) | `windows-<arch>` (the updater falls back from `windows-<arch>-nsis`) | Run the signed setup manually, or update in-app with `/P /UPDATE /R` | In-place manual setup restarts a running backend on supported installs. In-app updates stop the owned backend first and relaunch the app to resume protection. If an in-app installer check fails before file replacement, it relaunches the installed app |
-| Linux DEB or RPM with a repository | Stable and beta repositories. Automatic setup for APT and DNF unless opted out. Manual setup for Zypper. | `pap update` and Settings > About show the APT, DNF, or Zypper upgrade command | The upgrade queues a graceful restart for a running systemd user service |
+| Linux DEB or RPM with a repository | Stable and beta repositories. Automatic setup for APT and DNF unless opted out. Manual setup for Zypper. | `phala-ai update` and Settings > About show the APT, DNF, or Zypper upgrade command | The upgrade queues a graceful restart for a running systemd user service |
 | Linux desktop DEB without its repository | `linux-<arch>-deb` | In-app: `pkexec dpkg -i` (then zenity/kdialog with `sudo -S`, then `sudo`) | The owned backend is stopped first. The relaunched app starts the new backend using the packaged systemd user service when enabled |
 | Linux desktop RPM without its repository | `linux-<arch>-rpm` | In-app: [reuse the registered key or import the embedded release certificate](#linux-release-signing), then run `rpm -U`. Privileged operations use `pkexec` with the same fallbacks as DEB | As DEB |
 | Arch User Repository desktop and CLI packages | Stable releases | Update with an AUR helper or rebuild with `makepkg`. The app shows the AUR package details | Pacman queues a restart of the running systemd user service and prints a reopen reminder for the desktop package |
-| Arch desktop or CLI package with the pacman repository | Configured repository | Run `sudo pacman -Syu`. Settings > About and `pap update` show this command | Same as the AUR packages |
-| Arch desktop package without its repository | Version from `latest.json` | Settings > About directs users to `pap update`, which verifies the package against the signed `SHA256SUMS` before `sudo pacman -U ./<file>` | `pap update` restarts the backend after installation |
-| CLI-only DEB without its repository | Same | `pap update` verifies the DEB against the release's signed `SHA256SUMS`, then runs `sudo apt install ./<file>` | `pap update` restarts the backend after installation |
-| CLI-only RPM without its repository | Same | `pap update` verifies the RPM against the signed `SHA256SUMS`, then runs `sudo rpm -U ./<file>` with the release key | As above |
-| CLI-only Arch without its repository | Same | `pap update` verifies the package against the signed `SHA256SUMS`, then runs `sudo pacman -U ./<file>` | As above |
-| Homebrew formula | Homebrew tap | `pap update` prints `brew upgrade private-ai-proxy` | Close any running processes before upgrading |
-| npm, pnpm, Bun, Yarn Classic | Version from `latest.json` | `pap update` prints the manager’s global command. npm targets the prefix of the installed wrapper | As above |
-| Official Windows install script | Same | `pap update` verifies the tagged installer and schedules it to run in the recorded install directory once the CLI exits | The installer stops the running backend in update mode, replaces the directory, and restarts protection with the saved session |
-| Official install script (macOS and Linux) | Same | `pap update`, or **Install Update** in the [web UI](cli.md#updates-from-the-web-ui), which runs it, verifies and runs the target release's installer using the recorded install directory and existing command links. `pap doctor` prints manual steps | `pap update` stops the backend under the update locks. Rerunning the installer switches the links first. Both restart the running backend and retain its protection session |
+| Arch desktop or CLI package with the pacman repository | Configured repository | Run `sudo pacman -Syu`. Settings > About and `phala-ai update` show this command | Same as the AUR packages |
+| Arch desktop package without its repository | Version from `latest.json` | Settings > About directs users to `phala-ai update`, which verifies the package against the signed `SHA256SUMS` before `sudo pacman -U ./<file>` | `phala-ai update` restarts the backend after installation |
+| CLI-only DEB without its repository | Same | `phala-ai update` verifies the DEB against the release's signed `SHA256SUMS`, then runs `sudo apt install ./<file>` | `phala-ai update` restarts the backend after installation |
+| CLI-only RPM without its repository | Same | `phala-ai update` verifies the RPM against the signed `SHA256SUMS`, then runs `sudo rpm -U ./<file>` with the release key | As above |
+| CLI-only Arch without its repository | Same | `phala-ai update` verifies the package against the signed `SHA256SUMS`, then runs `sudo pacman -U ./<file>` | As above |
+| Homebrew formula | Homebrew tap | `phala-ai update` prints `brew upgrade private-ai-proxy` | Close any running processes before upgrading |
+| npm, pnpm, Bun, Yarn Classic | Version from `latest.json` | `phala-ai update` prints the manager’s global command. npm targets the prefix of the installed wrapper | As above |
+| Official Windows install script | Same | `phala-ai update` verifies the tagged installer and schedules it to run in the recorded install directory once the CLI exits | The installer stops the running backend in update mode, replaces the directory, and restarts protection with the saved session |
+| Official install script (macOS and Linux) | Same | `phala-ai update`, or **Install Update** in the [web UI](cli.md#updates-from-the-web-ui), which runs it, verifies and runs the target release's installer using the recorded install directory and existing command links. `phala-ai doctor` prints manual steps | `phala-ai update` stops the backend under the update locks. Rerunning the installer switches the links first. Both restart the running backend and retain its protection session |
 | Portable archive | Same | As above with the archive URL; extract it into a fresh directory | As above |
 | Mac App Store | App Store | App Store | MAS has no feed checks |
 | AppImage (legacy) | None | Unsupported; migrate to a native package manually | — |
@@ -746,7 +783,7 @@ restarted by the user or a client.
 
 The install scripts check whether the target CLI supports installer restarts.
 Earlier target releases, including 0.12.0, retain the original script behavior.
-The installer ends protection with `pap service stop`, and `pap start`
+The installer ends protection with `phala-ai service stop`, and `phala-ai start`
 turns protection back on. Installing without a running backend does not start one.
 
 The CLI reads the installer receipt before querying Linux package ownership
@@ -758,7 +795,7 @@ installs still use the selected feed and verified release package.
 Native package versions keep prereleases ordered before their stable release:
 DEB and RPM `x.y.z~beta.n` (RPM release `1`, no epoch) and Arch `x.y.zbeta.n`.
 [nfpm](https://nfpm.goreleaser.com/) packages the Native Shell runner,
-its adjacent nsh/ resources and PAP sidecars in /usr/lib/org.dstack.private-ai-proxy,
+its adjacent nsh/ resources and Phala sidecars in /usr/lib/org.dstack.private-ai-proxy,
 with command links in /usr/bin. Older desktop RPMs that shipped the DEB executable need a
 one-time [manual RPM upgrade](../../../docs/private-ai-proxy-install.md#verify-linux-packages).
 nfpm also builds the CLI packages (scripts/package-linux.mjs). It writes a
@@ -772,7 +809,7 @@ sorts a trailing letter segment before the release (`vercmp`). Every earlier pac
 Package managers can replace running executables on Linux and refuse files
 owned by another package. On supported distributions, the upgrade then
 restarts the active systemd user service. A backend outside that service
-keeps running its old build until it stops. Run `pap service restart` as
+keeps running its old build until it stops. Run `phala-ai service restart` as
 the owning user to switch it to the new build. Package metadata (name,
 maintainer, homepage and the desktop description) comes from the brand
 configuration, and every entry carries the commit time (or
@@ -782,7 +819,7 @@ Removing a package runs its uninstall cleanup, including when APT or DNF
 switches between the desktop and CLI packages. For each user the removal hook
 can reach, it unregisters the login service, stops protection, restores
 managed agent settings, and removes provider entries created by Phala
-. After switching, run `pap start` as the affected user, or open the
+. After switching, run `phala-ai start` as the affected user, or open the
 desktop app and choose **Start Protection** if protection is off. Reconnect
 any agents that should use protection. Cleanup failures are reported and do
 not block removal.
@@ -799,7 +836,7 @@ by tags fail until the armored public certificate is committed as
 `LINUX_SIGNING_KEY` is set to the unprotected armored export of
 just the signing subkey. Keep the primary secret key out of CI. The Linux jobs
 verify the subkey against the public certificate and clean up their temporary
-signing files. Test packages remain unsigned.
+signing files. Test packages from `desktop-build` remain unsigned.
 
 RPM updaters first look for the primary fingerprint in the RPM keyring. On
 older RPM versions, the updater derives the legacy key package name from the
@@ -831,7 +868,7 @@ environment `prod`, at `/linux-package-signing`.
    `latest.json` and removes those signature files.
 3. It hashes the published files, including the Arch signatures and CLI
    install scripts, into `SHA256SUMS`, then signs that file as `SHA256SUMS.asc`
-   before uploading the release.
+   before attesting and uploading the release.
 
 The OpenPGP signatures carry signing timestamps. Signed RPMs are
 not bit-reproducible even when package entry times are fixed.
@@ -1012,7 +1049,7 @@ OpenCode uses its file reference and OpenClaw its `singleValue` file SecretRef.
 Codex invokes `/bin/cat` with a separate absolute-path argument; Claude Code,
 Pi, Oh My Pi and Hermes use their existing credential-command contracts with a
 quoted `/bin/cat` path. DeepSeek Harness has no command or file reference, so its
-token is written into dsh's own owner-only credential store (see below). No external Agent launches a PAP executable or reads the
+token is written into dsh's own owner-only credential store (see below). No external Agent launches a Phala executable or reads the
 app container. The same transaction journal restores owned configuration,
 revokes tokens on disconnect/suspend, and rotates them on reconnect. In-memory
 proxy authority is withdrawn before restoration; restoration failures remain
@@ -1039,13 +1076,13 @@ earlier versions keep the cached list with this setting.
 Use **Claude Code 2.1.299 or later**. Its
 [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21299)
 fixes feature-flag, startup, fast-mode, profile, feedback and managed-settings
-requests carrying a gateway API key to Anthropic. PAP's `apiKeyHelper` token
+requests carrying a gateway API key to Anthropic. Phala's `apiKeyHelper` token
 was affected: the official 2.1.283 binary resolves the helper's cached output
 through its shared API-key reader, which supplies `x-api-key` to the feature-flag
 client at the fixed `https://api.anthropic.com/` host. That code could send the
 local proxy token outside the gateway. This is a source finding, not evidence
 that any particular installation transmitted it. The exposed value would be a
-random, revocable local agent token; the upstream provider key stays in PAP's
+random, revocable local agent token; the upstream provider key stays in Phala's
 backend and is never supplied to Claude Code.
 
 The setting reduces background traffic; it does not replace the upstream fix.

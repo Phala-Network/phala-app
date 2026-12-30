@@ -380,8 +380,10 @@ function checkDoctor() {
 }
 
 function checkAliases() {
-  for (const alias of ["private-ai-proxy", "pap", "aci"]) {
-    const expected = `private-ai-proxy ${version}`;
+  // Published releases up to 0.17.0 have no phala-ai command.
+  const published = tag || fromTag === `desktop-v${version}`;
+  for (const alias of ["private-ai-proxy", "pap", "aci", ...(published ? [] : ["phala-ai"])]) {
+    const expected = `${alias === "phala-ai" ? alias : "private-ai-proxy"} ${version}`;
     if (windows) {
       const extension = alias === "private-ai-proxy" ? "exe" : "cmd";
       const found = run("where.exe", [alias]).split(/\r?\n/)[0];
@@ -450,8 +452,8 @@ async function uninstall() {
     }
   }
   assert.ok(!backendPid || !processExists(backendPid), "The installed backend process survived uninstall");
-  for (const name of windows ? [commandName, "pap.cmd", "aci.cmd", "private-ai-proxy-service.exe", "private-ai-proxy-helper.exe", desktopName]
-    : [commandName, "pap", "aci"]) {
+  for (const name of windows ? [commandName, "phala-ai.cmd", "pap.cmd", "aci.cmd", "private-ai-proxy-service.exe", "private-ai-proxy-helper.exe", desktopName]
+    : [commandName, "phala-ai", "pap", "aci"]) {
     assert.ok(!exists(path.join(commands, name)), `Uninstall left the ${name} command or executable`);
   }
   if (windows) {

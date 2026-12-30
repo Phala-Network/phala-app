@@ -66,7 +66,7 @@ const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_LIMIT: usize = 4;
 const SUPERVISION_RECHECK: Duration = Duration::from_secs(10);
 const STARTUP_IN_PROGRESS: &str = "Background service startup or an update is already in progress.";
-const OTHER_BUILD: &str = "A background service of another Phala version is running. Run pap service start to replace it.";
+const OTHER_BUILD: &str = "A background service of another Phala version is running. Run phala-ai service start to replace it.";
 const OTHER_INSTALLATION: &str = "The running background service belongs to another installation. Update it through its owning package manager.";
 /// A package manager updated this installation while an older client was
 /// open: the newer backend stays, and only restarting the client catches up.
@@ -243,7 +243,7 @@ impl Client {
                 ),
                 Ok(false) => Some(crate::launch::spawn_background()?),
                 Err(error) if mode == StartMode::AppStartup => {
-                    tracing::warn!("Cannot start the PAP login service: {error}");
+                    tracing::warn!("Cannot start the Phala login service: {error}");
                     Some(crate::launch::spawn_background()?)
                 }
                 Err(error) => return Err(error),
@@ -316,10 +316,10 @@ impl Client {
                 return Err(match diagnostic {
                     Some(diagnostic) => {
                         format!(
-                            "Background service readiness timed out: {diagnostic}. Run pap doctor."
+                            "Background service readiness timed out: {diagnostic}. Run phala-ai doctor."
                         )
                     }
-                    None => "Background service readiness timed out. Run pap doctor.".into(),
+                    None => "Background service readiness timed out. Run phala-ai doctor.".into(),
                 });
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -365,7 +365,7 @@ impl Client {
                     client.states.send_replace(state);
                 }
                 Err(error) => {
-                    tracing::error!("Cannot start the PAP backend: {error}");
+                    tracing::error!("Cannot start the Phala backend: {error}");
                     client.report_disconnect(error);
                 }
             }
@@ -426,7 +426,7 @@ impl Client {
                 if let Err(error) =
                     Self::restart_detached(&mut recovering, &mut attempts, &mut supervised_until)
                 {
-                    tracing::warn!("Cannot recover the PAP backend: {error}");
+                    tracing::warn!("Cannot recover the Phala backend: {error}");
                 }
             }
             drop(client);
@@ -724,7 +724,7 @@ impl Client {
             })?;
         let hint = agent_environment_hint(name, version.supervised == Some(true));
         Some(format!(
-            "{name} is set in one environment only. PAP cannot verify that {} uses the same configuration in this session. {hint}",
+            "{name} is set in one environment only. Phala cannot verify that {} uses the same configuration in this session. {hint}",
             agent.name()
         ))
     }
@@ -764,7 +764,7 @@ impl Client {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::Quit)
     }
 
-    /// Stops this installation for an uninstall, removing PAP-created agent
+    /// Stops this installation for an uninstall, removing Phala-created agent
     /// provider entries while restoring the rest of each configuration.
     pub fn shutdown_installed_for_uninstall(&self) -> Result<(), String> {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::Uninstall)
@@ -847,7 +847,7 @@ impl Client {
 
     /// Moves a detached backend to its enabled login service. Checking the
     /// manager and replacing the process share the startup gate so another
-    /// PAP command cannot make the same handoff a second time.
+    /// Phala command cannot make the same handoff a second time.
     pub fn handoff_to_supervisor(&self) -> Result<bool, String> {
         let data = crate::paths::app_data_dir()?;
         let _startup = acquire_startup(&data, STARTUP_GATE_WAIT, crate::lock::startup)?;
@@ -1190,11 +1190,11 @@ fn http_error(error: hyper::Error) -> io::Error {
 
 pub fn agent_environment_hint(name: &str, supervised: bool) -> String {
     if supervised && cfg!(target_os = "linux") {
-        format!("Match {name} in the systemd user environment (environment.d), then run pap service restart.")
+        format!("Match {name} in the systemd user environment (environment.d), then run phala-ai service restart.")
     } else if supervised && cfg!(target_os = "macos") {
-        format!("Match {name} in the launchd environment, then run pap service restart. launchctl setenv lasts only for the current login.")
+        format!("Match {name} in the launchd environment, then run phala-ai service restart. launchctl setenv lasts only for the current login.")
     } else {
-        format!("Run pap service restart from a shell with the desired {name} setting, then retry.")
+        format!("Run phala-ai service restart from a shell with the desired {name} setting, then retry.")
     }
 }
 
@@ -1292,7 +1292,7 @@ fn connection_error(error: io::Error) -> String {
     }
     match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-            "Background service is not running. Run pap service start.".into()
+            "Background service is not running. Run phala-ai service start.".into()
         }
         io::ErrorKind::PermissionDenied => {
             "Management endpoint access denied. Use the same OS user as the background service.".into()
@@ -1305,7 +1305,7 @@ fn connection_error(error: io::Error) -> String {
             "Incompatible or invalid management protocol. Update the client and background service together."
                 .into()
         }
-        _ => "Management connection failed. Run pap doctor; do not automatically retry mutations."
+        _ => "Management connection failed. Run phala-ai doctor; do not automatically retry mutations."
             .into(),
     }
 }

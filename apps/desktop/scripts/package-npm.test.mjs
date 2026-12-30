@@ -95,7 +95,7 @@ test("packs a thin wrapper and a native package that execute together", {
     );
     assert.deepEqual(
       tarballFiles(wrapperTarball).sort(),
-      ["package/LICENSE", "package/README.md", "package/bin/aci.cjs", "package/bin/private-ai-proxy.cjs", "package/package.json"],
+      ["package/LICENSE", "package/README.md", "package/bin/aci.cjs", "package/bin/phala-ai.cjs", "package/bin/private-ai-proxy.cjs", "package/package.json"],
     );
 
     // A wrapper installed with --omit=optional has no platform version.
@@ -121,6 +121,7 @@ test("packs a thin wrapper and a native package that execute together", {
     await symlink(process.execPath, native);
     const argv0 = (entry) => execFileSync(process.execPath, [path.join(wrapperDirectory, "bin", entry), "-p", "process.argv0"], { encoding: "utf8" });
     assert.equal(argv0("aci.cjs"), "aci\n");
+    assert.equal(argv0("phala-ai.cjs"), "phala-ai\n");
     assert.equal(argv0("private-ai-proxy.cjs"), "private-ai-proxy\n");
 
     // A platform version left behind by an incomplete update must not run.
@@ -132,7 +133,7 @@ test("packs a thin wrapper and a native package that execute together", {
     });
     assert.equal(mismatched.status, 1);
     assert.match(mismatched.stderr, /private-ai-proxy@1\.2\.3-linux-x64, expected 1\.2\.3-beta\.4-linux-x64/);
-    assert.match(mismatched.stderr, /Stop any running private-ai-proxy processes\. Reinstall private-ai-proxy@1\.2\.3-beta\.4 with optional dependencies enabled/);
+    assert.match(mismatched.stderr, /Stop any running Phala processes\. Reinstall private-ai-proxy@1\.2\.3-beta\.4 with optional dependencies enabled/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -110,7 +110,7 @@ const ABOUT: ReadonlyArray<{ target: AboutLink; label: string }> = [
   { target: "github", label: "GitHub" },
 ];
 
-/** The pap command, the settings file, diagnostics and reset. */
+/** The phala-ai command, the settings file, diagnostics and reset. */
 export function Advanced(): JSX.Element {
   const ops = operation();
   const locked = () => !backendConnected() || protectionPending() || state().status === "verifying" || agentsView.changing();
@@ -118,7 +118,7 @@ export function Advanced(): JSX.Element {
     const kept = [
       "Profiles and their credentials", "the Local API token", "usage history",
       ...capabilities.notifications ? ["system notification permission"] : [],
-      ...capabilities.cliRegistration ? ["the pap command"] : [],
+      ...capabilities.cliRegistration ? ["the phala-ai command"] : [],
     ];
     const web = capabilities.webUi ? " The web UI turns off and its password is removed." : "";
     const confirmed = await confirm({
@@ -167,10 +167,10 @@ function CliCommand(): JSX.Element {
     const directory = parentDirectory(current.commandPath);
     if (current.systemManaged) return `Managed by the system package at ${directory}.`;
     if (!current.installed) return `Default location: ${directory}`;
-    return current.onPath ? `Installed at ${directory}. This app can run pap; your terminal’s PATH may differ.` : `Installed at ${directory}. Add this directory to your terminal’s PATH.`;
+    return current.onPath ? `Installed at ${directory}. This app can run ${current.command}; your terminal’s PATH may differ.` : `Installed at ${directory}. Add this directory to your terminal’s PATH.`;
   };
   return <>
-    <Row title="pap command" description={description()}>
+    <Row title={`${registration()?.command ?? "phala-ai"} command`} description={description()}>
       <If when={registration() && !registration()?.systemManaged}>
         <Button label={ops.busy() ? "Working…" : registration()?.installed ? "Remove" : "Install"} loading={ops.busy()} onPress={() => void ops.run(async () => {
           const current = registration();

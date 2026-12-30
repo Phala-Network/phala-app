@@ -33,7 +33,9 @@ for (const alias of aliases) {
   const aliasVersion = process.platform === "win32"
     ? execFileSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `""${path.join(aliasDirectory, `${alias}.cmd`)}" --version"`], { encoding: "utf8", timeout: 10_000, windowsVerbatimArguments: true })
     : execFileSync(path.join(aliasDirectory, alias), ["--version"], { encoding: "utf8", timeout: 10_000 });
-  assert.equal(aliasVersion.trim(), version, `${alias} must resolve to the canonical CLI`);
+  // Only phala-ai names itself; scripts compare the older names' line.
+  const expected = alias === "phala-ai" ? `${alias} ${expectedVersion}` : version;
+  assert.equal(aliasVersion.trim(), expected, `${alias} must resolve to the canonical CLI`);
 }
 
 const execute = promisify(execFile);

@@ -1,4 +1,4 @@
-//! `private-ai-proxy serve`: a local verifying proxy that fails closed on the attested
+//! `phala-ai serve`: a local verifying proxy that fails closed on the attested
 //! service.
 //!
 //! Startup verifies `<base-url>` (spec 9.1) and refuses to listen unless
@@ -66,7 +66,7 @@ use report::{
 const DISCONNECT_DRAIN_GRACE: Duration = Duration::from_secs(3);
 
 /// Headers that select E2EE v2, v2.1, or the legacy encrypted transport.
-/// `private-ai-proxy serve` exposes a plaintext local API, so even a partial encrypted
+/// `phala-ai serve` exposes a plaintext local API, so even a partial encrypted
 /// request is rejected instead of being forwarded or silently downgraded.
 const E2EE_REQUEST_HEADERS: &[&str] = &[
     "x-signing-algo",
@@ -540,13 +540,13 @@ impl ProxyState {
         let current_pins = self.client.pinned_spkis(&self.host);
         if !stale_pins.is_empty() && stale_pins != current_pins {
             tracing::info!(
-                "private-ai-proxy serve: re-verified after {change}; TLS pin {} -> {}; \
+                "phala-ai serve: re-verified after {change}; TLS pin {} -> {}; \
                  resuming forwards",
                 stale_pins.join(","),
                 current_pins.join(",")
             );
         } else {
-            tracing::info!("private-ai-proxy serve: re-verified after {change}; resuming forwards");
+            tracing::info!("phala-ai serve: re-verified after {change}; resuming forwards");
         }
         Ok(())
     }
@@ -640,7 +640,7 @@ async fn run_inner(args: ServeArgs) -> Result<i32, String> {
             "every inference demands verified serving (provider.aci_verified, spec 5.3)."
         };
         let startup = format!(
-            "\nprivate-ai-proxy serve: proxying {base} on {proxy} (plain HTTP)\n\
+            "\nphala-ai serve: proxying {base} on {proxy} (plain HTTP)\n\
              forwarding every method and path; Authorization passed through unchanged; every \
              upstream hop pinned to the attested TLS key; each POST response's receipt id and \
              body digests recorded; responses stream immediately and receipts are audited after delivery.\n\
@@ -654,7 +654,7 @@ async fn run_inner(args: ServeArgs) -> Result<i32, String> {
         // Keep serving when stdout is closed.
         if let Err(error) = write_stdout(startup.as_bytes()) {
             tracing::warn!(
-                "private-ai-proxy serve: cannot write startup message: {}",
+                "phala-ai serve: cannot write startup message: {}",
                 safe(&error)
             );
         }
@@ -1001,7 +1001,7 @@ async fn proxy_inference(
         tracing::warn!("!! POST {path} -> 400 E2EE request rejected by plaintext local API");
         return text_response(
             StatusCode::BAD_REQUEST,
-            "private-ai-proxy serve accepts plaintext requests only; remove E2EE request headers\n",
+            "phala-ai serve accepts plaintext requests only; remove E2EE request headers\n",
         );
     }
 
@@ -1059,7 +1059,7 @@ async fn proxy_inference(
         match derive_policy_pins(&state).await {
             Ok(pins) if !pins.is_empty() && pins != active_pins => {
                 tracing::warn!(
-                    "private-ai-proxy serve: pinned sessions refused (412); policy re-accepted {} current \
+                    "phala-ai serve: pinned sessions refused (412); policy re-accepted {} current \
                      session(s), retrying",
                     pins.len()
                 );
@@ -1076,7 +1076,9 @@ async fn proxy_inference(
                 {
                     Ok(prepared) => prepared,
                     Err(reason) => {
-                        tracing::warn!("private-ai-proxy serve: refreshed session policy rejected request: {reason}");
+                        tracing::warn!(
+                            "phala-ai serve: refreshed session policy rejected request: {reason}"
+                        );
                         // The first send already reached the service.
                         let mut refused =
                             text_response(StatusCode::BAD_REQUEST, format!("{reason}\n"));
@@ -1097,7 +1099,7 @@ async fn proxy_inference(
             Ok(_) => {}
             Err(e) => {
                 tracing::warn!(
-                    "private-ai-proxy serve: policy pin refresh after 412 failed: {}",
+                    "phala-ai serve: policy pin refresh after 412 failed: {}",
                     safe(&e)
                 )
             }
@@ -1114,7 +1116,7 @@ async fn proxy_inference(
     let local_policy_applied = prepared.policy.local_policy_applied;
     let request_digest = BodyDigest::of(&prepared.body);
     // §9.3(6): the pinned ids ride along so the asynchronous audit enforces
-    // the same membership rule as `private-ai-proxy send --session`.
+    // the same membership rule as `phala-ai send --session`.
     let pinned_sessions = prepared.policy.pinned_sessions;
     let requires_verified = prepared.policy.requires_verified;
     let audit_bearer = bearer_token(&headers);
@@ -1413,7 +1415,7 @@ async fn derive_policy_pins(state: &ProxyState) -> Result<Vec<String>, String> {
             .await?;
     for rejected in audited.iter().filter(|session| !session.accepted()) {
         tracing::warn!(
-            "private-ai-proxy serve: session {} rejected ({})",
+            "phala-ai serve: session {} rejected ({})",
             safe(&rejected.session_id),
             safe(&match &rejected.audit {
                 Err(e) => e.clone(),

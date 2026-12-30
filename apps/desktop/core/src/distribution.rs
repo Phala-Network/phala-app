@@ -7,6 +7,10 @@ use serde::Deserialize;
 
 pub const CLI: &str = "private-ai-proxy";
 
+/// The alias added after 0.17.0. Another program's file under this name is
+/// left alone and never blocks an update, a registration or its removal.
+pub const PHALA_AI: &str = "phala-ai";
+
 #[derive(Deserialize)]
 struct Distribution {
     binaries: IndexMap<String, String>,

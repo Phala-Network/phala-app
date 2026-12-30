@@ -11,7 +11,7 @@ The installer CLI reads Cargo metadata from `src-tauri`. Its dependency-free lib
 - **Windows** Run `npm run dist -- --bundles nsis`. The installer lands under `target/nsh/direct/release/bundle/nsis`. Passive upgrade tests reuse the staged runner and `target/nsh/direct/release/nsh.bundle.json` to include the NSH bytecode and assets.
 - **Linux** Run `npm run dist -- --bundles deb,rpm` with nfpm, GTK 4.14+ and WebKitGTK 6 development packages installed. Native Ubuntu 24.04 x64 and arm64 jobs enforce a glibc 2.39 baseline. The release workflow prepares signing material before packaging. nfpm writes the DEB, RPM and Arch package directly under `release/` and signs the RPM before the updater signer signs the final DEB and RPM. The CLI package step shares the release key. The workflow removes signing material after both builds.
 
-Direct releases use PAP's channel-specific desktop feeds and updater signatures. Keep the NSH updater unset in `nsh.json`. The host must determine the installed Linux package type from package ownership because the NSH runner carries no Tauri bundle marker.
+Direct releases use Phala's channel-specific desktop feeds and updater signatures. Keep the NSH updater unset in `nsh.json`. The host must determine the installed Linux package type from package ownership because the NSH runner carries no Tauri bundle marker.
 
 ## References
 

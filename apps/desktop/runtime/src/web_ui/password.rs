@@ -3,7 +3,7 @@
 //! When none is set the service generates one from the OS random source, as
 //! code-server does on first run, and keeps it in the owner-only
 //! `credentials.toml` next to the other secrets, so the desktop app and
-//! `pap web-ui password show` can show it like the Local API key. Settings
+//! `phala-ai web-ui password show` can show it like the Local API key. Settings
 //! reads, state snapshots and diagnostics omit it. Earlier versions kept only
 //! an Argon2id hash of a chosen password; such a hash keeps signing in until a
 //! new password replaces it. Length is the only rule for a chosen password

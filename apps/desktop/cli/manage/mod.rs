@@ -82,7 +82,7 @@ pub fn run(global: &Global, action: &Action) -> Result<(), CallError> {
         } => {
             if !client.is_running()? {
                 return Err(
-                    "Background service is not running. Run pap stop --offline to restore agents without it."
+                    "Background service is not running. Run phala-ai stop --offline to restore agents without it."
                         .into(),
                 );
             }
@@ -97,7 +97,7 @@ pub fn run(global: &Global, action: &Action) -> Result<(), CallError> {
         Action::Models { command } => {
             if !client.is_running()? {
                 return Err(
-                    "Background service is not running. Run pap start to verify the service and enable protection."
+                    "Background service is not running. Run phala-ai start to verify the service and enable protection."
                         .into(),
                 );
             }
@@ -107,7 +107,7 @@ pub fn run(global: &Global, action: &Action) -> Result<(), CallError> {
                 client.state()?
             };
             let mut catalog = state.catalog.ok_or(
-                "No verified model catalog. Run pap start to start and verify protection.",
+                "No verified model catalog. Run phala-ai start to start and verify protection.",
             )?;
             match command {
                 Models::List { kind, search, .. } => {
@@ -151,7 +151,7 @@ pub fn run(global: &Global, action: &Action) -> Result<(), CallError> {
             Registration::Status => value(install::status()?)?,
             Registration::Install { directory } => value(install::install(directory.clone())?)?,
             Registration::Uninstall { directory } => {
-                confirm(global, "Unregister the pap command?")?;
+                confirm(global, "Unregister the phala-ai command?")?;
                 value(install::uninstall(directory.clone())?)?
             }
         },
@@ -225,7 +225,7 @@ fn start_with_supervision(
                     state = start(client, profile, timeout)?;
                 }
                 if !global.json && (newly_enabled || moved) {
-                    eprintln!("Protection now resumes at login and after a crash using the service manager's environment (pap service disable turns that off).");
+                    eprintln!("Protection now resumes at login and after a crash using the service manager's environment (phala-ai service disable turns that off).");
                 }
                 None
             }
@@ -256,7 +256,7 @@ fn watch_status(global: &Global) -> Result<(), CallError> {
             Watched::State(state) => *state,
             Watched::Busy => {
                 if !std::mem::replace(&mut waiting, true) {
-                    eprintln!("pap: every event stream of the background service is in use; waiting for one to close");
+                    eprintln!("phala-ai: every event stream of the background service is in use; waiting for one to close");
                 }
                 return true;
             }
@@ -371,7 +371,7 @@ fn service(client: &Client, global: &Global, command: &Service) -> Result<Value,
             if cfg!(windows) && *for_uninstall {
                 confirm(
                     global,
-                    "Stop the background service and remove PAP-created agent providers?",
+                    "Stop the background service and remove Phala-created agent providers?",
                 )?;
                 uninstall_cleanup(client)?;
                 return Ok(json!({"startAtLogin": false}));
@@ -379,7 +379,7 @@ fn service(client: &Client, global: &Global, command: &Service) -> Result<Value,
             if *for_uninstall {
                 confirm(
                     global,
-                    "Stop the background service and remove PAP-created agent providers?",
+                    "Stop the background service and remove Phala-created agent providers?",
                 )?;
                 let cleanup = uninstall_cleanup(client);
                 let supervisor = supervisor::unregister();
@@ -485,7 +485,7 @@ fn start(client: &Client, profile: Option<&str>, timeout: u64) -> Result<Value, 
         return Err("Profile selection was changed by another client.".into());
     }
     if state.profiles.is_empty() {
-        return Err("No profile yet. Sign in with pap profiles login <id>, or add a provider and API key with pap profiles add.".into());
+        return Err("No profile yet. Sign in with phala-ai profiles login <id>, or add a provider and API key with phala-ai profiles add.".into());
     }
     if !state.api_key_saved {
         if let Some(profile) = state
@@ -496,7 +496,7 @@ fn start(client: &Client, profile: Option<&str>, timeout: u64) -> Result<Value, 
             return Err(missing_profile_credential(profile).into());
         }
         return Err(
-            "The active profile has no saved credential. Inspect pap profiles list.".into(),
+            "The active profile has no saved credential. Inspect phala-ai profiles list.".into(),
         );
     }
     let settled = |state: &AppState| !state.configuration_verification;
@@ -534,7 +534,7 @@ fn start(client: &Client, profile: Option<&str>, timeout: u64) -> Result<Value, 
             _ => return Err(unverified(&state)),
         }
         if Instant::now() >= deadline {
-            return Err("Verification wait timed out; the background service may still be verifying. Inspect pap status before retrying.".into());
+            return Err("Verification wait timed out; the background service may still be verifying. Inspect phala-ai status before retrying.".into());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -547,7 +547,7 @@ fn missing_profile_credential(profile: &ConfidentialProfile) -> String {
         ("account credential", "login")
     };
     format!(
-        "No saved {credential} for {}. Run pap profiles {command} {}.",
+        "No saved {credential} for {}. Run phala-ai profiles {command} {}.",
         profile.name, profile.id
     )
 }
@@ -556,14 +556,14 @@ fn missing_profile_credential(profile: &ConfidentialProfile) -> String {
 /// typed as a verification failure when the service did not pass.
 fn unverified(state: &AppState) -> CallError {
     let Some(error) = &state.error else {
-        return "Protection did not become verified. Inspect pap status.".into();
+        return "Protection did not become verified. Inspect phala-ai status.".into();
     };
     let mut message = format!("Protection did not become verified. {error}");
     if state.reconnecting {
         if !message.ends_with('.') {
             message.push('.');
         }
-        message.push_str(" The background service keeps retrying until pap stop.");
+        message.push_str(" The background service keeps retrying until phala-ai stop.");
     }
     if state.verification_failed {
         CallError::Api(protocol::Error::new(
@@ -596,7 +596,7 @@ fn restore_agents_offline(client: &Client, purge_provider: bool) -> Result<Value
 fn profiles(client: &Client, global: &Global, command: &Profiles) -> Result<Value, CallError> {
     const SAVE: &str = "Save this profile? This selects it as active and may restart protection.";
     const DUPLICATE_ID: &str =
-        "Profile ID already exists. Use pap profiles verify to update its credential.";
+        "Profile ID already exists. Use phala-ai profiles verify to update its credential.";
     let find = |profiles: Vec<ConfidentialProfile>, id: &str| {
         profiles
             .into_iter()
@@ -938,9 +938,9 @@ fn agent_change(
     // Success would mean the agent is routed; it still uses its own provider.
     if connect && status.recorded && !status.connected {
         let next = if client.state()?.session_active {
-            "protection is not verified yet; it is applied once it is (pap status shows why)"
+            "protection is not verified yet; it is applied once it is (phala-ai status shows why)"
         } else {
-            "protection is off; run pap start to route it through the Local API"
+            "protection is off; run phala-ai start to route it through the Local API"
         };
         return Err(format!(
             "Saved, but not applied, so {} still uses its own provider: {next}.",
@@ -1163,7 +1163,7 @@ fn web_ui_password(
         WebUiPassword::Show => {
             confirm(global, "Reveal the web UI password on stdout?")?;
             let password = client.call(rpc::GetWebUiPassword)?.ok_or(
-                "An earlier version saved only a hash of this password, so it cannot be shown. Run `pap web-ui password rotate` to replace it.",
+                "An earlier version saved only a hash of this password, so it cannot be shown. Run `phala-ai web-ui password rotate` to replace it.",
             )?;
             Ok(json!({ "password": password }))
         }
@@ -1230,7 +1230,7 @@ fn open_web_ui(client: &Client, global: &Global) -> Result<Value, CallError> {
     let mut status = client.state()?.web_ui;
     if !status.enabled {
         if !global.yes && !global.interactive() {
-            return Err("The web UI is off. Enable it with `pap settings set web-ui.enabled true`, or rerun with --yes.".into());
+            return Err("The web UI is off. Enable it with `phala-ai settings set web-ui.enabled true`, or rerun with --yes.".into());
         }
         confirm(
             global,
@@ -1551,7 +1551,7 @@ fn read_key(global: &Global, stdin: bool) -> Result<String, String> {
     if stdin {
         if io::stdin().is_terminal() {
             return Err(
-                "Refusing to read a credential from a terminal with --key-stdin; pipe it in, or use `pap profiles verify <id> --replace-key` for a hidden prompt."
+                "Refusing to read a credential from a terminal with --key-stdin; pipe it in, or use `phala-ai profiles verify <id> --replace-key` for a hidden prompt."
                     .into(),
             );
         }
@@ -1726,7 +1726,7 @@ mod tests {
         assert_eq!(error.code, protocol::ErrorCode::ServiceVerificationFailed);
         assert_eq!(
             error.message,
-            "Protection did not become verified. Service verification failed: id-6 … protection stays off. The background service keeps retrying until pap stop."
+            "Protection did not become verified. Service verification failed: id-6 … protection stays off. The background service keeps retrying until phala-ai stop."
         );
         // A connection failure is not a verification result.
         state.verification_failed = false;
@@ -1751,7 +1751,7 @@ mod tests {
 
     #[test]
     fn start_supervision_notice_uses_stderr_for_human_output_and_json_for_machine_output() {
-        let notice = "Automatic supervision was skipped because CODEX_HOME is set. Run `pap service enable` to use the service manager's environment; configure those variables there.";
+        let notice = "Automatic supervision was skipped because CODEX_HOME is set. Run `phala-ai service enable` to use the service manager's environment; configure those variables there.";
         let mut json_state = json!({"status": "verified"});
         assert!(apply_supervision_notice(true, &mut json_state, notice.into()).is_none());
         assert_eq!(json_state["supervisionNotice"], notice);
@@ -1783,7 +1783,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(missing_profile_credential(&profile).contains("pap profiles verify work"));
+        assert!(missing_profile_credential(&profile).contains("phala-ai profiles verify work"));
         profile.auth = ProfileAuth::OAuth {
             account_id: "account".into(),
             account_name: None,
@@ -1792,6 +1792,6 @@ mod tests {
             funding: None,
             overflow_to_credits: None,
         };
-        assert!(missing_profile_credential(&profile).contains("pap profiles login work"));
+        assert!(missing_profile_credential(&profile).contains("phala-ai profiles login work"));
     }
 }

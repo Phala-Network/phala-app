@@ -39,7 +39,7 @@ pub enum Command {
     #[command(
         about = "Run system curl with the attested TLS key pinned",
         long_about = "Verify the target's ACI service (fail closed), then run the system curl \
-                 with the attested TLS key pinned. Exits 125 when pap refuses the request, \
+                 with the attested TLS key pinned. Exits 125 when phala-ai refuses the request, \
                  otherwise with curl's exit code."
     )]
     Curl(CurlArgs),
@@ -303,7 +303,7 @@ pub struct CurlArgs {
         allow_hyphen_values = true,
         value_name = "CURL_ARG",
         help = "Supported request options passed to system curl. Put them after `--`; \
-                pap owns the URL and transport-security options"
+                phala-ai owns the URL and transport-security options"
     )]
     pub curl_args: Vec<OsString>,
 }

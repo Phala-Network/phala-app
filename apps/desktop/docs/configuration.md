@@ -17,7 +17,7 @@ AWS CLI's `credentials`. Keys are kebab-case, like
 [Cargo's configuration](https://doc.rust-lang.org/cargo/reference/config.html),
 [`Tauri.toml`](https://v2.tauri.app/develop/configuration-files/) and
 [Helix](https://docs.helix-editor.com/configuration.html).
-[`pap settings`](cli.md#settings) names each key by its dotted path in the file,
+[`phala-ai settings`](cli.md#settings) names each key by its dotted path in the file,
 such as `web-ui.port`.
 
 ```toml
@@ -55,7 +55,7 @@ When you save a key or sign in, the service writes a `[profiles.work.target]`
 section beside the key in `credentials.toml`. It records the provider and
 normalized URL, plus the account, organization and workspace IDs when present.
 If a save is interrupted or the files are synced separately, the service
-withholds a mismatched key and reports the profile in `pap settings show`.
+withholds a mismatched key and reports the profile in `phala-ai settings show`.
 Restore the matching profile or save the intended endpoint and key together
 (or sign in again). Account cleanup for the affected profile waits until the
 files agree. If the profile is missing, the service ignores its bound key
@@ -101,7 +101,7 @@ the background service a different settings directory depending on how it was st
 App data follows each platform's convention (Tauri's `app_data_dir`). The Mac
 App Store build is sandboxed and cannot write the real home directory, so its
 settings stay in the `Config` subdirectory of its container's app directory.
-`pap settings show` prints the paths in use.
+`phala-ai settings show` prints the paths in use.
 
 Home lookup prefers `USERPROFILE` on Windows and `HOME` elsewhere, then the
 other variable. When neither is set, it uses the operating system's user
@@ -132,13 +132,13 @@ Overrides follow the existing `PRIVATE_AI_PROXY_*` variables:
 
 ## Editing
 
-The desktop app, the web UI and `pap settings set` all change settings through
+The desktop app, the web UI and `phala-ai settings set` all change settings through
 the background service, which edits the files in place with `toml_edit`, as
 `cargo add` edits `Cargo.toml`: only keys whose values changed are rewritten,
 so comments, key order and formatting survive. A new `config.toml` starts with
 a comment header and a `#:schema ./config.schema.json` directive, so editors
 that use taplo (Even Better TOML in VS Code, Zed, Helix and others) complete
-and validate keys. `pap settings schema` prints the same schema.
+and validate keys. `phala-ai settings schema` prints the same schema.
 
 You can also edit either file by hand. The service watches the settings
 directory (debounced, like Alacritty and Zed watch theirs) and applies saved
@@ -150,7 +150,7 @@ app reapplies appearance and notification preferences.
 A key the app does not know (a typo, or a key from a newer version) is
 ignored and reported as a warning with its position
 (`config.toml:4:17: web-ui.listenAddress: unknown key, ignored`) in Settings,
-`pap settings show`, `pap status` and `pap doctor`; the rest of the file
+`phala-ai settings show`, `phala-ai status` and `phala-ai doctor`; the rest of the file
 applies. This is Cargo's "unused config key" warning, collected the same way
 (with `serde_ignored`), and matches Alacritty and VS Code, which also warn about
 unknown settings instead of rejecting the file.
@@ -161,7 +161,7 @@ is silently ignored and dropped on the next settings write.
 An edit that does not parse or validate is not applied: the previous settings
 stay in effect, and the error, with file, line and column
 (`config.toml:3:8: invalid type: string "x", expected u16`), is shown in
-Settings, `pap settings show`, `pap status` and `pap doctor`. Errors about
+Settings, `phala-ai settings show`, `phala-ai status` and `phala-ai doctor`. Errors about
 `credentials.toml` name the position and key but never quote a value. While a
 file is invalid, the app refuses to write it rather than replacing your edit;
 fix and save it again. If a file is already invalid when the service starts,
@@ -194,7 +194,7 @@ GNOME's Style setting). Choose `light` or `dark` for a fixed appearance.
 
 ## Update channel
 
-Set `update-channel` to `stable` or `beta` with `pap settings set`, or choose the
+Set `update-channel` to `stable` or `beta` with `phala-ai settings set`, or choose the
 channel in desktop settings. Direct installations default to the channel of
 the installed build. Installations with an APT, DNF, Zypper, or pacman
 repository follow the channel configured in the package manager. See
@@ -225,7 +225,7 @@ granting access only to you, LocalSystem and Administrators (what
 so it stays owner-only even when `PRIVATE_AI_PROXY_CONFIG_DIR` points outside
 your profile. Every write replaces the file with one that is owner-only before
 it moves into place, whatever the permissions of the file it replaces, so
-there is no moment when another user can read it; `pap doctor` warns when
+there is no moment when another user can read it; `phala-ai doctor` warns when
 another user can read the file, on every platform. `local-state.json` in the
 app data directory gets the same treatment, and so do agent tokens, which are
 owner-only from the moment they are created. Neither file is ever shown by the app:
@@ -263,24 +263,24 @@ helper's DACL may grant modification rights only to those principals.
   while protection is running. Reconnect projects the recorded settings again,
   and Disconnect or stopping protection restores the saved configuration
   while keeping a default model you selected from another provider.
-  PAP accepts JSON with comments and trailing commas in both OpenCode
+  Phala accepts JSON with comments and trailing commas in both OpenCode
   `opencode.json` and `opencode.jsonc` files.
   The CLI and desktop app supply PATH and the selected agent's configuration
-  overrides when connecting. PAP validates the paths and saves the snapshot
+  overrides when connecting. Phala validates the paths and saves the snapshot
   with the connection for reuse when protection resumes. Browser connections
   use the background service's environment, including any previously saved settings.
   The snapshot excludes inline OpenCode config and the dsh token.
-  PAP probes OpenCode on the saved PATH, then on the background service's PATH. On
+  Phala probes OpenCode on the saved PATH, then on the background service's PATH. On
   Windows, command lookup uses PATHEXT, including npm's `opencode.cmd` shim.
-  On macOS and Linux, PAP checks executable ownership and permissions before
+  On macOS and Linux, Phala checks executable ownership and permissions before
   probing. A probe that reports OpenCode 2 selects `providers`. OpenCode 1
   selects `provider`, which both majors read. If OpenCode is missing, the
   probe fails, or OpenCode reports another major, a new connection uses
   `provider` and an existing connection keeps its recorded shape. In a
-  scoped Agent Home, PAP skips executable discovery and
+  scoped Agent Home, Phala skips executable discovery and
   uses `providers` when the file has a `providers` or `policies` key. It
   uses `provider` otherwise.
-  Reconnecting moves the PAP entry when the shape changes and preserves
+  Reconnecting moves the Phala entry when the shape changes and preserves
   other providers.
   Oh My Pi keeps its model and settings files in its native configuration tree after [`omp config init-xdg`](https://github.com/can1357/oh-my-pi/blob/49dc75e819b075b9dccdb6bce5e2100195f85a00/packages/coding-agent/src/cli/commands/init-xdg.ts).
   In Oh My Pi's companion `config.yml` or `config.yaml`, a global
@@ -350,14 +350,14 @@ helper's DACL may grant modification rights only to those principals.
   them to the new address, unless the background service has not verified a catalog since
   it started; then they keep the previous address, where the Local API no
   longer listens, until verification projects them again.
-  Stopping protection, Stop Background Service and Quit, `pap service stop`, Reset settings,
+  Stopping protection, Stop Background Service and Quit, `phala-ai service stop`, Reset settings,
   or disconnecting an agent restores its own configuration. Quitting the app
   from the tray or menu leaves the background service running and the agents pointed at
   it. A background service that is not running cannot restore agents;
-  `pap stop --offline` restores them without it. The Windows uninstaller runs
-  `pap stop --offline --for-uninstall`.
+  `phala-ai stop --offline` restores them without it. The Windows uninstaller runs
+  `phala-ai stop --offline --for-uninstall`.
   Before removing a supervised app on macOS or Linux, turn off **Run in
-  background at login** in Settings or run `pap service disable --for-uninstall`. If you
+  background at login** in Settings or run `phala-ai service disable --for-uninstall`. If you
   turned it off in Settings, choose Stop Background Service and Quit to stop the detached
   background service before removing the app. Mac App Store users can use Stop Background Service and Quit.
 

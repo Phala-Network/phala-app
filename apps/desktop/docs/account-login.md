@@ -179,19 +179,19 @@ available if the system browser launcher fails.
 CLI account login shares the runtime authorization and save state:
 
 ```sh
-pap profiles login work --provider redpill
-pap profiles login personal --provider phala
-pap profiles login work --provider redpill --workspace 123 --no-browser
-pap profiles login work --funding balance
-pap profiles login work --funding subscription --balance-use
-pap start --profile work
+phala-ai profiles login work --provider redpill
+phala-ai profiles login personal --provider phala
+phala-ai profiles login work --provider redpill --workspace 123 --no-browser
+phala-ai profiles login work --funding balance
+phala-ai profiles login work --funding subscription --balance-use
+phala-ai start --profile work
 ```
 
 Login prints/opens the verification URL and prints the device code. Multiple
 workspaces prompt in an interactive terminal; automation supplies --workspace.
 An existing RedPill profile reuses its saved billing method on sign-in.
 Use `--funding subscription` or `--funding balance` to select one explicitly.
-When there is no saved or explicit choice, pap prompts users with an active
+When there is no saved or explicit choice, `phala-ai` prompts users with an active
 subscription for a billing method in interactive mode. In noninteractive mode,
 RedPill selects its default.
 With Subscription billing, `--balance-use` lets other models, and use after the
@@ -204,7 +204,7 @@ error. Changing it later takes a new sign-in, as changing the billing method
 does.
 No-browser supports remote terminals. CLI JSON mode returns
 non-secret profile state; login links/prompts go to stderr. A lost save response
-is reconciled by operation ID. Explicit `pap profiles verify` remains available;
+is reconciled by operation ID. Explicit `phala-ai profiles verify` remains available;
 normal UI Save does not verify. Starting protection always performs attestation
 and connection checks before exposing inference to agents.
 

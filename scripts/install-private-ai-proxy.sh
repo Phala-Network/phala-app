@@ -4,7 +4,7 @@ set -eu
 REPOSITORY="Dstack-TEE/private-ai-gateway"
 # This installer runs standalone. CI checks these against packaging/distribution.json.
 BINARIES="private-ai-proxy private-ai-proxy-service private-ai-proxy-helper"
-ALIASES="pap aci"
+ALIASES="pap aci phala-ai"
 COMMANDS="private-ai-proxy $ALIASES"
 CHANNEL="stable"
 VERSION=""
@@ -24,8 +24,8 @@ Options:
   --channel stable|beta  Release channel for discovery and version validation.
   --version VERSION      Install an exact published version.
   --install-dir PATH     Versioned installation root.
-  --bin-dir PATH         Directory for private-ai-proxy, pap, and aci links.
-  --skip-service-stop    Used by pap update after it stops and locks the background service.
+  --bin-dir PATH         Directory for the phala-ai command and its aliases.
+  --skip-service-stop    Used by phala-ai update after it stops and locks the background service.
   -h, --help             Show this help.
 
 The installer does not require root and never edits shell startup files.
@@ -33,7 +33,7 @@ USAGE
 }
 
 fail() {
-  printf 'private-ai-proxy installer: %s\n' "$*" >&2
+  printf 'Phala installer: %s\n' "$*" >&2
   exit 1
 }
 
@@ -160,10 +160,13 @@ fi
 
 mkdir "$TEMP_DIR/extracted"
 tar -tzf "$archive_path" | sort > "$TEMP_DIR/archive.list"
+# Archives up to 0.17.0 have no phala-ai link.
+ARCHIVE_ALIASES=$ALIASES
+grep -Fqx "$BASE/phala-ai" "$TEMP_DIR/archive.list" || ARCHIVE_ALIASES="pap aci"
 {
   printf '%s/\n' "$BASE"
   # shellcheck disable=SC2086
-  for entry in $BINARIES $ALIASES; do
+  for entry in $BINARIES $ARCHIVE_ALIASES; do
     printf '%s/%s\n' "$BASE" "$entry"
   done
 } > "$TEMP_DIR/expected.list"
@@ -178,7 +181,7 @@ for executable in $BINARIES; do
   fi
 done
 # shellcheck disable=SC2086
-for alias in $ALIASES; do
+for alias in $ARCHIVE_ALIASES; do
   if [ ! -L "$SOURCE_DIR/$alias" ] || [ "$(readlink "$SOURCE_DIR/$alias")" != private-ai-proxy ]; then
     fail "archive has an invalid $alias alias"
   fi
@@ -190,20 +193,40 @@ TARGET_DIR="$VERSIONS_DIR/$VERSION"
 mkdir -p "$VERSIONS_DIR" "$BIN_DIR"
 versions_real=$(CDPATH='' cd -P "$VERSIONS_DIR" && pwd -P) || fail "cannot resolve $VERSIONS_DIR"
 
+# Sets link_target to the installed executable a managed link names, or else
+# link_error to why the link is not managed.
+read_managed_link() {
+  link_error="$1 exists and is not managed by this installer"
+  [ -L "$1" ] || return 1
+  link_error="$1 has an invalid managed target"
+  link_target=$(readlink "$1")
+  case "$link_target" in /*/private-ai-proxy) ;; *) return 1 ;; esac
+  link_directory=${link_target%/private-ai-proxy}
+  link_version=${link_directory##*/}
+  printf '%s' "$link_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$' || return 1
+  link_error="$1 points outside $VERSIONS_DIR"
+  link_versions_real=$(CDPATH='' cd -P "${link_directory%/*}" && pwd -P) || return 1
+  [ "$link_versions_real" = "$versions_real" ] || return 1
+  link_target="$VERSIONS_DIR/$link_version/private-ai-proxy"
+}
+
 old_executable=""
+SHOWN_COMMAND=phala-ai
 # shellcheck disable=SC2086
 for command_name in $COMMANDS; do
   command_path="$BIN_DIR/$command_name"
   if [ -e "$command_path" ] || [ -L "$command_path" ]; then
-    [ -L "$command_path" ] || fail "$command_path exists and is not managed by this installer"
-    link_target=$(readlink "$command_path")
-    case "$link_target" in /*/private-ai-proxy) ;; *) fail "$command_path has an invalid managed target" ;; esac
-    link_directory=${link_target%/private-ai-proxy}
-    link_version=${link_directory##*/}
-    printf '%s' "$link_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$' || fail "$command_path has an invalid managed target"
-    link_versions_real=$(CDPATH='' cd -P "${link_directory%/*}" && pwd -P) || fail "$command_path points outside $VERSIONS_DIR"
-    [ "$link_versions_real" = "$versions_real" ] || fail "$command_path points outside $VERSIONS_DIR"
-    link_target="$VERSIONS_DIR/$link_version/private-ai-proxy"
+    if [ "$command_name" = phala-ai ]; then
+      # Added after 0.17.0: another program's file must not block an update, and
+      # older installers leave this link at the version they replace.
+      if ! read_managed_link "$command_path"; then
+        printf 'Skipping the phala-ai command: %s. Run %s/private-ai-proxy instead.\n' "$link_error" "$BIN_DIR" >&2
+        COMMANDS="private-ai-proxy pap aci"
+        SHOWN_COMMAND=private-ai-proxy
+      fi
+      continue
+    fi
+    read_managed_link "$command_path" || fail "$link_error"
     if [ -n "$old_executable" ] && [ "$old_executable" != "$link_target" ]; then
       fail "managed command links do not point to the same installation"
     fi
@@ -261,7 +284,7 @@ if [ "$restart_backend" = true ]; then
   # A failed restart may leave the old backend running from its version directory.
   PATH="$BIN_DIR:$PATH" "$BIN_DIR/private-ai-proxy" service installer-restart ||
     fail "cannot restart the existing Phala service. Version $VERSION is installed." \
-      "Run 'pap start' if protection is down." \
+      "Run '$SHOWN_COMMAND start' if protection is down." \
       "If the old background service is still running, rerun this installer with the same options."
 fi
 
@@ -275,12 +298,14 @@ if [ -n "$old_executable" ]; then
 fi
 
 printf 'Installed Phala %s\n' "$VERSION"
-printf 'Commands: %s/pap, %s/private-ai-proxy, %s/aci\n' "$BIN_DIR" "$BIN_DIR" "$BIN_DIR"
+printf 'Command: %s/%s\n' "$BIN_DIR" "$SHOWN_COMMAND"
 case ":${PATH:-}:" in
   *:"$BIN_DIR":*) ;;
   *) printf 'Add %s to PATH, then open a new shell.\n' "$BIN_DIR" ;;
 esac
-printf 'Next:\n'
-printf '  pap profiles login <id>     sign in to RedPill or Phala (or: pap profiles add)\n'
-printf '  pap start                   verify the service and start protection\n'
-printf '  pap agents connect <agent>  route a coding agent through it (pap agents list)\n'
+cat <<NEXT
+Next:
+  $SHOWN_COMMAND profiles login <id>     sign in to RedPill or Phala (or: $SHOWN_COMMAND profiles add)
+  $SHOWN_COMMAND start                   verify the service and start protection
+  $SHOWN_COMMAND agents connect <agent>  route a coding agent through it ($SHOWN_COMMAND agents list)
+NEXT

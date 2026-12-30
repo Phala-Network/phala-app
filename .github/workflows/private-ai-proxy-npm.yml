@@ -141,7 +141,7 @@ jobs:
           done
           wrapper="npm-packages/private-ai-proxy-${VERSION}.tgz"
           diff -u \
-            <(printf '%s\n' package/LICENSE package/README.md package/bin/aci.cjs package/bin/private-ai-proxy.cjs package/package.json | sort) \
+            <(printf '%s\n' package/LICENSE package/README.md package/bin/aci.cjs package/bin/phala-ai.cjs package/bin/private-ai-proxy.cjs package/package.json | sort) \
             <(tar -tzf "$wrapper" | sort)
       - name: Smoke-test a global npm installation
         env:
@@ -153,6 +153,7 @@ jobs:
             "private-ai-proxy-linux-x64@file:$GITHUB_WORKSPACE/npm-packages/private-ai-proxy-${VERSION}-linux-x64.tgz" \
             "file:$GITHUB_WORKSPACE/npm-packages/private-ai-proxy-${VERSION}.tgz"
           test "$("$prefix/bin/private-ai-proxy" --version)" = "private-ai-proxy $VERSION"
+          test "$("$prefix/bin/phala-ai" --version)" = "phala-ai $VERSION"
           test "$("$prefix/bin/pap" --version)" = "private-ai-proxy $VERSION"
           test "$("$prefix/bin/aci" --version)" = "private-ai-proxy $VERSION"
           "$prefix/bin/pap" app open --help | grep -F -- '--web'
@@ -174,6 +175,7 @@ jobs:
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment: npm
     permissions:
       contents: read
       id-token: write
@@ -197,7 +199,8 @@ jobs:
       # Like @openai/codex (.github/workflows/rust-release.yml), each platform
       # version of the one package gets its own dist-tag, `<os>-<cpu>` or
       # `beta-<os>-<cpu>`, so `latest` and `beta` only ever name the wrapper.
-      # Every tarball updates the same packument, so publish serially.
+      # Every tarball updates the same packument, so publish serially. Trusted
+      # publishing generates provenance without `--provenance`.
       - name: Publish platform versions
         env:
           DIST_TAG: ${{ needs.package.outputs.dist_tag }}

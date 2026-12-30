@@ -354,7 +354,7 @@ FunctionEnd
   Call PapRunCli
   ${If} $R0 == 0
     ${IfNot} ${FileExists} "$INSTDIR\pap.cmd"
-      StrCpy $R0 "the pap shortcut is missing"
+      StrCpy $R0 "a command shortcut is missing"
     ${ElseIfNot} ${FileExists} "$INSTDIR\aci.cmd"
       StrCpy $R0 "the aci shortcut is missing"
     ${EndIf}
@@ -415,9 +415,9 @@ FunctionEnd
         ${If} $DeleteAppDataCheckboxState = 1
           !insertmacro PAP_FAIL "Your coding agents could not be restored: see details. Uninstall was cancelled because deleting the app data would also delete the original agent settings and keys needed to restore them. Fix the problem shown in the details and retry, or uninstall without deleting the app data."
         ${EndIf}
-        DetailPrint "Your coding agents could not be restored. The restore data stays in the app data folder; after reinstalling, pap stop --offline --for-uninstall finishes it once the problem above is fixed."
+        DetailPrint "Your coding agents could not be restored. The restore data stays in the app data folder; after reinstalling, phala-ai stop --offline --for-uninstall finishes it once the problem above is fixed."
         ${IfNot} ${Silent}
-          ${IfNot} ${Cmd} `MessageBox MB_YESNO|MB_ICONEXCLAMATION "Your coding agents could not be restored: see details. Uninstall anyway?$\n$\nThe restore data stays in %APPDATA%, and running pap stop --offline --for-uninstall after reinstalling finishes it once the problem in the details is fixed." IDYES`
+          ${IfNot} ${Cmd} `MessageBox MB_YESNO|MB_ICONEXCLAMATION "Your coding agents could not be restored: see details. Uninstall anyway?$\n$\nThe restore data stays in %APPDATA%, and running phala-ai stop --offline --for-uninstall after reinstalling finishes it once the problem in the details is fixed." IDYES`
             !insertmacro PAP_FAIL "Uninstall was cancelled. Your coding agents were not restored: see details."
           ${EndIf}
         ${EndIf}

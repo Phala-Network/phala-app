@@ -449,7 +449,7 @@ case "$row" in
     ;;
   *-rpm-bun) dnf remove -y private-ai-proxy-cli >/dev/null ;;
   arch-pacman-opencode) pacman -R --noconfirm private-ai-proxy-cli >/dev/null ;;
-  ubuntu-script-npm) rm -f /home/tester/.local/bin/{pap,aci,private-ai-proxy}; rm -rf /home/tester/.local/share/private-ai-proxy-custom ;;
+  ubuntu-script-npm) rm -f /home/tester/.local/bin/{phala-ai,pap,aci,private-ai-proxy}; rm -rf /home/tester/.local/share/private-ai-proxy-custom ;;
   ubuntu-npm-nvm) check npm uninstall --global private-ai-proxy >/dev/null ;;
 esac
 active_state="$(userctl show "$unit" --property=ActiveState --value)"
@@ -465,7 +465,7 @@ for unit_path in "/usr/lib/systemd/user/$unit" "/home/tester/.config/systemd/use
   fi
 done
 for bin_dir in /home/tester/.local/bin "${pap%/*}"; do
-  for link in pap aci private-ai-proxy; do
+  for link in phala-ai pap aci private-ai-proxy; do
     if [[ -e "$bin_dir/$link" || -L "$bin_dir/$link" ]]; then
       echo "Uninstall left command or link $bin_dir/$link" >&2
       exit 1

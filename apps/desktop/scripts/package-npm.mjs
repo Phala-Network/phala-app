@@ -72,7 +72,7 @@ export function wrapperManifest(version) {
     homepage: "https://github.com/Dstack-TEE/private-ai-gateway#readme",
     bugs: "https://github.com/Dstack-TEE/private-ai-gateway/issues",
     bin: Object.fromEntries([npmPackageName, ...aliases].map((name) => [
-      name, name === "aci" ? "bin/aci.cjs" : "bin/private-ai-proxy.cjs",
+      name, ["aci", "phala-ai"].includes(name) ? `bin/${name}.cjs` : "bin/private-ai-proxy.cjs",
     ])),
     files: ["bin"],
     engines: { node: ">=18" },

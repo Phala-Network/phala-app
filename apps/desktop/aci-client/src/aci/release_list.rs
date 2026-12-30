@@ -71,9 +71,18 @@ pub enum ReleaseListError {
 }
 
 impl ReleaseListError {
-    /// Whether the list could not be got, which says nothing against it.
+    /// Whether a request failed, which says nothing against the list. A host that
+    /// answers and has no list, or one that is too large, is not unreachable: no
+    /// request failed there, so there is no `source`.
     pub fn is_unreachable(&self) -> bool {
-        matches!(self, Self::Slow | Self::List(Error::Transport { .. }))
+        matches!(
+            self,
+            Self::Slow
+                | Self::List(Error::Transport {
+                    source: Some(_),
+                    ..
+                })
+        )
     }
 }
 

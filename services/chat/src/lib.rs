@@ -54,7 +54,7 @@ pub use issuer::{ISSUERS, IssuerKind};
 pub use link::QuoteCheck;
 pub use releases::ReleaseSource;
 pub use search::{PROVIDER_ADDRESS, SearchConfig};
-pub use server::serve;
+pub use server::{check_open_files, serve};
 
 use releases::Releases;
 

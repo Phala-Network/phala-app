@@ -106,6 +106,11 @@ once per backend version.
   no such store, or it is locked, drafts stay in memory and the app says so:
   nothing is written unsealed. When its key is gone while files remain, the
   settings offer to delete them and start over (`KeyLost`).
+- Signing out of Chat deletes the account key, the encrypted copy of the chats,
+  drafts, queued messages and their key from the device, and other tabs notice
+  (`VaultDevice.forget`). An expired sign-in deletes nothing.
+- `scripts/stage-chat.mjs --service` writes `_headers` beside the web app: what its
+  server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue

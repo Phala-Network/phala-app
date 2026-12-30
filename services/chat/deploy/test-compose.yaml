@@ -21,6 +21,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     ulimits:
       core: 0
+      # The default of 1024 is reached by 500 replies with a reader each.
+      nofile: 16384
     # More than the service needs to let its replies finish.
     stop_grace_period: 80s
     depends_on:

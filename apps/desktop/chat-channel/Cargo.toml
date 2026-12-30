@@ -38,5 +38,5 @@ ed25519-dalek = "3"
 axum = { version = "0.8", features = ["macros"] }
 chat-channel = { path = ".", features = ["test-root"] }
 test-hardware = { path = "../test-hardware" }
-tokio = { version = "1", features = ["macros", "net"] }
+tokio = { version = "1", features = ["macros", "net", "test-util"] }
 tower = { version = "0.5", features = ["util"] }

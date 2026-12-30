@@ -92,7 +92,14 @@ pub struct Transcript {
     receipt: Option<Value>,
 }
 
-pub async fn transcribe(gateway: &Gateway, credential: &str, form: Form) -> Result<Transcript> {
+/// `held` is what the request keeps from others. It and the recording are let go
+/// before the receipt is fetched.
+pub async fn transcribe(
+    gateway: &Gateway,
+    credential: &str,
+    form: Form,
+    held: impl Send,
+) -> Result<Transcript> {
     #[derive(Deserialize)]
     struct Answer {
         text: String,
@@ -104,6 +111,7 @@ pub async fn transcribe(gateway: &Gateway, credential: &str, form: Form) -> Resu
     }
     let answer = timeout(ANSWER_TIME, gateway.transcribe(credential, &form));
     let (answer, exchange) = answer.await.map_err(|_| ErrorKind::Timeout)??;
+    drop((form, held));
     let Answer { text, usage } = serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
     Ok(Transcript {
         text,

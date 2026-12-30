@@ -192,13 +192,18 @@ async fn a_stolen_ci_key_does_not_bring_a_withdrawn_release_back() {
 
 #[tokio::test]
 async fn the_saved_list_holds_like_the_fetched_one() {
-    let host = Host::new().await;
+    let mut host = Host::new().await;
     host.list.saved().await.unwrap_err();
     host.publish(Edition::default());
     let fetched = host.list.fetch().await.unwrap();
     host.files.lock().unwrap().clear();
     let missed = host.list.fetch().await.unwrap_err();
+    // It answered, and has no list: not to be taken for an outage.
     assert!(!missed.is_unreachable(), "{missed:?}");
+    let url = std::mem::replace(&mut host.list.url, "https://localhost:1".into());
+    let missed = host.list.fetch().await.unwrap_err();
+    assert!(missed.is_unreachable(), "{missed:?}");
+    host.list.url = url;
     let saved = host.list.saved().await.unwrap();
     assert_eq!(saved.expires, fetched.expires);
     assert_eq!(saved.gateways.len(), fetched.gateways.len());

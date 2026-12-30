@@ -3,19 +3,20 @@ import { effect, Storage, Text, View } from "nsh";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
-import { copyItem } from "./clipboard";
+import { copySecret } from "./clipboard";
 import { t } from "./i18n";
 import type { SaveFile } from "./save-file";
+import type { ChatHost } from "./store";
 import { SettingRow } from "./SettingRow";
 import type { VaultStore } from "./vault-store";
 import { VaultError } from "./VaultError";
 
 const WEEK = 7 * 86_400_000;
 /** The chats it was offered for last, and when. */
-const OFFERED = "chat.codeOffered";
+export const CODE_OFFERED = "chat.codeOffered";
 
-export function CodeBox(props: { code: string; saveFile?: SaveFile }) {
-  const copy = async () => { if (await copyItem({ text: props.code })) notify(t("common.copied")); };
+export function CodeBox(props: { code: string } & Pick<ChatHost, "saveFile" | "copySecret">) {
+  const copy = async () => { if (await copySecret(props.code, props.copySecret)) notify(t("common.copied")); };
   const save = async (saveFile: SaveFile) => {
     try {
       await saveFile("phala-recovery-code.txt", `${props.code}\n`);
@@ -41,7 +42,7 @@ const open = (vault: VaultStore) => {
   return state.state === "open" ? state : undefined;
 };
 
-export function RecoveryCodeSheet(props: { vault: VaultStore; saveFile?: SaveFile; onClose: () => void }) {
+export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; onClose: () => void }) {
   const { vault } = props;
   const code = () => open(vault)?.code;
   const later = () => { vault.back(); props.onClose(); };
@@ -55,7 +56,7 @@ export function RecoveryCodeSheet(props: { vault: VaultStore; saveFile?: SaveFil
     </>}>
       <View class="gap-4">
         <Text class="text-sm leading-5 text-muted-foreground">{t(replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
-        <If when={code()}>{(shown) => <CodeBox code={shown()} saveFile={props.saveFile} />}</If>
+        <If when={code()}>{(shown) => <CodeBox code={shown()} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
         <VaultError vault={vault} />
       </View>
     </Sheet>
@@ -98,10 +99,10 @@ export function offerCodeInTime(vault: VaultStore, offer: () => void) {
     const set = state?.codeMissing && state.vaults.find(({ current }) => current);
     if (!set || asked) return;
     asked = true;
-    void Storage.getItem(OFFERED).catch(() => null).then((last) => {
+    void Storage.getItem(CODE_OFFERED).catch(() => null).then((last) => {
       if (!isDue(last, set, Date.now()) || !open(vault)?.codeMissing) return;
       offer();
-      return Storage.setItem(OFFERED, `${set.id} ${Date.now()}`);
+      return Storage.setItem(CODE_OFFERED, `${set.id} ${Date.now()}`);
     }).catch(() => {});
   });
 }

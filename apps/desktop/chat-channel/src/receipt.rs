@@ -1,5 +1,5 @@
-//! Whether a gateway's receipt proves where a reply was made. The service
-//! compares the receipt with the reply; this checks who signed it.
+//! Who signed a gateway's receipt. What it must say about the reply is checked
+//! for all clients in `src/nsh/chat/service/receipts.ts`.
 
 use aci_client::aci::{
     keys::verify_receipt_signature, receipt::receipt_signing_input, verifier::CheckId,
@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::attest::{outcome, Verifier};
 
 impl Verifier {
-    /// Why `receipt` proves nothing. `report` is the gateway's, for `nonce`.
+    /// Why nobody can go by `receipt`. `report` is the gateway's, for `nonce`.
     pub async fn refute_receipt(
         &self,
         receipt: &Value,

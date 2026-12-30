@@ -18,6 +18,10 @@ test("signs in with the browser flow, sends, and signs out", async () => {
   await app.waitFor("label:/^(Encrypted|Not verified|Not proven)\\. About this reply/", long);
   await app.press("label:/^Account: /");
   await app.press("text:Sign out");
+  await app.press("role:button[Sign out]");
   await app.waitFor("role:button[Continue with Phala]", long);
   expect(app.shows("text:You said: Hello from the desktop")).toBe(false);
+  // The key is gone with the rest: signing in alone opens nothing.
+  await app.press("role:button[Continue with Phala]");
+  await app.waitFor("text:Unlock your chats", long);
 }, 180_000);

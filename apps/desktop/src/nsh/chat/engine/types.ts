@@ -159,8 +159,8 @@ export class ChatError extends Error {
  * proven. Only `verified` lets anything be sent: there is no plaintext fallback.
  */
 export interface Verification {
-  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. */
-  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven";
+  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `imported`: a reply from a file, for good. */
+  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "imported";
   /** Why it failed, in words for the user. */
   detail?: string;
 }
@@ -233,6 +233,8 @@ export interface AssistantMessage extends MessageBase {
   error?: { kind: ChatErrorKind; message: string };
   /** The service's suggestion for the chat's title. */
   title?: string;
+  /** It came from a file, at least its beginning: whatever receipts it gets later do not prove it. */
+  imported?: true;
   /** One for each call of the model for this reply, oldest first. */
   responses: readonly ReplyResponse[];
   /** What this device found when it checked the receipts of all of them. */
@@ -469,6 +471,6 @@ export interface ChatTransport {
   follow(runId: string, after: number, signal: AbortSignal): AsyncIterable<RunEvent | "alive">;
   /** Stops the run and resolves once its reply is stored. One that is over stays as it is, and one not started never starts. */
   cancel(runId: string): Promise<void>;
-  /** Checks a receipt's signature and the hardware it names. Throws when there was no answer to check. */
-  check(receipt: Receipt, signal: AbortSignal): Promise<Verification>;
+  /** Checks that a gateway on verified hardware signed the receipt, and that it says this model ran on verified hardware. Throws when there was no answer to check. */
+  check(receipt: Receipt, model: string, signal: AbortSignal): Promise<Verification>;
 }

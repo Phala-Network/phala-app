@@ -36,6 +36,7 @@ export interface MessageActions {
   remembered: (id: string) => readonly string[];
   openMemory: () => void;
   openBilling: () => void;
+  signIn: () => void;
 }
 
 /** Which version of a message is shown, counted from 1. */
@@ -255,6 +256,7 @@ export function Reply(props: {
                 {(actions) => (
                   <View class="flex-row gap-2">
                     <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={actions().openBilling} /></If>
+                    <If when={error().kind === "unauthorized"}><Button size="xs" label={t("account.again")} onPress={actions().signIn} /></If>
                     <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={actions().busy() || !actions().ready()} onPress={() => actions().retry(props.message)} /></If>
                   </View>
                 )}

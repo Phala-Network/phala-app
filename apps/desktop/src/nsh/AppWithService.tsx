@@ -2,7 +2,7 @@
 // `App.tsx`. scripts/chat-entry.mjs writes the entry that calls it.
 import { askEntry, askWindow } from "./chat/AskWindow";
 import { Chat } from "./chat/Chat";
-import { deviceValues, nativeVaultDevice, openNativeDevice } from "./chat/device-native";
+import { deviceValues, nativeVaultDevice } from "./chat/device-native";
 import { pdfReader } from "./chat/documents/pdf-native";
 import { restorePreferences } from "./chat/preferences";
 import type { ReleaseList, Releases } from "./chat/service/channel";
@@ -25,7 +25,7 @@ export async function startWithService({ address, releases }: { address: string;
     return {
       address, platform, device: nativeVaultDevice(values, host),
       accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
-      host: { askWindow, saveFile, readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices), openDevice: openNativeDevice(values) },
+      host: { askWindow, saveFile, copySecret: (text) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, view: (props) => (

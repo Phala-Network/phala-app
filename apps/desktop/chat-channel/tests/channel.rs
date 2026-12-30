@@ -139,6 +139,18 @@ async fn a_request_the_service_refused_to_open_is_not_sent_again() {
 }
 
 #[tokio::test]
+async fn a_service_that_stays_silent_is_given_up() {
+    let service = Service::start().await;
+    let channel = channel(&service);
+    channel.confirm().await.unwrap();
+    service.set(Fault::Silent);
+    // Waits pass at once, as nothing else happens.
+    tokio::time::pause();
+    let sent = get(&channel, "/hello").await;
+    assert_eq!(sent.err(), Some(ChannelError::Network));
+}
+
+#[tokio::test]
 async fn a_device_with_a_slow_clock_still_works() {
     let service = Service::start().await;
     service.set(Fault::Clock);

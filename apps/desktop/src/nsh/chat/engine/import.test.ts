@@ -6,9 +6,10 @@ import { createChatEngine } from "./engine";
 import { idleService } from "./idle-service";
 import { toJson } from "./history";
 import { type ImportedChats, originOf, readExport } from "./import";
+import { applyEvent, beginRun, proofOf, receiptsToCheck } from "./reply";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf, versionsOf } from "./tree";
-import { ChatError, type Conversation, type WholeProject } from "./types";
+import { ChatError, type Conversation, type RunEvent, type WholeProject } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
 let made = 0;
@@ -156,4 +157,27 @@ test("automatic deletion counts from the import, or from a later message", () =>
   const imported = { from: "Claude" as const, id: "k", at: 50 * DAY };
   expect(deleteDate({ updatedAt: 1 * DAY, imported }, 30, 50 * DAY)).toBe(80 * DAY);
   expect(deleteDate({ updatedAt: 60 * DAY, imported }, 30, 60 * DAY)).toBe(90 * DAY);
+});
+
+test("a file of ours proves nothing, turns nothing on, and loses the searches it broke", async () => {
+  const [plain] = readExport([tides], options)!.chats;
+  const search = { type: "search", query: "tides" } as const;
+  const source = { n: 1, title: "Tides", url: "https://example.com" };
+  const parts = [
+    { ...search, sources: [source] }, { ...search, sources: [{ ...source, url: "javascript:alert(1)" }] }, { ...search, sources: "x" }, { ...search, error: "lies" }, { type: "search" },
+    { type: "text", text: "Never." },
+  ];
+  const receipt = { workload_keyset_digest: "sha256:genuine" };
+  const file = JSON.parse(toJson([{ ...plain!, search: true }], [], { instructions: "" }, 0));
+  for (const message of file.conversations[0].messages) if (message.role === "assistant") Object.assign(message, {
+    parts, imported: undefined, verification: { state: "verified" }, responses: [{ runId: "r", model: "m", receipt }],
+  });
+  const [chat] = readExport(file, options)!.chats;
+  const reply = chat!.messages.find((message) => message.role === "assistant")!;
+  expect([chat!.search, reply.parts]).toEqual([undefined, [parts[0], parts[5]]]);
+  expect([proofOf(reply)?.state, receiptsToCheck(reply)]).toEqual(["imported", []]);
+  expect(JSON.stringify(chat)).not.toContain("genuine");
+  // A genuine receipt for what the model adds says nothing about what stood there before.
+  const longer = [{ type: "receipt", receipt }, { type: "end", state: "done" }].reduce((all, event, at) => applyEvent(all, { cursor: at + 1, at, event } as RunEvent), beginRun(reply, { id: "next", startedAt: 0 }));
+  expect([proofOf(longer)?.state, receiptsToCheck(longer)]).toEqual(["imported", []]);
 });

@@ -85,6 +85,7 @@ async fn main() -> ExitCode {
 }
 
 async fn serve() -> Result<(), Failure> {
+    chat_service::check_open_files()?;
     let path = std::env::args_os().nth(1);
     let settings = std::fs::read(path.ok_or("usage: phala-chat-service <settings.json>")?)?;
     let settings: Settings = serde_json::from_slice(&settings)?;

@@ -15,12 +15,12 @@ export const madeOn = ({ createdOn }: ChatSet) => t("vault.made", { date: dayOf(
 export const lastDay = ({ deletesOn, usedOn }: ChatSet) => deletesOn ? t("vault.deletes", { date: dayOf(deletesOn) }) : t("vault.used", { date: dayOf(usedOn) });
 
 /** All the user's chats at the service, each set with a way to delete it. */
-export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[] }) {
+export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /** The open ones were deleted. */ onDeleted?: () => void }) {
   const { vault } = props;
   const remove = async ({ id, current }: ChatSet) => {
     const cancel = t("common.cancel");
     if (current) {
-      if (await confirmed({ title: t("vault.deleteTitle"), description: t("vault.deleteAbout"), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll();
+      if (await confirmed({ title: t("vault.deleteTitle"), description: t("vault.deleteAbout"), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll(() => props.onDeleted?.());
     } else if (await confirmed({ title: t("vault.askTitle"), description: t("vault.askAbout"), confirm: t("common.delete"), cancel })) void vault.askDeletion(id);
   };
   return (
@@ -38,7 +38,7 @@ export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[] })
   );
 }
 
-export function VaultSettings(props: { vault: VaultStore; onSaveCode: () => void }) {
+export function VaultSettings(props: { vault: VaultStore; onSaveCode: () => void; onDeleted: () => void }) {
   const sets = () => {
     const state = props.vault.state();
     return state.state === "open" ? state.vaults : [];
@@ -46,7 +46,7 @@ export function VaultSettings(props: { vault: VaultStore; onSaveCode: () => void
   return <>
     <CodeSettings vault={props.vault} onShow={props.onSaveCode} />
     <View class="gap-2">
-      <ChatSets vault={props.vault} sets={sets()} />
+      <ChatSets vault={props.vault} sets={sets()} onDeleted={props.onDeleted} />
       <Text class="px-0.5 text-xs leading-4 text-muted-foreground">{t(sets().length ? "vault.others" : "vault.offline")}</Text>
       <VaultError vault={props.vault} />
     </View>

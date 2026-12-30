@@ -50,6 +50,9 @@ export interface Draft {
   attachments?: readonly Attachment[];
 }
 
+/** Where the device notes the runs that the user stopped and the service has not confirmed. */
+export const STOPS = "chat.stop.";
+
 /** A run whose events this engine reads. Closing it stops nothing at the service. */
 interface Follower {
   abort: AbortController;
@@ -105,7 +108,7 @@ export function createChatEngine(options: EngineOptions) {
   const followers = new Map<string, Follower>();
   /** Runs to stop, and how to try again now. */
   const cancelling = new Map<string, () => void>();
-  const stopKey = `chat.stop.${options.account}.`;
+  const stopKey = `${STOPS}${options.account}.`;
   /** How replies were asked for that are written in place of another. */
   const wishes = new Map<string, Again>();
   /** Replies that a model refused as too long, by the compaction that makes room for them. */
@@ -290,12 +293,13 @@ export function createChatEngine(options: EngineOptions) {
     const { messages = [], compactions = [] } = find(id) ?? {};
     for (const message of [...messages, ...compactions]) if (message.role === "assistant") void proveReply(id, message);
   };
-  const proveReply = async (id: string, { id: replyId, run, responses, verification, ...reply }: AssistantMessage) => {
-    const receipts = receiptsToCheck({ ...reply, id: replyId, run, responses, verification });
+  const proveReply = async (id: string, reply: AssistantMessage) => {
+    const { id: replyId, model, run, responses } = reply;
+    const receipts = receiptsToCheck(reply);
     if (!receipts.length || checking.has(run.id)) return;
     checking.add(run.id);
     if (receipts.length === responses.length) updateReply(id, replyId, (current) => ({ ...current, verification: { state: "verifying" } }));
-    const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, lifetime.signal)).catch((error): Verification =>
+    const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, model, lifetime.signal)).catch((error): Verification =>
       ({ state: "unreachable", detail: error instanceof ChatError ? error.message : undefined }))));
     checking.delete(run.id);
     if (lifetime.signal.aborted || replyOf(id, replyId)?.run.id !== run.id) return;

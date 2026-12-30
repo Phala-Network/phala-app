@@ -221,11 +221,20 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
             .join(" "),
         text => text.as_str().unwrap_or_default().to_owned(),
     };
+    let model = request["model"].as_str().unwrap_or_default().to_owned();
     if request["stream"] != true {
         let answer = json!({ "choices": [{ "message": { "content": "A title from the model" } }] });
-        return Json(answer).into_response();
+        let answer = answer.to_string();
+        let id = new_id();
+        gateway.sign(
+            id.clone(),
+            "/v1/chat/completions",
+            &model,
+            &body,
+            answer.as_bytes(),
+        );
+        return ([(HeaderName::from_static("x-receipt-id"), id)], answer).into_response();
     }
-    let model = request["model"].as_str().unwrap_or_default().to_owned();
     if model == "poor" {
         let error = json!({ "error": { "message": "no credit", "code": "insufficient_quota" } });
         return (StatusCode::PAYMENT_REQUIRED, Json(error)).into_response();

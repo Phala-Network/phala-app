@@ -14,7 +14,7 @@ import { createService, inVault, refusedWith } from "./service/service";
 import { serviceTransport } from "./service/transport";
 import { accepts, addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, Tampered, unlock, type Vault } from "./service/vaults";
 
-/** What this device keeps for the chats. */
+/** What this device keeps for the chats of each account. */
 export interface VaultDevice {
   /** The key used last for an account. */
   readKey(account: string): Promise<AccountKey | undefined>;
@@ -22,7 +22,21 @@ export interface VaultDevice {
   writeKey(account: string, key: AccountKey, raw: Bytes): Promise<void>;
   removeKey(account: string): Promise<void>;
   /** The copy of a vault's chats, as ciphertext. */
-  openCopy(vault: string): KeyValues;
+  openCopy(account: string, vault: string): KeyValues;
+  /** What was written there and not sent. */
+  openDrafts(account: string, vault: string): Promise<ChatStorage>;
+  /** Deletes all of these, for every vault of the account, with the keys. What was opened before can write nothing any more. */
+  forget(account: string): Promise<void>;
+  /** Calls back when another tab did that. Returns how to end it. */
+  onForgotten?(notice: (account: string) => void): () => void;
+}
+
+/** What a passkey gave. */
+export interface PasskeyOpener {
+  /** The account key, if the passkey opens this vault as far as it was asked. */
+  open(vault: Vault): Promise<Bytes | undefined>;
+  /** Asks the user for more. False when there is no more. Throws like `ask`. */
+  next(): Promise<boolean>;
 }
 
 /** Passkeys, where the platform has them. */
@@ -30,7 +44,7 @@ export interface Passkeys {
   usable(): Promise<boolean>;
   has(vaults: readonly Vault[]): boolean;
   /** Asks the user once. Throws `PasskeyRefused` or `PasskeyUnfit`. */
-  ask(vaults: readonly Vault[]): Promise<(vault: Vault) => Promise<Bytes | undefined>>;
+  ask(vaults: readonly Vault[]): Promise<PasskeyOpener>;
   /** Makes a passkey, and has the user use it once. Throws like `ask`. */
   wrap(vault: string, name: string, raw: Bytes): Promise<Vault["wraps"][number]>;
 }
@@ -87,6 +101,9 @@ export type VaultTrouble =
   | "limit"
   | "failed";
 
+/** What opens the chats on a device without the key. `unknown`: they are not open here, or the service cannot be asked. */
+export type WayBack = "code" | "passkey" | "none" | "unknown";
+
 export type VaultStore = ReturnType<typeof createVaultStore>;
 
 export function createVaultStore({ account, name, address, platform, device, passkeys }: {
@@ -132,7 +149,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
       // Chats that are open no more may still wait for an answer.
       if (chats === storage && !renewing) void check();
     });
-    const storage = chats = vaultChats({ service: inside, key, cipher: platform.cipher, copy: device.openCopy(key.vault) });
+    const storage = chats = vaultChats({ service: inside, key, cipher: platform.cipher, copy: device.openCopy(account, key.vault) });
     show({
       state: "open", vaults: setsOf(key.vault), canAddPasskey, codeMissing: lacksCode(key.vault),
       deletionStopped: vaults.some(({ id, deletesOn }) => id === key.vault && deletesOn) || undefined,
@@ -140,6 +157,8 @@ export function createVaultStore({ account, name, address, platform, device, pas
     });
   };
   const unlocked = async (key: AccountKey, raw: Bytes, byPasskey = false) => {
+    // Signed out meanwhile: nothing of it may stay.
+    if (closed) return;
     await device.writeKey(account, key, raw);
     const canAddPasskey = !byPasskey && Boolean(await passkeys?.usable());
     atHand = canAddPasskey ? raw : undefined;
@@ -152,8 +171,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
   };
   const forget = async (key: AccountKey) => {
     await device.removeKey(account);
-    const copy = device.openCopy(key.vault);
+    const copy = device.openCopy(account, key.vault);
     for (const item of await copy.keys()) await copy.removeItem(item);
+    const drafts = await device.openDrafts(account, key.vault).catch(() => undefined);
+    for (const { chat } of await drafts?.heads() ?? []) await drafts!.remove(chat);
   };
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
@@ -233,6 +254,14 @@ export function createVaultStore({ account, name, address, platform, device, pas
       throw failure;
     }
   };
+  /** Asks for a passkey of these vaults, until what it gives is enough for `attempt`. */
+  const askPasskeys = <T>(asked: readonly Vault[], attempt: (open: PasskeyOpener["open"]) => Promise<T | undefined>) => withPasskey((async () => {
+    const opener = await passkeys!.ask(asked);
+    for (;;) {
+      const found = await attempt(opener.open);
+      if (found || !await opener.next()) return found;
+    }
+  })());
   const tryUnlock = async (opener: (vault: Vault) => Promise<Bytes | undefined>, none: VaultTrouble, byPasskey = false) => {
     const found = await unlock(service, vaults, opener);
     if (!found) return none;
@@ -246,6 +275,12 @@ export function createVaultStore({ account, name, address, platform, device, pas
     /** Whether one of the locked sets has a passkey to try. */
     hasPasskey: () => state().state === "locked" && usable() && passkeys!.has(vaults),
     retry: () => void check(),
+    wayBack(): WayBack {
+      const current = state();
+      const wraps = current.state === "open" ? vaults.find(({ id }) => id === current.session.vault)?.wraps : undefined;
+      if (!wraps) return "unknown";
+      return wraps.some(({ kind }) => kind === "recovery") ? "code" : wraps.length ? "passkey" : "none";
+    },
 
     create: make,
     /** Makes another set of chats. The locked ones stay as they are: say so before. */
@@ -257,16 +292,20 @@ export function createVaultStore({ account, name, address, platform, device, pas
       if ("trouble" in wrap) return wrap.trouble;
       return start(made, wrap.given, true);
     }),
-    /** Offers a code for the open chats, where `codeMissing`. Asks for their passkey, unless it was just made. */
+    /** Offers a code for the open chats, where `codeMissing`. Asks for their passkey, unless it was just made. Where nothing opens them yet, the code comes with a new key. */
     offerCode: () => act(async () => {
       const current = state();
       if (current.state !== "open") return;
       if (atHand) return amend({ code: newRecoveryCode() });
       const vault = vaults.filter(({ id }) => id === current.session.vault);
+      if (!vault[0]?.wraps.length) {
+        replacing = true;
+        return amend({ code: newRecoveryCode() });
+      }
       if (!usable() || !passkeys!.has(vault)) return "noPasskey";
-      const opener = await withPasskey(passkeys!.ask(vault));
-      if ("trouble" in opener) return opener.trouble;
-      atHand = await opener.given(vault[0]!);
+      const found = await askPasskeys(vault, (open) => open(vault[0]!));
+      if ("trouble" in found) return found.trouble;
+      atHand = found.given;
       if (!atHand) return "noPasskey";
       amend({ code: newRecoveryCode() });
     }),
@@ -323,8 +362,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
       return code ? tryUnlock(({ id, wraps }) => openWithCode(code, id, wraps), "wrongCode") : "wrongCode";
     }),
     unlockWithPasskey: () => act(async () => {
-      const opener = await withPasskey(passkeys!.ask(vaults));
-      return "trouble" in opener ? opener.trouble : tryUnlock(opener.given, "noPasskey", true);
+      const found = await askPasskeys(vaults, (open) => unlock(service, vaults, open));
+      if ("trouble" in found) return found.trouble;
+      if (!found.given) return "noPasskey";
+      await unlocked(found.given.key, found.given.raw, true);
     }),
     /** Needs `canAddPasskey`. */
     addPasskey: () => act(async () => {
@@ -350,11 +391,12 @@ export function createVaultStore({ account, name, address, platform, device, pas
       if (current.state === "open") show({ ...current, vaults: setsOf(current.session.vault) });
       else showLocked();
     }),
-    /** Deletes the open chats and their key, at once and for good. */
-    deleteAll: () => act(async () => {
+    /** Deletes the open chats and their key, at once and for good. `onDeleted` comes before they are taken from the page. */
+    deleteAll: (onDeleted: () => void) => act(async () => {
       const key = await device.readKey(account);
       if (!key) return;
       await deleteVault(service, key);
+      onDeleted();
       await forget(key);
       atHand = undefined;
       await check();

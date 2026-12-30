@@ -87,6 +87,17 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_deleted(pool).await
 }
 
+/// Whether to try again, after a pause, because somebody else holds the lock. The
+/// attempt must have given its connection back.
+async fn is_locked(error: Option<&sqlx::Error>, until: Instant) -> bool {
+    let code = error.and_then(|error| error.as_database_error()?.code());
+    let locked = code.as_deref() == Some(LOCKED) && Instant::now() < until;
+    if locked {
+        sleep(LOCK_PAUSE).await;
+    }
+    locked
+}
+
 /// A transaction that holds the vault's lock.
 pub struct Writer {
     tx: Transaction<'static, Postgres>,
@@ -114,13 +125,9 @@ impl Writer {
     async fn begin_any(pool: &PgPool, vault: Uuid) -> Result<Option<Self>> {
         let until = Instant::now() + LOCK_TIME;
         loop {
-            match Self::lock(pool.begin().await?, vault).await {
-                Err(sqlx::Error::Database(error))
-                    if error.code().as_deref() == Some(LOCKED) && Instant::now() < until =>
-                {
-                    sleep(LOCK_PAUSE).await;
-                }
-                locked => return Ok(locked?),
+            let writer = Self::lock(pool.begin().await?, vault).await;
+            if !is_locked(writer.as_ref().err(), until).await {
+                return Ok(writer?);
             }
         }
     }

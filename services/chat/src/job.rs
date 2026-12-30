@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout, timeout_at};
 use uuid::Uuid;
@@ -11,16 +12,19 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{ErrorKind, Result};
-use crate::gateway::Exchange;
+use crate::gateway::{Exchange, ReplyRequest};
 use crate::issuer::Issuer;
 use crate::registry::{ActiveRun, RunKey};
-use crate::reply::{EndState, Event, ReplyError};
+use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
+use crate::search::{self, Page, SEARCHES, Wish};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
 use crate::{App, now_ms};
 
 const TITLE_TIME: Duration = Duration::from_secs(60);
 const SAVE_TRIES: u32 = 6;
+/// More than any query needs. A model could write without end.
+const ARGUMENTS_LENGTH: usize = 4096;
 
 /// Where a run's reply is stored.
 pub struct ReplyStore {
@@ -41,9 +45,10 @@ pub struct Job {
     pub vault: Uuid,
     pub id: Uuid,
     pub model: String,
-    /// The model request, until it is sent.
-    pub request: Zeroizing<Vec<u8>>,
+    pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
+    /// Whether the user lets the model search the web.
+    pub search: bool,
     pub store: Option<ReplyStore>,
     pub active: Arc<ActiveRun>,
     /// Counts it among the runs of its vault.
@@ -152,45 +157,93 @@ impl Job {
         Ok(lost.is_empty())
     }
 
+    /// Calls the model, and again after each search it asked for.
     async fn generate(&mut self, deadline: Instant, held: usize) -> Outcome {
-        // The start may have waited long, or the run was ended since.
-        match self.renew_lease().await {
-            Ok(true) => {}
-            Ok(false) => return Outcome::Stopped,
-            Err(error) => return Outcome::Failed(error.kind),
+        let mut added = Vec::new();
+        for searches in 0.. {
+            // The start or a search may have taken long, or the run was ended since.
+            match self.renew_lease().await {
+                Ok(true) => {}
+                Ok(false) => return Outcome::Stopped,
+                Err(error) => return Outcome::Failed(error.kind),
+            }
+            let has_room = |job: &Self| job.active.log.borrow().has_search_room();
+            let may_search = self.search && searches < SEARCHES && has_room(self);
+            let body = self.request.body(&added, may_search.then(search::tool));
+            if !may_search {
+                // It is not sent again.
+                self.request = ReplyRequest::default();
+                added.clear();
+            }
+            let (exchange, wish) = match self.call(body, deadline, may_search, held).await {
+                Ok(ended) => ended,
+                Err(outcome) => return outcome,
+            };
+            let Some(wish) = wish else {
+                return Outcome::Done(exchange);
+            };
+            if !has_room(self) {
+                return self.cut_off();
+            }
+            match self.search(wish, &exchange, deadline).await {
+                Ok(messages) => added.extend(messages),
+                Err(outcome) => return outcome,
+            }
         }
+        unreachable!("the last call may not search")
+    }
+
+    fn cut_off(&self) -> Outcome {
+        self.push(Event::Finish {
+            truncated: true,
+            reason: None,
+        });
+        Outcome::CutOff
+    }
+
+    /// One call of the model. Returns its wish, if it ended with one.
+    async fn call(
+        &mut self,
+        body: Zeroizing<Vec<u8>>,
+        deadline: Instant,
+        may_search: bool,
+        held: usize,
+    ) -> Result<(Exchange, Option<Wish>), Outcome> {
         let active = self.active.clone();
         let issuer = self.issuer.clone();
-        let request = std::mem::take(&mut self.request);
-        let request = issuer.gateway.reply(&self.credential, request);
+        let request = issuer.gateway.reply(&self.credential, body);
         let mut reply = tokio::select! {
             biased;
-            () = active.stop.cancelled() => return Outcome::Stopped,
+            () = active.stop.cancelled() => return Err(Outcome::Stopped),
             reply = timeout_at(deadline, request) => match reply {
                 Ok(Ok(reply)) => reply,
-                Ok(Err(kind)) => return Outcome::Failed(kind),
-                Err(_) => return Outcome::Failed(ErrorKind::Timeout),
+                Ok(Err(kind)) => return Err(Outcome::Failed(kind)),
+                Err(_) => return Err(Outcome::Failed(ErrorKind::Timeout)),
             },
         };
-        // The request is sent and gone.
-        active.shrink(held);
+        if !may_search {
+            // The request is sent and gone.
+            active.shrink(held);
+        }
         let every = self.app.timing.save_every;
         let mut save = interval_at(Instant::now() + every, every);
         save.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut saved = 0;
         let mut finished = false;
+        let mut said = Wish::default();
+        let mut wishes = false;
         loop {
             let chunk = tokio::select! {
                 biased;
                 // The model is done: the rest is the end of the response.
-                () = active.stop.cancelled(), if !finished => return Outcome::Stopped,
+                () = active.stop.cancelled(), if !finished => return Err(Outcome::Stopped),
                 _ = save.tick() => {
                     let cursor = active.log.borrow().cursor();
                     if cursor > saved {
                         match self.save().await {
                             Ok(true) => saved = cursor,
                             // Ended elsewhere.
-                            Ok(false) => return Outcome::Stopped,
+                            Ok(false) => return Err(Outcome::Stopped),
                             // The next save holds this text too.
                             Err(_) => {}
                         }
@@ -201,18 +254,33 @@ impl Job {
             };
             let chunk = match chunk {
                 Ok(Ok(Some(chunk))) => chunk,
-                Ok(Ok(None)) if finished => return Outcome::Done(reply.close()),
-                Ok(Err(kind)) if !finished => return Outcome::Failed(kind),
-                Err(_) if !finished => return Outcome::Failed(ErrorKind::Timeout),
-                Ok(Ok(None)) => return Outcome::Failed(ErrorKind::Service),
-                // The text is complete, but no receipt can match what arrived.
-                Ok(Err(_)) | Err(_) => return Outcome::Done(reply.close()),
+                Ok(Err(kind)) if !finished => return Err(Outcome::Failed(kind)),
+                Err(_) if !finished => return Err(Outcome::Failed(ErrorKind::Timeout)),
+                Ok(Ok(None)) if !finished => return Err(Outcome::Failed(ErrorKind::Service)),
+                // If it broke off here, the text is complete, but no receipt can
+                // match what arrived.
+                _ => return Ok((reply.close(), wishes.then_some(said))),
             };
             if let Some(usage) = chunk.usage {
                 active.log.send_modify(|log| log.set_usage(usage));
             }
             if finished {
                 continue;
+            }
+            if may_search {
+                said.reasoning += chunk.reasoning.as_deref().unwrap_or_default();
+                said.text += chunk.text.as_deref().unwrap_or_default();
+                if let Some(call) = chunk.call {
+                    wishes = true;
+                    for (all, piece) in [
+                        (&mut said.id, call.id),
+                        (&mut said.arguments, call.arguments),
+                    ] {
+                        if all.len() + piece.len() <= ARGUMENTS_LENGTH {
+                            *all += &piece;
+                        }
+                    }
+                }
             }
             let fits = chunk
                 .reasoning
@@ -221,19 +289,73 @@ impl Job {
                     .text
                     .is_none_or(|text| self.write(text, |text| Event::Text { text }));
             if !fits {
-                self.push(Event::Finish {
-                    truncated: true,
-                    reason: None,
-                });
-                return Outcome::CutOff;
+                return Err(self.cut_off());
             }
             if let Some(finish) = chunk.finished {
                 finished = true;
-                self.push(Event::Finish {
-                    truncated: finish.truncated,
-                    reason: finish.reason,
-                });
+                if !wishes {
+                    self.push(Event::Finish {
+                        truncated: finish.truncated,
+                        reason: finish.reason,
+                    });
+                }
             }
+        }
+    }
+
+    /// Carries out a search. Returns what the next call of the model has to know.
+    async fn search(
+        &mut self,
+        wish: Wish,
+        exchange: &Exchange,
+        deadline: Instant,
+    ) -> Result<[Value; 2], Outcome> {
+        let (query, shortened) = wish.query();
+        let usage = self.active.log.borrow().usage();
+        self.push(Event::Search {
+            query: query.clone(),
+            shortened,
+            usage,
+        });
+        // Before the query leaves, so that the user finds it whatever happens then.
+        // Without a database it does not leave: nobody could count it.
+        if matches!(self.save().await, Ok(false)) {
+            return Err(Outcome::Stopped);
+        }
+        let work = async { tokio::join!(self.find(&query), self.add_receipt(exchange)) };
+        let (found, ()) = tokio::select! {
+            () = self.active.stop.cancelled() => return Err(Outcome::Stopped),
+            done = timeout_at(deadline, work) => {
+                done.map_err(|_| Outcome::Failed(ErrorKind::Timeout))?
+            }
+        };
+        let first = self.active.log.borrow().sources() + 1;
+        self.push(Event::Sources {
+            found: match &found {
+                Ok(pages) => Found::Sources(search::sources(first, pages)),
+                Err(error) => Found::Error(*error),
+            },
+        });
+        Ok(search::messages(wish, &query, first, &found))
+    }
+
+    async fn find(&self, query: &str) -> Result<Vec<Page>, SearchError> {
+        if query.is_empty() {
+            return Err(SearchError::Empty);
+        }
+        let search = self.app.search.as_ref().ok_or(SearchError::Unreachable)?;
+        let person = self.active.person();
+        match store::count_search(&self.app.database.runs, person, search.per_day()).await {
+            Ok(true) => search.ask(query).await,
+            Ok(false) => Err(SearchError::Limit),
+            Err(_) => Err(SearchError::Unreachable),
+        }
+    }
+
+    async fn add_receipt(&self, exchange: &Exchange) {
+        let gateway = &self.issuer.gateway;
+        if let Some(receipt) = gateway.receipt(&self.credential, exchange).await {
+            self.push(Event::Receipt { receipt });
         }
     }
 
@@ -242,11 +364,6 @@ impl Job {
         // A crash from here on loses no text.
         let _ = self.save().await;
         let gateway = &self.issuer.gateway;
-        let receipt = async {
-            if let Some(receipt) = gateway.receipt(&self.credential, exchange).await {
-                self.push(Event::Receipt { receipt });
-            }
-        };
         let title = async {
             let Some(prompt) = &self.title_prompt else {
                 return;
@@ -263,7 +380,7 @@ impl Job {
         };
         let _ = tokio::select! {
             () = self.active.stop.cancelled() => Ok(()),
-            both = timeout_at(deadline, async { tokio::join!(receipt, title); }) => both,
+            both = timeout_at(deadline, async { tokio::join!(self.add_receipt(exchange), title); }) => both,
         };
     }
 

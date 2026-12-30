@@ -18,6 +18,9 @@ const RECORD_VERSION: u64 = 1;
 const TEXT_LIMIT: usize = 512 * 1024;
 /// Less room than this is not worth a model call.
 const LEAST_ROOM: usize = 64 * 1024;
+/// What a search needs before the next call can write: its query, its sources and
+/// the receipt of the call that asked for it.
+const SEARCH_ROOM: usize = 128 * 1024;
 /// Kept free in the record for the last receipts, the title and how the run ended.
 const END_ROOM: usize = 160 * 1024;
 /// More than any part's members besides its text.
@@ -54,6 +57,34 @@ impl From<ErrorKind> for ReplyError {
     }
 }
 
+/// What a search found.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Found {
+    Sources(Vec<Source>),
+    Error(SearchError),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Source {
+    pub n: usize,
+    pub url: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchError {
+    /// The person's searches of today are used up.
+    Limit,
+    /// Nothing was left of the query.
+    Empty,
+    /// No usable answer from the provider.
+    Unreachable,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -66,6 +97,19 @@ pub enum Event {
     },
     Reasoning {
         text: String,
+    },
+    /// The model asked for this search, and its call is over.
+    Search {
+        query: String,
+        #[serde(skip_serializing_if = "is_false")]
+        shortened: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// The search is over, and the next call begins.
+    Sources {
+        #[serde(flatten)]
+        found: Found,
     },
     Finish {
         truncated: bool,
@@ -249,6 +293,16 @@ impl ReplyLog {
         Ok(content)
     }
 
+    pub fn has_search_room(&self) -> bool {
+        self.room >= SEARCH_ROOM
+    }
+
+    /// How many sources the reply has so far. Their numbers count on.
+    pub fn sources(&self) -> usize {
+        let found = self.parts.iter().filter_map(|part| part.get("sources"));
+        found.filter_map(Value::as_array).map(Vec::len).sum()
+    }
+
     /// The beginning of a text that has room, and whether that is all of it.
     pub fn fit(&self, mut text: String) -> (String, bool) {
         let mut room = self.room.saturating_sub(PART_COST);
@@ -279,6 +333,23 @@ impl ReplyLog {
             }
             Event::Reasoning { text } => {
                 self.append("reasoning", text, Some(at - previous));
+                true
+            }
+            Event::Search {
+                query, shortened, ..
+            } => {
+                let mut part = json!({ "type": "search", "query": query });
+                if *shortened {
+                    part["shortened"] = true.into();
+                }
+                self.take_room(&part);
+                self.weight += weigh(&part);
+                self.parts.push(part);
+                true
+            }
+            Event::Sources { found } => {
+                self.complete_search(found);
+                self.begin_call();
                 true
             }
             Event::Receipt { receipt } => {
@@ -324,6 +395,19 @@ impl ReplyLog {
         self.parts.push(part);
     }
 
+    fn complete_search(&mut self, found: &Found) {
+        let Value::Object(found) = json!(found) else {
+            unreachable!("a variant with a value is an object");
+        };
+        for (member, value) in found {
+            self.take_room(&value);
+            if let Some(Value::Object(part)) = self.parts.last_mut() {
+                self.weight += ENTRY + member.len() + weigh(&value);
+                part.insert(member, value);
+            }
+        }
+    }
+
     /// What the call under way has used so far.
     pub fn set_usage(&mut self, usage: Usage) {
         self.set_response("usage", json!(usage));
@@ -345,6 +429,8 @@ impl ReplyLog {
                         Event::Receipt { receipt } => weigh(receipt),
                         Event::Title { title } => title.len(),
                         Event::Finish { reason, .. } => reason.as_ref().map_or(0, String::len),
+                        Event::Search { query, .. } => query.len(),
+                        Event::Sources { found } => weigh(&json!(found)),
                         // Never kept.
                         Event::Snapshot { .. } | Event::End { .. } => 0,
                     }
@@ -501,6 +587,10 @@ impl ReplyLog {
     }
 }
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 /// The text is wiped with the log. Copies made to send or store it are not.
 impl Drop for ReplyLog {
     fn drop(&mut self) {
@@ -509,7 +599,9 @@ impl Drop for ReplyLog {
 }
 
 fn wipe_event(event: &mut Event) {
-    if let Event::Text { text } | Event::Reasoning { text } = event {
+    if let Event::Text { text } | Event::Reasoning { text } | Event::Search { query: text, .. } =
+        event
+    {
         text.zeroize();
     }
 }
@@ -558,6 +650,27 @@ mod tests {
         let text = |name: &str| value[name].as_str().unwrap().to_owned();
         let usage = |value: &Value| serde_json::from_value(value["usage"].clone()).ok();
         match value["type"].as_str().unwrap() {
+            "search" => Event::Search {
+                query: text("query"),
+                shortened: value["shortened"] == true,
+                usage: usage(value),
+            },
+            "sources" => Event::Sources {
+                found: match value["sources"].as_array() {
+                    Some(sources) => Found::Sources(
+                        sources
+                            .iter()
+                            .map(|source| Source {
+                                n: source["n"].as_u64().unwrap() as usize,
+                                url: source["url"].as_str().unwrap().into(),
+                                title: source["title"].as_str().unwrap().into(),
+                                published: source["published"].as_str().map(str::to_owned),
+                            })
+                            .collect(),
+                    ),
+                    None => Found::Error(SearchError::Unreachable),
+                },
+            },
             "text" => Event::Text { text: text("text") },
             "reasoning" => Event::Reasoning { text: text("text") },
             "finish" => Event::Finish {
@@ -613,7 +726,10 @@ mod tests {
             for item in run["events"].as_array().unwrap() {
                 let at = item["at"].as_i64().unwrap();
                 let event = event(&item["event"]);
-                if let Event::End {
+                if let Event::Search {
+                    usage: Some(usage), ..
+                }
+                | Event::End {
                     usage: Some(usage), ..
                 } = &event
                 {

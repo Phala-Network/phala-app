@@ -38,6 +38,7 @@ use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::request::ChatKeyIn;
 use crate::runs::{self, Started};
+use crate::search::PROVIDER;
 use crate::store::{
     self, BLOB_LIMIT, ChangesFilter, DeleteDate, Erasure, KeyWrap, NewVault, RECORD_LIMIT, Vault,
     Writer,
@@ -413,6 +414,9 @@ async fn models(caller: Caller) -> Result<Response> {
 
 async fn features(State(app): State<App>, _member: Member) -> Response {
     let mut features = json!({});
+    if let Some(search) = &app.search {
+        features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
+    }
     if let Some(model) = &app.transcription_model {
         features["transcription"] = json!({
             "model": model,

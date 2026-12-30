@@ -6,6 +6,8 @@ mod common;
 mod compaction;
 #[path = "service/deletion.rs"]
 mod deletion;
+#[path = "service/search.rs"]
+mod search;
 #[path = "../../../apps/desktop/aci-client/tests/list_host/mod.rs"]
 #[rustfmt::skip]
 #[allow(dead_code, reason = "aci-client's own tests need the rest")]
@@ -1510,7 +1512,8 @@ async fn a_recording_comes_back_as_text(pool: PgPool) {
     let without = |config: &mut Config| config.transcription_model = None;
     let without = Instance::start_with(&upstream, &pool, without).await;
     let elsewhere = device.at(without.address).await;
-    assert_eq!(elsewhere.get("/v1/features").await.json().await, json!({}));
+    let features = elsewhere.get("/v1/features").await.json().await;
+    assert!(features.get("transcription").is_none());
     let refused = elsewhere.transcribe("", "audio/webm", b"1").await;
     assert_eq!(refused.status, 404);
 

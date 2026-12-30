@@ -321,7 +321,7 @@ paths:
                     required: [provider, perDay]
                     properties:
                       provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
-                      perDay: {type: integer, description: Searches a person may make in 24 hours.}
+                      perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults."}
                   transcription:
                     type: object
                     description: "`POST /v1/transcriptions`."

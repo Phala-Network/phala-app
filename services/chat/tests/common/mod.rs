@@ -26,8 +26,8 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
-    Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig,
+    SourceProvenance, Timing,
 };
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
@@ -54,6 +54,8 @@ pub struct Calls {
     /// Requests to the gateway other than for its report.
     pub heard: usize,
     pub recordings: Vec<Recording>,
+    /// What the search provider was asked.
+    pub searches: Vec<Value>,
     receipts: HashMap<String, Value>,
 }
 
@@ -150,7 +152,7 @@ impl axum::serve::Listener for Port {
 
 #[derive(Clone)]
 pub struct Upstream {
-    /// The issuers.
+    /// The issuers and the search provider.
     pub address: SocketAddr,
     pub gateway: SocketAddr,
     pub shown: Arc<Mutex<Shown>>,
@@ -159,6 +161,7 @@ pub struct Upstream {
 
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
+/// `curious` (searches as often as it may, for the last message),
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text) and `poor` (no credit).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
@@ -172,7 +175,9 @@ pub async fn upstream() -> Upstream {
     };
     let router = Router::new()
         .route("/api/oauth/account", get(redpill_account))
-        .route("/private_ai/self", get(phala_self));
+        .route("/private_ai/self", get(phala_self))
+        .route("/search", post(web_search))
+        .with_state(upstream.clone());
     tokio::spawn(async move { axum::serve(issuers, router).await });
     let router = Router::new()
         .route("/v1/chat/completions", post(completions))
@@ -303,6 +308,51 @@ async fn transcriptions(
     ([("x-receipt-id", id)], answer).into_response()
 }
 
+/// The call of a model that wants to search for the last message of the user, in
+/// pieces. None if it is offered no search.
+fn search_call(request: &Value) -> Option<[Value; 3]> {
+    assert_eq!(
+        request["tools"][0]["function"]["name"].as_str()?,
+        "web_search"
+    );
+    assert_eq!(request["parallel_tool_calls"], false);
+    let messages = request["messages"].as_array()?;
+    let user = messages.iter().rfind(|message| message["role"] == "user")?;
+    let arguments = json!({ "query": user["content"] }).to_string();
+    let (first, second) = arguments.split_at(5);
+    let id = format!("call-{}", messages.len());
+    let function = json!({ "name": "web_search", "arguments": "" });
+    Some([
+        json!({ "index": 0, "id": id, "type": "function", "function": function }),
+        json!({ "index": 0, "function": { "arguments": first } }),
+        json!({ "index": 0, "function": { "arguments": second } }),
+    ])
+}
+
+/// The search provider. It is out of order for `offline` and never answers `hang`.
+async fn web_search(
+    State(upstream): State<Upstream>,
+    headers: HeaderMap,
+    Json(asked): Json<Value>,
+) -> Response {
+    assert_eq!(headers["x-api-key"], "search-key");
+    let query = asked["query"].as_str().unwrap().to_owned();
+    upstream.calls.lock().unwrap().searches.push(asked);
+    match query.as_str() {
+        "offline" => return (StatusCode::PAYMENT_REQUIRED, "PLANTED").into_response(),
+        "hang" => std::future::pending().await,
+        _ => {}
+    }
+    Json(json!({ "results": [
+        { "url": "https://example.com/tides", "title": "Tide tables", "text": "High at noon.",
+          "publishedDate": "2026-12-29T00:00:00.000Z", "author": "somebody" },
+        { "url": "javascript:alert(1)", "title": "A trap", "text": "PLANTED" },
+        { "url": "https://example.org/harbour", "title": "h".repeat(400), "text": "x".repeat(5000),
+          "publishedDate": "yesterday" },
+    ]}))
+    .into_response()
+}
+
 async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(request["provider"]["aci_verified"], true);
@@ -311,7 +361,7 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         return Json(answer).into_response();
     }
     let model = request["model"].as_str().unwrap().to_owned();
-    upstream.calls.lock().unwrap().replies.push(request);
+    upstream.calls.lock().unwrap().replies.push(request.clone());
     if model == "poor" {
         let error = json!({ "error": { "message": "PLANTED upstream text", "code": "insufficient_quota" } });
         return (StatusCode::PAYMENT_REQUIRED, Json(error)).into_response();
@@ -334,11 +384,19 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
                 yield Bytes::from(vec![b'x'; 64 * 1024]);
             }
         }
-        let (words, pace) = match model.as_str() {
+        let mut reason = model.strip_prefix("finish:").unwrap_or("stop");
+        let (mut words, pace) = match model.as_str() {
             "slow" => (100, 20),
             "endless" => (usize::MAX, 20),
             _ => (5, 1),
         };
+        if model == "curious" && let Some(call) = search_call(&request) {
+            yield event(delta(json!({ "content": "Let me look. " })));
+            for piece in call {
+                yield event(delta(json!({ "tool_calls": [piece] })));
+            }
+            (words, reason) = (0, "tool_calls");
+        }
         for word in 0..words {
             tokio::time::sleep(Duration::from_millis(pace)).await;
             let text = if model == "noisy" {
@@ -351,7 +409,6 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         if model == "broken" {
             yield event(json!({ "error": { "message": "PLANTED upstream text", "code": "internal" } }));
         } else {
-            let reason = model.strip_prefix("finish:").unwrap_or("stop");
             yield event(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }));
             yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
         }
@@ -430,6 +487,11 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             },
         ],
         transcription_model: Some("speech".into()),
+        search: Some(SearchConfig {
+            address: url("/search"),
+            key: "search-key".to_owned().into(),
+            per_day: 50,
+        }),
         origins: Vec::new(),
         timing,
     }

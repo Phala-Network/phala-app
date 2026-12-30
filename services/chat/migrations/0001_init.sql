@@ -25,11 +25,15 @@ create table vaults (
 create unique index vaults_opened on vaults (issuer, subject, access_verifier) where deleted_at is null;
 create index vaults_deleted on vaults (deleted_at) where deleted_at is not null;
 
--- What limits making vaults. Apart from them, so that deleting one resets nothing.
+-- What limits making vaults, and searches. Apart from vaults, so that deleting one
+-- resets nothing.
 create table people (
   issuer text not null,
   subject text not null,
   vaults_made timestamptz[] not null default '{}',
+  -- Of the web, on this day in UTC.
+  searches int not null default 0,
+  searched_on date,
   primary key (issuer, subject)
 );
 

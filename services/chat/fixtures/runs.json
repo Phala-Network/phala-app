@@ -1058,5 +1058,521 @@
         "finishReason": "content_filter"
       }
     }
+  },
+  {
+    "name": "two searches: one finds something, and the receipt of the second call is missing",
+    "run": "01941a00-0000-7000-8000-000000000005",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": null,
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000300,
+        "event": {
+          "type": "reasoning",
+          "text": "I need the tide."
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000500,
+        "event": {
+          "type": "search",
+          "query": "high tide today",
+          "usage": {
+            "inputTokens": 120,
+            "outputTokens": 14
+          }
+        }
+      },
+      {
+        "cursor": 3,
+        "at": 1767100000900,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "sample-1",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 4,
+        "at": 1767100001100,
+        "event": {
+          "type": "sources",
+          "sources": [
+            {
+              "n": 1,
+              "url": "https://example.com/tides",
+              "title": "Tide tables",
+              "published": "2025-12-29T00:00:00Z"
+            },
+            {
+              "n": 2,
+              "url": "https://example.org/harbour",
+              "title": "The harbour"
+            }
+          ]
+        }
+      },
+      {
+        "cursor": 5,
+        "at": 1767100001500,
+        "event": {
+          "type": "text",
+          "text": "At noon [1]."
+        }
+      },
+      {
+        "cursor": 6,
+        "at": 1767100001600,
+        "event": {
+          "type": "search",
+          "query": "harbour",
+          "shortened": true,
+          "usage": {
+            "inputTokens": 900,
+            "outputTokens": 21
+          }
+        }
+      },
+      {
+        "cursor": 7,
+        "at": 1767100001700,
+        "event": {
+          "type": "sources",
+          "error": "unreachable"
+        }
+      },
+      {
+        "cursor": 8,
+        "at": 1767100002000,
+        "event": {
+          "type": "text",
+          "text": " More I did"
+        }
+      },
+      {
+        "cursor": 9,
+        "at": 1767100002100,
+        "event": {
+          "type": "text",
+          "text": " not find."
+        }
+      },
+      {
+        "cursor": 10,
+        "at": 1767100002200,
+        "event": {
+          "type": "finish",
+          "truncated": false
+        }
+      },
+      {
+        "cursor": 11,
+        "at": 1767100002400,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "sample-3",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 12,
+        "at": 1767100002410,
+        "event": {
+          "type": "end",
+          "state": "done",
+          "revision": 3,
+          "usage": {
+            "inputTokens": 960,
+            "outputTokens": 33
+          }
+        }
+      }
+    ],
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 9,
+            "at": 1767100002100,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "reasoning",
+                  "text": "I need the tide.",
+                  "ms": 300
+                },
+                {
+                  "type": "search",
+                  "query": "high tide today",
+                  "sources": [
+                    {
+                      "n": 1,
+                      "url": "https://example.com/tides",
+                      "title": "Tide tables",
+                      "published": "2025-12-29T00:00:00Z"
+                    },
+                    {
+                      "n": 2,
+                      "url": "https://example.org/harbour",
+                      "title": "The harbour"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "At noon [1]."
+                },
+                {
+                  "type": "search",
+                  "query": "harbour",
+                  "shortened": true,
+                  "error": "unreachable"
+                },
+                {
+                  "type": "text",
+                  "text": " More I did not find."
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "sample-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 120,
+                    "outputTokens": 14
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model",
+                  "usage": {
+                    "inputTokens": 900,
+                    "outputTokens": 21
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "sample-3",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 960,
+                    "outputTokens": 33
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 10,
+            "at": 1767100002200,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 11,
+            "at": 1767100002400,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-3",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 12,
+            "at": 1767100002410,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 960,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      },
+      {
+        "after": 3,
+        "events": [
+          {
+            "cursor": 9,
+            "at": 1767100002100,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "reasoning",
+                  "text": "I need the tide.",
+                  "ms": 300
+                },
+                {
+                  "type": "search",
+                  "query": "high tide today",
+                  "sources": [
+                    {
+                      "n": 1,
+                      "url": "https://example.com/tides",
+                      "title": "Tide tables",
+                      "published": "2025-12-29T00:00:00Z"
+                    },
+                    {
+                      "n": 2,
+                      "url": "https://example.org/harbour",
+                      "title": "The harbour"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "At noon [1]."
+                },
+                {
+                  "type": "search",
+                  "query": "harbour",
+                  "shortened": true,
+                  "error": "unreachable"
+                },
+                {
+                  "type": "text",
+                  "text": " More I did not find."
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "sample-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 120,
+                    "outputTokens": 14
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model",
+                  "usage": {
+                    "inputTokens": 900,
+                    "outputTokens": 21
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "sample-3",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 960,
+                    "outputTokens": 33
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 10,
+            "at": 1767100002200,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 11,
+            "at": 1767100002400,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-3",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 12,
+            "at": 1767100002410,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 960,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      },
+      {
+        "after": 8,
+        "events": [
+          {
+            "cursor": 9,
+            "at": 1767100002100,
+            "event": {
+              "type": "text",
+              "text": " not find."
+            }
+          },
+          {
+            "cursor": 10,
+            "at": 1767100002200,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 11,
+            "at": 1767100002400,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-3",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 12,
+            "at": 1767100002410,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 960,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "reasoning",
+            "text": "I need the tide.",
+            "ms": 300
+          },
+          {
+            "type": "search",
+            "query": "high tide today",
+            "sources": [
+              {
+                "n": 1,
+                "url": "https://example.com/tides",
+                "title": "Tide tables",
+                "published": "2025-12-29T00:00:00Z"
+              },
+              {
+                "n": 2,
+                "url": "https://example.org/harbour",
+                "title": "The harbour"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "At noon [1]."
+          },
+          {
+            "type": "search",
+            "query": "harbour",
+            "shortened": true,
+            "error": "unreachable"
+          },
+          {
+            "type": "text",
+            "text": " More I did not find."
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 120,
+              "outputTokens": 14
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "usage": {
+              "inputTokens": 900,
+              "outputTokens": 21
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-3",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 960,
+              "outputTokens": 33
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000005",
+          "cursor": 12,
+          "at": 1767100002410,
+          "state": "over"
+        }
+      }
+    }
   }
 ]

@@ -1,7 +1,7 @@
 //! One instance. `phala-chat-service <settings.json>`: the file is part of the
 //! measured compose, so that whoever checks the machine checks it too. From the
-//! environment, which its operator can change unseen, comes only
-//! `DATABASE_URL`.
+//! environment, which its operator can change unseen, come only the secrets
+//! `DATABASE_URL` and `SEARCH_KEY`, the key of the search provider.
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseList, ReleaseSource,
-    SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, PROVIDER_ADDRESS, QuoteCheck, ReleaseList,
+    ReleaseSource, SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -32,6 +32,8 @@ struct Settings {
     issuers: Vec<IssuerSettings>,
     /// Without one the service turns no speech into text.
     transcription_model: Option<String>,
+    /// Without it no run may search the web.
+    search: Option<SearchSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// A throwaway machine: its database may be beside it, without TLS and a
@@ -54,6 +56,13 @@ enum Accepted {
     },
     /// The `measurements.json` of each.
     Named(Vec<Box<RawValue>>),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchSettings {
+    /// How often a person may search in a day.
+    per_day: i32,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +125,16 @@ async fn serve() -> Result<(), Failure> {
             return Err("only a test machine names gateway releases itself".into());
         }
     };
+    let search = match settings.search {
+        Some(SearchSettings { per_day }) => Some(SearchConfig {
+            address: PROVIDER_ADDRESS.parse()?,
+            key: std::env::var("SEARCH_KEY")
+                .map_err(|_| "SEARCH_KEY is not set")?
+                .into(),
+            per_day,
+        }),
+        None => None,
+    };
     let origins = settings.origins.iter();
     let config = Config {
         instance: settings.instance,
@@ -139,6 +158,7 @@ async fn serve() -> Result<(), Failure> {
             })
             .collect::<Result<_, Failure>>()?,
         transcription_model: settings.transcription_model,
+        search,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,

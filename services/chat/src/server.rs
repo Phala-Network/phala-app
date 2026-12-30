@@ -11,6 +11,7 @@ use axum::Router;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
+use rustix::process::{Resource, getrlimit};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
@@ -21,11 +22,25 @@ use tokio_util::sync::CancellationToken;
 use crate::{App, Instance, Stage, store};
 
 const CONNECTIONS: u32 = 4096;
+/// Every connection may need one to the gateway.
+const OPEN_FILES: u64 = 2 * CONNECTIONS as u64;
 /// What is kept of a connection's bytes, in each direction.
 const BUFFER: usize = 32 * 1024;
 const HEADER_TIME: Duration = Duration::from_secs(60);
 /// How long the other side may take nothing of what is sent to it.
 const SILENCE: Duration = Duration::from_secs(20);
+
+/// Without enough open files, strangers with idle connections could end everybody's
+/// calls to the gateway.
+pub fn check_open_files() -> Result<(), String> {
+    // None is no limit.
+    match getrlimit(Resource::Nofile).current {
+        Some(limit) if limit < OPEN_FILES => Err(format!(
+            "the process may open {limit} files, and needs {OPEN_FILES}: raise nofile"
+        )),
+        _ => Ok(()),
+    }
+}
 
 /// Serves everybody who connects, until the process is asked to end (SIGTERM).
 /// Then nothing new starts, and it returns once the runs and whoever follows them

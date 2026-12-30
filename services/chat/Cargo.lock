@@ -2510,6 +2510,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rmp-serde",
+ "rustix",
  "serde",
  "serde_bytes",
  "serde_json",

@@ -14,6 +14,7 @@ import { mainWindow } from "./main-window";
 import { DesktopMenus } from "./menus";
 import { followAgents } from "./pages/agents";
 import { cancelConfirmations } from "./confirm";
+import { offerPreviousAppRemoval } from "./previous-app";
 import { Overview } from "./Overview";
 import { Models } from "./Models";
 import { Agents } from "./Agents";
@@ -143,6 +144,7 @@ function Workspace(props: { focus?: () => void }) {
     if (backendConnected()) untracked(() => void checkForUpdates());
   });
   cleanup(cancelConfirmations);
+  offerPreviousAppRemoval();
   followAgents();
   const usageCache: UsageCache = {};
   const { request, resume, registerPageSheet } = createMenuNavigation();

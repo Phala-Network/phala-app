@@ -564,6 +564,12 @@ jobs:
         shell: pwsh
         run: . ./scripts/check-installed-windows.ps1
 
+      - name: Upgrade the published Windows release
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        shell: pwsh
+        run: ./scripts/check-upgrade-windows.ps1
+
       - name: Fetch stable R2 update feed
         if: runner.os == 'Linux'
         working-directory: apps/desktop

@@ -24,6 +24,30 @@ pub(crate) fn at_startup(client: &Client) -> Option<String> {
     }
 }
 
+// macOS keeps Open at Login per bundle identifier, and an app cannot read
+// another's. The new identifier starts with it off, so ask once.
+#[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+const LOGIN_QUESTION: &str = "open-at-login-question-shown";
+
+/// Call before the backend creates the app data.
+#[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+pub(crate) fn skip_login_question_on_first_install() {
+    if let Ok(data) = paths::app_data_dir() {
+        if !data.exists() {
+            let _ = record_notice(&data, LOGIN_QUESTION);
+        }
+    }
+}
+
+#[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+pub(crate) fn take_login_question() -> Result<bool, String> {
+    if crate::autostart::is_enabled()? {
+        return Ok(false);
+    }
+    record_notice(&paths::app_data_dir()?, LOGIN_QUESTION)
+        .map_err(|error| format!("Cannot record the Open at Login question: {error}"))
+}
+
 fn notice_once(marker: &str, message: &str) -> Option<String> {
     let data = paths::app_data_dir().ok()?;
     match record_notice(&data, marker) {

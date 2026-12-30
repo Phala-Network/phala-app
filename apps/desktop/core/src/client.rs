@@ -788,6 +788,15 @@ impl Client {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::UpdateRestart)
     }
 
+    /// Stops the backend of a copy of this app that this one replaces, as
+    /// [`Self::stop_for_restart`] does. `service` is the executable it started from.
+    pub fn stop_replaced(&self, service: &Path) -> Result<(), String> {
+        if self.is_running()? {
+            self.shutdown_owned(Some(service), ShutdownMode::UpdateRestart)?;
+        }
+        Ok(())
+    }
+
     pub fn restart_service(&self) -> Result<(), String> {
         self.refuse_if_outdated()?;
         let expected = installed_backend()?;

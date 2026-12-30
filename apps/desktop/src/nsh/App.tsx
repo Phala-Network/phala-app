@@ -14,7 +14,7 @@ import { mainWindow } from "./main-window";
 import { DesktopMenus } from "./menus";
 import { followAgents } from "./pages/agents";
 import { cancelConfirmations } from "./confirm";
-import { finishMoveFromPreviousApp } from "./previous-app";
+import { finishMoveFromPreviousApp, PreviousAppNotice, previousAppRunning, ReplacePreviousAppButton } from "./previous-app";
 import { Overview } from "./Overview";
 import { Models } from "./Models";
 import { Agents } from "./Agents";
@@ -128,8 +128,15 @@ function PageContent(props: { children: JSX.Element }) {
       <View class="gap-4 py-4" style={{ paddingLeft: pageInset(), paddingRight: pageInset() }}>
         <If when={page() !== "overview" && backendUnavailable()}>
           <Card title="Background service unavailable">
-            <Muted text={state().error ?? "Reconnect to refresh the proxy status."} />
-            <Button label="Reconnect" loading={startingBackend()} onPress={() => void startBackend()} />
+            <If when={previousAppRunning()} else={
+              <>
+                <Muted text={state().error ?? "Reconnect to refresh the proxy status."} />
+                <Button label="Reconnect" loading={startingBackend()} onPress={() => void startBackend()} />
+              </>
+            }>
+              <PreviousAppNotice />
+              <ReplacePreviousAppButton />
+            </If>
           </Card>
         </If>
         {props.children}

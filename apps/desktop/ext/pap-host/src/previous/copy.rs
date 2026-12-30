@@ -38,7 +38,8 @@ fn service(previous: &Path) -> PathBuf {
 }
 
 /// Whether there is a previous copy, and whether the running background service
-/// is its own. The copy can be replaced even if that service gives no answer.
+/// is its own. `idle` includes unknown: the copy can be replaced even if that
+/// service gives no answer.
 pub fn status(client: &Client) -> &'static str {
     let Some(previous) = find() else {
         return "absent";

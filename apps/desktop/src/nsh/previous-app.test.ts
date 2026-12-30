@@ -1,25 +1,42 @@
 import { expect, test } from "nsh/test";
-import { checkPreviousApp, offerReplacement, previousAppRunning } from "./previous-app";
+import { UNAVAILABLE_STATE } from "../shared/contracts";
+import { followPreviousApp, previousAppRunning, replaceRunning } from "./previous-app";
+import { applyState } from "./session";
 
-function previousApp(status: "absent" | "idle" | "running") {
-  let replaced = 0;
-  return {
-    status: async () => status,
-    replace: async () => { replaced++; },
-    takeLoginQuestion: async () => false,
-    replaced: () => replaced,
-  };
-}
+for (const after of ["idle", "absent"] as const) {
+  test(`the previous copy is named and replaced only while its service runs, then ${after}`, async () => {
+    let status: "absent" | "idle" | "running" = "running";
+    let replaced = 0;
+    let offers = 0;
+    const previous = {
+      status: async () => status,
+      replace: async () => { replaced++; },
+      takeLoginQuestion: async () => false,
+    };
+    const answer = (confirmed: boolean) => async () => { offers++; return confirmed; };
+    const unavailable = (error: string) => applyState(Promise.resolve({ ...UNAVAILABLE_STATE, error }));
 
-test("only a previous copy whose service runs is named as the problem, and it can still be replaced", async () => {
-  for (const status of ["absent", "idle"] as const) {
-    await checkPreviousApp(previousApp(status), async () => false);
+    followPreviousApp(previous);
+    await unavailable("Another installation");
+    await Promise.resolve();
+    expect(previousAppRunning()).toBe(true);
+    await replaceRunning(previous, answer(false));
+    expect(replaced).toBe(0);
+    await replaceRunning(previous, answer(true));
+    expect(replaced).toBe(1);
+
+    status = after;
+    await unavailable("Stopped");
+    await Promise.resolve();
     expect(previousAppRunning()).toBe(false);
-  }
-  const previous = previousApp("running");
-  await checkPreviousApp(previous, async () => false);
-  expect(previousAppRunning()).toBe(true);
-  expect(previous.replaced()).toBe(0);
-  await offerReplacement(previous, async () => true);
-  expect(previous.replaced()).toBe(1);
-});
+
+    // Stopped without a report: read again before the offer.
+    status = "running";
+    await unavailable("Another installation");
+    await Promise.resolve();
+    status = after;
+    await replaceRunning(previous, answer(true));
+    expect(previousAppRunning()).toBe(false);
+    expect([offers, replaced]).toEqual([2, 1]);
+  });
+}

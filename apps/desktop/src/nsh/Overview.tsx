@@ -3,7 +3,7 @@ import type { AccountBalance, AppState, ConfidentialProfile } from "../shared/co
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
 import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
-import { offerReplacement, previousAppRunning } from "./previous-app";
+import { PreviousAppNotice, previousAppRunning, ReplacePreviousAppButton } from "./previous-app";
 import { maskClientKey } from "../shared/lib/format";
 import { useCopy } from "./pages/use-copy";
 import { followBalance, weeklyUsage } from "./pages/account-balance";
@@ -157,10 +157,7 @@ function StatusCard(): JSX.Element {
               <Muted text="Start the background service to continue. If it keeps stopping, export diagnostics from Settings and report the problem." />
             </View>
           }>
-            <View class="gap-0.5">
-              <Text class="text-xs font-medium text-foreground">The earlier version is still installed.</Text>
-              <Muted text="Private AI Proxy is using the background service, and Phala can't run beside it. Replace it to continue." />
-            </View>
+            <PreviousAppNotice />
           </If>
         }>
           <View class="gap-0.5">
@@ -196,7 +193,7 @@ function StatusCard(): JSX.Element {
               <If when={previousAppRunning()} else={
                 <Button icon={icons.refreshCw} label={startingBackend() ? "Starting…" : "Start Background Service"} loading={startingBackend()} onPress={() => void startBackend()} />
               }>
-                <Button label="Replace Earlier Version…" onPress={() => void offerReplacement().catch(report)} />
+                <ReplacePreviousAppButton />
               </If>
             </If>
           </If>

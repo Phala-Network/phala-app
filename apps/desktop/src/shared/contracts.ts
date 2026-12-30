@@ -48,7 +48,7 @@ export interface DesktopApi {
   takeSupervisionNotice(): Promise<string | null>;
   /** The copy of the macOS app from before its bundle identifier changed; absent elsewhere. */
   previousApp: {
-    /** "running" when the background service that runs is its own. */
+    /** "running" when the background service that runs is its own; "idle" when it is not, or that is unknown. */
     status(): Promise<"absent" | "idle" | "running">;
     /** Quits it, moves it to the Trash and restarts this app. */
     replace(): Promise<void>;

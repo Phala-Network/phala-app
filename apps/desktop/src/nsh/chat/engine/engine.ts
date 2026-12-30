@@ -664,6 +664,36 @@ export function createChatEngine(options: EngineOptions) {
       save(state.selectedId);
     },
 
+    /**
+     * Stores chats from another app, one after another, and tells how many there
+     * are so far. Ends when the signal says so or the service takes no more.
+     */
+    async importChats(chats: readonly Conversation[], signal: AbortSignal, onProgress: (imported: number) => void): Promise<number> {
+      let imported = 0;
+      let fresh: Conversation[] = [];
+      /** Not one by one, as each change draws the list again. */
+      const list = () => {
+        publish({ ...state, conversations: [...state.conversations, ...fresh] });
+        fresh = [];
+      };
+      for (const chat of chats) {
+        if (signal.aborted || lifetime.signal.aborted) break;
+        try {
+          await records.add(chat);
+        } catch (error) {
+          // Only what is wrong with this one chat does not hold up the others.
+          if (error instanceof ChatError && ["tooLarge", "invalidRequest"].includes(error.kind)) continue;
+          break;
+        }
+        fresh.push({ ...chat, messages: [], body: "absent" });
+        onProgress(imported += 1);
+        if (fresh.length === LISTED) list();
+      }
+      list();
+      renewDates();
+      return imported;
+    },
+
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
     archive(id: string, archived: boolean) {
       const conversation = find(id);
@@ -892,6 +922,8 @@ export function createChatEngine(options: EngineOptions) {
 }
 
 const NO_TITLE = "New chat";
+/** So many imported chats come into the list at a time. */
+const LISTED = 50;
 
 function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();

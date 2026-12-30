@@ -68,6 +68,7 @@ import textQuote from "./icons/text-quote.svg";
 import trash from "./icons/trash-2.svg";
 import triangleAlert from "./icons/triangle-alert.svg";
 import type from "./icons/type.svg";
+import upload from "./icons/upload.svg";
 import users from "./icons/users.svg";
 import wifiOff from "./icons/wifi-off.svg";
 import x from "./icons/x.svg";
@@ -140,6 +141,7 @@ export const icons = {
   trash,
   triangleAlert,
   type,
+  upload,
   users,
   wifiOff,
   x,

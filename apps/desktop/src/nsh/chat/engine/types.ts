@@ -245,6 +245,8 @@ export interface AssistantMessage extends MessageBase {
 
 export type Message = UserMessage | AssistantMessage;
 
+export type ImportSource = "ChatGPT" | "Claude";
+
 export interface Conversation {
   id: string;
   title: string;
@@ -255,6 +257,8 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
+  /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */
+  imported?: { from: ImportSource; id: string; at: number };
   /** Kept in memory only, and gone once the user leaves it. */
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */

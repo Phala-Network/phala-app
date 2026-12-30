@@ -1,6 +1,6 @@
-import { announce, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
-import { notify } from "../ui/Notifications";
+import { noticeAbove, notify } from "../ui/Notifications";
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
@@ -18,6 +18,7 @@ import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
 import { ProtectionSheet } from "./Protection";
 import { SearchDialog } from "./SearchDialog";
+import { ImportSheet } from "./ImportSheet";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
@@ -57,6 +58,7 @@ export function ChatPage(props: {
   const renaming = signal<Conversation | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
+  const importing = signal(false);
   const bin = signal(false);
   const archive = signal(false);
   const shortcuts = signal(false);
@@ -78,6 +80,9 @@ export function ChatPage(props: {
 
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
+  const fieldHeight = signal(0);
+  effect(() => noticeAbove.set(props.active?.() !== false ? fieldHeight() : 0));
+  cleanup(() => noticeAbove.set(0));
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
@@ -177,7 +182,7 @@ export function ChatPage(props: {
       </Each>
       {/* A draft belongs to its conversation, or to the message being edited. */}
       <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-        {() => <Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
+        {() => <View onLayout={({ bounds }) => fieldHeight.set(bounds.size.height)}><Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
       </Each>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -194,6 +199,7 @@ export function ChatPage(props: {
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={archive()}><ArchiveSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => archive.set(false)} /></If>
+      <If when={importing()}><ImportSheet store={store} onClose={() => importing.set(false)} /></If>
       <If when={bin()}><BinSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => bin.set(false)} /></If>
       <If when={choosing()}>
         {(reply) => (
@@ -206,7 +212,7 @@ export function ChatPage(props: {
       <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} chatOnly={Boolean(props.active)} onImport={() => { settings.set(false); importing.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

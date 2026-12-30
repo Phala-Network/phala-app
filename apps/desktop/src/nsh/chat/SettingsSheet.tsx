@@ -33,6 +33,7 @@ export function SettingsSheet(props: {
   appearance: AppearanceSetting;
   /** The key to the chats, where the service keeps them. */
   vault?: VaultStore;
+  onImport: () => void;
   onArchive: () => void;
   onBin: () => void;
   /** The app has other pages, which these settings do not reach. */
@@ -106,6 +107,9 @@ export function SettingsSheet(props: {
           </SettingRow>
         </Section>
         <Section title={t("settings.data")}>
+          <SettingRow title={t("import.title")} description={t("import.setting")}>
+            <Button label={t("import.open")} accessibilityLabel={t("import.title")} icon={icons.upload} disabled={store.history().state !== "ready"} onPress={props.onImport} />
+          </SettingRow>
           <If when={store.saveFile}>
             <SettingRow title={t("settings.exportAll")} description={t("settings.exportAllAbout")}>
               <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />

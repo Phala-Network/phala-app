@@ -1,10 +1,9 @@
 // The text of Word, PowerPoint and Excel files: zipped XML (ECMA-376). This
 // reads the text alone, in one small way for the three of them, with limits on
 // everything a file can claim about itself.
-import { inflateRaw } from "zlib";
 import { DocumentError, type DocumentText, numbered, tidy } from "./document";
+import { openZip } from "./zip";
 
-const MAX_ENTRIES = 10_000;
 /** All parts read from one file, unpacked. */
 const MAX_UNPACKED = 64 * 1024 * 1024;
 /** Text of one file. References let a small spreadsheet repeat a long text. */
@@ -39,49 +38,15 @@ type Xml = AsyncIterable<Token[]> | readonly Token[][];
 /** Reads a part of the file, or nothing when it has no such part. */
 type Parts = (path: string) => Promise<Xml | undefined>;
 
-/** `goOn` throws when the reading has to end. */
+/** The parts of a zip file as XML. `goOn` throws when the reading has to end. */
 function unzip(file: Uint8Array, goOn: () => void): Parts {
-  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
-  const entries = new Map<string, { method: number; packed: number; at: number }>();
-  try {
-    let end = file.length - 22;
-    while (view.getUint32(end, true) !== 0x06054b50) if (--end < file.length - 22 - 0xffff) throw new RangeError();
-    const count = view.getUint16(end + 10, true);
-    if (count > MAX_ENTRIES) throw new DocumentError("unpacked");
-    let at = view.getUint32(end + 16, true);
-    for (let index = 0; index < count; index++) {
-      if (view.getUint32(at, true) !== 0x02014b50) throw new RangeError();
-      const name = view.getUint16(at + 28, true);
-      entries.set(new TextDecoder().decode(file.subarray(at + 46, at + 46 + name)), {
-        method: view.getUint16(at + 10, true), packed: view.getUint32(at + 20, true), at: view.getUint32(at + 42, true),
-      });
-      at += 46 + name + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
-    }
-  } catch (error) {
-    throw error instanceof DocumentError ? error : new DocumentError("damaged");
-  }
-  let left = MAX_UNPACKED;
+  const zip = openZip(file, MAX_UNPACKED);
   return async (path) => {
     goOn();
-    const entry = entries.get(path);
-    if (!entry) return undefined;
-    if (left <= 0) throw new DocumentError("unpacked");
-    let bytes: Uint8Array;
-    try {
-      const start = entry.at + 30 + view.getUint16(entry.at + 26, true) + view.getUint16(entry.at + 28, true);
-      const packed = file.subarray(start, start + entry.packed);
-      bytes = entry.method === 0 ? packed : await inflate(packed, left);
-    } catch (error) {
-      throw new DocumentError(error instanceof RangeError && /length|large|limit|buffer/i.test(error.message) ? "unpacked" : "damaged");
-    }
-    left -= bytes.length;
-    if (left < 0) throw new DocumentError("unpacked");
-    return tokens(new TextDecoder().decode(bytes), goOn);
+    const bytes = await zip.read(path);
+    return bytes && tokens(new TextDecoder().decode(bytes), goOn);
   };
 }
-
-const inflate = (packed: Uint8Array, maxOutputLength: number) => new Promise<Uint8Array>((resolve, reject) =>
-  inflateRaw(packed, { maxOutputLength }, (error, bytes) => error ? reject(error) : resolve(bytes)));
 
 /** One tag or one run of text. `name` has no prefix: writers choose their own. */
 interface Token {

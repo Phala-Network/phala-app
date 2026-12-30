@@ -4,8 +4,6 @@
 
 use nsh_core::prelude::*;
 
-pub mod attest;
-pub mod channel;
 mod files;
 #[cfg(target_os = "ios")]
 mod ios;

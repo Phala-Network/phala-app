@@ -5,11 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use chat_channel::on_network;
 use nsh_core::{cache_dir, prelude::*};
 use nsh_extra::share::{show, ShareAction, ShareRequest};
 use uuid::Uuid;
-
-use crate::channel::on_network;
 
 /// In the app's private cache, which no backup includes.
 const EXPORTS: &str = "exports";

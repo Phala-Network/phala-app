@@ -6,8 +6,7 @@ Shell module (`import { … } from "phone-host"`). It has no proxy code.
 | Part | Does | Built on |
 | --- | --- | --- |
 | `secrets.rs` | Keeps keys and the sign-in in the iOS Keychain or wrapped by the Android Keystore | `keyring-core` and its native stores, as the desktop app |
-| `channel.rs` | Seals each request to a verified service and opens the answer as it streams | `ohttp`, `bhttp`; behaves as private-ai-gateway's TypeScript client |
-| `attest.rs` | The seam for the shared attestation verifier | — |
+| `native.rs` | Gives TypeScript the key's state, the chats and the sealed channel | `../../chat-channel`, which verifies the service and seals each request |
 | `records.rs` | Seals records and images as `services/chat/openapi.yaml` says | `chacha20poly1305` |
 | `files.rs` | Offers an export in the phone's share sheet | `nsh-extra` (`share`) |
 | `files.ts` | Gives the share sheet the shape the shared UI expects (`SaveFile`) | — |
@@ -21,8 +20,8 @@ Rules:
   damaged key is reported and never replaced or deleted.
 - TypeScript sees the state of the key and opened answers, never a key or the
   sign-in token.
-- Nothing private is sent before the service is verified. Without a verifier,
-  every service is refused. The shared verifier is not linked yet.
+- Nothing private is sent before the service is verified as one of the releases
+  the app names. An app that names none gets no service.
 - A request that may have run is not sent again. A lost answer is `incomplete`,
   and the UI follows the run from where it was.
 - An app deleted and installed again starts without keys. The iPhone keychain
@@ -37,12 +36,13 @@ depend on it.
 
 An app that uses the module needs `"share": true` if it declares capabilities.
 
-The `mock-service` feature adds a stand-in service with test hardware. It must
-never be in an app for users.
+The `mock-service` feature adds the test helpers and trust in test hardware. A
+release build with it does not compile; the probe allows it for itself in
+`probe/.cargo/config.toml`.
 
 ```sh
 cargo test --features mock-service
-cargo run --example mock-service --features mock-service -- 127.0.0.1:8790
+cargo run --example mock-service -- 8790 8791
 ```
 
 `probe/` is a small app that uses the module on a phone; `probe/drive.mjs`

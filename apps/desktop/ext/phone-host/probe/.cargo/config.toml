@@ -1,0 +1,3 @@
+# `nsh package` builds for release, where aci-client refuses to trust test hardware.
+[profile.release.package.aci-client]
+debug-assertions = true

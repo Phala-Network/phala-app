@@ -11,9 +11,10 @@ class OhttpError extends Error {
   }
 }
 
-export function phoneChannel(gateway: string) {
+/** `releases` are the service's accepted releases, each a `measurements.json`. */
+export function phoneChannel(gateway: string, releases: string[]) {
   const { origin } = new URL(gateway);
-  const channel = new PhoneChannel(origin);
+  const channel = new PhoneChannel(origin, releases);
 
   return {
     /** Proves the service's hardware and release; throws when it cannot. */

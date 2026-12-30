@@ -10,9 +10,10 @@ import { device, until } from "./device.mjs";
 
 const [platform, app, service, shots] = process.argv.slice(2);
 mkdirSync(shots, { recursive: true });
-const PORT = 8790;
+/** The service, and what the vendor of its hardware publishes. */
+const PORTS = [8790, 8791];
 const phone = device(platform, "probe");
-const mock = async (path, method = "GET") => (await fetch(`http://127.0.0.1:${PORT}/mock/${path}`, { method })).text();
+const mock = async (path, method = "GET") => (await fetch(`http://127.0.0.1:${PORTS[0]}/mock/${path}`, { method })).text();
 
 let steps = [];
 const event = (matches, seconds = 45) => until(() => steps.find(matches), () => `got ${JSON.stringify(steps)}`, seconds);
@@ -39,9 +40,9 @@ async function shareSheet(file) {
 }
 
 let log;
-const server = spawn(service, [`127.0.0.1:${PORT}`], { stdio: "inherit" });
+const server = spawn(service, PORTS.map(String), { stdio: "inherit" });
 try {
-  await phone.prepare(PORT);
+  await phone.prepare(PORTS);
   log = phone.log((line) => {
     console.log(`  ${line}`);
     const at = line.indexOf("probe {");
@@ -53,7 +54,7 @@ try {
   let key;
 
   await test("a service on other hardware gets nothing", async () => {
-    await mock("fault/hardware", "POST");
+    await mock("impostor/true", "POST");
     launch();
     key = await step("key");
     assert.deepEqual([key.before, key.after], ["absent", "ready"]);
@@ -65,7 +66,7 @@ try {
     assert.equal((await step("models")).error, "attestation");
     const seen = JSON.parse(await mock("seen"));
     assert.ok(seen.length > 0 && seen.every(([line, credential]) => line === "GET /v1/aci/attestation" && !credential), JSON.stringify(seen));
-    await mock("fault/none", "POST");
+    await mock("impostor/false", "POST");
   });
 
   await test("the key survives a restart, and the app is killed in a reply", async () => {

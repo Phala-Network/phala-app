@@ -1,6 +1,14 @@
 //! What the device test needs besides the app's own API. Not in an app for users.
 
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{Read, Write},
+    net::TcpStream,
+    sync::OnceLock,
+};
+
 use base64::{prelude::BASE64_STANDARD, Engine};
+use chat_channel::Verifier;
 use nsh_core::prelude::*;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -75,6 +83,32 @@ pub fn replay_samples() -> Result<(), String> {
     Ok(())
 }
 
+/// The mock service's release, and the test hardware that signs its reports.
+#[derive(Deserialize)]
+struct Trust {
+    release: String,
+    collateral: String,
+    root: Vec<u8>,
+}
+
+static TRUST: OnceLock<Trust> = OnceLock::new();
+
+pub(crate) fn trust_test_hardware(verifier: Verifier) -> Verifier {
+    match TRUST.get() {
+        Some(trust) => verifier.with_test_root(trust.collateral.clone(), trust.root.clone()),
+        None => verifier,
+    }
+}
+
+fn ask_trust(address: &str) -> std::io::Result<Trust> {
+    let mut service = TcpStream::connect(address)?;
+    service.write_all(b"GET /mock/trust HTTP/1.0\r\n\r\n")?;
+    let mut answer = String::new();
+    service.read_to_string(&mut answer)?;
+    let (_, body) = answer.split_once("\r\n\r\n").unwrap_or_default();
+    Ok(serde_json::from_str(body)?)
+}
+
 /// Test helpers.
 #[module]
 pub struct PhoneProbe;
@@ -84,6 +118,13 @@ impl PhoneProbe {
     /// Replays the contract's sealed samples on this phone.
     pub async fn replay_samples() -> Result<(), String> {
         replay_samples()
+    }
+
+    /// Trusts the hardware of the mock service at `address` from now on, and gives
+    /// its release.
+    pub async fn trust(address: String) -> Result<String, String> {
+        let trust = ask_trust(&address).map_err(|error| error.to_string())?;
+        Ok(TRUST.get_or_init(|| trust).release.clone())
     }
 
     /// Stores a sign-in for the mock service.
@@ -98,7 +139,13 @@ impl PhoneProbe {
     pub async fn key_fingerprint() -> Result<Option<String>, String> {
         stored(|| SECRETS.read(ACCOUNT_KEY))
             .await
-            .map(|key| key.map(|key| aci_protocol::digest::sha256_bare_hex(&key)[..16].to_owned()))
+            .map(|key| {
+                key.map(|key| {
+                    let mut hasher = DefaultHasher::new();
+                    key.hash(&mut hasher);
+                    format!("{:016x}", hasher.finish())
+                })
+            })
             .map_err(|error| error.to_string())
     }
 }

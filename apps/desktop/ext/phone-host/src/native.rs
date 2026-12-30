@@ -2,13 +2,14 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use chat_channel::{
+    on_network, Channel, ChannelError, Credential, GatewayRelease, Reply, Request, Verifier,
+};
 use nsh_core::{data_dir, prelude::*};
 use tokio::sync::Mutex;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
-    attest::Attestor,
-    channel::{on_network, Channel, ChannelError, Credential, Reply, Request},
     secrets::{phone_store, SecretError, Secrets, ACCOUNT_KEY, CREDENTIAL},
     store::{Record, Store, StoreError},
 };
@@ -228,9 +229,18 @@ pub struct PhoneChannel {
 
 #[class]
 impl PhoneChannel {
-    /// A channel to the service at the origin `gateway`. Nothing is sent yet.
-    pub fn new(gateway: String) -> Result<Self, JsError> {
-        let channel = Channel::new(&gateway, attestor()).map_err(js_error)?;
+    /// A channel to the service at the origin `gateway`, which has to run one of
+    /// `releases` (each a `measurements.json`). Nothing is sent yet.
+    pub fn new(gateway: String, releases: Vec<String>) -> Result<Self, JsError> {
+        let releases = releases
+            .iter()
+            .map(|release| GatewayRelease::parse(release.as_bytes()))
+            .collect::<Result<_, _>>()
+            .map_err(|error| JsError::Error(error.to_string()))?;
+        let verifier = Verifier::new(releases);
+        #[cfg(feature = "mock-service")]
+        let verifier = crate::probe::trust_test_hardware(verifier);
+        let channel = Channel::new(&gateway, verifier).map_err(js_error)?;
         Ok(Self {
             channel: Arc::new(channel),
         })
@@ -365,13 +375,6 @@ fn secret_error(error: SecretError) -> JsError {
         SecretError::Lost => "lost",
         SecretError::Unavailable => "unavailable",
     })
-}
-
-fn attestor() -> Box<dyn Attestor> {
-    #[cfg(feature = "mock-service")]
-    return Box::new(crate::attest::mock::MockAttestor);
-    #[cfg(not(feature = "mock-service"))]
-    Box::new(crate::attest::NoVerifier)
 }
 
 /// The codes of the web client's `OhttpError`, and `network`.

@@ -27,12 +27,12 @@ function android(app) {
   const focus = () => shell("dumpsys window | grep mCurrentFocus || true");
   return {
     name: "android", app, shell,
-    async prepare(port) {
+    async prepare(ports = []) {
       // Restarts adb on the device, which ends whatever used it. A device that
       // has just started may refuse it.
       await until(() => { try { return adb("root") || "done"; } catch { return undefined; } }, "adb has no root");
       adb("wait-for-device");
-      if (port) adb("reverse", `tcp:${port}`, `tcp:${port}`);
+      for (const port of ports) adb("reverse", `tcp:${port}`, `tcp:${port}`);
     },
     log: (onLine) => follow("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], onLine),
     logged: (pattern) => adb("logcat", "-d", "-b", "all").split("\n").filter((line) => pattern.test(line)),

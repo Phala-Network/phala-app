@@ -8,7 +8,8 @@ import { phoneChannel } from "./channel";
 import { shareFile } from "./files";
 import { phoneStorage } from "./storage";
 
-const SERVICE = "http://127.0.0.1:8790";
+const ADDRESS = "127.0.0.1:8790";
+const SERVICE = `http://${ADDRESS}`;
 const last = signal("starting");
 const nav = createNavStack<"first" | "second">(["first"]);
 
@@ -30,7 +31,7 @@ async function attempt(step: string, work: () => Promise<Record<string, unknown>
   }
 }
 
-const channel = phoneChannel(SERVICE);
+const channel = phoneChannel(SERVICE, [await PhoneProbe.trust(ADDRESS)]);
 const api = async (path: string, init?: RequestInit) => {
   const response = await channel.fetch(`${SERVICE}/v1${path}`, init);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);

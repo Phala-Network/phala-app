@@ -183,6 +183,29 @@ test("Chrome for Android calls every voice local, so there is no reading", async
   await context.close();
 });
 
+test("on a phone what is wider than the page scrolls by itself, and nothing lies over it", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("button", { name: "Database for an online shop", exact: true }).click();
+  /** The part around it that scrolls sideways. */
+  const scroller = (inside) => inside.evaluateHandle((node) => {
+    while (node && getComputedStyle(node).overflowX !== "auto") node = node.parentElement;
+    return node;
+  });
+  const box = (handle) => handle.evaluate((node) => ({ right: node.getBoundingClientRect().right, scrolls: node.scrollWidth > node.clientWidth }));
+  await expect(page.getByText("Scroll sideways for more →")).toBeVisible();
+  expect((await box(await scroller(page.getByText("Median write latency")))).scrolls).toBe(true);
+  // The third column begins on the page: the first two leave room for it.
+  expect((await page.getByText("Three regions at once").boundingBox()).x).toBeLessThan(340);
+  const code = await box(await scroller(page.getByText("EXPLAIN")));
+  expect(code.scrolls).toBe(true);
+  expect(code.right).toBeLessThanOrEqual((await page.getByRole("button", { name: "Copy code" }).boundingBox()).x);
+  const formula = await scroller(page.getByLabel(/text\{cost\}/));
+  expect(await formula.evaluate((node) => { node.scrollLeft = 9999; return node.scrollLeft; })).toBeGreaterThan(0);
+  expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
+});
+
 for (const width of [360, 1280]) {
   test(`the models show whole names at ${width} px, a normal one first, and one is found and chosen by the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

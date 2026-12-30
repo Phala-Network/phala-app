@@ -95,6 +95,32 @@ The focus this week is **${FOCUS[(n - 1) % 4]}**. Keep the easy days easy: you s
 
 `;
 
+/** What is wider than a phone: a table, code and a formula. The figures are made up. */
+const database = String.raw`Start with **one machine**. It carries nearly every shop below 50,000 orders a day, and the other ways cost more before they help.
+
+## What was compared
+
+| Criterion | One machine | Three regions at once | Hosted, paid by request | One machine with two read copies |
+|---|---:|---:|---:|---:|
+| Median write latency | 1.8 ms | 42 ms | 6.1 ms | 2.0 ms |
+| 99th percentile write latency under a sale's peak load | 14 ms | 210 ms | 28 ms | 19 ms |
+| Monthly cost at 10 million orders | $410 | $3,950 | $1,870 | $520 |
+
+## The query to watch
+
+${"```"}sql
+EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM orders WHERE created_at >= now() - interval '30 days';
+${"```"}
+
+## What a month costs
+
+$$\text{cost}_{\text{month}} = \sum_{r=1}^{n} \left( c_{\text{cpu}}(r) \cdot h_r + c_{\text{storage}}(r) \cdot g_r + c_{\text{network}}(r) \cdot t_r \right) + c_{\text{support}}$$
+
+## Before the next sale
+
+- [x] Measure the load of the *orders* table
+- [ ] Rehearse a restore from last night's backup`;
+
 const marathon: Sample = {
   prompt: "Plan 24 weeks of marathon training",
   title: "24-week marathon plan",
@@ -131,6 +157,7 @@ export const samples = {
     title: "Launch announcement",
     text: "We rebuilt our booking page so that your next appointment is three taps away, starting January 20.",
   },
+  database: { prompt: "Which kind of database fits a growing online shop? Compare cost and speed.", title: "Database for an online shop", text: database },
   notes: {
     prompt: "Turn these notes into action items",
     title: "Action items from Monday's meeting",

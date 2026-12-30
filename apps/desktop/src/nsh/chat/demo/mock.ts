@@ -51,7 +51,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 /** Raise the number when the records change: a demo keeps no old ones. */
-const CHATS = "demo.chats4.";
+const CHATS = "demo.chats5.";
 const SEEDED = "demo.seeded.";
 
 /**
@@ -109,6 +109,7 @@ function sampleChats(now: number): Conversation[] {
     }),
     conversation("quadratic", noon - DAY, [samples.quadratic]),
     conversation("report", noon - 3 * DAY, [samples.report]),
+    conversation("database", noon - 3 * DAY - HOUR, [samples.database]),
     conversation("sourdough", noon - 4 * DAY, [samples.sourdough], { model: KIMI }),
     { ...conversation("heatPump", noon - 12 * DAY, [samples.heatPump]), project: PROJECT },
     conversation("picture", noon - 20 * DAY, [samples.picture]),

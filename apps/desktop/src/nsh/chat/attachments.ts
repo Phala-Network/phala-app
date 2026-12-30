@@ -1,13 +1,26 @@
-// Images and text files for a message. Everything is read on this device.
+// Images and documents for a message. Everything is read on this device.
 import { Picker, type PickedFile } from "nsh";
 import { readFile, stat } from "fs/promises";
-import type { Attachment, ImagePart } from "./engine/types";
+import { DocumentError, type DocumentText, fit, numbered, type PdfOptions, type ReadPdf, sizeOf, tidy } from "./documents/document";
+import { readOffice } from "./documents/office";
+import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
 
 export const MAX_ATTACHMENTS = 8;
-/** About 250,000 tokens of English: more than most models accept. */
-const MAX_TEXT = 1024 * 1024;
 const MAX_IMAGE = 10 * 1024 * 1024;
+/** A document may be mostly pictures. Only its text is kept. */
+const MAX_FILE = 50 * 1024 * 1024;
+/** The text of the documents of one message: a stored message takes 1 MiB in all. */
+const MAX_TEXT = 900 * 1024;
+const MIN_ROOM = 4 * 1024;
+
+/**
+ * Bytes of text that still fit into a message for this model. English takes
+ * about 4 bytes for a token and Chinese no fewer, so 2 for each token of the
+ * model's length leave half of it for the chat.
+ */
+export const roomFor = (attachments: readonly Attachment[], model: ChatModel | undefined) =>
+  attachments.reduce((room, part) => part.type === "file" ? room - sizeOf(part.text) : room, Math.min(MAX_TEXT, (model?.contextLength ?? Infinity) * 2));
 
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
@@ -18,12 +31,6 @@ export interface Source {
   type: string;
   size: number;
   read: () => Promise<Uint8Array>;
-}
-
-export interface Added {
-  attachments: Attachment[];
-  /** One sentence for each file that was refused. */
-  problems: string[];
 }
 
 export const sourceOf = (file: File): Source => ({
@@ -39,49 +46,61 @@ export async function sourceOfUri(uri: string): Promise<Source> {
 }
 
 /** Opens the platform's photo picker. Images are scaled on the device. */
-export async function pickImages(limit: number): Promise<Added> {
+export async function pickImages(limit: number): Promise<Source[]> {
   const picked = await Picker.pickImages({ multiple: true, limit, maxDimension: 2048, quality: 0.85 });
-  return attach(picked.map(({ file }) => sourceOf(file)), limit);
+  return picked.map(({ file }) => sourceOf(file));
 }
 
-export async function pickFiles(limit: number): Promise<Added> {
-  const picked = await Picker.pickFiles({ multiple: true, limit, maxSize: MAX_IMAGE });
-  return attach(picked.map((file: PickedFile): Source => file.file ? sourceOf(file.file)
-    : { name: file.name, type: file.type, size: file.size, read: async () => new Uint8Array() }), limit);
+export async function pickFiles(limit: number): Promise<Source[]> {
+  const picked = await Picker.pickFiles({ multiple: true, limit, maxSize: MAX_FILE });
+  return picked.map((file: PickedFile): Source => file.file ? sourceOf(file.file)
+    : { name: file.name, type: file.type, size: file.size, read: async () => new Uint8Array() });
 }
 
-/** Reads at most `limit` files and says why each other one is left out. */
-export async function attach(sources: readonly Source[], limit: number): Promise<Added> {
-  const added: Added = { attachments: [], problems: [] };
-  for (const source of sources) {
-    if (added.attachments.length >= limit) {
-      added.problems.push(t("attach.tooMany", { count: MAX_ATTACHMENTS }));
-      break;
-    }
-    try {
-      const result = await read(source);
-      if (typeof result === "string") added.problems.push(result);
-      else added.attachments.push(result);
-    } catch {
-      added.problems.push(t("attach.unreadName", { name: source.name }));
-    }
+export interface ReadOptions extends PdfOptions {
+  /** Without it, PDFs cannot be read here. */
+  readPdf?: ReadPdf;
+}
+
+/** The attachment, or one sentence that says why there is none. */
+export async function readSource(source: Source, options: ReadOptions): Promise<Attachment | string> {
+  try {
+    return await read(source, options);
+  } catch (error) {
+    options.signal.throwIfAborted();
+    return error instanceof DocumentError ? t(`attach.${error.trouble}`, { name: source.name }) : t("attach.unreadName", { name: source.name });
   }
-  return added;
 }
 
-async function read(source: Source): Promise<Attachment | string> {
-  const { name, size } = source;
+async function read(source: Source, { readPdf, ...options }: ReadOptions): Promise<Attachment | string> {
+  const { name, size, type } = source;
   const extension = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
-  const imageType = Object.values(IMAGE_TYPES).includes(source.type) ? source.type : IMAGE_TYPES[extension];
-  const limit = imageType ? MAX_IMAGE : MAX_TEXT;
-  if (extension === "pdf" || source.type === "application/pdf") return t("attach.pdf", { name });
+  const imageType = Object.values(IMAGE_TYPES).includes(type) ? type : IMAGE_TYPES[extension];
+  const limit = imageType ? MAX_IMAGE : MAX_FILE;
   if (size > limit) return t("attach.tooLarge", { name, limit: formatBytes(limit) });
+  const pdf = extension === "pdf" || type === "application/pdf";
+  if (pdf && !readPdf) return t("attach.notText", { name });
+  if (["doc", "ppt", "xls"].includes(extension)) throw new DocumentError("oldOffice");
+  // Less than a page or two fits beside what the message already holds.
+  if (!imageType && options.room < MIN_ROOM) return t("attach.noRoom", { name });
   const bytes = await source.read();
   if (imageType) return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${imageType};base64,${base64(bytes)}` } satisfies ImagePart;
-  const text = decodeText(bytes);
-  if (text === undefined) return t("attach.notText", { name });
-  if (!text.trim()) return t("attach.empty", { name });
-  return { type: "file", id: crypto.randomUUID(), name, mediaType: source.type || "text/plain", size, text };
+
+  let document: DocumentText;
+  if (pdf) {
+    const { pages, of } = await readPdf!(bytes, options);
+    const texts = pages.map(tidy);
+    if (!texts.some((text) => text)) throw new DocumentError("noText");
+    document = { unit: "page", pieces: texts.map((text, index) => numbered("Page", index + 1, text)), of };
+  } else if (extension === "docx" || extension === "pptx" || extension === "xlsx") {
+    document = await readOffice(bytes, extension, options.signal);
+  } else {
+    const text = decodeText(bytes);
+    if (text === undefined) return t("attach.notText", { name });
+    if (!text.trim()) return t("attach.empty", { name });
+    document = { unit: "percent", pieces: [text], of: 1 };
+  }
+  return { type: "file", id: crypto.randomUUID(), name, mediaType: type || "text/plain", size, ...fit(document, options.room) };
 }
 
 /** `undefined` for anything that is not UTF-8 text: judging by content accepts every code file, whatever its extension. */

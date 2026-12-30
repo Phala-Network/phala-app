@@ -1,7 +1,7 @@
 // What the service passes on unchanged: the context a model reads, in Chat
 // Completions form, and the gateway's model list.
 import { attachmentsOf, textOf } from "./tree";
-import type { ChatModel, Message, Turn } from "./types";
+import type { ChatModel, FilePart, Message, Turn } from "./types";
 
 const RESUME = "Your last reply was cut off. Go on exactly where it ended, without repeating anything or commenting on it.";
 
@@ -25,11 +25,16 @@ function wireMessage(message: Message): { role: Message["role"]; content: string
     content: [
       ...attachments.map((part): WirePart => part.type === "image"
         ? { type: "image_url", image_url: { url: part.dataUrl } }
-        : { type: "text", text: `File: ${part.name}\n\n${part.text}` }),
+        : { type: "text", text: `File: ${part.name}${leftOut(part)}\n\n${part.text}` }),
       ...(text ? [{ type: "text" as const, text }] : []),
     ],
   }];
 }
+
+/** What the model must know of a document it cannot read to the end. */
+const leftOut = ({ extent }: FilePart) => !extent || extent.read >= extent.of ? ""
+  : extent.unit === "percent" ? ` (only the first ${extent.read}%, the rest was left out)`
+    : ` (only the first ${extent.read} of ${extent.of} ${extent.unit}s, the rest was left out)`;
 
 /** The models of the catalog that chat. */
 export const chatModels = (body: unknown): ChatModel[] => isRecord(body) && Array.isArray(body.data) ? body.data.flatMap(chatModel) : [];

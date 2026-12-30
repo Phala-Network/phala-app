@@ -7,5 +7,5 @@ import { start } from "./shell";
 
 const [{ model }] = await Promise.all([readChoices(), restoreLanguage()]);
 start((props) => (
-  <ChatDemo model={model} active={props.active} saveFile={api.saveFile} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
+  <ChatDemo model={model} active={props.active} host={{ saveFile: api.saveFile }} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
 ));

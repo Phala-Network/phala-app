@@ -61,13 +61,7 @@ export function SettingsSheet(props: {
             mark={<AccountAvatar account={props.account} />}>
             <Button label={t("common.signOut")} onPress={() => { props.onClose(); void props.accounts.signOut(); }} />
           </SettingRow>
-          <SettingRow title={t("account.workspace")}>
-            <View class="max-w-48 items-end">
-              <Select compact label={t("account.workspace")} value={props.account.workspaceId}
-                options={props.account.workspaces.map(({ id, name }) => ({ value: id, label: name }))}
-                onChange={(id) => void props.accounts.useWorkspace(id)} />
-            </View>
-          </SettingRow>
+          <SettingRow title={`${t("account.workspace")}: ${props.account.workspace}`} description={t("account.workspaceAbout")} />
           <SettingRow title={t("settings.plan")} description={allowance(props.account)} last>
             <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
           </SettingRow>

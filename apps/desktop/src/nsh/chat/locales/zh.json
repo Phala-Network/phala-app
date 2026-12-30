@@ -28,6 +28,7 @@
   "signIn.failed": "登录没有完成，请重试。",
   "account.label": "账号：%{name}",
   "account.workspace": "工作区",
+  "account.workspaceAbout": "要使用其他工作区，请重新登录。",
   "account.switch": "切换账号",
   "account.switchAbout": "每个账号的聊天在本设备上分开保存。",
   "account.plan": "%{plan} · 本周用量 · 已用 %{percent}%",

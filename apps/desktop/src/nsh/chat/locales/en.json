@@ -28,6 +28,7 @@
   "signIn.failed": "The sign-in did not finish. Try again.",
   "account.label": "Account: %{name}",
   "account.workspace": "Workspace",
+  "account.workspaceAbout": "To use another workspace, sign in again.",
   "account.switch": "Switch account",
   "account.switchAbout": "The chats of each account are kept apart on this device.",
   "account.plan": "%{plan} · Weekly usage · %{percent}% used",

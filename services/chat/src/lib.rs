@@ -30,7 +30,7 @@ mod server;
 mod store;
 mod title;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use aci_client::aci::release_list::ReleaseList;
@@ -43,7 +43,6 @@ use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -137,8 +136,31 @@ struct State {
     answers: allowances::Budget,
     /// Vaults that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
-    /// This instance was asked to end: it starts no run any more.
-    leaving: CancellationToken,
+    stage: Mutex<Stage>,
+}
+
+/// Where an instance is in its life. It starts runs only while it is open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    Open,
+    /// An operator marked it in the database, and may take that back.
+    Draining,
+    /// The process was asked to end.
+    Ending,
+}
+
+impl State {
+    fn is_open(&self) -> bool {
+        *self.stage.lock().expect("the lock is never poisoned") == Stage::Open
+    }
+
+    fn enter(&self, stage: Stage) {
+        let mut now = self.stage.lock().expect("the lock is never poisoned");
+        if *now != stage && *now != Stage::Ending {
+            tracing::info!(?stage, "this instance");
+            *now = stage;
+        }
+    }
 }
 
 impl std::ops::Deref for App {
@@ -162,7 +184,7 @@ impl App {
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
             changed: broadcast::channel(1).0,
-            leaving: CancellationToken::new(),
+            stage: Mutex::new(Stage::Open),
         }))
     }
 }
@@ -217,7 +239,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
         changed: broadcast::channel(1024).0,
-        leaving: CancellationToken::new(),
+        stage: Mutex::new(Stage::Open),
         database,
     }));
     let mut listener = PgListener::connect_with(&app.database.leases).await?;

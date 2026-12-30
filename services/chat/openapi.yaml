@@ -121,7 +121,7 @@ paths:
                         accepting:
                           type: boolean
                           description: >-
-                            False once the instance was asked to end. It then answers a new
+                            False while it drains before an update. It then answers a new
                             run with 503 and everything else as before. Each instance knows
                             this only of itself, so ask the one that refused.
         default: {$ref: "#/components/responses/Error"}

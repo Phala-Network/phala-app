@@ -16,11 +16,22 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 | On restart | Result | Choice |
 | --- | --- | --- |
-| Drain | An update interrupts only replies that need more than 75 s to finish | Yes |
+| Drain | A planned update loses nothing | Yes |
 | Sealed partial reply | A crash loses about 5 s of text | Yes |
 | Resume from sealed key and credential | Stores the credential, and bills twice | No |
 
-A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. On SIGTERM an instance says `accepting: false` and refuses new runs; clients take another instance. It answers everything else until its runs and their followers are done, then it exits. After 75 s it marks the runs that are left as interrupted, with the text of their last save, and exits. More time is not to be had: the guest of dstack gives all containers 90 s together (systemd's default, for its `app-compose` service), however long the platform waits for the machine. So a reply may take 30 minutes, but not across an update. The finished reply of a temporary chat is in memory only, and gone after an update if nobody read it.
+A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device.
+
+**Before an update an instance is drained.** A reply may take 30 minutes, and nothing that ends a machine waits that long. So the operator first marks the instance in the database. At its next lease renewal, within 8 s, it says `accepting: false` and refuses new runs, and clients take the other instance. Everything else it still answers. With each renewal it writes down how many runs it has left:
+
+1. `insert into draining (instance) values ('https://<instance>')`
+2. Wait until `select unfinished, seen_at from draining` shows 0 with a new `seen_at`: 30 minutes at most. Ten minutes more, and no finished reply of a temporary chat is lost that somebody might still fetch.
+3. Update the machine and check it. It stays drained.
+4. `delete from draining where instance = 'https://<instance>'`, and then the next instance.
+
+The mark can only turn new runs away, which the database can do anyway. If all instances are marked, by mistake or by whoever controls the database, nobody gets new replies until a mark is removed; clients say that the service is not available. Chats can still be read and written, and runs go on. A false count can make the operator stop an instance too early, and then what follows holds.
+
+**When the process is asked to end (SIGTERM)** without that, it refuses new runs in the same way, lets its runs and their followers finish, and exits. After 75 s it marks the runs that are left as interrupted, with the text of their last save. More time is not to be had: the guest of dstack gives all containers 90 s together (systemd's default, for its `app-compose` service), however long the platform waits for the machine.
 
 After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
@@ -255,7 +266,7 @@ Web and desktop with text, images and everything above; not Web Push, phones or 
 | 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |
 | 5. Release list | Expired, rolled-back and under-signed lists are refused |
 | 6. Client unlock, real transport | Real passkeys on the §2 matrix; recovery on every client |
-| 7. Production | Graceful stop: on SIGTERM an instance says `accepting: false`, starts no run and lets the others finish; an update during a reply of a minute loses nothing; log scan finds no planted text; image rebuild matches |
+| 7. Production | An update after draining loses no reply, however long; on SIGTERM replies of up to 75 s finish; log scan finds no planted text; image rebuild matches |
 
 Needed from outside:
 

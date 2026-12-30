@@ -18,7 +18,7 @@ use tokio::time::{sleep, timeout};
 use tokio_io_timeout::TimeoutStream;
 use tokio_util::sync::CancellationToken;
 
-use crate::{App, Instance, store};
+use crate::{App, Instance, Stage, store};
 
 const CONNECTIONS: u32 = 4096;
 /// What is kept of a connection's bytes, in each direction.
@@ -38,8 +38,7 @@ pub async fn serve(listener: TcpListener, instance: Instance) -> io::Result<()> 
         () = server.accept() => {}
         _ = asked.recv() => {}
     }
-    app.leaving.cancel();
-    tracing::info!(runs = app.registry.unfinished().len(), "asked to end");
+    app.enter(Stage::Ending);
     let end = async {
         // Whoever comes back to a run still finds it.
         tokio::select! {

@@ -244,12 +244,14 @@ async fn an_instance_of_its_own() {
     chat_service::serve(listener, instance).await.unwrap();
 }
 
-/// Runs an instance in a process of its own, and returns a device that made a
-/// vault there.
-async fn process(pool: &PgPool, stop_within: u64) -> (tokio::process::Child, Device) {
+async fn free_address() -> SocketAddr {
     let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = port.local_addr().unwrap();
-    drop(port);
+    port.local_addr().unwrap()
+}
+
+/// Runs an instance in a process of its own, which lets its runs go on for so many
+/// seconds when it is asked to end.
+async fn process(pool: &PgPool, address: SocketAddr, stop_within: u64) -> tokio::process::Child {
     let child = tokio::process::Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "an_instance_of_its_own"])
         .env("LISTEN", address.to_string())
@@ -262,6 +264,13 @@ async fn process(pool: &PgPool, stop_within: u64) -> (tokio::process::Child, Dev
     while tokio::net::TcpStream::connect(address).await.is_err() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    child
+}
+
+/// The same with a device that made a vault there.
+async fn process_with_vault(pool: &PgPool, stop_within: u64) -> (tokio::process::Child, Device) {
+    let address = free_address().await;
+    let child = process(pool, address, stop_within).await;
     let device = Device::new(address, "redpill", "sk-alice").await;
     device.make_vault().await;
     (child, device)
@@ -282,7 +291,7 @@ async fn accepts(device: &Device) -> bool {
 
 #[sqlx::test(migrations = false)]
 async fn an_instance_that_is_asked_to_end_finishes_its_replies(pool: PgPool) {
-    let (mut child, device) = process(&pool, 60).await;
+    let (mut child, device) = process_with_vault(&pool, 60).await;
     // One that says nothing keeps nobody waiting.
     let address = device.instance.trim_start_matches("http://");
     let _silent = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -313,7 +322,7 @@ async fn an_instance_that_is_asked_to_end_finishes_its_replies(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_reply_that_takes_too_long_is_interrupted_at_once(pool: PgPool) {
-    let (mut child, device) = process(&pool, 1).await;
+    let (mut child, device) = process_with_vault(&pool, 1).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("endless", "Hello");
     let started = device.put(&format!("/v1/runs/{run}"), &start).await;
@@ -328,6 +337,45 @@ async fn a_reply_that_takes_too_long_is_interrupted_at_once(pool: PgPool) {
     let next = Instance::start(&upstream().await, &pool).await;
     let device = device.at(next.address).await;
     assert!(text_of(&chat.read(&device, reply).await).starts_with(&words(5)));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_planned_update_interrupts_no_reply_however_long(pool: PgPool) {
+    // The reply takes 2 s, and the process would give it 1 s.
+    let (mut child, device) = process_with_vault(&pool, 1).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("slow", "Hello");
+    let path = format!("/v1/runs/{run}");
+    assert_eq!(device.put(&path, &start).await.status, 201);
+    let mark = async |statement: &'static str| {
+        let marked = sqlx::query(statement).bind(&device.instance);
+        assert_eq!(marked.execute(&pool).await.unwrap().rows_affected(), 1);
+    };
+    mark("insert into draining (instance) values ($1)").await;
+    while accepts(&device).await {}
+    assert_eq!(self::start(&device, "quick").await.1, 503);
+    let unfinished = async || -> Option<i32> {
+        let left = sqlx::query_scalar("select unfinished from draining");
+        left.fetch_one(&pool).await.unwrap()
+    };
+    let mut told = Vec::new();
+    while told.last() != Some(&0) {
+        told.extend(unfinished().await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(told[0], 1);
+    ask_to_end(&child).await;
+    assert!(child.wait().await.unwrap().success());
+
+    // The updated one stays apart until the operator has looked at it.
+    let address = device.instance.trim_start_matches("http://");
+    let _updated = process(&pool, address.parse().unwrap(), 1).await;
+    let device = device.at(&device.instance).await;
+    assert_eq!(text_of(&chat.read(&device, reply).await), words(100));
+    while accepts(&device).await {}
+    mark("delete from draining where instance = $1").await;
+    while !accepts(&device).await {}
+    assert_eq!(self::start(&device, "quick").await.1, 201);
 }
 
 #[sqlx::test(migrations = false)]
@@ -1809,9 +1857,7 @@ async fn database_url(pool: &PgPool) -> String {
 
 #[sqlx::test(migrations = false)]
 async fn the_program_runs_from_its_settings(pool: PgPool) {
-    let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = port.local_addr().unwrap();
-    drop(port);
+    let address = free_address().await;
     let settings = |guest: &str| {
         json!({
             "listen": address,

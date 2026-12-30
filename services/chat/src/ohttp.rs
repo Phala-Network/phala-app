@@ -22,7 +22,6 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
-use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 use tower_http::cors::CorsLayer;
 
@@ -61,9 +60,7 @@ struct Outside {
     uploads: Budget,
     opening: Semaphore,
     instances: Vec<String>,
-    /// This one of them, and whether it is about to end.
-    instance: String,
-    leaving: CancellationToken,
+    app: App,
     /// Serves what was opened. Nothing else reaches it.
     api: Router,
 }
@@ -85,8 +82,7 @@ pub fn router(
         uploads: Budget::new(UPLOAD_BYTES),
         opening: Semaphore::new(OPENED_AT_ONCE),
         instances,
-        instance: app.instance.clone(),
-        leaving: app.leaving.clone(),
+        app: app.clone(),
         api: routes::router(app).merge(attested.clone()),
     };
     Router::new()
@@ -127,7 +123,7 @@ async fn attestation(
 }
 
 async fn instance_list(State(outside): State<Arc<Outside>>) -> Response {
-    let accepting = |url: &String| *url != outside.instance || !outside.leaving.is_cancelled();
+    let accepting = |url: &String| *url != outside.app.instance || outside.app.is_open();
     let instances: Vec<_> = outside
         .instances
         .iter()

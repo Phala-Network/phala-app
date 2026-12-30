@@ -6,13 +6,13 @@ import type { ChatStorage, KeyValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
 import { NotVerified, type ServicePlatform } from "./service/channel";
-import { vaultChats } from "./service/chats";
+import { type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
 import { createService, inVault } from "./service/service";
 import { serviceTransport } from "./service/transport";
-import { accepts, addWrap, askDeletion, deleteVault, listVaults, makeVault, Tampered, unlock, type Vault } from "./service/vaults";
+import { accepts, addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, Tampered, unlock, type Vault } from "./service/vaults";
 
 /** What this device keeps for the chats. */
 export interface VaultDevice {
@@ -70,7 +70,7 @@ export type VaultState =
     canAddPasskey: boolean;
     /** No recovery code opens these chats yet. False while the service cannot be reached. */
     codeMissing: boolean;
-    /** The code to save for them, once offered. It opens nothing before `codeSaved`. */
+    /** The code to save for them, once offered, or in place of the one before. It opens nothing before `codeSaved`. */
     code?: string;
   };
 
@@ -112,6 +112,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
   let making: { id: string; raw: Bytes; code?: string } | undefined;
   /** The open key, only while another way to it is offered. */
   let atHand: Bytes | undefined;
+  /** The open chats. */
+  let chats: VaultChats | undefined;
+  /** The code shown is to take the place of the one before. */
+  let replacing = false;
 
   const show = (next: VaultState) => { if (!closed) state.set(next); };
   const setsOf = (current?: string) => vaults.map(({ id, createdOn, usedOn, deletesOn }): ChatSet =>
@@ -123,7 +127,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
 
   const open = (key: AccountKey, canAddPasskey = false) => {
     const inside = inVault(service, accessSecret(key).then(({ secret }) => secret), () => void check());
-    const storage = vaultChats({ service: inside, key, cipher: platform.cipher, copy: device.openCopy(key.vault) });
+    const storage = chats = vaultChats({ service: inside, key, cipher: platform.cipher, copy: device.openCopy(key.vault) });
     show({
       state: "open", vaults: setsOf(key.vault), canAddPasskey, codeMissing: lacksCode(key.vault),
       deletionStopped: vaults.some(({ id, deletesOn }) => id === key.vault && deletesOn) || undefined,
@@ -261,19 +265,40 @@ export function createVaultStore({ account, name, address, platform, device, pas
       if (!atHand) return "noPasskey";
       amend({ code: newRecoveryCode() });
     }),
+    /** Goes on to the end once called, also when `back` closes what shows the code meanwhile. */
     codeSaved: () => act(async () => {
       const current = state();
       if (current.state === "saveCode" && making) return start(making, await wrapWithCode(current.code, making.id, making.raw), false);
+      const raw = replacing ? newAccountKey() : atHand;
+      const isNew = replacing;
+      if (current.state !== "open" || !current.code || !raw) return;
       const key = await device.readKey(account);
-      if (current.state !== "open" || !current.code || !atHand || !key) return;
-      await addWrap(service, key, await wrapWithCode(current.code, key.vault, atHand));
+      if (!key) return;
+      const wrap = await wrapWithCode(current.code, key.vault, raw);
+      if (isNew) {
+        const next = await replaceKey(service, key, raw, [wrap], chats!.wrapFor);
+        replacing = false;
+        await read();
+        return unlocked(next, raw);
+      }
+      await addWrap(service, key, wrap);
       atHand = undefined;
       await read();
       amend({ code: undefined, codeMissing: false });
     }),
+    /**
+     * Offers a new code in place of the one before. With `codeSaved` the earlier code and
+     * every passkey stop to open the chats, and other devices ask for the new code. A
+     * reply being written is still saved, but can no longer be followed.
+     */
+    replaceCode() {
+      replacing = true;
+      amend({ code: newRecoveryCode() });
+    },
     /** Drops the code that is shown. */
     back() {
       atHand = undefined;
+      replacing = false;
       if (state().state === "open") return amend({ code: undefined });
       making = undefined;
       showLocked();

@@ -34,8 +34,8 @@ function Picture([string]$name) {
 }
 
 try {
-  # The first start builds the app's native module.
-  Find 'New chat' 1500 | Out-Null
+  # The first start compiles the program that opens the window, for most of an hour on a small machine.
+  Find 'New chat' 4200 | Out-Null
   $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
   foreach ($light in 1, 0) {
     Set-ItemProperty $theme AppsUseLightTheme $light -Type DWord
@@ -49,6 +49,13 @@ try {
   Press 'Settings'
   Press 'Delete'
   Picture 'question'
+} catch {
+  # What ran and which windows were open, for whoever looks into it.
+  Get-Process | Where-Object StartTime -ge $app.StartTime | Format-Table Id, ProcessName, Responding, MainWindowTitle | Out-Host
+  [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) |
+    ForEach-Object { "$($_.Current.ProcessId) $($_.Current.ClassName) '$($_.Current.Name)' $($_.Current.BoundingRectangle)" } | Out-Host
+  Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = $app.StartTime } -ErrorAction SilentlyContinue | Select-Object -First 5 | Format-List TimeCreated, Message | Out-Host
+  throw
 } finally {
   Picture 'last'
   Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue

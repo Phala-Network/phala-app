@@ -13,7 +13,10 @@ info:
     checks that the report lists the sealing key. Each instance has its own key.
 
     Compatibility: changes are additive. Clients ignore members, events and
-    message parts they do not know.
+    message parts they do not know. The service refuses a request with a member or
+    a query parameter it does not know: `invalidRequest`. So a new client that meets
+    an older instance never has something else done than it meant. Members of
+    `messages` are the gateway's, and pass unread.
 
     Ciphertext is base64 of `version (1 byte) || nonce (24) || XChaCha20-Poly1305
     output`. Its associated data is the JCS form (RFC 8785) of
@@ -31,8 +34,9 @@ info:
     marked with `account` alone. Without the secret of one of the user's vaults
     the answer is `locked`.
 
-    A person has three requests at work at a time. More of them wait, and get
-    `rateLimit` after 10 seconds. A request that waits for changes, or follows a
+    A vault has three requests at work at a time, and so have all requests of a
+    person that show no secret. More of them wait, and get `rateLimit` after 10
+    seconds. A request that waits for changes, or follows a
     run, does not count. An answer with `retry_after` may be asked again.
 servers:
   - url: https://{instance}
@@ -200,7 +204,9 @@ paths:
                 wraps:
                   type: array
                   minItems: 1
-                  description: At least one is a recovery wrap.
+                  description: >-
+                    One of any kind is enough. While none is a recovery wrap, the client
+                    offers to add one: who loses the passkey loses the vault.
                   items: {$ref: "#/components/schemas/KeyWrap"}
                 seen:
                   type: array
@@ -273,7 +279,7 @@ paths:
       operationId: deleteVault
       tags: [sealed]
       summary: Cancel all its runs and delete everything in it
-      description: At once, for the vault whose access secret is shown.
+      description: For the vault whose access secret is shown, in the same way as `deleteChat`.
       responses:
         "204": {description: Gone from the live database. Backups expire on their own schedule.}
         default: {$ref: "#/components/responses/Error"}
@@ -424,7 +430,7 @@ paths:
       operationId: removeWrap
       tags: [sealed]
       summary: Remove a wrap
-      description: The last recovery wrap cannot be removed.
+      description: "`conflict` for the last recovery wrap, and for the last wrap of any kind: nothing would open the vault on a new device."
       requestBody:
         required: true
         content:
@@ -447,7 +453,7 @@ paths:
       parameters:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
         - {name: chat, in: query, description: Only this chat., schema: {$ref: "#/components/schemas/Id"}}
-        - {name: summaries, in: query, description: Of the records only chat summaries and settings., schema: {type: boolean, default: false}}
+        - {name: summaries, in: query, description: "Of the records only `StoredSummary`, `StoredProject` and `StoredSettings`.", schema: {type: boolean, default: false}}
         - {name: wait, in: query, description: Seconds to wait for a change when there is none., schema: {type: integer, minimum: 0, maximum: 50, default: 0}}
       responses:
         "200":
@@ -486,7 +492,11 @@ paths:
       operationId: deleteChat
       tags: [sealed]
       summary: Cancel the chat's runs and delete its key, records and blobs for good
-      description: Works in the bin too, as "delete now". It cannot be undone.
+      description: >-
+        Works in the bin too, as "delete now". It cannot be undone. From the first
+        moment nobody can read any of it. The answer comes when all is
+        removed, which takes half a minute for each GB. Whoever does not wait may
+        leave, or ask again: the service finishes it within an hour.
       responses:
         "204": {description: Deleted. An id-only marker tells other devices.}
         default: {$ref: "#/components/responses/Error"}
@@ -537,9 +547,11 @@ paths:
         access secret: a sign-in key alone gets `locked`.
 
         The setting itself is `StoredSettings.autoDeleteDays`. The client works the date
-        out: the time of the last message plus so many days, but never earlier than 24
-        hours from now, and then rounded up to midnight UTC.
+        out: the time of the last message, or of the import (`StoredSummary.imported`) if
+        that is later, plus so many days, but never earlier than 24 hours from now, and
+        then rounded up to midnight UTC.
 
+        - A project never gets a date.
         - Every run of kind `reply` carries it in `store.delete_at`, `null` without the
           setting.
         - When the user changes the setting, the client calls this for all chats. If
@@ -646,7 +658,7 @@ paths:
     put:
       operationId: writeBlob
       tags: [sealed]
-      summary: Store a sealed image
+      summary: Store a sealed image, or the text of a project's file
       requestBody:
         required: true
         content: {application/octet-stream: {}}
@@ -657,7 +669,7 @@ paths:
     get:
       operationId: readBlob
       tags: [sealed]
-      summary: Read a sealed image
+      summary: Read a sealed blob
       responses:
         "200":
           description: The ciphertext.
@@ -702,8 +714,8 @@ paths:
 
         Refused before the model is called: `notFound` when `store` names a chat that
         is deleted or was never made; `storageFull` when less than 1 MiB is free for
-        the reply; `busy` when a reply is being written in this chat, or the person
-        has 4 runs on this instance in any vault; `rateLimit` for more than 20 starts
+        the reply; `busy` when a reply is being written in this chat, or the vault
+        has 4 runs on this instance; `rateLimit` for more than 20 starts
         in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
         its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
         object with a `role`, or JSON is nested more than 64 levels deep.
@@ -733,7 +745,7 @@ paths:
           `append`, a `base_revision` or `title` is `invalidRequest`.
         - It does not take the chat's place for a reply: a chat may have one active
           run of each kind, so the user can go on writing. It counts among the
-          person's active runs.
+          vault's active runs.
         - Without `store`, for a temporary chat, the summary is only in the events.
 
         **Web search.** With `search` the service offers the model one tool: a search
@@ -810,7 +822,7 @@ paths:
         A stream may end without `end`, for example when its reader is far behind.
         The client then follows again after its cursor.
 
-        The events stay for up to 10 minutes after `end`, less when the person has
+        The events stay for up to 10 minutes after `end`, less when the vault has
         many finished runs or the instance needs the memory. Deleting the chat
         removes them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
         instance, a run that is over is answered with `end` alone, numbered
@@ -822,7 +834,7 @@ paths:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
       responses:
         "429":
-          description: The run has 16 followers already, or this person uses all the memory they may.
+          description: The run has 16 followers already, or this vault uses all the memory it may.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: The instance has no memory free. `retry_after` says when to ask again.
@@ -1190,8 +1202,13 @@ components:
         | Chat id | Record id | Value |
         | --- | --- | --- |
         | a chat | the same id | `StoredSummary` |
+        | a project | the same id | `StoredProject` |
         | a chat | any other | `StoredUserMessage`, `StoredReply` or `StoredCompaction`, by `role`; `ErasedMessage` if `erased`; `value.id` is the record id |
         | the vault id | the vault id | `StoredSettings` |
+
+        To the service a project is a chat: it is made, sealed, binned and deleted by
+        the same calls and counts as one, and the service cannot tell them apart. So a
+        client that deletes all chats, or sets dates, passes the projects over itself.
 
         Members and parts are only ever added. Whoever rewrites a record keeps every
         member and part it does not know, unchanged and in its place, unless it erases
@@ -1209,6 +1226,7 @@ components:
             - {$ref: "#/components/schemas/StoredCompaction"}
             - {$ref: "#/components/schemas/ErasedMessage"}
             - {$ref: "#/components/schemas/StoredSummary"}
+            - {$ref: "#/components/schemas/StoredProject"}
             - {$ref: "#/components/schemas/StoredSettings"}
     StoredUserMessage:
       type: object
@@ -1334,6 +1352,7 @@ components:
         pinned: {type: boolean}
         archived: {type: boolean, description: Listed apart from the other chats.}
         search: {type: boolean, description: The user turned web search on for this chat. Absent when it is off.}
+        project: {$ref: "#/components/schemas/Id", description: The project the chat is in. An unknown id counts as none.}
         imported:
           type: object
           description: The chat was taken over from another app. The same one is not taken over again, and automatic deletion counts from `at` when that is later than the last message.
@@ -1350,11 +1369,65 @@ components:
           type: object
           description: The version shown under each parent message, by parent id (`""` for the first message). The newest when unset.
           additionalProperties: {$ref: "#/components/schemas/Id"}
+    StoredProject:
+      description: >-
+        Chats with a purpose in common, and what every reply in them is to know. It has
+        no messages, and `kind` tells it from a `StoredSummary`.
+      type: object
+      required: [kind, name, instructions, files, createdAt]
+      properties:
+        kind: {const: project}
+        name: {type: string}
+        instructions: {type: string}
+        files:
+          type: array
+          items:
+            description: A document. The project's blob with this id holds its extracted text, sealed UTF-8.
+            type: object
+            required: [id, name, mediaType, size, textSize]
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              name: {type: string}
+              mediaType: {type: string}
+              size: {type: integer}
+              textSize: {type: integer}
+              extent: {$ref: "#/components/schemas/Extent"}
+        createdAt: {type: integer}
     StoredSettings:
       type: object
       properties:
         instructions: {type: string}
+        remember:
+          type: boolean
+          description: |
+            Later chats may know what the user said in this one. Absent when off.
+
+            What to keep is decided by a run of its own, after a reply and never for a
+            temporary chat. It has no `store` and no `title`, so to the service it is a
+            run like those of temporary chats: it counts and is billed as one, and its
+            text can reach no chat, as the service has no key to write it with. The
+            client reads the answer and writes `memories` itself. The service keeps the
+            text in memory until 10 minutes after the end, and stores only the run's
+            row, which names no chat, for 48 hours.
+        memories:
+          type: array
+          items:
+            type: object
+            required: [id, text, createdAt]
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              text: {type: string}
+              createdAt: {type: integer}
+              from: {$ref: "#/components/schemas/Id", description: The message it was kept from. Absent when the user wrote it.}
         autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message, or after they were imported. Absent: never."}
+    Extent:
+      type: object
+      description: How much of the document `text` holds, from its beginning. Absent when that is not known.
+      required: [unit, read, of]
+      properties:
+        unit: {type: string, enum: [page, slide, sheet, percent]}
+        read: {type: integer, description: Less than `of` when the rest was left out.}
+        of: {type: integer, description: 100 for `percent`.}
     Source:
       type: object
       required: [n, url, title]
@@ -1407,14 +1480,7 @@ components:
             mediaType: {type: string}
             size: {type: integer}
             text: {type: string}
-            extent:
-              type: object
-              description: How much of the document `text` holds, from its beginning. Absent when that is not known.
-              required: [unit, read, of]
-              properties:
-                unit: {type: string, enum: [page, slide, sheet, percent]}
-                read: {type: integer, description: Less than `of` when the rest was left out.}
-                of: {type: integer, description: 100 for `percent`.}
+            extent: {$ref: "#/components/schemas/Extent"}
         - type: object
           description: A kind this version does not know. It is kept as it is and not shown.
           required: [type]

@@ -56,6 +56,7 @@ ships.
 | `runtime` | `private-ai-proxy-runtime` | The backend: controller, the settings files (`config.toml`, `credentials.toml`: in-place edits and live reload), device-local secrets (`local_state`), the management API server and command dispatch, verifier session state machine (`verifier_session`), usage store, account login, web UI, wake monitoring |
 | `agent-bridge` | `private-ai-proxy-agent-bridge` | Loopback Local API proxy, agent tokens, verified catalog, reversible agent configuration, and `private-ai-proxy-helper` |
 | `ext/pap-host` | `pap-host` | Native Shell module for service access, notifications, updates and platform commands |
+| [`ext/phone-host`](../ext/phone-host/README.md) | `phone-host` | Native Shell module of the [phone app](../phone/README.md) |
 
 Dependencies point one way: `ext/pap-host` → `core`; `agent-bridge` → `core`;
 `runtime` → `agent-bridge`, `core`; `cli` → all three. The desktop shell only

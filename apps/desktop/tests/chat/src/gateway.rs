@@ -209,7 +209,14 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         let used = texts.map(|(_, text)| text.len()).sum();
         (used, format!(" I read from: {begins}"))
     } else {
-        (9, String::new())
+        // Shows that a file came with the instructions.
+        let word = texts
+            .filter(|(role, _)| **role == "system")
+            .find_map(|(_, text)| text.split("The code word is ").nth(1)?.split('.').next());
+        (
+            9,
+            word.map_or(String::new(), |word| format!(" I know the word {word}")),
+        )
     };
     let mut id = [0; 8];
     getrandom::fill(&mut id).unwrap();
@@ -227,7 +234,7 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
         if model == "slow" || model == "long" {
             for number in 1..=60 {
                 let wait = match (model.as_str(), number) {
-                    ("slow", _) => 200,
+                    ("slow", _) => 400,
                     (_, 31) => 80_000,
                     _ => 2_700,
                 };

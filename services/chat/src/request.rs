@@ -1,4 +1,6 @@
 //! What a client sends to start a run, checked before anything is built from it.
+//! No request may have a member that the service does not know: it could change what
+//! the client means, and an older service would do something else.
 
 use std::borrow::Cow;
 
@@ -8,11 +10,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::allowances::{Allowance, Rooms};
 use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::reply_request;
-use crate::people::Person;
-use crate::registry::{Registry, RunRoom};
+use crate::registry::Registry;
 use crate::reply::ENTRY;
 use crate::store::{RECORD_LIMIT, RunKind};
 use crate::title;
@@ -28,6 +30,7 @@ const BASE_BYTES: usize = 16 * 1024 * 1024;
 
 /// The messages and parts stay in the request's buffer.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RunStart<'a> {
     #[serde(default)]
     kind: RunKind,
@@ -42,6 +45,7 @@ struct RunStart<'a> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StoreIn {
     pub chat_id: Uuid,
     pub chat_key: SecretText,
@@ -74,6 +78,7 @@ impl Drop for SecretText {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChatKeyIn {
     #[serde(deserialize_with = "crate::routes::wrapped_key")]
     pub wrapped_key: Vec<u8>,
@@ -81,6 +86,7 @@ pub struct ChatKeyIn {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplyIn {
     pub record_id: Uuid,
     pub parent_id: Uuid,
@@ -92,6 +98,7 @@ pub struct ReplyIn {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecordIn {
     pub id: Uuid,
     pub revision: i64,
@@ -124,8 +131,8 @@ pub struct Prepared {
 pub fn prepare(
     body: &[u8],
     registry: &Registry,
-    person: &Person,
-    room: &mut RunRoom,
+    allowance: &Allowance,
+    room: &mut Rooms,
 ) -> Result<Prepared> {
     #[derive(Deserialize)]
     struct Message<'a> {
@@ -166,7 +173,7 @@ pub fn prepare(
             return Err(ErrorKind::TooLarge.into());
         }
         check_list(input, RECORD_LIMIT)?;
-        reserve_base(registry, person, room, input.get().as_bytes())?;
+        reserve_base(registry, allowance, room, input.get().as_bytes())?;
         parts = serde_json::from_str(input.get()).map_err(invalid)?;
         if !parts.iter().all(Value::is_object) {
             return Err(ErrorKind::InvalidRequest.into());
@@ -199,15 +206,15 @@ fn check_list(json: &RawValue, items: usize) -> Result<()> {
 /// Takes the memory for a reply before it is built, and for the copy of a save.
 pub fn reserve_base(
     registry: &Registry,
-    person: &Person,
-    room: &mut RunRoom,
+    allowance: &Allowance,
+    room: &mut Rooms,
     json: &[u8],
 ) -> Result<()> {
     let bytes = Shape::of(json).bytes;
     if bytes > BASE_BYTES {
         return Err(ErrorKind::TooLarge.into());
     }
-    room.grow(registry.room(person, 2 * bytes)?);
+    room.grow(registry.room(allowance, 2 * bytes)?);
     Ok(())
 }
 
@@ -266,13 +273,13 @@ mod tests {
     fn memory_is_taken_before_a_reply_is_built() {
         const MIB: usize = 1024 * 1024;
         let registry = Registry::with_memory(8 * MIB);
-        let person = Person::default();
+        let allowance = Allowance::default();
         let kind = |parts: String| {
             let body = format!(r#"{{"model":"m","messages":[{{"role":"user"}}],"parts":{parts}}}"#);
-            let mut room = registry.room(&person, 0).unwrap();
-            let prepared = prepare(body.as_bytes(), &registry, &person, &mut room);
+            let mut room = registry.room(&allowance, 0).unwrap();
+            let prepared = prepare(body.as_bytes(), &registry, &allowance, &mut room);
             let parts = prepared.map(|prepared| Value::Array(prepared.parts));
-            let left = registry.room(&person, 8 * MIB).is_ok();
+            let left = registry.room(&allowance, 8 * MIB).is_ok();
             (parts.map_err(|error| error.kind), left)
         };
         let small = |count: usize| format!("[{}{{}}]", r#"{"":0},"#.repeat(count));

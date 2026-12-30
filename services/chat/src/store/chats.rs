@@ -96,12 +96,14 @@ fn as_base64_option<S: Serializer>(
     serializer.serialize_str(&BASE64.encode(bytes.as_deref().unwrap_or_default()))
 }
 
-/// One page of what changed after a cursor.
+/// One page of what changed after a cursor. `room` is told about how large the
+/// answer is before it is read, and may refuse it.
 pub async fn changes(
     pool: &PgPool,
     vault: Uuid,
     after: i64,
     filter: ChangesFilter,
+    room: impl FnOnce(usize) -> Result<()>,
 ) -> Result<Changes> {
     // Read first: every change up to `seq` is visible to the queries below, and
     // a later one gets a higher number.
@@ -120,6 +122,7 @@ pub async fn changes(
          union all
          select seq, coalesce(octet_length(ciphertext), 0)::bigint from records
            where vault_id = $1 and seq > $2 and ($3::uuid is null or chat_id = $3) and (not $4 or id = chat_id)
+             and exists (select from chats where vault_id = $1 and id = chat_id and deleted_at is null)
          order by seq limit $5",
     )
     .bind(vault)
@@ -130,15 +133,14 @@ pub async fn changes(
     .fetch_all(pool)
     .await?;
     let mut bytes = 0;
-    let taken = index
-        .iter()
-        .take(CHANGES_PAGE)
-        .enumerate()
-        .take_while(|(at, (_, size))| {
-            bytes += size;
-            *at == 0 || bytes <= CHANGES_BYTES
-        })
-        .count();
+    let mut taken = 0;
+    for (_, size) in index.iter().take(CHANGES_PAGE) {
+        if taken > 0 && bytes + size > CHANGES_BYTES {
+            break;
+        }
+        bytes += size;
+        taken += 1;
+    }
     let Some(&(last, _)) = index[..taken].last() else {
         return Ok(Changes {
             cursor: seq.max(after),
@@ -147,6 +149,8 @@ pub async fn changes(
             records: Vec::new(),
         });
     };
+    // In base64, and with what else is said of each.
+    room(bytes as usize / 3 * 4 + taken * 512)?;
     let more = taken < index.len();
     let chats = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{CHAT} where vault_id = $1 and seq > $2 and seq <= $3 and ($4::uuid is null or id = $4)
@@ -161,6 +165,7 @@ pub async fn changes(
     let records = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{RECORD} where vault_id = $1 and seq > $2 and seq <= $3
            and ($4::uuid is null or chat_id = $4) and (not $5 or id = chat_id)
+           and exists (select from chats where vault_id = $1 and id = chat_id and deleted_at is null)
          order by seq"
     )))
     .bind(vault)
@@ -178,16 +183,33 @@ pub async fn changes(
     })
 }
 
-pub async fn read_blob(pool: &PgPool, vault: Uuid, chat: Uuid, id: Uuid) -> Result<Vec<u8>> {
-    sqlx::query_scalar(
-        "select ciphertext from blobs where vault_id = $1 and chat_id = $2 and id = $3",
-    )
+/// `room` is told how large the blob is before it is read, and may refuse it.
+pub async fn read_blob(
+    pool: &PgPool,
+    vault: Uuid,
+    chat: Uuid,
+    id: Uuid,
+    room: impl FnOnce(usize) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let from =
+        "from blobs join chats on chats.vault_id = blobs.vault_id and chats.id = blobs.chat_id
+         where blobs.vault_id = $1 and blobs.chat_id = $2 and blobs.id = $3 and not erased and deleted_at is null";
+    let size: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select octet_length(ciphertext) {from}"
+    )))
     .bind(vault)
     .bind(chat)
     .bind(id)
     .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| ErrorKind::NotFound.into())
+    .await?;
+    room(size.ok_or(ErrorKind::NotFound)? as usize)?;
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select ciphertext {from}")))
+        .bind(vault)
+        .bind(chat)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ErrorKind::NotFound.into())
 }
 
 impl Writer {
@@ -348,17 +370,18 @@ impl Writer {
     /// Stores a blob once. The same bytes again change nothing.
     pub async fn write_blob(&mut self, chat: Uuid, id: Uuid, ciphertext: &[u8]) -> Result<()> {
         self.require_open(chat).await?;
-        let stored: Option<Vec<u8>> = sqlx::query_scalar(
-            "select ciphertext from blobs where vault_id = $1 and chat_id = $2 and id = $3",
+        let same: Option<bool> = sqlx::query_scalar(
+            "select ciphertext = $4 and not erased from blobs where vault_id = $1 and chat_id = $2 and id = $3",
         )
         .bind(self.vault)
         .bind(chat)
         .bind(id)
+        .bind(ciphertext)
         .fetch_optional(&mut *self.tx)
         .await?;
-        match stored {
-            Some(stored) if stored == ciphertext => return Ok(()),
-            Some(_) => return Err(ErrorKind::Conflict.into()),
+        match same {
+            Some(true) => return Ok(()),
+            Some(false) => return Err(ErrorKind::Conflict.into()),
             None => {}
         }
         self.store_bytes(cost(ciphertext.len()))?;
@@ -407,6 +430,57 @@ pub fn conflict(current: Option<Record>) -> Error {
 mod tests {
     use super::*;
     use crate::store::a_vault;
+    use sha2::{Digest, Sha256};
+    use sqlx::postgres::PgPoolOptions;
+
+    /// Whether the content is counted first can only be seen in what the database
+    /// has read of it.
+    #[sqlx::test]
+    async fn what_finds_no_room_is_not_read(pool: PgPool) {
+        // Statistics are reported by the connection that made them.
+        let options = (*pool.connect_options()).clone();
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options);
+        let pool = pool.await.unwrap();
+        let vault = a_vault(&pool).await;
+        let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
+        // Large, and random enough, to be stored apart from its row.
+        let content: Vec<u8> = (0..1000)
+            .flat_map(|n: u32| Sha256::digest(n.to_be_bytes()))
+            .collect();
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        writer.write_record(chat, id, 1, &content).await.unwrap();
+        writer.write_blob(chat, id, &content).await.unwrap();
+        writer.commit().await.unwrap();
+        let reads = async |table: &str| -> i64 {
+            sqlx::query("select pg_stat_force_next_flush()")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let reads = sqlx::query_scalar(
+                "select idx_scan from pg_stat_all_tables
+                 where relid = (select reltoastrelid from pg_class where oid = $1::text::regclass)",
+            );
+            reads.bind(table).fetch_one(&pool).await.unwrap()
+        };
+        let before = (reads("blobs").await, reads("records").await);
+        for (full, read) in [(true, false), (false, true)] {
+            let room = |size| {
+                assert!(size >= content.len());
+                match full {
+                    true => Err(ErrorKind::RateLimit.into()),
+                    false => Ok(()),
+                }
+            };
+            let blob = read_blob(&pool, vault, chat, id, room).await;
+            let page = changes(&pool, vault, 0, ChangesFilter::default(), room).await;
+            assert_eq!((blob.is_ok(), page.is_ok()), (read, read));
+            assert_eq!(reads("blobs").await > before.0, read, "the blob");
+            assert_eq!(reads("records").await > before.1, read, "the record");
+        }
+    }
 
     #[sqlx::test]
     async fn a_vault_holds_so_many_chats(pool: PgPool) {

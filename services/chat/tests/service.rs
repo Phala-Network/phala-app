@@ -59,7 +59,7 @@ async fn the_client_leaves_and_the_reply_is_there_on_return(pool: PgPool) {
         events.event().await.unwrap();
         // The page is closed here, in the middle of the reply.
     }
-    let phone = device.at(device.instance).await;
+    let phone = device.at(&device.instance).await;
     let active = phone.get("/v1/runs").await.json().await;
     assert_eq!(active["runs"][0]["id"], run.to_string());
 
@@ -133,10 +133,7 @@ async fn another_instance_names_the_one_that_holds_a_run(pool: PgPool) {
         assert_eq!(answer.status, 421);
         let refusal = answer.json().await;
         assert_eq!(refusal["error"]["kind"], "wrongInstance");
-        assert_eq!(
-            refusal["run"]["instance"],
-            format!("http://{}", holder.instance)
-        );
+        assert_eq!(refusal["run"]["instance"], holder.instance);
     }
     let end = other.ended(run).await;
     assert_eq!(end["state"], "done");
@@ -804,7 +801,7 @@ async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     alice.ended(run).await;
     // Another user, and the same user id at the other issuer.
     for (issuer, credential) in [("redpill", "sk-bob"), ("phala", "sk-alice")] {
-        let other = Device::new(alice.instance, issuer, credential).await;
+        let other = Device::new(&alice.instance, issuer, credential).await;
         assert_ne!(other.account, alice.account);
         other.set_first_key().await;
         assert_eq!(other.changes("").await["records"], json!([]));
@@ -816,7 +813,7 @@ async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
         ("redpill", "wrong", 401),
         ("elsewhere", "sk-alice", 401),
     ] {
-        let stranger = Device::stranger(alice.instance, issuer, credential).await;
+        let stranger = Device::stranger(&alice.instance, issuer, credential).await;
         assert_eq!(
             stranger.get("/v1/session").await.status,
             status,
@@ -966,7 +963,7 @@ async fn starting_fresh_locks_nobody_out_and_loses_nothing(pool: PgPool) {
         session["replaced"][0]["account_id"],
         laptop.account.to_string()
     );
-    let phone = Device::new(laptop.instance, "redpill", "sk-alice").await;
+    let phone = Device::new(&laptop.instance, "redpill", "sk-alice").await;
     assert_ne!(phone.account, laptop.account);
     phone.set_first_key().await;
     let new_chat = ChatOnDevice::new(&phone);
@@ -1014,7 +1011,7 @@ async fn starting_fresh_without_end_is_refused_and_restoring_is_not(pool: PgPool
                 .send("POST", "/v1/account/fresh", b"")
                 .await;
             assert_eq!(again.status, 200);
-            let taken = Device::new(owner.instance, "redpill", "sk-alice").await;
+            let taken = Device::new(&owner.instance, "redpill", "sk-alice").await;
             taken.set_first_key().await;
         }
     }
@@ -1082,6 +1079,70 @@ async fn a_machine_that_cannot_prove_itself_serves_nobody(pool: PgPool) {
     config.guest = "/nowhere.sock".into();
     let refused = chat_service::start(config, pool).await;
     assert!(matches!(refused, Err(StartError::Guest(_))));
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_program_runs_from_its_settings(pool: PgPool) {
+    let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = port.local_addr().unwrap();
+    drop(port);
+    let settings = |guest: &str| {
+        json!({
+            "listen": address,
+            "instance": format!("http://{address}"),
+            "instances": [format!("http://{address}")],
+            "guest": guest,
+            "source": { "repo_url": "https://example.com/chat", "repo_commit": "00" },
+            "issuers": [{
+                "kind": "redpill",
+                "identity": "https://127.0.0.1:1/account",
+                "gateway": "https://127.0.0.1:1/v1",
+            }],
+            "origins": ["https://chat.example.com"],
+            "releases": [Machine::running("gateway").measurements(&"ab".repeat(32))],
+        })
+    };
+    let database: String = sqlx::query_scalar("select current_database()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    url.set_path(&database);
+    let file = std::env::temp_dir().join(format!("{}.json", Uuid::new_v4()));
+    let start = |settings: Value| {
+        std::fs::write(&file, settings.to_string()).unwrap();
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_phala-chat-service"))
+            .arg(&file)
+            .env_clear()
+            .env("DATABASE_URL", url.as_str())
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    };
+    let mut unknown = settings("/nowhere.sock");
+    unknown["unknown"] = true.into();
+    for wrong in [settings("/nowhere.sock"), unknown] {
+        let ended = start(wrong).wait_with_output().await.unwrap();
+        assert_eq!(ended.status.code(), Some(1));
+        assert!(!ended.stderr.is_empty());
+    }
+    let _running = start(settings(&Machine::running("chat").guest()));
+    let report = format!(
+        "http://{address}/v1/aci/attestation?nonce={}",
+        "ab".repeat(32)
+    );
+    let mut status = None;
+    for _ in 0..100 {
+        if let Ok(answer) = reqwest::get(&report).await {
+            status = Some(answer.status());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(status, Some(reqwest::StatusCode::OK));
+    std::fs::remove_file(&file).unwrap();
 }
 
 #[sqlx::test(migrations = false)]
@@ -1220,7 +1281,7 @@ async fn a_sealed_request_is_served_once_and_nothing_is_served_unsealed(pool: Pg
 
     let plain = reqwest::Client::builder().no_proxy().build().unwrap();
     let unsealed = plain
-        .get(format!("http://{}/v1/session", device.instance))
+        .get(format!("{}/v1/session", device.instance))
         .bearer_auth("sk-alice")
         .header("x-issuer", "redpill");
     assert_eq!(unsealed.send().await.unwrap().status(), 404);
@@ -1260,7 +1321,7 @@ fn logged() -> Lines {
 async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
     let logged = logged();
     let (_, _home, device) = setup(&pool).await;
-    let device = Device::new(device.instance, "redpill", "sk-planted-credential").await;
+    let device = Device::new(&device.instance, "redpill", "sk-planted-credential").await;
     device.set_first_key().await;
     let chat = ChatOnDevice::new(&device);
     let (run, _, start) = chat.first_run("quick", "a planted question");

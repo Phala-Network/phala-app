@@ -415,7 +415,8 @@ impl Drop for Instance {
 #[derive(Clone)]
 pub struct Device {
     http: reqwest::Client,
-    pub instance: SocketAddr,
+    /// The address of the instance it talks to.
+    pub instance: String,
     config: Vec<u8>,
     issuer: &'static str,
     credential: String,
@@ -491,7 +492,7 @@ async fn varint(body: &mut Plain) -> io::Result<u64> {
 
 impl Device {
     /// Signs in at an instance.
-    pub async fn new(instance: SocketAddr, issuer: &'static str, credential: &str) -> Self {
+    pub async fn new(instance: impl ToString, issuer: &'static str, credential: &str) -> Self {
         let mut device = Self::stranger(instance, issuer, credential).await;
         let session = device.get("/v1/session").await;
         assert_eq!(session.status, 200);
@@ -501,9 +502,13 @@ impl Device {
     }
 
     /// Has the instance's key, and has asked for nothing yet.
-    pub async fn stranger(instance: SocketAddr, issuer: &'static str, credential: &str) -> Self {
+    pub async fn stranger(instance: impl ToString, issuer: &'static str, credential: &str) -> Self {
+        let mut instance = instance.to_string();
+        if !instance.contains("://") {
+            instance.insert_str(0, "http://");
+        }
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
-        let keys = http.get(gateway_url(instance)).send().await.unwrap();
+        let keys = http.get(gateway_url(&instance)).send().await.unwrap();
         Self {
             config: keys.bytes().await.unwrap()[2..].to_vec(),
             http,
@@ -517,11 +522,18 @@ impl Device {
     }
 
     /// The same device, talking to another instance.
-    pub async fn at(&self, instance: SocketAddr) -> Self {
+    pub async fn at(&self, instance: impl ToString) -> Self {
         let mut other = Self::stranger(instance, self.issuer, &self.credential).await;
         other.account = self.account;
         other.key = self.key;
         other.version = self.version;
+        other
+    }
+
+    /// Seals to another key than the instance has now.
+    pub fn with_config(&self, config: Vec<u8>) -> Self {
+        let mut other = self.clone();
+        other.config = config;
         other
     }
 
@@ -553,7 +565,7 @@ impl Device {
         let mut message = bhttp::Message::request(
             method.into(),
             b"https".to_vec(),
-            self.instance.to_string().into_bytes(),
+            self.instance.split_once("://").unwrap().1.into(),
             path.into(),
         );
         let authorization = format!("Bearer {}", self.credential);
@@ -586,7 +598,7 @@ impl Device {
     /// Sends sealed bytes as they are.
     pub async fn post(&self, sealed: Vec<u8>) -> reqwest::Response {
         self.http
-            .post(gateway_url(self.instance))
+            .post(gateway_url(&self.instance))
             .header("content-type", "message/ohttp-chunked-req")
             .body(sealed)
             .send()
@@ -703,8 +715,8 @@ impl futures_util::io::AsyncWrite for Written {
     }
 }
 
-fn gateway_url(instance: SocketAddr) -> String {
-    format!("http://{instance}/.well-known/ohttp-gateway")
+fn gateway_url(instance: &str) -> String {
+    format!("{instance}/.well-known/ohttp-gateway")
 }
 
 pub fn wrap(kind: &str, secret: &[u8]) -> Value {

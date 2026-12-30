@@ -135,14 +135,25 @@ await test("the sheets for protection and settings", async () => {
   await shot("settings");
 });
 
+await test("each button of the top bar reacts to a touch", async () => {
+  for (const [name, button, shown] of [
+    ["demo", "Demo", /^Demo with sample replies/],
+    ["lock", /About this conversation's encryption$/, "How your chat is protected"],
+    ["temporary", "Start a temporary chat", /^This chat is never saved/],
+  ]) {
+    phone.kill();
+    phone.launch();
+    await press(button, 60);
+    await see(shown);
+    await shot(`top-bar-${name}`);
+  }
+});
+
 await test("a picture is attached from the phone's own picker", async () => {
   await phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
   await press("Add");
   await press("Add images");
-  await see(phone.photo);
-  await shot("photo-picker");
-  await press(phone.photo);
-  await press(/^(Add|Done|Add \(1\))$/);
+  await phone.choosePhoto(() => shot("photo-picker"));
   await see(/^Remove /);
   await shot("picture-attached");
 });
@@ -207,15 +218,13 @@ if (platform === "ios") {
     await press("Export");
     await until(() => phone.sharing(), "no share sheet");
     await phone.shareTo("Phala Test");
-    await see("Ready in Phala");
     await shot("shared-to-phala");
     assert.deepEqual(phone.sharedSealed(CHAT), { items: 1, readable: 0 });
-    await press("OK");
+    await phone.endShare();
     phone.openPage("https://example.com/");
     await phone.sharePage();
     await phone.shareTo("Phala Test");
-    await see("Ready in Phala");
-    await press("OK");
+    await phone.endShare();
     phone.launch();
     await see(/^Remove .*\.md$/, 60);
     await until(() => phone.nodes().some(({ value }) => value.includes("https://example.com/")), "the link did not arrive");
@@ -267,20 +276,23 @@ await test("landscape", async () => {
   // A chat with no draft: other tests leave one in the new chat.
   await toList();
   await press("Why the orders query is slow");
-  phone.landscape(true);
-  await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
-  await see("Message");
-  await shot("landscape");
-  await press("Message");
-  const top = await until(() => phone.keyboardTop(), "no keyboard");
-  for (const draft of ["empty", "filled"]) {
-    if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
-    const send = await see("Send");
-    await shot(`landscape-keyboard-${draft}`);
-    assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
+  try {
+    phone.landscape(true);
+    await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
+    await see("Message");
+    await shot("landscape");
+    await press("Message");
+    const top = await until(() => phone.keyboardTop(), "no keyboard");
+    for (const draft of ["empty", "filled"]) {
+      if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
+      const send = await see("Send");
+      await shot(`landscape-keyboard-${draft}`);
+      assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
+    }
+  } finally {
+    phone.landscape(false);
   }
 });
-phone.landscape(false);
 
 await test("the app locks, and shows nothing of the chats until it is opened", async () => {
   phone.setUpLock();

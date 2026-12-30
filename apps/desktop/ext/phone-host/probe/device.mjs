@@ -71,7 +71,12 @@ function android(app) {
       shell("content call --uri content://media --method scan_volume --arg external_primary");
     },
     /** Pictures in the system's photo picker. */
-    photo: /^Photo taken/,
+    async choosePhoto(shot) {
+      await this.see(/^Photo taken/);
+      await shot();
+      await this.press(/^Photo taken/);
+      await this.press(/^(Add|Done|Add \(1\))$/);
+    },
     addFile(file) {
       adb("push", file, "/sdcard/Download/");
       shell("content call --uri content://media --method scan_volume --arg external_primary");
@@ -151,6 +156,31 @@ function ios(app) {
   const logs = (action, ...args) => ["simctl", "spawn", udid, "log", action, "--style", "ndjson", ...args];
   const message = (line) => line.startsWith("{") ? JSON.parse(line).eventMessage ?? "" : "";
   const started = new Date();
+  /**
+   * Touches what has this label in one of these columns of the screen, or only
+   * waits for it. The system's pickers and sheets run in processes of their own,
+   * which the tree of the app in front leaves out: they answer only at a point.
+   */
+  async function reach(label, columns, { from = 0.1, to = 0.96, touch = true, seconds = 90 } = {}) {
+    const { width, height } = JSON.parse(axe("describe-ui"))[0].frame;
+    const seen = new Set();
+    return until(() => {
+      for (let y = height * from; y <= height * to; y += 36) {
+        for (const x of columns.map((column) => width * column)) {
+          let found;
+          // There may be nothing at that point.
+          try {
+            const [node] = [JSON.parse(axe("describe-ui", "--point", `${Math.round(x)},${Math.round(y)}`))].flat();
+            found = node?.AXLabel || node?.AXValue || "";
+          } catch (error) { found = error.message; }
+          seen.add(found);
+          if (!label.test(found)) continue;
+          if (touch) axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y)));
+          return found;
+        }
+      }
+    }, () => `${label} at a point, among ${JSON.stringify([...seen])}`, seconds);
+  }
   /** The folder of an app group. */
   const groupFolder = (name) => {
     const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
@@ -204,7 +234,12 @@ function ios(app) {
     notifications() {},
     /** The first use of the simulator's photo library can hang. */
     addPhoto: (file) => until(() => { try { simctl("addmedia", udid, file); return true; } catch { return false; } }, "no photo library", 300),
-    photo: /^(Photo|Screenshot),/,
+    async choosePhoto(shot) {
+      await reach(/^(Photo|Screenshot|Image)\b/, [0.17], { from: 0.4, touch: false });
+      await shot();
+      await reach(/^(Photo|Screenshot|Image)\b/, [0.17], { from: 0.4 });
+      await reach(/^(Add|Done)\b/, [0.9], { to: 0.25 });
+    },
     allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */
     addFile(file) {
@@ -213,15 +248,15 @@ function ios(app) {
       copyFileSync(file, path.join(folder, path.basename(file)));
     },
     async chooseFile(name) {
-      const file = new RegExp(`^${path.parse(name).name}\\b`);
-      await this.see(/^(Browse|Recents)$/);
-      if (!this.find(file)) {
-        await this.press("Browse");
+      const file = `${path.parse(name).name}\\b`, columns = [0.17, 0.5, 0.83];
+      await reach(/^Browse$/, [0.71], { from: 0.92 });
+      await sleep(1000);
+      if (await reach(new RegExp(`^(${file}|On My iPhone)`), columns) === "On My iPhone") {
         await sleep(1000);
-        if (this.find("On My iPhone")) await this.press("On My iPhone");
+        await reach(new RegExp(`^${file}`), columns);
       }
-      await this.press(file);
-      if (this.find("Open")) await this.press("Open");
+      await sleep(2000);
+      if (!this.find(/^Remove /)) await reach(/^Open$/, [0.7, 0.9], { to: 0.25 });
     },
     exports() {
       const caches = path.join(simctl("get_app_container", udid, app, "data").trim(), "Library/Caches");
@@ -255,21 +290,15 @@ function ios(app) {
       const keys = this.nodes().filter(({ label }) => /^[qQ]$/.test(label));
       return keys.length ? keys[0].y : undefined;
     },
-    sharing() {
-      return this.nodes().some(({ label }) => label === "Copy" || label === "Save to Files");
-    },
+    sharing: () => reach(/^(Copy|Save to Files)$/, [0.17, 0.5], { from: 0.4, touch: false }),
     /** Chooses an app in the share sheet, which may show it only behind "More". */
     async shareTo(name) {
-      const { x, y, width, height } = await until(() => {
-        const nodes = this.nodes();
-        return nodes.find(({ label }) => label === name) ?? nodes.find(({ label }) => label === "More");
-      }, () => `no ${name} in ${JSON.stringify(this.nodes().map(({ label }) => label).filter(Boolean))}`);
-      this.tapAt(x + width / 2, y + height / 2);
-      await sleep(1500);
-      if (this.find("Ready in Phala")) return;
-      const listed = this.find(name);
-      if (listed) await this.press(name);
+      const wanted = new RegExp(`^(${name}|More)$`), columns = [0.13, 0.36, 0.6, 0.85];
+      if (await reach(wanted, columns, { from: 0.4 }) === "More") await reach(new RegExp(`^${name}$`), [0.4]);
+      await reach(/^Ready in Phala$/, [0.5], { touch: false });
     },
+    /** Closes what the share extension says at the end. */
+    endShare: () => reach(/^OK$/, [0.5, 0.9]),
     openPage: (url) => simctl("openurl", udid, url),
     /** Safari has its share button in the page's menu, or beside it. */
     async sharePage() {
@@ -291,10 +320,7 @@ function ios(app) {
     },
     /** Copies the file, which needs no other app. */
     async share() {
-      const nodes = this.nodes();
-      console.log(`  offered: ${nodes.map(({ label }) => label).filter(Boolean).join(", ")}`);
-      const copy = nodes.find(({ label }) => label === "Copy");
-      this.tapAt(copy.x + copy.width / 2, copy.y + copy.height / 2);
+      await reach(/^Copy$/, [0.17, 0.5], { from: 0.4 });
     },
   };
 }

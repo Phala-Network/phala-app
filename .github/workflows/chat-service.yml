@@ -1,0 +1,54 @@
+name: Chat service
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/chat-service.yml'
+      - 'services/chat/**'
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/chat-service.yml'
+      - 'services/chat/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-service-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgres://postgres:test@localhost/postgres
+    defaults:
+      run:
+        working-directory: services/chat
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Send, leave, come back and read
+        run: cargo run --locked --example local

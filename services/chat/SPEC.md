@@ -129,7 +129,7 @@ We may say: "Messages are encrypted on your device and opened only inside verifi
 
 Rust, in `services/chat`: axum, tokio, sqlx, `ohttp`, RustCrypto, `tough`. Two extractions avoid copies:
 
-- `aci-service` in the gateway repository: keyset, report and OHTTP layer.
+- `aci-ohttp` in the gateway repository: the service side of the OHTTP layer.
 - `aci-client` here, from `apps/desktop/cli`: verifier and pinned TLS.
 
 For agent mode, unknown event and part kinds are ignored; nothing else is built.
@@ -140,7 +140,7 @@ Web and desktop with text, images and everything above; not Web Push, compaction
 
 | PR | Accepted when |
 | --- | --- |
-| 1. `aci-service`, `aci-client` | Gateway and desktop tests pass unchanged |
+| 1. `aci-ohttp`, `aci-client` | Gateway and desktop tests pass unchanged |
 | 2. Attested skeleton, sign-in | Web and desktop verify a test CVM; a wrong release hash is refused |
 | 3. Storage, sync, keys | Two devices converge; swapped or edited ciphertext fails; deletion leaves no content |
 | 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |

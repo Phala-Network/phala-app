@@ -1,0 +1,52 @@
+[package]
+name = "phala-chat-service"
+version = "0.1.0"
+description = "Runs, storage and sync of Phala Chat, inside attested hardware"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[lib]
+name = "chat_service"
+
+[dependencies]
+# The service side of OHTTP E2EE, shared with the gateway.
+aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
+async-stream = "0.3"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
+base64 = "0.22"
+bytes = "1"
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
+futures-util = "0.3"
+getrandom = "0.4"
+hex = "0.4"
+http-body-util = "0.1"
+httpdate = "1"
+moka = { version = "0.12", features = ["future"] }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "rustls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["chrono", "macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
+sse-stream = "0.3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["cors"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["serde", "v4"] }
+zeroize = "1"
+
+[dev-dependencies]
+bhttp = "0.8"
+# The client half of the same OHTTP library, at the revision aci-ohttp pins.
+ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "a5c6e6248339be8513479dc81b36d609d65fcc94", default-features = false, features = ["client", "rust-hpke", "stream"] }
+tracing-subscriber = "0.3"
+uuid = { version = "1", features = ["v7"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"

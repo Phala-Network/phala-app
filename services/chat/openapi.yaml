@@ -47,6 +47,10 @@ paths:
       tags: [outer]
       security: []
       summary: One sealed request
+      description: >-
+        The sealed request names this host as its authority and carries a `Date`
+        within 300 seconds of the service's. It is served once: the same bytes
+        again get a sealed `conflict`.
       requestBody:
         required: true
         content: {message/ohttp-chunked-req: {}}

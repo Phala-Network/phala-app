@@ -1,0 +1,653 @@
+//! Stand-ins for the tests and the local example: a gateway with both issuers,
+//! instances of the service, and a client that seals every request.
+#![allow(dead_code, reason = "each user needs a part of it")]
+
+use std::collections::HashMap;
+use std::io;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+};
+use chat_service::{Config, IssuerConfig, IssuerKind, Timing};
+use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use futures_util::{StreamExt, TryStreamExt};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use tokio::net::TcpListener;
+use uuid::Uuid;
+
+// --- The gateway and the issuers ---
+
+#[derive(Default)]
+pub struct Calls {
+    /// The bodies of the model requests that asked for a stream.
+    pub replies: Vec<Value>,
+    /// Streams whose reader went away before their end.
+    pub abandoned: usize,
+    receipts: HashMap<String, Value>,
+}
+
+#[derive(Clone)]
+pub struct Upstream {
+    pub address: SocketAddr,
+    pub calls: Arc<Mutex<Calls>>,
+}
+
+/// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
+/// apart), `endless`, `broken` (fails after some text) and `poor` (no credit).
+/// A credential `sk-<name>` belongs to the user `<name>`.
+pub async fn upstream() -> Upstream {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = Upstream {
+        address: listener.local_addr().unwrap(),
+        calls: Arc::default(),
+    };
+    let app = Router::new()
+        .route(
+            "/v1/models",
+            get(async || Json(json!({ "data": [{ "id": "quick" }] }))),
+        )
+        .route("/v1/chat/completions", post(completions))
+        .route("/v1/aci/receipts/{id}", get(receipt))
+        .route("/api/oauth/account", get(redpill_account))
+        .route("/private_ai/self", get(phala_self))
+        .layer(axum::extract::DefaultBodyLimit::disable())
+        .with_state(upstream.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    upstream
+}
+
+fn user(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    Some(value.strip_prefix("Bearer sk-")?.to_owned())
+}
+
+async fn redpill_account(headers: HeaderMap) -> Response {
+    match user(&headers) {
+        Some(user) => Json(json!({ "user_id": user })).into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn phala_self(headers: HeaderMap) -> Response {
+    match user(&headers) {
+        Some(user) if user == "manual" => Json(json!({ "user": { "id": user } })).into_response(),
+        Some(user) => Json(json!({ "user": { "id": user }, "client_id": "chat" })).into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn receipt(State(upstream): State<Upstream>, Path(id): Path<String>) -> Response {
+    match upstream.calls.lock().unwrap().receipts.get(&id) {
+        Some(receipt) => Json(receipt).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Counts a stream that is dropped before its end.
+struct Watch(Arc<Mutex<Calls>>, bool);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0.lock().unwrap().abandoned += 1;
+        }
+    }
+}
+
+async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response {
+    let request: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(request["provider"]["aci_verified"], true);
+    if request["stream"] != true {
+        let answer = json!({ "choices": [{ "message": { "content": "\nA planted title\n" } }] });
+        return Json(answer).into_response();
+    }
+    let model = request["model"].as_str().unwrap().to_owned();
+    upstream.calls.lock().unwrap().replies.push(request);
+    if model == "poor" {
+        let error = json!({ "error": { "message": "PLANTED upstream text", "code": "insufficient_quota" } });
+        return (StatusCode::PAYMENT_REQUIRED, Json(error)).into_response();
+    }
+    let id = Uuid::new_v4().to_string();
+    let receipt_id = id.clone();
+    let stream = async_stream::stream! {
+        let mut watch = Watch(upstream.calls.clone(), false);
+        let mut hash = Sha256::new();
+        let mut event = |value: Value| {
+            let line = format!("data: {value}\n\n");
+            hash.update(&line);
+            Bytes::from(line)
+        };
+        let delta = |delta: Value| json!({ "choices": [{ "delta": delta, "finish_reason": null }] });
+        yield event(delta(json!({ "reasoning_content": "Thinking." })));
+        let (words, pace) = match model.as_str() {
+            "slow" => (100, 20),
+            "endless" => (usize::MAX, 20),
+            _ => (5, 1),
+        };
+        for word in 0..words {
+            tokio::time::sleep(Duration::from_millis(pace)).await;
+            yield event(delta(json!({ "content": format!("word{word} ") })));
+        }
+        if model == "broken" {
+            yield event(json!({ "error": { "message": "PLANTED upstream text", "code": "internal" } }));
+        } else {
+            yield event(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
+            yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
+        }
+        hash.update("data: [DONE]\n\n");
+        upstream.calls.lock().unwrap().receipts.insert(receipt_id.clone(), json!({
+            "receipt_id": receipt_id,
+            "event_log": [
+                { "type": "request.received", "body_hash": format!("sha256:{}", hex::encode(Sha256::digest(&body))) },
+                { "type": "response.returned", "body_hash": format!("sha256:{}", hex::encode(hash.finalize())) },
+            ],
+        }));
+        watch.1 = true;
+        yield Bytes::from_static(b"data: [DONE]\n\n");
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "text/event-stream".to_owned()),
+            (header::HeaderName::from_static("x-receipt-id"), id),
+        ],
+        Body::from_stream(stream.map(Ok::<_, io::Error>)),
+    )
+        .into_response()
+}
+
+// --- Instances ---
+
+pub fn quick_timing() -> Timing {
+    Timing {
+        lease: Duration::from_secs(2),
+        renew_every: Duration::from_millis(300),
+        save_every: Duration::from_millis(200),
+        ..Timing::default()
+    }
+}
+
+/// Starts an instance on this listener and returns its address.
+pub async fn serve(
+    listener: TcpListener,
+    upstream: &Upstream,
+    pool: PgPool,
+    timing: Timing,
+) -> SocketAddr {
+    let address = listener.local_addr().unwrap();
+    let url = |path: &str| {
+        format!("http://{}{path}", upstream.address)
+            .parse()
+            .unwrap()
+    };
+    let config = Config {
+        instance: format!("http://{address}"),
+        issuers: vec![
+            IssuerConfig {
+                kind: IssuerKind::Redpill,
+                identity: url("/api/oauth/account"),
+                gateway: url("/v1"),
+                clients: Vec::new(),
+            },
+            IssuerConfig {
+                kind: IssuerKind::Phala,
+                identity: url("/private_ai/self"),
+                gateway: url("/v1"),
+                clients: vec!["chat".into()],
+            },
+        ],
+        origins: Vec::new(),
+        timing,
+    };
+    let router = chat_service::start(config, pool).await.unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    address
+}
+
+/// An instance with threads and database connections of its own. Dropping it
+/// stops every task where it is, as when the machine is gone.
+pub struct Instance {
+    pub address: SocketAddr,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Instance {
+    pub async fn start(upstream: &Upstream, pool: &PgPool) -> Self {
+        let options = (*pool.connect_options()).clone();
+        let upstream = upstream.clone();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let address = runtime
+            .spawn(async move {
+                let pool = PgPoolOptions::new()
+                    .max_connections(5)
+                    .connect_with(options)
+                    .await
+                    .unwrap();
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                serve(listener, &upstream, pool, quick_timing()).await
+            })
+            .await
+            .unwrap();
+        Self {
+            address,
+            runtime: Some(runtime),
+        }
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+// --- The client ---
+
+/// A device: it holds the credential and the chat keys, and seals every request.
+#[derive(Clone)]
+pub struct Device {
+    http: reqwest::Client,
+    pub instance: SocketAddr,
+    config: Vec<u8>,
+    issuer: &'static str,
+    credential: String,
+    pub account: Uuid,
+}
+
+type Plain = Pin<Box<dyn AsyncRead + Send>>;
+
+pub struct Answer {
+    pub status: u16,
+    body: Plain,
+}
+
+impl Answer {
+    pub async fn bytes(mut self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while let Some(piece) = self.piece().await.unwrap() {
+            bytes.extend(piece);
+        }
+        bytes
+    }
+
+    pub async fn json(self) -> Value {
+        serde_json::from_slice(&self.bytes().await).unwrap()
+    }
+
+    /// The next piece of content; none at its end.
+    async fn piece(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let length = varint(&mut self.body).await?;
+        if length == 0 {
+            return Ok(None);
+        }
+        let mut piece = vec![0; length as usize];
+        self.body.read_exact(&mut piece).await?;
+        Ok(Some(piece))
+    }
+
+    /// The next event of a run. A connection that is lost ends them too.
+    pub async fn event(&mut self) -> Option<Value> {
+        // The service writes each event, or comment, in one piece.
+        while let Ok(Some(piece)) = self.piece().await {
+            let text = String::from_utf8(piece).unwrap();
+            if let Some(data) = text.lines().find_map(|line| line.strip_prefix("data: ")) {
+                return Some(serde_json::from_str(data).unwrap());
+            }
+        }
+        None
+    }
+
+    pub async fn events(mut self) -> Vec<Value> {
+        let mut events = Vec::new();
+        while let Some(event) = self.event().await {
+            events.push(event);
+        }
+        events
+    }
+}
+
+/// QUIC variable-length integer, as Binary HTTP uses.
+async fn varint(body: &mut Plain) -> io::Result<u64> {
+    let mut first = [0; 1];
+    body.read_exact(&mut first).await?;
+    let mut rest = vec![0; (1 << (first[0] >> 6)) - 1];
+    body.read_exact(&mut rest).await?;
+    let start = u64::from(first[0] & 0x3f);
+    Ok(rest
+        .iter()
+        .fold(start, |value, byte| value << 8 | u64::from(*byte)))
+}
+
+impl Device {
+    /// Signs in at an instance.
+    pub async fn new(instance: SocketAddr, issuer: &'static str, credential: &str) -> Self {
+        let mut device = Self::stranger(instance, issuer, credential).await;
+        let session = device.get("/v1/session").await;
+        assert_eq!(session.status, 200);
+        let session = session.json().await;
+        device.account = session["account_id"].as_str().unwrap().parse().unwrap();
+        device
+    }
+
+    /// Has the instance's key, and has asked for nothing yet.
+    pub async fn stranger(instance: SocketAddr, issuer: &'static str, credential: &str) -> Self {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let keys = http.get(gateway_url(instance)).send().await.unwrap();
+        Self {
+            config: keys.bytes().await.unwrap()[2..].to_vec(),
+            http,
+            instance,
+            issuer,
+            credential: credential.into(),
+            account: Uuid::nil(),
+        }
+    }
+
+    /// The same device, talking to another instance.
+    pub async fn at(&self, instance: SocketAddr) -> Self {
+        let mut other = Self::stranger(instance, self.issuer, &self.credential).await;
+        other.account = self.account;
+        other
+    }
+
+    /// Seals a request. The second part opens the answer.
+    pub async fn seal(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        date: SystemTime,
+    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+        let mut message = bhttp::Message::request(
+            method.into(),
+            b"https".to_vec(),
+            self.instance.to_string().into_bytes(),
+            path.into(),
+        );
+        let authorization = format!("Bearer {}", self.credential);
+        for (name, value) in [
+            ("authorization", authorization.as_str()),
+            ("x-issuer", self.issuer),
+            ("date", &httpdate::fmt_http_date(date)),
+        ] {
+            message.put_header(name, value);
+        }
+        message.write_content(body);
+        let mut plain = Vec::new();
+        message
+            .write_bhttp(bhttp::Mode::KnownLength, &mut plain)
+            .unwrap();
+        let written = Written::default();
+        let mut request = ohttp::ClientRequest::from_encoded_config(&self.config)
+            .unwrap()
+            .encapsulate_stream(written.clone())
+            .unwrap();
+        request.write_all(&plain).await.unwrap();
+        request.close().await.unwrap();
+        let sealed = std::mem::take(&mut *written.0.lock().unwrap());
+        (sealed, request)
+    }
+
+    /// Sends sealed bytes as they are.
+    pub async fn post(&self, sealed: Vec<u8>) -> reqwest::Response {
+        self.http
+            .post(gateway_url(self.instance))
+            .header("content-type", "message/ohttp-chunked-req")
+            .body(sealed)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    pub async fn open(
+        response: reqwest::Response,
+        request: &ohttp::stream::ClientRequest<Written>,
+    ) -> Answer {
+        assert_eq!(response.status(), 200);
+        let bytes = response
+            .bytes_stream()
+            .map_err(io::Error::other)
+            .into_async_read();
+        let mut body: Plain = Box::pin(BufReader::new(request.response(bytes).unwrap()));
+        assert_eq!(varint(&mut body).await.unwrap(), 3, "indeterminate length");
+        let status = varint(&mut body).await.unwrap() as u16;
+        // Header fields: name and value, until an empty name.
+        loop {
+            let name = varint(&mut body).await.unwrap();
+            if name == 0 {
+                break;
+            }
+            let mut skipped = vec![0; name as usize];
+            body.read_exact(&mut skipped).await.unwrap();
+            let mut value = vec![0; varint(&mut body).await.unwrap() as usize];
+            body.read_exact(&mut value).await.unwrap();
+        }
+        Answer { status, body }
+    }
+
+    pub async fn send(&self, method: &str, path: &str, body: &[u8]) -> Answer {
+        let (sealed, request) = self.seal(method, path, body, SystemTime::now()).await;
+        Self::open(self.post(sealed).await, &request).await
+    }
+
+    pub async fn get(&self, path: &str) -> Answer {
+        self.send("GET", path, b"").await
+    }
+
+    pub async fn put(&self, path: &str, body: &Value) -> Answer {
+        self.send("PUT", path, body.to_string().as_bytes()).await
+    }
+
+    /// Sets a first account key, whose wraps only need the right form here.
+    pub async fn set_first_key(&self) {
+        let wrap = wrap("recovery", b"removal");
+        let set = self
+            .put("/v1/keys/1", &json!({ "wraps": [wrap], "chat_keys": {} }))
+            .await;
+        assert_eq!(set.status, 204);
+    }
+
+    pub async fn follow(&self, run: Uuid, after: u64) -> Answer {
+        self.get(&format!("/v1/runs/{run}/events?after={after}"))
+            .await
+    }
+
+    pub async fn changes(&self, query: &str) -> Value {
+        let changes = self.get(&format!("/v1/changes?{query}")).await;
+        assert_eq!(changes.status, 200);
+        changes.json().await
+    }
+
+    /// Waits until the run is over.
+    pub async fn ended(&self, run: Uuid) -> Value {
+        for _ in 0..200 {
+            let answer = self.get(&format!("/v1/runs/{run}")).await.json().await;
+            if answer["state"] != "running" {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the run did not end");
+    }
+}
+
+/// Collects what is sealed.
+#[derive(Clone, Default)]
+pub struct Written(Arc<Mutex<Vec<u8>>>);
+
+impl futures_util::io::AsyncWrite for Written {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<io::Result<usize>> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        std::task::Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(
+        self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_close(
+        self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+fn gateway_url(instance: SocketAddr) -> String {
+    format!("http://{instance}/.well-known/ohttp-gateway")
+}
+
+pub fn wrap(kind: &str, secret: &[u8]) -> Value {
+    json!({
+        "id": Uuid::new_v4(),
+        "kind": kind,
+        "wrapped": "sealed elsewhere",
+        "removal_verifier": hex::encode(Sha256::digest(secret)),
+    })
+}
+
+/// A chat as a device knows it. Seals records on its own, not with the service's code.
+#[derive(Clone)]
+pub struct ChatOnDevice {
+    pub account: Uuid,
+    pub id: Uuid,
+    pub key: [u8; 32],
+}
+
+impl ChatOnDevice {
+    pub fn new(device: &Device) -> Self {
+        let mut key = [0; 32];
+        getrandom::fill(&mut key).unwrap();
+        Self {
+            account: device.account,
+            id: Uuid::now_v7(),
+            key,
+        }
+    }
+
+    pub fn created(&self) -> Value {
+        json!({ "wrapped_key": BASE64.encode([1; 60]), "key_version": 1 })
+    }
+
+    fn place(&self, record: Uuid, revision: i64) -> String {
+        format!(
+            r#"{{"account":"{}","chat":"{}","record":"{record}","revision":{revision},"v":1}}"#,
+            self.account, self.id
+        )
+    }
+
+    pub fn seal(&self, record: Uuid, revision: i64, content: &Value) -> String {
+        let mut nonce = [0; 24];
+        getrandom::fill(&mut nonce).unwrap();
+        let sealed = XChaCha20Poly1305::new_from_slice(&self.key)
+            .unwrap()
+            .encrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: content.to_string().as_bytes(),
+                    aad: self.place(record, revision).as_bytes(),
+                },
+            )
+            .unwrap();
+        BASE64.encode([&[1][..], &nonce, &sealed].concat())
+    }
+
+    /// Opens a record as `/v1/changes` returns it.
+    pub fn open(&self, record: &Value) -> Option<Value> {
+        let sealed = BASE64.decode(record["ciphertext"].as_str()?).ok()?;
+        let place = self.place(
+            record["id"].as_str()?.parse().ok()?,
+            record["revision"].as_i64()?,
+        );
+        let nonce: [u8; 24] = sealed.get(1..25)?.try_into().ok()?;
+        let content = XChaCha20Poly1305::new_from_slice(&self.key)
+            .ok()?
+            .decrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &sealed[25..],
+                    aad: place.as_bytes(),
+                },
+            )
+            .ok()?;
+        serde_json::from_slice(&content).ok()
+    }
+
+    /// A first message and the run that answers it.
+    pub fn first_run(&self, model: &str, text: &str) -> (Uuid, Uuid, Value) {
+        let (run, user, reply) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let message = json!({ "version": 1, "value": {
+            "role": "user", "id": user, "parentId": null, "createdAt": 1,
+            "parts": [{ "type": "text", "text": text }],
+        }});
+        let start = json!({
+            "model": model,
+            "messages": [{ "role": "user", "content": text }],
+            "title": true,
+            "store": {
+                "chat_id": self.id,
+                "chat_key": BASE64.encode(self.key),
+                "new_chat": self.created(),
+                "reply": { "record_id": reply, "parent_id": user, "created_at": 2 },
+                "records": [{ "id": user, "revision": 1, "ciphertext": self.seal(user, 1, &message) }],
+            },
+        });
+        (run, reply, start)
+    }
+
+    /// The value of a record, as it is stored now.
+    pub async fn read(&self, device: &Device, record: Uuid) -> Value {
+        let stored = self.stored(device, record).await;
+        self.open(&stored).expect("the record opens")["value"].clone()
+    }
+
+    pub async fn stored(&self, device: &Device, record: Uuid) -> Value {
+        let changes = device.changes(&format!("chat={}", self.id)).await;
+        let records = changes["records"].as_array().unwrap();
+        let id = record.to_string();
+        let found = records.iter().find(|stored| stored["id"] == id.as_str());
+        found.expect("the record is stored").clone()
+    }
+}
+
+/// The text parts of a reply.
+pub fn text_of(reply: &Value) -> String {
+    let parts = reply["parts"].as_array().unwrap().iter();
+    parts
+        .filter(|part| part["type"] == "text")
+        .map(|part| part["text"].as_str().unwrap())
+        .collect()
+}
+
+pub fn words(count: usize) -> String {
+    (0..count).map(|word| format!("word{word} ")).collect()
+}

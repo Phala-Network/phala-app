@@ -1,21 +1,33 @@
-import { announce, Clipboard, signal, Text, View } from "nsh";
+import { type ClipboardItem, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
-import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
+import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
+import { passagesOf } from "./engine/quote";
+import { WISHES } from "./engine/wire";
+import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
-import { Caret, type CodeFolds, Markdown } from "./Markdown";
+import { asDocument, type Found } from "./find";
+import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import type { SaveFile } from "./save-file";
 
 export interface MessageActions {
   busy: () => boolean;
   ready: () => boolean;
   edit: (message: UserMessage) => void;
-  retry: (message: AssistantMessage) => void;
+  /** Asks for another version, with what should be different if anything. */
+  retry: (message: AssistantMessage, wish?: string) => void;
+  chooseModel: (message: AssistantMessage) => void;
+  sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
   switchVersion: (message: Message, step: number) => void;
+  /** Starts a new chat with everything up to a reply. A temporary chat has no such copy. */
+  branch?: (message: AssistantMessage) => void;
+  remove: (message: Message) => void;
+  quote: (passage: string) => void;
   openBilling: () => void;
 }
 
@@ -29,18 +41,28 @@ function Action(props: { label: string; icon: IconSource; disabled?: boolean; on
   return <IconButton ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
 }
 
+function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
+  return (
+    <ActionMenu label={props.label} sections={props.sections}
+      class="size-8 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      <Icon source={props.icon} />
+    </ActionMenu>
+  );
+}
+
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
 const copied = signal("");
-async function copy(id: string, text: string) {
-  await Clipboard.writeText(text);
-  announce(t("common.copied"));
+async function copy(id: string, item: ClipboardItem) {
+  if (!await copyItem(item)) return;
   copied.set(id);
   setTimeout(() => { if (copied() === id) copied.set(""); }, 1600);
 }
 
-/** A reply without its Markdown marks. */
-const plainText = (message: AssistantMessage) => TextView.plainText(TextView.parse(textOf(message)));
-export const copyReply = (message: AssistantMessage) => copy(message.id, plainText(message));
+/** Apps that take formatting get it, others the text without its Markdown marks. */
+export function copyReply(message: AssistantMessage) {
+  const document = TextView.parse(textOf(message));
+  return copy(message.id, { text: TextView.plainText(document), html: toHtml(document) });
+}
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
@@ -54,7 +76,36 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
   );
 }
 
-export function SentMessage(props: { message: UserMessage; version: Version; actions: MessageActions }) {
+/** Actions that are rarely needed. */
+function More(props: { message: Message; actions: MessageActions }) {
+  const sections = (): ActionSection[] => {
+    const { message, actions: { branch, remove } } = props;
+    return [
+      ...(message.role === "assistant" && textOf(message) ? [{ actions: [
+        { label: t("message.copyMarkdown"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copy(message.id, { text: textOf(message) }) },
+        ...(branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) }] : []),
+      ] }] : []),
+      { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => remove(message) }] },
+    ];
+  };
+  return (
+    <If when={!props.actions.busy()} else={<Action label={t("message.more")} icon={icons.ellipsis} disabled onPress={() => {}} />}>
+      <ActionsButton label={t("message.more")} icon={icons.ellipsis} sections={sections()} />
+    </If>
+  );
+}
+
+/** Where a deleted message was, while others still follow it. */
+export function DeletedMessage(props: { message: Message; version: Version; actions: MessageActions }) {
+  return (
+    <View class="min-h-8 flex-row flex-wrap items-center gap-2 py-2" classList={{ "justify-end": props.message.role === "user" }}>
+      <Note text={t("message.deleted")} />
+      <Versions message={props.message} version={props.version} actions={props.actions} />
+    </View>
+  );
+}
+
+export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; actions: MessageActions }) {
   const text = () => textOf(props.message);
   return (
     <View class="items-end gap-1 py-2">
@@ -64,17 +115,30 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
         </View>
       </If>
       <If when={text()}>
-        <View class="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5">
-          <Text accessibilityLabel={t("message.sent", { text: text() })} class="select-text text-[15px] leading-6 text-foreground">{text()}</Text>
+        <View class="max-w-[85%] gap-2 rounded-2xl bg-muted px-4 py-2.5">
+          <Each of={passagesOf(text())}>
+            {(passage, index) => (
+              <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
+                <If when={!props.found(index())} else={
+                  <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
+                    class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-[15px] leading-6 text-foreground"} />
+                }>
+                <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
+                  class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-[15px] leading-6 text-foreground": !passage().quote }}>{passage().text}</Text>
+                </If>
+              </View>
+            )}
+          </Each>
         </View>
       </If>
       <View class="-mr-2 flex-row items-center">
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
-            onPress={() => void copy(props.message.id, text())} />
+            onPress={() => void copy(props.message.id, { text: text() })} />
         </If>
         <Action label={t("message.edit")} icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.edit(props.message)} />
+        <More message={props.message} actions={props.actions} />
       </View>
     </View>
   );
@@ -83,6 +147,8 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
 export function Reply(props: {
   message: AssistantMessage;
   version: Version;
+  /** The message it answers is still there, so it can be asked for again. */
+  asked: boolean;
   /** Nothing follows it, so it can go on. */
   last: boolean;
   /** Its stream is lost for now. */
@@ -95,6 +161,8 @@ export function Reply(props: {
   reasoningOpen: (index: number) => boolean;
   onToggleReasoning: (index: number) => void;
   folds?: CodeFolds;
+  /** What was found in the part at this place. */
+  found: (index: number) => Found | undefined;
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
@@ -117,7 +185,7 @@ export function Reply(props: {
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} />}
+        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} saveFile={props.saveFile} found={props.found(index())} />}
       </Each>
       <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -125,7 +193,7 @@ export function Reply(props: {
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
-          <If when={props.last}>
+          <If when={props.last && (text() || props.asked)}>
             <Button size="xs" label={text() ? t("message.continue") : t("common.tryAgain")} disabled={props.actions.busy() || !props.actions.ready()}
               onPress={() => (text() ? props.actions.resume : props.actions.retry)(props.message)} />
           </If>
@@ -142,7 +210,7 @@ export function Reply(props: {
               <If when={error().kind !== "verification"}>
                 <View class="flex-row gap-2">
                   <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={props.actions.openBilling} /></If>
-                  <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
+                  <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} /></If>
                 </View>
               </If>
             </View>
@@ -156,21 +224,50 @@ export function Reply(props: {
             <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
               onPress={() => void copyReply(props.message)} />
           </If>
-          <If when={!props.message.error}>
-            <Action label={t("message.regenerate")} icon={icons.refreshCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
+          <If when={!props.message.error && props.asked}>
+            <Again message={props.message} actions={props.actions} />
           </If>
+          <More message={props.message} actions={props.actions} />
         </View>
       </If>
     </View>
   );
 }
 
+/** Asks for another version of a reply. The earlier ones stay. */
+function Again(props: { message: AssistantMessage; actions: MessageActions }) {
+  const { actions } = props;
+  const disabled = () => actions.busy() || !actions.ready();
+  const sections = (): ActionSection[] => {
+    const { message } = props;
+    const written = Boolean(textOf(message));
+    return [
+      { actions: [
+        { label: t("common.tryAgain"), icon: icons.refreshCw, symbol: "arrow.clockwise", onSelect: () => actions.retry(message) },
+        ...written ? [
+          { label: t("again.shorter"), icon: icons.listMinus, symbol: "text.badge.minus", onSelect: () => actions.retry(message, WISHES.shorter) },
+          { label: t("again.longer"), icon: icons.listPlus, symbol: "text.badge.plus", onSelect: () => actions.retry(message, WISHES.longer) },
+        ] : [],
+      ] },
+      { actions: [
+        { label: t("again.model"), icon: icons.bot, symbol: "cpu", onSelect: () => actions.chooseModel(message) },
+        ...written ? [{ label: t("again.say"), icon: icons.pencil, symbol: "pencil", onSelect: () => actions.sayWish(message) }] : [],
+      ] },
+    ];
+  };
+  return (
+    <If when={!disabled()} else={<Action label={t("message.regenerate")} icon={icons.refreshCw} disabled onPress={() => {}} />}>
+      <ActionsButton label={t("message.regenerate")} icon={icons.refreshCw} sections={sections()} />
+    </If>
+  );
+}
+
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds }) {
+function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   return (
-    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} />}</If>}>
+    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
       {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

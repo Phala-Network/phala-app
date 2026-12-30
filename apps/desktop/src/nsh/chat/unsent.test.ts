@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { sealedStorage } from "./engine/sealed";
-import { type KeyValues, memoryStorage, memoryValues, plainStorage } from "./engine/storage";
+import { KeyLost, sealedStorage } from "./engine/sealed";
+import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./engine/storage";
 import { append } from "./engine/tree";
 import type { AssistantMessage, ChatState, Conversation, Message } from "./engine/types";
 import { createUnsent } from "./unsent";
@@ -36,10 +36,10 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
     },
     stop: () => reply("stopped", "over"),
   };
-  const start = async () => {
+  const start = async (opened?: Promise<ChatStorage>) => {
     const unsent = createUnsent({
       engine, state, open: online, storage: memoryStorage(), loaded: Promise.resolve(), signal: new AbortController().signal,
-      device: Promise.resolve(sealedStorage(plainStorage(values), secret)),
+      device: opened ?? Promise.resolve(sealedStorage(plainStorage(values), secret)),
     });
     await settle();
     const write = (text: string) => unsent.writeDraft((draft) => ({ ...draft, text }));
@@ -157,4 +157,22 @@ test("the queue of a temporary chat is never written", async () => {
   queueUp("two");
   await flush();
   expect([waiting(), await values.keys()]).toEqual([["two"], []]);
+});
+
+test("after the key is gone, starting over keeps what was written meanwhile, and only when asked", async () => {
+  const { start, sent } = await device();
+  const values = memoryValues();
+  let started = 0;
+  const lost = new KeyLost(async () => { started += 1; return plainStorage(values); });
+  const { write, sendDraft, queueUp, lasting, startOver, keepAgain, flush } = await start(Promise.reject(lost));
+  write("one");
+  sendDraft("m");
+  queueUp("two");
+  write("three");
+  await flush();
+  expect([lasting(), Boolean(startOver()), started, sent.length, await values.keys()]).toEqual([false, true, 0, 1, []]);
+  await keepAgain();
+  await flush();
+  const [saved] = (await Promise.all((await values.keys()).map((key) => values.getItem(key)))).filter((value) => value?.includes("two"));
+  expect([lasting(), startOver(), started, saved?.includes("three")]).toEqual([true, undefined, 1, true]);
 });

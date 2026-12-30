@@ -4,7 +4,7 @@ import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Section, Segmented, Select, Sheet } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
-import { binAll, exportAll } from "./dialogs";
+import { binAll, exportAll, keepDraftsAgain } from "./dialogs";
 import { chooseLanguage, language, LANGUAGES, t } from "./i18n";
 import type { ChatStore } from "./store";
 
@@ -83,11 +83,16 @@ export function SettingsSheet(props: {
               <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
             </Row>
           </If>
+          <If when={store.unsent.lasting() === false}>
+            <Row wrap title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
+              <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
+            </Row>
+          </If>
           <Row title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
             <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />
           </Row>
           <Row title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
-            <Button variant="danger" label={t("delete.allConfirm")} disabled={empty()} onPress={() => void binAll(store)} />
+            <Button variant="danger" label={t("common.delete")} disabled={empty()} onPress={() => void binAll(store)} />
           </Row>
         </Section>
       </View>
@@ -95,11 +100,11 @@ export function SettingsSheet(props: {
   );
 }
 
-function Row(props: { title: string; description?: string; mark?: JSX.Element; last?: boolean; children?: JSX.Element }) {
+function Row(props: { title: string; description?: string; mark?: JSX.Element; last?: boolean; /** Puts a long button below the text where both do not fit. */ wrap?: boolean; children?: JSX.Element }) {
   return (
-    <View class="min-h-(--height-row) flex-row items-center gap-3 px-4 py-2.5" classList={{ "border-b border-border": !props.last }}>
+    <View class="min-h-(--height-row) flex-row items-center gap-3 px-4 py-2.5" classList={{ "border-b border-border": !props.last, "flex-wrap": Boolean(props.wrap) }}>
       {props.mark}
-      <View class="min-w-0 flex-1 gap-0.5">
+      <View class="min-w-0 flex-1 gap-0.5" classList={{ "basis-48": Boolean(props.wrap) }}>
         <Text class="text-sm font-medium text-foreground">{props.title}</Text>
         <If when={props.description}><Text class="text-xs leading-4 text-muted-foreground">{props.description}</Text></If>
       </View>

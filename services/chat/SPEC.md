@@ -191,6 +191,7 @@ Needed from outside:
 - A stable user id from Phala (§3).
 - npm release of the verifier with `/ohttp` and the release check of §6.
 - Database, two instances, signers with hardware keys.
+- Production backups set up, and their 7 days checked. Only then may the bin in the app say after "Then the service deletes them for good": "Its backups of them expire 7 days later."
 - Privacy and terms text.
 
 ### What we may say

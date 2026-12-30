@@ -7,7 +7,7 @@ const key = (parentId: string | null) => parentId ?? "";
 /** The messages shown: from the first one down, the chosen version at each step. */
 export function activePath(conversation: Conversation): Message[] {
   const children = new Map<string, Message[]>();
-  for (const message of conversation.messages) {
+  for (const message of present(conversation.messages)) {
     const siblings = children.get(key(message.parentId));
     if (siblings) siblings.push(message);
     else children.set(key(message.parentId), [message]);
@@ -28,7 +28,40 @@ export function activePath(conversation: Conversation): Message[] {
 
 /** All versions of a message, oldest first, itself included. */
 export function versionsOf(conversation: Conversation, message: Message): Message[] {
-  return conversation.messages.filter(({ parentId }) => parentId === message.parentId);
+  return present(conversation.messages).filter(({ parentId }) => parentId === message.parentId);
+}
+
+/** Without the deleted messages that nothing follows any more. */
+function present(messages: readonly Message[]): readonly Message[] {
+  if (!messages.some(({ erased }) => erased)) return messages;
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  const needed = new Set<string>();
+  for (const { id, erased } of messages) {
+    if (erased) continue;
+    for (let message = byId.get(id); message && !needed.has(message.id); message = byId.get(key(message.parentId))) needed.add(message.id);
+  }
+  return messages.filter(({ id }) => needed.has(id));
+}
+
+/** A message and all that follow it, in every version. */
+export function withFollowing<T extends Pick<Message, "id" | "parentId">>(messages: readonly T[], id: string): T[] {
+  const children = new Map<string, T[]>();
+  for (const message of messages) {
+    const siblings = children.get(key(message.parentId));
+    if (siblings) siblings.push(message);
+    else children.set(key(message.parentId), [message]);
+  }
+  const found = new Set(messages.filter((message) => message.id === id));
+  // A set hands out what is added meanwhile, and nothing twice.
+  for (const message of found) for (const child of children.get(message.id) ?? []) found.add(child);
+  return [...found];
+}
+
+/** What is left of a deleted message: its place among the others. */
+export function shellOf({ role, id, parentId, createdAt }: Message): Message {
+  const place = { id, parentId, createdAt, parts: [], erased: true };
+  return role === "user" ? { role, ...place }
+    : { role, ...place, model: "", status: "done", responses: [], run: { id: "", cursor: 0, at: 0, state: "over" } };
 }
 
 /** Adds a message under its parent and shows it. */

@@ -3,6 +3,7 @@
 // older form into the new one in `decode`. Members and parts this version does not
 // know stay as they are.
 import type { ChatRecord } from "./storage";
+import { shellOf } from "./tree";
 import type { Conversation, Message } from "./types";
 
 const VERSION = 1;
@@ -31,8 +32,15 @@ export function headOf({ title, renamed, pinned, unread, createdAt, updatedAt, c
   return { title, renamed, pinned, unread, createdAt, updatedAt, chosen };
 }
 
+export function decodeMessage(data: string): Message {
+  const message = decode<Message>(data);
+  return message.erased ? shellOf(message) : message;
+}
+
 /** Images have entries of their own: the message only names them. */
 export function encodeMessage(message: Message): string {
+  const { role, id, parentId, createdAt, erased } = message;
+  if (erased) return encode({ role, id, parentId, createdAt, erased });
   const parts = message.parts.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
   if (message.role === "user") return encode({ ...message, parts });
   const { status, error, verification } = message;

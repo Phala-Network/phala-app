@@ -175,6 +175,8 @@ interface MessageBase {
   parentId: string | null;
   createdAt: number;
   parts: readonly MessagePart[];
+  /** It was deleted. Only its place is left, for the messages after it. */
+  erased?: boolean;
 }
 
 export interface UserMessage extends MessageBase {
@@ -288,6 +290,8 @@ export interface Turn {
   instructions?: string;
   /** The last message is a reply that ended early: go on where it ends, and add to its parts. */
   resume?: boolean;
+  /** The last message is a reply to write again: what should be different. */
+  wish?: string;
   /** Also give the conversation a short title. */
   title?: boolean;
   /** Absent for a temporary chat, of which the service stores nothing. */

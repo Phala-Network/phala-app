@@ -57,7 +57,7 @@ jobs:
       - name: Type check
         run: |
           # NSH takes only files inside an app's directory.
-          cp channel.ts files.ts probe/
+          cp channel.ts files.ts storage.ts probe/
           nsh check probe
       - name: No proxy crate, and no mock without its feature
         run: |
@@ -92,7 +92,7 @@ jobs:
         run: cargo build --locked --example mock-service --features mock-service
       - name: Package both apps
         run: |
-          cp channel.ts files.ts probe/
+          cp channel.ts files.ts storage.ts probe/
           rm -f ~/.android/debug.keystore
           nsh package probe --target android --abi x86_64 --out "$RUNNER_TEMP/apk"
           cp "$(find "$RUNNER_TEMP/apk" -name '*.apk')" "$RUNNER_TEMP/probe.apk"
@@ -146,6 +146,6 @@ jobs:
           rustup target add aarch64-linux-android
       - name: Package the probe app
         run: |
-          cp channel.ts files.ts probe/
+          cp channel.ts files.ts storage.ts probe/
           nsh package probe --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk"
           unzip -lv "$(find "$RUNNER_TEMP/apk" -name '*.apk')" | grep -E 'lib/|files$'

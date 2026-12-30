@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use nsh_core::prelude::*;
+use nsh_core::{data_dir, prelude::*};
 use tokio::sync::Mutex;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
@@ -10,6 +10,7 @@ use crate::{
     attest::Attestor,
     channel::{on_network, Channel, ChannelError, Credential, Reply, Request},
     secrets::{phone_store, SecretError, Secrets, ACCOUNT_KEY, CREDENTIAL},
+    store::{Record, Store, StoreError},
 };
 
 pub(crate) static SECRETS: Secrets = Secrets::new(phone_store);
@@ -66,9 +67,13 @@ impl PhoneKey {
     /// Forgets the key and the sign-in on this phone, a lost key included. For
     /// signing out: the chats open again only with a passkey or recovery code.
     pub async fn clear() -> KeyState {
-        stored(|| SECRETS.clear().map(|()| KeyState::Absent))
-            .await
-            .unwrap_or_else(KeyState::from)
+        stored(|| {
+            SECRETS.remove(CREDENTIAL)?;
+            SECRETS.remove(ACCOUNT_KEY)?;
+            Ok(KeyState::Absent)
+        })
+        .await
+        .unwrap_or_else(KeyState::from)
     }
 }
 
@@ -80,6 +85,139 @@ pub(crate) async fn stored<T: Send + 'static>(
         .await
         .map_err(|_| SecretError::Unavailable)?
         .map_err(|_| SecretError::Unavailable)?
+}
+
+/// One version of an entry of a chat.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PhoneRecord {
+    pub chat: String,
+    pub id: String,
+    pub revision: u32,
+    pub data: String,
+}
+
+impl From<Record> for PhoneRecord {
+    fn from(record: Record) -> Self {
+        let Record {
+            chat,
+            id,
+            revision,
+            data,
+        } = record;
+        Self {
+            chat,
+            id,
+            revision,
+            data,
+        }
+    }
+}
+
+/// One account's chats on this phone, encrypted. Its errors have a `code`:
+/// `locked`, `lost` or `unavailable` for the key, `damaged`, or `failed`.
+#[class]
+pub struct PhoneChats {
+    store: Arc<Store>,
+}
+
+#[class]
+impl PhoneChats {
+    pub fn new(account: String) -> Result<Self, JsError> {
+        let folder = data_dir().ok_or_else(|| secret_error(SecretError::Unavailable))?;
+        let store = Store::new(&SECRETS, &folder.join("chats"), account).map_err(store_error)?;
+        Ok(Self {
+            store: Arc::new(store),
+        })
+    }
+
+    pub async fn heads(this: Instance<Self>) -> Result<Vec<PhoneRecord>, JsError> {
+        let heads = with_store(this, |store| store.heads()).await?;
+        Ok(heads.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn records(this: Instance<Self>, chat: String) -> Result<Vec<PhoneRecord>, JsError> {
+        let records = with_store(this, move |store| store.records(&chat)).await?;
+        Ok(records.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn record(
+        this: Instance<Self>,
+        chat: String,
+        id: String,
+    ) -> Result<Option<PhoneRecord>, JsError> {
+        let record = with_store(this, move |store| store.record(&chat, &id)).await?;
+        Ok(record.map(Into::into))
+    }
+
+    /// Writes the next revision. Gives the stored one, and changes nothing, if
+    /// that is not the one before.
+    pub async fn write(
+        this: Instance<Self>,
+        record: PhoneRecord,
+    ) -> Result<Option<PhoneRecord>, JsError> {
+        let PhoneRecord {
+            chat,
+            id,
+            revision,
+            data,
+        } = record;
+        let record = Record {
+            chat,
+            id,
+            revision,
+            data,
+        };
+        let current = with_store(this, move |store| store.write(&record)).await?;
+        Ok(current.map(Into::into))
+    }
+
+    pub async fn read_image(
+        this: Instance<Self>,
+        chat: String,
+        id: String,
+    ) -> Result<Option<String>, JsError> {
+        with_store(this, move |store| store.read_image(&chat, &id)).await
+    }
+
+    pub async fn write_image(
+        this: Instance<Self>,
+        chat: String,
+        id: String,
+        data: String,
+    ) -> Result<(), JsError> {
+        with_store(this, move |store| store.write_image(&chat, &id, &data)).await
+    }
+
+    /// Deletes a chat with its images.
+    pub async fn remove(this: Instance<Self>, chat: String) -> Result<(), JsError> {
+        with_store(this, move |store| store.remove(&chat)).await
+    }
+
+    /// Deletes the account's chats and their key from this phone.
+    pub async fn clear(this: Instance<Self>) -> Result<(), JsError> {
+        with_store(this, |store| store.clear()).await
+    }
+}
+
+async fn with_store<T: Send + 'static>(
+    this: Instance<PhoneChats>,
+    work: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, JsError> {
+    let store = this.with(|this| this.store.clone());
+    stored(move || Ok(work(&store)))
+        .await
+        .map_err(secret_error)?
+        .map_err(store_error)
+}
+
+fn store_error(error: StoreError) -> JsError {
+    let code = match error {
+        StoreError::Key(error) => return secret_error(error),
+        StoreError::Damaged => "damaged",
+        // The system's message has the path, which stays here.
+        StoreError::Io(_) | StoreError::Id => "failed",
+    };
+    JsError::Error(error.to_string()).with_code(code)
 }
 
 /// The sealed channel to the chat service.
@@ -165,19 +303,13 @@ impl PhoneRequest {
             request.ok_or_else(|| js_error(ChannelError::UnsupportedRequest("it was sent")))?;
         let credential = stored(|| SECRETS.read(CREDENTIAL))
             .await
-            .map_err(|error| {
-                let code = match error {
-                    SecretError::Locked => "locked",
-                    SecretError::Lost => "signed-out",
-                    SecretError::Unavailable => "unavailable",
-                };
-                JsError::Error(error.to_string()).with_code(code)
+            .map_err(|error| match error {
+                // The way out is the same as without one: signing in again.
+                SecretError::Lost => signed_out(),
+                error => secret_error(error),
             })?
             .and_then(|stored| serde_json::from_slice::<Credential>(&stored).ok())
-            .ok_or_else(|| {
-                JsError::Error("Sign in to use the chat service.".to_owned())
-                    .with_code("signed-out")
-            })?;
+            .ok_or_else(signed_out)?;
         until_cancelled(cancel, async move {
             let reply = channel.send(&request, Some(&credential)).await?;
             let response = PhoneResponse {
@@ -221,6 +353,18 @@ async fn until_cancelled<T: Send + 'static>(
         Some(result) => result.map_err(js_error),
         None => Err(JsError::Error("The request was stopped.".to_owned()).with_code("cancelled")),
     }
+}
+
+fn signed_out() -> JsError {
+    JsError::Error("Sign in to use the chat service.".to_owned()).with_code("signed-out")
+}
+
+fn secret_error(error: SecretError) -> JsError {
+    JsError::Error(error.to_string()).with_code(match error {
+        SecretError::Locked => "locked",
+        SecretError::Lost => "lost",
+        SecretError::Unavailable => "unavailable",
+    })
 }
 
 fn attestor() -> Box<dyn Attestor> {

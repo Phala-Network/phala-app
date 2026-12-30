@@ -46,6 +46,7 @@ android-native-keyring-store = "2"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["protected"] }
+objc2-foundation = "0.3"
 security-framework = "3"
 
 [dev-dependencies]
@@ -64,5 +65,5 @@ name = "channel"
 required-features = ["mock-service"]
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 unused_must_use = "deny"

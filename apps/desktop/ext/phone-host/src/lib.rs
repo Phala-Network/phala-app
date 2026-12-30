@@ -7,10 +7,13 @@ use nsh_core::prelude::*;
 pub mod attest;
 pub mod channel;
 mod files;
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(feature = "mock-service")]
 pub mod probe;
 pub mod records;
 pub mod secrets;
+pub mod store;
 
 mod native;
 
@@ -19,6 +22,7 @@ fn module(registry: &mut Registry) {
     registry
         .module::<files::PhoneFiles>()
         .module::<native::PhoneKey>()
+        .class::<native::PhoneChats>()
         .class::<native::PhoneChannel>()
         .class::<native::PhoneRequest>();
     #[cfg(feature = "mock-service")]

@@ -24,8 +24,6 @@ const SERVICE: &str = "phala-chat";
 pub const ACCOUNT_KEY: &str = "account-key";
 /// The issuer and token of the sign-in, as JSON.
 pub const CREDENTIAL: &str = "credential";
-/// Everything the app keeps here, for `clear`.
-const NAMES: [&str; 2] = [ACCOUNT_KEY, CREDENTIAL];
 
 pub type Secret = Zeroizing<Vec<u8>>;
 
@@ -59,6 +57,14 @@ impl Secrets {
         }
     }
 
+    #[cfg(test)]
+    pub fn with(store: Arc<CredentialStore>) -> Self {
+        Self {
+            open: phone_store,
+            store: Mutex::new(Some(store)),
+        }
+    }
+
     pub fn read(&self, name: &str) -> Result<Option<Secret>, SecretError> {
         let mut store = self.lock();
         let entry = self.entry(&mut store, name)?;
@@ -80,13 +86,12 @@ impl Secrets {
         write(&self.entry(&mut self.lock(), name)?, secret)
     }
 
-    /// Forgets every secret, the damaged ones included.
-    pub fn clear(&self) -> Result<(), SecretError> {
-        let mut store = self.lock();
-        for name in NAMES {
-            remove(&self.entry(&mut store, name)?).map_err(|error| reason(&error))?;
+    /// Forgets a secret, a damaged one included.
+    pub fn remove(&self, name: &str) -> Result<(), SecretError> {
+        match self.entry(&mut self.lock(), name)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(error) => Err(reason(&error)),
         }
-        Ok(())
     }
 
     /// Android's store answers "no entry" for a value it cannot decode, so there
@@ -155,13 +160,6 @@ fn write(entry: &Entry, secret: &[u8]) -> Result<(), SecretError> {
     }
 }
 
-fn remove(entry: &Entry) -> Result<(), Error> {
-    match entry.delete_credential() {
-        Err(Error::NoEntry) => Ok(()),
-        removed => removed,
-    }
-}
-
 fn reason(error: &Error) -> SecretError {
     match error {
         Error::NoStorageAccess(_) => SecretError::Locked,
@@ -181,7 +179,7 @@ mod ios {
 
     use keyring_core::{api::CredentialStoreApi, Error};
 
-    use super::{remove, NAMES, SERVICE};
+    use super::SERVICE;
 
     /// `errSecInteractionNotAllowed`: not unlocked since the phone started.
     const INTERACTION_NOT_ALLOWED: i32 = -25308;
@@ -202,8 +200,8 @@ mod ios {
         let folder = PathBuf::from(home).join("Library/Application Support");
         let installed = folder.join("phala-chat.installed");
         if !installed.try_exists().map_err(failed)? {
-            for name in NAMES {
-                remove(&store.build(SERVICE, name, Some(&modifiers()))?)?;
+            for entry in store.search(&HashMap::from([("service", SERVICE)]))? {
+                entry.delete_credential()?;
             }
             fs::create_dir_all(folder).map_err(failed)?;
             fs::write(installed, []).map_err(failed)?;
@@ -266,17 +264,9 @@ mod tests {
         assert_eq!(secrets.create("account"), Ok(false));
         assert_eq!(secrets.read("account").unwrap().unwrap(), key);
         assert_eq!(secrets.read("another"), Ok(None));
-    }
-
-    #[test]
-    fn signing_out_forgets_every_secret() {
-        let secrets = Secrets::new(mock_store);
-        secrets.create(ACCOUNT_KEY).unwrap();
-        secrets.write(CREDENTIAL, b"token").unwrap();
-        secrets.clear().unwrap();
-        secrets.clear().unwrap();
-        assert_eq!(secrets.read(ACCOUNT_KEY), Ok(None));
-        assert_eq!(secrets.read(CREDENTIAL), Ok(None));
+        secrets.remove("account").unwrap();
+        secrets.remove("account").unwrap();
+        assert_eq!(secrets.read("account"), Ok(None));
     }
 
     #[test]

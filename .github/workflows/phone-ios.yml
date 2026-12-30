@@ -71,7 +71,7 @@ jobs:
         run: cargo build --locked --example mock-service --features mock-service
       - name: Package both apps
         run: |
-          cp ext/phone-host/{channel,files}.ts ext/phone-host/probe/
+          cp ext/phone-host/{channel,files,storage}.ts ext/phone-host/probe/
           nsh package ext/phone-host/probe --target ios-simulator --out "$RUNNER_TEMP/probe"
           node scripts/stage-phone.mjs
           nsh package .nsh/chat-pilot --target ios-simulator --out "$RUNNER_TEMP/chat"

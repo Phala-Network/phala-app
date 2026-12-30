@@ -65,33 +65,42 @@ impl Place {
 pub struct SealError;
 
 pub fn seal(key: &[u8], place: Place, content: &[u8]) -> Result<Vec<u8>, SealError> {
+    seal_with(key, &place.associated_data()?, content)
+}
+
+pub fn open(key: &[u8], place: Place, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
+    open_with(key, &place.associated_data()?, sealed)
+}
+
+pub(crate) fn seal_with(key: &[u8], place: &[u8], content: &[u8]) -> Result<Vec<u8>, SealError> {
     let nonce = XNonce::generate();
+    let payload = Payload {
+        msg: content,
+        aad: place,
+    };
     let sealed = cipher(key)?
-        .encrypt(
-            &nonce,
-            Payload {
-                msg: content,
-                aad: &place.associated_data()?,
-            },
-        )
+        .encrypt(&nonce, payload)
         .map_err(|_| SealError)?;
     Ok([&[VERSION][..], &nonce, &sealed].concat())
 }
 
-pub fn open(key: &[u8], place: Place, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
+pub(crate) fn open_with(
+    key: &[u8],
+    place: &[u8],
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, SealError> {
     let (&version, rest) = sealed.split_first().ok_or(SealError)?;
     let (nonce, ciphertext) = rest.split_at_checked(NONCE).ok_or(SealError)?;
     if version != VERSION {
         return Err(SealError);
     }
+    let nonce = XNonce::try_from(nonce).map_err(|_| SealError)?;
+    let payload = Payload {
+        msg: ciphertext,
+        aad: place,
+    };
     cipher(key)?
-        .decrypt(
-            &XNonce::try_from(nonce).map_err(|_| SealError)?,
-            Payload {
-                msg: ciphertext,
-                aad: &place.associated_data()?,
-            },
-        )
+        .decrypt(&nonce, payload)
         .map(Zeroizing::new)
         .map_err(|_| SealError)
 }

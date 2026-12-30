@@ -55,6 +55,8 @@ try {
     key = await step("key");
     assert.deepEqual([key.before, key.after], ["absent", "ready"]);
     assert.equal((await step("samples")).ok, true);
+    const { before, image, stale } = await step("saved");
+    assert.deepEqual([before, image, stale], [null, "private words", "conflict with 1"]);
     assert.equal((await step("signIn")).ok, true);
     assert.equal((await step("confirm")).error, "attestation");
     assert.equal((await step("models")).error, "attestation");
@@ -67,6 +69,8 @@ try {
     launch();
     const again = await step("key");
     assert.deepEqual([again.before, again.fingerprint], ["ready", key.fingerprint]);
+    assert.equal((await step("saved")).before, "private words 1");
+    assert.deepEqual(phone.readable("private words"), [], "a file has readable chats");
     assert.equal((await step("models")).models, 3);
     assert.equal((await step("following")).resumed, false);
     await event((found) => found.step === "event" && found.cursor >= 10);
@@ -124,6 +128,7 @@ try {
     launch();
     const fresh = await step("key");
     assert.equal(fresh.before, "absent");
+    assert.equal((await step("saved")).before, null);
     assert.notEqual(fresh.fingerprint, key.fingerprint);
   });
 

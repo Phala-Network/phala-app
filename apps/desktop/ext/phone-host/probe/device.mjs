@@ -43,6 +43,8 @@ function android(id) {
     kill: () => shell(`am force-stop ${app}`),
     background: () => shell("input keyevent KEYCODE_HOME"),
     exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean),
+    /** The app's files that have this text. */
+    readable: (text) => shell(`grep -rl '${text}' /data/data/${app} || true`).split("\n").filter(Boolean),
     nodes() {
       const tree = shell("uiautomator dump /data/local/tmp/screen.xml > /dev/null && cat /data/local/tmp/screen.xml");
       const value = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
@@ -108,6 +110,9 @@ function ios(app) {
         .filter((entry) => entry.isFile() && entry.parentPath.includes("/exports/"))
         .map((entry) => path.join(entry.parentPath, entry.name)) : [];
     },
+    readable: (text) => run("sh", ["-c", 'grep -rl "$1" "$2" || true', "sh", text, simctl("get_app_container", udid, app, "data").trim()]).split("\n").filter(Boolean),
+    /** Whether backups leave out this folder of the app. */
+    excluded: (folder) => run("sh", ["-c", 'xattr "$1"', "sh", path.join(simctl("get_app_container", udid, app, "data").trim(), folder)]).includes("com_apple_backup_excludeItem"),
     nodes() {
       const nodes = [];
       const visit = (node) => {

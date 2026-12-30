@@ -4,6 +4,7 @@ import { mount, signal, Text, View } from "nsh";
 import { PhoneFiles, PhoneKey, PhoneProbe } from "phone-host";
 import { phoneChannel } from "./channel";
 import { shareFile } from "./files";
+import { phoneStorage } from "./storage";
 
 const SERVICE = "http://127.0.0.1:8790";
 const last = signal("starting");
@@ -76,6 +77,20 @@ const pdf = (text: string) => {
   ].join("\n"));
 };
 
+/** What an earlier start saved, then a new version of it. */
+async function saved() {
+  const chats = phoneStorage("probe", (current) => new Error(`conflict with ${current.revision}`));
+  const [head] = await chats.heads();
+  const revision = (head?.revision ?? 0) + 1;
+  await chats.write({ chat: "chat", id: "chat", revision, data: `private words ${revision}` });
+  if (!head) await chats.writeBlob("chat", "image", "private words");
+  return {
+    before: head?.data ?? null,
+    image: await chats.readBlob("chat", "image"),
+    stale: await chats.write({ chat: "chat", id: "chat", revision, data: "" }).then(() => "written", (error: Error) => error.message),
+  };
+}
+
 /** Reads PDFs, then offers two exports, which the driver closes and shares. */
 async function files() {
   await attempt("pdf", async () => ({ right: await PhoneFiles.pdfText(pdf("private words")) === "private words" }));
@@ -93,6 +108,7 @@ async function run() {
   report("key", { before, after, fingerprint: await PhoneProbe.keyFingerprint().catch(() => null) });
   if (after !== "ready") return;
   await attempt("samples", async () => { await PhoneProbe.replaySamples(); return {}; });
+  await attempt("saved", saved);
   await attempt("signIn", async () => { await PhoneProbe.signIn("mock-token"); return {}; });
   const verified = await attempt("confirm", async () => { await channel.confirm(); return {}; });
   await attempt("models", async () => ({ models: (await (await api("/models")).json()).data.length }));

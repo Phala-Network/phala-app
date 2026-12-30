@@ -112,8 +112,7 @@ mod macos {
         fs::write(bundle.join("Contents/Resources/role"), role).unwrap();
         fs::write(
             bundle.join("Contents/Info.plist"),
-            format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?>
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>app</string>
@@ -121,8 +120,7 @@ mod macos {
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
-"#
-            ),
+"#,
         )
         .unwrap();
         run(Command::new("/usr/bin/codesign")

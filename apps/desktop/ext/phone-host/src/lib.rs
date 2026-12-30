@@ -22,6 +22,7 @@ fn module(registry: &mut Registry) {
     registry
         .module::<files::PhoneFiles>()
         .module::<native::PhoneKey>()
+        .class::<files::PhonePdf>()
         .class::<native::PhoneChats>()
         .class::<native::PhoneChannel>()
         .class::<native::PhoneRequest>();

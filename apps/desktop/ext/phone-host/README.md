@@ -11,6 +11,8 @@ Shell module (`import { … } from "phone-host"`). It has no proxy code.
 | `records.rs` | Seals records and images as `services/chat/openapi.yaml` says | `chacha20poly1305` |
 | `files.rs` | Offers an export in the phone's share sheet; reads the text of a PDF | `nsh-extra` (`share`), `../pdf-text` |
 | `files.ts` | Gives the share sheet the shape the shared UI expects (`SaveFile`) | — |
+| `store.rs`, `storage.ts` | Keep the chats encrypted on the phone, as the shared UI's `ChatStorage` | `records.rs`; one file for each record, as the desktop's history |
+| `pdf.ts` | Reads a PDF page by page within limits, as the shared UI's `ReadPdf` | — |
 | `channel.ts` | Gives the channel the shape the shared UI expects (`SealedChannel`) | — |
 
 Rules:
@@ -28,6 +30,10 @@ Rules:
 - An export is written to the app's private cache and deleted when the sheet
   closes. Android does not say when the chosen app has read the file, so there it
   is deleted at the next start. Errors and logs never name it.
+
+The app's id is `com.phala.app` on both phones, in `../../phone/nsh.json`. Test
+builds add `.test` and `.probe`. The names under which keys are stored do not
+depend on it.
 
 An app that uses the module needs `"share": true` if it declares capabilities.
 

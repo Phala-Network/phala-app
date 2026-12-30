@@ -1,7 +1,8 @@
 // Uses the module on a phone against the mock service, and writes what happened
 // to the log for drive.mjs. It has no controls: the driver starts and kills it.
-import { mount, signal, Text, View } from "nsh";
-import { PhoneFiles, PhoneKey, PhoneProbe } from "phone-host";
+import { mount, Notifications, signal, Text, View } from "nsh";
+import { Haptics } from "nsh/mobile";
+import { PhoneKey, PhonePdf, PhoneProbe } from "phone-host";
 import { phoneChannel } from "./channel";
 import { shareFile } from "./files";
 import { phoneStorage } from "./storage";
@@ -91,10 +92,24 @@ async function saved() {
   };
 }
 
+/** Shows a notification, which the driver opens. It says nothing of the chat. */
+async function notified() {
+  const pressed = new Promise<string>((resolve) => Notifications.on("press", ({ id }) => resolve(id)));
+  report("asking");
+  const permission = await Notifications.requestPermission();
+  Haptics.notification("success");
+  const shown = await Notifications.show({ id: "chat:1", title: "Phala", body: "Your reply is ready" });
+  report("notified", { permission, shown });
+  return { id: await pressed };
+}
+
 /** Reads PDFs, then offers two exports, which the driver closes and shares. */
 async function files() {
-  await attempt("pdf", async () => ({ right: await PhoneFiles.pdfText(pdf("private words")) === "private words" }));
-  await attempt("notPdf", async () => { await PhoneFiles.pdfText(new TextEncoder().encode("private words")); return {}; });
+  await attempt("pdf", async () => {
+    const read = await PhonePdf.open(pdf("private words"));
+    return { right: read.pages === 1 && (await read.text(0)).trim() === "private words" };
+  });
+  await attempt("notPdf", async () => { await PhonePdf.open(new TextEncoder().encode("private words")); return {}; });
   await attempt("badName", async () => { await shareFile("../private.md", "private words"); return {}; });
   for (const step of ["closed", "shared"]) {
     report("sharing", { file: step });
@@ -141,6 +156,7 @@ async function run() {
     state: await PhoneKey.clear(),
     models: await api("/models").then(() => "answered", (error: { code?: string }) => error.code),
   }));
+  await attempt("pressed", notified);
   await files();
 }
 

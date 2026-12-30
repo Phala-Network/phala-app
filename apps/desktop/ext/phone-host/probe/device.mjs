@@ -1,7 +1,7 @@
 // One phone for the tests, the same for both systems: an Android emulator
 // through adb, or a booted iPhone simulator through simctl and AXe.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -20,11 +20,9 @@ function follow(command, args, onLine) {
   return child;
 }
 
-function android(id) {
+function android(app) {
   const adb = (...args) => run("adb", args);
   const shell = (command) => adb("shell", command);
-  // NSH writes the hyphens of nsh.json's id as underscores on Android.
-  const app = id.replaceAll("-", "_");
   const focus = () => shell("dumpsys window | grep mCurrentFocus || true");
   return {
     name: "android", app, shell,
@@ -42,6 +40,14 @@ function android(id) {
     launch: () => shell(`monkey -p ${app} -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1`),
     kill: () => shell(`am force-stop ${app}`),
     background: () => shell("input keyevent KEYCODE_HOME"),
+    /** Shows the notifications that came. */
+    notifications: () => shell("cmd statusbar expand-notifications"),
+    addPhoto(file) {
+      adb("push", file, "/sdcard/Pictures/sample.png");
+      shell("content call --uri content://media --method scan_volume --arg external_primary");
+    },
+    /** Pictures in the system's photo picker. */
+    photo: /^Photo taken/,
     exports: () => shell(`cd /data/data/${app}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean),
     /** The app's files that have this text. */
     readable: (text) => shell(`grep -rl '${text}' /data/data/${app} || true`).split("\n").filter(Boolean),
@@ -104,6 +110,10 @@ function ios(app) {
       try { simctl("terminate", udid, app); } catch { /* It was not running. */ }
     },
     background: () => simctl("launch", udid, "com.apple.Preferences"),
+    /** The banner shows by itself. */
+    notifications() {},
+    addPhoto: (file) => simctl("addmedia", udid, file),
+    photo: /^(Photo|Screenshot),/,
     exports() {
       const caches = path.join(simctl("get_app_container", udid, app, "data").trim(), "Library/Caches");
       return existsSync(caches) ? readdirSync(caches, { recursive: true, withFileTypes: true })
@@ -152,7 +162,24 @@ function ios(app) {
   };
 }
 
-export const device = (platform, id) => ({ android, ios })[platform](id);
+const { id } = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../../phone/nsh.json"), "utf8"));
+
+/** `build` is "test" for the app or "probe": each has an id of its own beside the real app. */
+export function device(platform, build) {
+  const phone = { android, ios }[platform](`${id}.${build}`);
+  const matches = (label) => typeof label === "string" ? (node) => node.label === label : (node) => label.test(node.label);
+  const visible = ({ width, height }) => width > 0 && height > 0;
+  return Object.assign(phone, {
+    find: (label) => phone.nodes().filter(visible).find(matches(label)),
+    see: (label, seconds) => until(() => phone.find(label),
+      () => `${label} in ${JSON.stringify(phone.nodes().map((node) => node.label).filter(Boolean))}`, seconds),
+    async press(label, seconds) {
+      const { x, y, width, height } = await phone.see(label, seconds);
+      phone.tapAt(x + width / 2, y + height / 2);
+      await sleep(400);
+    },
+  });
+}
 
 /** Asks until `find` answers. `what` names it in the error. */
 export async function until(find, what, seconds = 30) {

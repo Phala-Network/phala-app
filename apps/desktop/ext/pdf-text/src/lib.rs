@@ -1,79 +1,46 @@
-//! The text of a PDF attached to a chat. The file comes from anyone, so its
-//! size, pages, text and time are limited, and a PDF over a limit is refused:
-//! a silently shortened document would make the model answer about half of it.
-
-use std::time::{Duration, Instant};
+//! The text of a PDF attached to a chat. The file comes from anyone: whoever
+//! calls this limits its size, its pages and the time.
 
 use pdf_oxide::{document::PdfDocument, error::Error};
 
-pub const MAX_BYTES: usize = 20 * 1024 * 1024;
-pub const MAX_PAGES: usize = 300;
-/// What the chat accepts of any text file.
-pub const MAX_TEXT: usize = 1024 * 1024;
-/// Checked after each page.
-const MAX_TIME: Duration = Duration::from_secs(30);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PdfError {
-    #[error("The PDF is larger than 20 MB.")]
-    TooLarge,
-    #[error("The PDF has more than 300 pages.")]
-    TooManyPages,
-    #[error("The PDF has more text than a message takes.")]
-    TooMuchText,
-    #[error("The PDF takes too long to read.")]
-    TooSlow,
     #[error("The PDF needs a password.")]
     Password,
-    /// Such as a scan.
-    #[error("The PDF has no text, only images.")]
-    NoText,
     #[error("The PDF could not be read.")]
-    Unreadable,
+    Damaged,
 }
 
-/// The text of all pages, with an empty line between two pages.
-pub fn read(pdf: Vec<u8>) -> Result<String, PdfError> {
-    if pdf.len() > MAX_BYTES {
-        return Err(PdfError::TooLarge);
-    }
-    let started = Instant::now();
-    let document = PdfDocument::from_bytes(pdf).map_err(reason)?;
-    if !document.is_authenticated() {
-        return Err(PdfError::Password);
-    }
-    let pages = document.page_count().map_err(reason)?;
-    if pages > MAX_PAGES {
-        return Err(PdfError::TooManyPages);
-    }
-    let mut text = String::new();
-    for page in 0..pages {
-        let content = document.extract_text(page).map_err(reason)?;
-        let content = content.trim();
-        if !content.is_empty() {
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(content);
+pub struct Pdf {
+    document: PdfDocument,
+    pages: usize,
+}
+
+impl Pdf {
+    pub fn open(file: Vec<u8>) -> Result<Self, PdfError> {
+        let document = PdfDocument::from_bytes(file).map_err(reason)?;
+        if !document.is_authenticated() {
+            return Err(PdfError::Password);
         }
-        if text.len() > MAX_TEXT {
-            return Err(PdfError::TooMuchText);
-        }
-        if started.elapsed() > MAX_TIME {
-            return Err(PdfError::TooSlow);
-        }
+        let pages = document.page_count().map_err(reason)?;
+        Ok(Self { document, pages })
     }
-    if text.is_empty() {
-        return Err(PdfError::NoText);
+
+    pub fn pages(&self) -> usize {
+        self.pages
     }
-    Ok(text)
+
+    /// The text of a page, counted from 0. Empty for a scan.
+    pub fn text(&self, page: usize) -> Result<String, PdfError> {
+        self.document.extract_text(page).map_err(reason)
+    }
 }
 
 /// The library's message may quote the file, so it goes no further.
 fn reason(error: Error) -> PdfError {
     match error {
         Error::EncryptedPdf => PdfError::Password,
-        _ => PdfError::Unreadable,
+        _ => PdfError::Damaged,
     }
 }
 
@@ -124,22 +91,20 @@ mod tests {
     const ENGLISH: &str = "BT /F1 12 Tf 50 700 Td (Total 42 dollars) Tj ET";
     const CHINESE: &str = "BT /F2 12 Tf 50 700 Td <00010002> Tj ET";
 
-    #[test]
-    fn reads_every_page_in_order() {
-        let text = read(pdf(&[ENGLISH, "", CHINESE], "")).unwrap();
-        assert_eq!(text, "Total 42 dollars\n\n你好");
+    fn read(file: Vec<u8>) -> Result<Vec<String>, PdfError> {
+        let pdf = Pdf::open(file)?;
+        let page = |page| pdf.text(page).map(|text| text.trim().to_owned());
+        (0..pdf.pages()).map(page).collect()
     }
 
     #[test]
-    fn refuses_what_it_cannot_read_whole() {
-        assert_eq!(read(vec![b' '; MAX_BYTES + 1]), Err(PdfError::TooLarge));
-        assert_eq!(read(pdf(&vec![""; 301], "")), Err(PdfError::TooManyPages));
-        assert_eq!(read(pdf(&["", ""], "")), Err(PdfError::NoText));
-        let line = format!("BT /F1 1 Tf 0 700 Td ({}) Tj ET", "word ".repeat(1200));
-        assert_eq!(
-            read(pdf(&vec![line.as_str(); 250], "")),
-            Err(PdfError::TooMuchText)
-        );
+    fn reads_every_page_in_order() {
+        let pages = read(pdf(&[ENGLISH, "", CHINESE], "")).unwrap();
+        assert_eq!(pages, ["Total 42 dollars", "", "你好"]);
+    }
+
+    #[test]
+    fn a_locked_file_needs_its_password() {
         let locked = "/ID[<00><00>]/Encrypt<</Filter/Standard/V 1/R 2/P -4/O<0102030405060708091011121314151617181920212223242526272829303132>/U<0102030405060708091011121314151617181920212223242526272829303132>>>";
         assert_eq!(read(pdf(&[ENGLISH], locked)), Err(PdfError::Password));
     }
@@ -147,7 +112,7 @@ mod tests {
     #[test]
     fn a_damaged_file_is_an_error_and_not_a_crash() {
         let whole = pdf(&[ENGLISH, CHINESE], "");
-        assert_eq!(read(Vec::new()), Err(PdfError::Unreadable));
+        assert_eq!(read(Vec::new()), Err(PdfError::Damaged));
         for at in (0..whole.len()).step_by(7) {
             let _ = read(whole[..at].to_vec());
             let mut changed = whole.clone();

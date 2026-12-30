@@ -8,22 +8,14 @@ import { device, until } from "../ext/phone-host/probe/device.mjs";
 
 const [platform, app, shots] = process.argv.slice(2);
 mkdirSync(shots, { recursive: true });
-const phone = device(platform, "org.dstack.phala-chat-test");
+const phone = device(platform, "test");
 
 let picture = 0;
 async function shot(name) {
   await sleep(700);
   phone.screenshot(path.join(shots, `${String(++picture).padStart(2, "0")}-${name}.png`));
 }
-const visible = ({ width, height }) => width > 0 && height > 0;
-const find = (label) => phone.nodes().filter(visible).find((node) => typeof label === "string" ? node.label === label : label.test(node.label));
-const see = (label, seconds) => until(() => find(label),
-  () => `${label} in ${JSON.stringify(phone.nodes().map((node) => node.label).filter(Boolean))}`, seconds);
-async function press(label) {
-  const { x, y, width, height } = await see(label);
-  phone.tapAt(x + width / 2, y + height / 2);
-  await sleep(400);
-}
+const { find, see, press } = phone;
 const failures = [];
 /** One failure does not hide the others: the app starts again for the next test. */
 async function test(name, work) {
@@ -42,6 +34,7 @@ async function test(name, work) {
 }
 
 phone.prepare();
+phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
 phone.install(app);
 
 await test("starts with a new chat, light and dark", async () => {
@@ -74,6 +67,17 @@ await test("a chat is exported through the share sheet", async () => {
   await shot("share-sheet");
   await phone.closeShare();
   await until(() => phone.exports().length === 0, "the export is left");
+});
+
+await test("a picture is attached from the phone's own picker", async () => {
+  await press("Attach");
+  await press("Add images");
+  await see(phone.photo);
+  await shot("photo-picker");
+  await press(phone.photo);
+  await press(/^(Add|Done|Add \(1\))$/);
+  await see(/^Remove /);
+  await shot("picture-attached");
 });
 
 await test("large text", async () => {

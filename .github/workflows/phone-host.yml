@@ -99,6 +99,7 @@ jobs:
           cd ../..
           npm ci --ignore-scripts
           node scripts/stage-phone.mjs
+          nsh check .nsh/chat-pilot
           nsh package .nsh/chat-pilot --target android --abi x86_64 --out "$RUNNER_TEMP/chat"
           cp "$(find "$RUNNER_TEMP/chat" -name '*.apk')" "$RUNNER_TEMP/chat.apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/chat.apk" | grep -E "^package|uses-permission"

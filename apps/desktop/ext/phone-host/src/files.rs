@@ -4,10 +4,12 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use nsh_core::{cache_dir, prelude::*};
 use nsh_extra::share::{show, ShareAction, ShareRequest};
+use pdf_text::{Pdf, PdfError};
 use uuid::Uuid;
 
 use crate::channel::on_network;
@@ -58,27 +60,58 @@ impl PhoneFiles {
             _ => Ok(()),
         }
     }
+}
 
-    /// The text of a PDF. Rejects with a `code` for one that is `too-large`,
-    /// has `too-many-pages` or `too-much-text`, is `too-slow` to read, needs a
-    /// `password`, has `no-text`, or is `unreadable`.
-    pub async fn pdf_text(pdf: Vec<u8>) -> Result<String, JsError> {
-        let text = on_disk(move || Ok(pdf_text::read(pdf)))
-            .await
-            .unwrap_or(Err(pdf_text::PdfError::Unreadable));
-        text.map_err(|error| {
-            use pdf_text::PdfError::*;
-            JsError::Error(error.to_string()).with_code(match error {
-                TooLarge => "too-large",
-                TooManyPages => "too-many-pages",
-                TooMuchText => "too-much-text",
-                TooSlow => "too-slow",
-                Password => "password",
-                NoText => "no-text",
-                Unreadable => "unreadable",
-            })
+/// A PDF, read page by page. Its errors have a `code`: `password` or `damaged`.
+#[class]
+pub struct PhonePdf {
+    pdf: Arc<Mutex<Pdf>>,
+    pages: u32,
+}
+
+#[class]
+impl PhonePdf {
+    /// Opens the file's bytes.
+    pub async fn open(file: Vec<u8>) -> Result<PhonePdf, JsError> {
+        let pdf = read_pdf(move || Pdf::open(file)).await?;
+        Ok(Self {
+            pages: u32::try_from(pdf.pages()).map_err(|_| pdf_error(PdfError::Damaged))?,
+            pdf: Arc::new(Mutex::new(pdf)),
         })
     }
+
+    /// How many pages it has.
+    #[getter]
+    pub fn pages(&self) -> u32 {
+        self.pages
+    }
+
+    /// The text of a page, counted from 0. Empty for a scan.
+    pub async fn text(this: Instance<Self>, page: u32) -> Result<String, JsError> {
+        let pdf = this.with(|this| this.pdf.clone());
+        read_pdf(move || {
+            pdf.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .text(page as usize)
+        })
+        .await
+    }
+}
+
+async fn read_pdf<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, PdfError> + Send + 'static,
+) -> Result<T, JsError> {
+    on_disk(move || Ok(work()))
+        .await
+        .unwrap_or(Err(PdfError::Damaged))
+        .map_err(pdf_error)
+}
+
+fn pdf_error(error: PdfError) -> JsError {
+    JsError::Error(error.to_string()).with_code(match error {
+        PdfError::Password => "password",
+        PdfError::Damaged => "damaged",
+    })
 }
 
 fn exports() -> Option<PathBuf> {

@@ -8,7 +8,7 @@ import { device, until } from "./device.mjs";
 
 const [platform, app, service] = process.argv.slice(2);
 const PORT = 8790;
-const phone = device(platform, "org.dstack.phala-chat-probe");
+const phone = device(platform, "probe");
 const mock = async (path, method = "GET") => (await fetch(`http://127.0.0.1:${PORT}/mock/${path}`, { method })).text();
 
 let steps = [];
@@ -94,7 +94,15 @@ try {
     const signedOut = await step("signOut");
     assert.deepEqual([signedOut.state, signedOut.models], ["absent", "refused"]);
 
-    assert.deepEqual([(await step("pdf")).right, (await step("notPdf")).error], [true, "unreadable"]);
+    await step("asking");
+    await phone.press("Allow");
+    const { permission, shown } = await step("notified");
+    assert.deepEqual([permission, shown], ["granted", true]);
+    phone.notifications();
+    await phone.press(/Your reply is ready/);
+    assert.equal((await step("pressed")).id, "chat:1");
+
+    assert.deepEqual([(await step("pdf")).right, (await step("notPdf")).error], [true, "damaged"]);
     assert.equal((await step("badName")).ok, false);
 
     await shareSheet("closed");

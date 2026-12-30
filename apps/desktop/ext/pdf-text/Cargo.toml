@@ -1,7 +1,7 @@
 [package]
 name = "pdf-text"
 version = "0.1.0"
-description = "The text of a PDF attached to a chat, read on this device within fixed limits"
+description = "The text of a PDF attached to a chat, read on this device"
 license = "Apache-2.0"
 edition = "2021"
 publish = false

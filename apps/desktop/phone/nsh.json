@@ -1,6 +1,6 @@
 {
-  "name": "Phala Test",
-  "id": "org.dstack.phala-chat-test",
+  "name": "Phala",
+  "id": "com.phala.app",
   "version": "0.0.1",
   "locales": ["zh"],
   "entry": "App.tsx",
@@ -12,6 +12,7 @@
     "clipboard": true,
     "picker": true,
     "share": true,
+    "notifications": true,
     "openUrl": { "schemes": ["https"] }
   },
   "android": { "allowBackup": false }

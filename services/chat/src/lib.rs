@@ -8,6 +8,7 @@
 compile_error!("`stand-ins` skips a check of the hardware: it is for tests only");
 
 mod access;
+mod allowances;
 mod answer;
 mod crypto;
 mod error;
@@ -17,7 +18,6 @@ mod issuer;
 mod job;
 mod link;
 mod ohttp;
-mod people;
 mod proof;
 mod registry;
 mod reply;
@@ -118,10 +118,10 @@ struct State {
     config: Config,
     database: store::Database,
     issuers: Vec<Arc<issuer::Issuer>>,
-    people: people::People,
+    allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
-    answers: people::Budget,
+    answers: allowances::Budget,
     /// Vaults that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
 }
@@ -152,9 +152,9 @@ impl App {
             },
             database: store::Database::new((*pool.connect_options()).clone()),
             issuers: Vec::new(),
-            people: people::People::default(),
+            allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
-            answers: people::Budget::new(answer::ANSWER_BYTES),
+            answers: allowances::Budget::new(answer::ANSWER_BYTES),
             changed: broadcast::channel(1).0,
         }))
     }
@@ -200,9 +200,9 @@ pub async fn start(mut config: Config, database: PgConnectOptions) -> Result<Rou
     let app = App(Arc::new(State {
         config,
         issuers,
-        people: people::People::default(),
+        allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
-        answers: people::Budget::new(answer::ANSWER_BYTES),
+        answers: allowances::Budget::new(answer::ANSWER_BYTES),
         changed: broadcast::channel(1024).0,
         database,
     }));

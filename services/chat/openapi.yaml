@@ -13,7 +13,10 @@ info:
     checks that the report lists the sealing key. Each instance has its own key.
 
     Compatibility: changes are additive. Clients ignore members, events and
-    message parts they do not know.
+    message parts they do not know. The service refuses a request with a member or
+    a query parameter it does not know: `invalidRequest`. So a new client that meets
+    an older instance never has something else done than it meant. Members of
+    `messages` are the gateway's, and pass unread.
 
     Ciphertext is base64 of `version (1 byte) || nonce (24) || XChaCha20-Poly1305
     output`. Its associated data is the JCS form (RFC 8785) of
@@ -31,8 +34,9 @@ info:
     marked with `account` alone. Without the secret of one of the user's vaults
     the answer is `locked`.
 
-    A person has three requests at work at a time. More of them wait, and get
-    `rateLimit` after 10 seconds. A request that waits for changes, or follows a
+    A vault has three requests at work at a time, and so have all requests of a
+    person that show no secret. More of them wait, and get `rateLimit` after 10
+    seconds. A request that waits for changes, or follows a
     run, does not count. An answer with `retry_after` may be asked again.
 servers:
   - url: https://{instance}
@@ -273,7 +277,7 @@ paths:
       operationId: deleteVault
       tags: [sealed]
       summary: Cancel all its runs and delete everything in it
-      description: At once, for the vault whose access secret is shown.
+      description: For the vault whose access secret is shown, in the same way as `deleteChat`.
       responses:
         "204": {description: Gone from the live database. Backups expire on their own schedule.}
         default: {$ref: "#/components/responses/Error"}
@@ -405,6 +409,10 @@ paths:
       operationId: deleteChat
       tags: [sealed]
       summary: Cancel the chat's run and delete its key, records and blobs
+      description: >-
+        From the first moment nobody can read any of it. The answer comes when all is
+        removed, which takes half a minute for each GB. Whoever does not wait may
+        leave, or ask again: the service finishes it within an hour.
       responses:
         "204": {description: Deleted. An id-only marker tells other devices.}
         default: {$ref: "#/components/responses/Error"}
@@ -497,8 +505,8 @@ paths:
 
         Refused before the model is called: `notFound` when `store` names a chat that
         is deleted or was never made; `storageFull` when less than 1 MiB is free for
-        the reply; `busy` when a reply is being written in this chat, or the person
-        has 4 runs on this instance in any vault; `rateLimit` for more than 20 starts
+        the reply; `busy` when a reply is being written in this chat, or the vault
+        has 4 runs on this instance; `rateLimit` for more than 20 starts
         in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
         its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
         object with a `role`, or JSON is nested more than 64 levels deep.
@@ -552,7 +560,7 @@ paths:
         A stream may end without `end`, for example when its reader is far behind.
         The client then follows again after its cursor.
 
-        The events stay for up to 10 minutes after `end`, less when the person has
+        The events stay for up to 10 minutes after `end`, less when the vault has
         many finished runs or the instance needs the memory. Deleting the chat
         removes them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
         instance, a run that is over is answered with `end` alone, numbered
@@ -564,7 +572,7 @@ paths:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
       responses:
         "429":
-          description: The run has 16 followers already, or this person uses all the memory they may.
+          description: The run has 16 followers already, or this vault uses all the memory it may.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: The instance has no memory free. `retry_after` says when to ask again.

@@ -26,7 +26,16 @@ A lease that ran out is never renewed, and each save names the revision it repla
 
 Everything a request can take, and what stops it. Tests without a file are in `tests/service.rs`, the others in the named file of `src`.
 
-*Person* is one `(issuer, user id)` over all vaults, on one instance. Requests that show only a sign-in key are counted apart from those that open a vault, so whoever stole one uses up nothing of its owner's. *Instance* is one process.
+*Vault* means all requests that show the same access secret, by its hash, on one instance. A wrong secret counts for itself. Requests that show none are one group for each person, `(issuer, user id)`. So whoever stole a sign-in key uses up nothing of its owner's, not even with a vault of their own. *Instance* is one process.
+
+The cost: a person may take more the more vaults they have, and can make 3 a day, like somebody with several accounts. The service cannot tell a thief from the owner, so it must not count them together. What holds in any case are the totals of an instance. For memory, nobody may hold more than would be left for all others: as an instance fills up, whoever holds most is refused first. Connections to the database have no such rule; requests wait for them in the order they came.
+
+Four rules stand behind the table:
+
+1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others.
+2. Every byte is counted from its arrival until it is released: up to 64 KiB of a request or an answer as part of its connection, more in a budget. Not counted are the copies made while an answer is written out, at most one for each connection to the database.
+3. What is not expected is refused.
+4. A limit counts for what the request itself proves, never for what the database says of it. Only the 20 starts a minute are counted in the database, which can refuse service anyway (§7).
 
 | Resource | Limit | For | At the limit | Test |
 | --- | --- | --- | --- | --- |
@@ -37,26 +46,27 @@ Everything a request can take, and what stops it. Tests without a file are in `t
 | Time to arrive | 5 min, never silent for 20 s | Request | 408 | `ohttp.rs`: `requests_of_strangers_take_a_bounded_share_for_a_bounded_time` |
 | Memory of requests, before anyone is known | 1 GiB. Twice the size counts beyond the first 64 KiB, which belong to the connection | Instance | 503 for large ones; small ones go on | The same |
 | Large requests being opened | 4 | Instance | Waits | None |
-| Fields of a request, before they are read | 100, and 64 KiB | Request | `invalidRequest` | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed`, `ohttp.rs`: `a_request_has_few_fields_before_and_after_its_content` |
+| Fields of a request, before they are read | 100, and 64 KiB. What is not framed as a request is refused | Request | `invalidRequest` | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed`, `ohttp.rs`: `a_request_has_few_fields_before_and_after_its_content` |
 | Shape of a request | 10,000 messages, 32 records, JSON 64 levels deep | Request | `tooLarge`, `invalidRequest` | `limits_hold_for_runs_too`, `request.rs`: `a_list_is_checked_before_it_is_built` |
 | Memory of requests seen, against repeats | About 100 bytes for 10 min each; no number is set. 1000 requests a second make 60 MB | Instance | | None |
 | Hardware quotes | 4 at once | Instance | Waits 10 s, then `service` | None |
 | Questions to an issuer | 64 at once, 10 s each | Instance and issuer | Waits 10 s, then `service` | None |
-| **Requests at work** | 3, and so 3 connections to the database | Person | Waits 10 s, then `rateLimit` | `who_keeps_a_vault_busy_keeps_nobody_else_waiting`, `who_stole_a_sign_in_key_keeps_its_owner_from_nothing` |
-| Connections to the database | 20 for requests, 8 to save replies, 3 for leases and news, 1 for upkeep | Instance | Waits 5 s, then `service` | `who_keeps_a_vault_busy_keeps_nobody_else_waiting` |
-| Replies being saved | 1 at a time | Person | Waits | The same |
-| Time for a lock, for a transaction | 5 s, 30 s; 10 min to delete a chat or a vault, which takes half a minute for each GB | Transaction | `service` | `store.rs`: `requests_are_hurried_and_upkeep_is_not`, `a_deletion_may_take_long` |
-| **Runs** | 4 | Person | `busy` | `a_person_has_so_many_runs_in_all_their_vaults` |
+| **Requests at work** | 3, and so 3 connections to the database, to find the vault included | Vault | Waits 10 s, then `rateLimit` | `who_keeps_vaults_busy_keeps_nobody_else_waiting`, `who_stole_a_sign_in_key_keeps_its_owner_from_nothing` |
+| Connections to the database | 20 for requests, 8 to save replies, 3 for leases and news, 1 for upkeep | Instance | Waits 5 s, then `service` | `who_keeps_vaults_busy_keeps_nobody_else_waiting` |
+| Wait for a vault that is being changed | 5 s, without a connection to the database | Vault | `service` | The same |
+| Time for another lock, for a transaction | 5 s, 30 s | Transaction | `service` | `store.rs`: `requests_are_hurried_and_upkeep_is_not` |
+| Content removed at a time after a deletion | 1000 rows or 16 MiB, then a pause | Vault | Goes on until all is gone | `store/vaults.rs`: `a_large_deletion_leaves_the_vault_usable_and_may_break_off` |
+| **Runs** | 4 | Vault | `busy` | `a_vault_has_so_many_runs` |
 | Runs in a chat | 1 | Chat | `busy` | `only_the_service_writes_a_reply_in_progress` |
-| Starts, and stops of unknown runs | 20 a minute, on all instances | Person | `rateLimit` | `a_person_has_so_many_runs_in_all_their_vaults` |
+| Starts, and stops of unknown runs | 20 a minute, on all instances | Vault | `rateLimit` | `a_vault_has_so_many_runs` |
 | Time of a run | 30 min | Run | Ends as failed, `timeout` | None |
-| Memory of runs and followers | 512 MiB | Person | `rateLimit` | `registry.rs`: `one_person_cannot_fill_the_instance` |
+| Memory of runs and followers | 512 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `registry.rs`: `one_vault_cannot_fill_the_instance`, `allowances.rs`: `whoever_holds_most_is_refused_first` |
 | | 2 GiB. It is taken before anything is built, and finished runs give way, the oldest first | Instance | `service` | `registry.rs`: `finished_runs_give_way_and_running_ones_do_not`, `request.rs`: `memory_is_taken_before_a_reply_is_built` |
-| Memory of finished runs | 16 MiB, for 10 min | Person | The oldest go | `registry.rs`: `a_person_keeps_their_newest_finished_runs` |
+| Memory of finished runs | 16 MiB, for 10 min | Vault | The oldest go | `registry.rs`: `a_vault_keeps_its_newest_finished_runs` |
 | Reply that a run continues | 16 MiB in memory, 64 KiB free in its record | Run | `tooLarge` | `request.rs`: `memory_is_taken_before_a_reply_is_built` |
 | Followers | 16 | Run | `rateLimit` | `registry.rs`: `a_run_has_a_limited_number_of_followers` |
 | Bodies from gateway and issuer | 1 MiB, or less | Response | The call fails | `an_event_without_an_end_is_not_collected` |
-| **Answers being sent**, beyond 64 KiB | 128 MiB | Person | `rateLimit` | `answers_that_nobody_reads_are_counted` |
+| **Answers being sent**, beyond 64 KiB. What is large in the database is counted before it is read | 128 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `answers_that_nobody_reads_are_counted` |
 | | 1 GiB, each for 5 min | Instance | `service` | `answer.rs`: `an_answer_is_counted_until_it_is_sent` |
 | Page of changes, of vaults | 8 MiB or 500 changes; 10 vaults | Request | `more` | For vaults, `store/vaults.rs`: `a_small_vault_grows_when_a_large_one_is_gone` |
 | Wait for changes | 50 s, without a turn or a connection to the database | Request | An empty page | `two_devices_converge` |
@@ -64,9 +74,9 @@ Everything a request can take, and what stops it. Tests without a file are in `t
 | Chats, with the markers of deleted ones | 20,000 | Vault | `storageFull` | `store/chats.rs`: `a_vault_holds_so_many_chats` |
 | Key wraps | 64 of 8 KiB | Vault | `tooLarge` | None |
 | New vaults | 3 in 23 hours, on all instances | Person | `rateLimit` | `vaults_leave_each_other_alone` |
-| Rows of runs | Kept for 48 h, so 57,600 at most | Person | | None |
+| Rows of runs | Kept for 48 h, so 57,600 at most | Vault | | None |
 
-Together an instance takes at most about 6 GiB of memory (§6). What these limits do not cover is one stranger with many connections: they can keep others waiting for one, or for the room of large requests. Limits per network address belong in front of the service, which sees no addresses it could trust.
+Together an instance takes at most about 6 GiB of memory (§6). What these limits do not cover is one stranger with many connections. They can keep others waiting for a connection, for the room of large requests, for one of the 4 hardware quotes, which a new device needs, and for one of the 64 questions to an issuer, without which nobody signs in whose last answer is older than 5 minutes. Limits per network address belong in front of the service, which sees no addresses it could trust.
 
 ## 2. Encryption
 
@@ -106,7 +116,7 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 - *Nobody can slip in a vault of theirs.* A device uses a vault only if the user's own passkey or code opens a wrap and the service then accepts the access secret made from that key for that very id. A wrap copied into a vault of somebody else fails the second test. A device makes a vault only with a key it has just made itself, never because the service offers one, and asks the user first if there are vaults it cannot open.
 - *Only for its operator* is there a way to mislead a device: who controls the database can let the owner's secret lead to another row. The service then names another vault id than the one the secret was made for, so the device stops. Nothing leaks even if it does not look: what the owner's keys sealed opens for nobody else, and the service refuses records that were sealed for another vault. A device keeps to the vault it used before and never changes to another by itself.
 - *The client shows every vault* of the person, with both dates and a way to delete it, so that an owner sees one they did not make. It then says to sign out all other sign-ins.
-- *Deleting* is immediate with the access secret. Without it, for a user who lost the key, a vault goes after 90 days in which nobody used it; any use cancels that.
+- *Deleting* with the access secret takes effect at once (§4). Without it, for a user who lost the key, a vault goes after 90 days in which nobody used it; any use cancels that.
 - *Limits* bind only the making of vaults, so that nobody can use up what an existing one needs:
 
 | Limit | Why |
@@ -134,7 +144,7 @@ Everything visible in the database, besides ciphertext sizes:
 
 ```sql
 people   (issuer, subject, vaults_made)
-vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, created_at, used_on, deletion_asked_on)
+vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, created_at, used_on, deletion_asked_on, deleted_at)
 key_wraps(vault_id, id, kind, wrapped, removal_verifier, created_at)
 chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
 records  (vault_id, chat_id, id, revision, seq, ciphertext, updated_at)
@@ -145,8 +155,9 @@ runs     (vault_id, id, chat_id, record_id, instance, state, error, lease_until,
 Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor.
+- **No vault waits for another.** A transaction locks one vault, and whoever waits for it holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
-- **Deletion** needs the access secret and is immediate. It removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
+- **Deletion** needs the access secret. One transaction removes the keys, stops the runs and hides all content from everybody; for a chat an id-only marker stays for 90 days. The same request then removes the content bit by bit, about half a minute for each GB, while the vault can be used. If that breaks off, the hourly upkeep finishes it. It counts as stored until it is gone. Backups expire after 7 days.
 - **Limits** are in §1. Wrapped keys count as part of a vault. Documents store extracted text only.
 
 The database is a managed Postgres, version 17 or later, near the instances, with 7-day recovery and 32 connections for each instance. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
@@ -248,7 +259,7 @@ Public text may use a sentence only when its row says "enforced" and the release
 | Who controls the database cannot read your chats | Records are sealed; what is in memory is given out only for what the request proves (§7) | `who_controls_the_database_reads_no_run_in_memory`, `no_content_reaches_the_logs_or_the_database` | Enforced |
 | Temporary chats are never saved | A run without `store` writes only its run row | `no_content_reaches_the_logs_or_the_database` | Enforced |
 | We do not store your sign-in key | It is held in memory, and cached only as a hash | `no_content_reaches_the_logs_or_the_database` | Enforced |
-| Deleting a chat removes its content, from backups after 7 days | One transaction removes rows and stops runs; backup expiry is a database setting | `nothing_of_a_deleted_chat_can_be_followed`, `deleting_a_chat_stops_its_run_on_another_instance` | Not yet: backups |
+| Deleting a chat removes its content, from backups after 7 days | One transaction removes the key, stops runs and hides the content, which is then removed; backup expiry is a database setting | `a_large_deletion_leaves_the_vault_usable_and_may_break_off`, `nothing_of_a_deleted_chat_can_be_followed`, `deleting_a_chat_stops_its_run_on_another_instance` | Not yet: backups |
 | The gateway is checked before anything is sent | §3, five checks, nothing sent otherwise | `nothing_is_sent_to_a_gateway_that_does_not_prove_itself`, `a_quote_that_no_hardware_signed_is_refused`, `a_gateway_with_a_new_key_proves_itself_again` | Not yet: signed release list, real hardware |
 | Messages are encrypted on your device | The service takes only sealed requests; clients must seal | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed` | Not yet: clients |
 | Messages are opened only inside verified secure hardware | The service's proof (§2), the client's check of it, the gateway's check of the model | `an_instance_proves_the_key_it_opens_requests_with`, `a_machine_that_cannot_prove_itself_serves_nobody` | Not yet: signed release list, clients, real hardware |

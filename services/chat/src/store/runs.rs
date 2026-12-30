@@ -108,7 +108,11 @@ pub async fn reply_revision(pool: &PgPool, vault: Uuid, run: &Run) -> Result<Opt
 
 /// Ends the runs that an earlier process at this address left behind.
 pub async fn interrupt_instance(pool: &PgPool, instance: &str) -> Result<()> {
-    sqlx::query("update runs set state = 'interrupted', ended_at = now() where instance = $1 and state = 'running'")
+    // Of one that is locked the lease runs out.
+    sqlx::query(
+        "update runs set state = 'interrupted', ended_at = now() where (vault_id, id) in (
+           select vault_id, id from runs where instance = $1 and state = 'running' for update skip locked)",
+    )
         .bind(instance)
         .execute(pool)
         .await?;
@@ -162,19 +166,22 @@ pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(U
     .await?)
 }
 
-/// A run is known for twice as long as its id could start it.
+/// A run is known for twice as long as its id could start it. One whose lease ran
+/// out counts as interrupted without having it written down.
 pub(super) async fn purge_runs(pool: &PgPool) -> Result<()> {
-    sqlx::query(
-        "update runs set state = 'interrupted', ended_at = now() where state = 'running' and lease_until < clock_timestamp()",
-    )
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        "delete from runs where state <> 'running' and created_at < now() - interval '48 hours'",
-    )
-    .execute(pool)
-    .await?;
-    Ok(())
+    loop {
+        let gone = sqlx::query(
+            "delete from runs where (vault_id, id) in (
+               select vault_id, id from runs
+               where created_at < now() - interval '48 hours' and (state <> 'running' or lease_until < clock_timestamp())
+               limit 1000 for update skip locked)",
+        )
+        .execute(pool)
+        .await?;
+        if gone.rows_affected() < 1000 {
+            return Ok(());
+        }
+    }
 }
 
 impl Writer {
@@ -188,12 +195,10 @@ impl Writer {
         .await?)
     }
 
-    /// How many runs this vault's owner started in the last minute, in all vaults.
+    /// How many runs were started in this vault in the last minute.
     pub async fn recent_starts(&mut self) -> Result<i64> {
         Ok(sqlx::query_scalar(
-            "select count(*) from runs join vaults on vaults.id = runs.vault_id
-             where (issuer, subject) = (select issuer, subject from vaults where id = $1)
-               and runs.created_at > now() - interval '1 minute'",
+            "select count(*) from runs where vault_id = $1 and created_at > now() - interval '1 minute'",
         )
         .bind(self.vault)
         .fetch_one(&mut *self.tx)

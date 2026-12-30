@@ -72,7 +72,11 @@
         "event": {
           "type": "end",
           "state": "done",
-          "revision": 3
+          "revision": 3,
+          "usage": {
+            "inputTokens": 12,
+            "outputTokens": 7
+          }
         }
       }
     ],
@@ -136,7 +140,11 @@
             "event": {
               "type": "end",
               "state": "done",
-              "revision": 3
+              "revision": 3,
+              "usage": {
+                "inputTokens": 12,
+                "outputTokens": 7
+              }
             }
           }
         ]
@@ -196,7 +204,11 @@
             "event": {
               "type": "end",
               "state": "done",
-              "revision": 3
+              "revision": 3,
+              "usage": {
+                "inputTokens": 12,
+                "outputTokens": 7
+              }
             }
           }
         ]
@@ -246,7 +258,11 @@
             "event": {
               "type": "end",
               "state": "done",
-              "revision": 3
+              "revision": 3,
+              "usage": {
+                "inputTokens": 12,
+                "outputTokens": 7
+              }
             }
           }
         ]
@@ -288,7 +304,11 @@
             "event": {
               "type": "end",
               "state": "done",
-              "revision": 3
+              "revision": 3,
+              "usage": {
+                "inputTokens": 12,
+                "outputTokens": 7
+              }
             }
           }
         ]
@@ -440,7 +460,11 @@
         "event": {
           "type": "end",
           "state": "done",
-          "revision": 9
+          "revision": 9,
+          "usage": {
+            "inputTokens": 12,
+            "outputTokens": 7
+          }
         }
       }
     ],
@@ -499,7 +523,11 @@
             "event": {
               "type": "end",
               "state": "done",
-              "revision": 9
+              "revision": 9,
+              "usage": {
+                "inputTokens": 12,
+                "outputTokens": 7
+              }
             }
           }
         ]
@@ -541,7 +569,11 @@
             "event": {
               "type": "end",
               "state": "done",
-              "revision": 9
+              "revision": 9,
+              "usage": {
+                "inputTokens": 12,
+                "outputTokens": 7
+              }
             }
           }
         ]
@@ -799,6 +831,174 @@
           "kind": "rateLimit",
           "message": "Too many requests."
         }
+      }
+    }
+  },
+  {
+    "name": "the model's filter ends the reply",
+    "run": "01941a00-0000-7000-8000-000000000005",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": null,
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000200,
+        "event": {
+          "type": "text",
+          "text": "Once upon"
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000300,
+        "event": {
+          "type": "finish",
+          "truncated": false,
+          "reason": "content_filter"
+        }
+      },
+      {
+        "cursor": 3,
+        "at": 1767100000400,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "sample-1",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 4,
+        "at": 1767100000410,
+        "event": {
+          "type": "end",
+          "state": "done",
+          "revision": 3
+        }
+      }
+    ],
+    "usage": null,
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 1,
+            "at": 1767100000200,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "Once upon"
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 2,
+            "at": 1767100000300,
+            "event": {
+              "type": "finish",
+              "truncated": false,
+              "reason": "content_filter"
+            }
+          },
+          {
+            "cursor": 3,
+            "at": 1767100000400,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-1",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 4,
+            "at": 1767100000410,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3
+            }
+          }
+        ]
+      },
+      {
+        "after": 1,
+        "events": [
+          {
+            "cursor": 2,
+            "at": 1767100000300,
+            "event": {
+              "type": "finish",
+              "truncated": false,
+              "reason": "content_filter"
+            }
+          },
+          {
+            "cursor": 3,
+            "at": 1767100000400,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "sample-1",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 4,
+            "at": 1767100000410,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3
+            }
+          }
+        ]
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Once upon"
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000005",
+          "cursor": 4,
+          "at": 1767100000410,
+          "state": "over"
+        },
+        "finishReason": "content_filter"
       }
     }
   }

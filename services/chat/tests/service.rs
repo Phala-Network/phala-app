@@ -1,0 +1,875 @@
+//! The service from the outside: every request is sealed, the database is real,
+//! and the gateway and the issuers are stand-ins.
+
+mod common;
+
+use std::io::Write;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use common::*;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// One instance and a signed-in device with a key.
+async fn setup(pool: &PgPool) -> (Upstream, Instance, Device) {
+    let upstream = upstream().await;
+    let home = Instance::start(&upstream, pool).await;
+    let device = Device::new(home.address, "redpill", "sk-alice").await;
+    device.set_first_key().await;
+    (upstream, home, device)
+}
+
+fn replies(upstream: &Upstream) -> usize {
+    upstream.calls.lock().unwrap().replies.len()
+}
+
+async fn until(what: &str, mut happened: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if happened() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("this did not happen: {what}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_client_leaves_and_the_reply_is_there_on_return(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("slow", "Hello");
+    {
+        let laptop = device.clone();
+        assert_eq!(
+            laptop.put(&format!("/v1/runs/{run}"), &start).await.status,
+            201
+        );
+        let mut events = laptop.follow(run, 0).await;
+        events.event().await.unwrap();
+        // The page is closed here, in the middle of the reply.
+    }
+    let phone = device.at(device.instance).await;
+    let active = phone.get("/v1/runs").await.json().await;
+    assert_eq!(active["runs"][0]["id"], run.to_string());
+
+    assert_eq!(phone.ended(run).await["state"], "done");
+    let stored = chat.read(&phone, reply).await;
+    assert_eq!(text_of(&stored), words(100));
+    assert_eq!(stored["status"], "done");
+    assert_eq!(stored["title"], "A planted title");
+    assert_eq!(stored["run"]["state"], "over");
+    assert_eq!(
+        stored["responses"][0]["usage"],
+        json!({ "inputTokens": 9, "outputTokens": 7 })
+    );
+    assert!(stored["responses"][0]["receipt"]["receipt_id"].is_string());
+    assert_eq!(replies(&upstream), 1);
+    assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_client_that_is_gone_before_the_answer_still_has_its_run(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("quick", "Hello");
+    let body = start.to_string();
+    let path = format!("/v1/runs/{run}");
+    let (sealed, _) = device
+        .seal("PUT", &path, body.as_bytes(), SystemTime::now())
+        .await;
+    // The outer answer begins before the inner one exists. Drop it there.
+    drop(device.post(sealed).await);
+    until("the model is called", || replies(&upstream) == 1).await;
+    assert_eq!(device.ended(run).await["state"], "done");
+    assert_eq!(text_of(&chat.read(&device, reply).await), words(5));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_double_start_on_two_instances_calls_the_model_once(pool: PgPool) {
+    let (upstream, _home, first) = setup(&pool).await;
+    let elsewhere = Instance::start(&upstream, &pool).await;
+    let second = first.at(elsewhere.address).await;
+    for _ in 0..5 {
+        let before = replies(&upstream);
+        let chat = ChatOnDevice::new(&first);
+        let (run, _, start) = chat.first_run("quick", "Hello");
+        let path = format!("/v1/runs/{run}");
+        let (a, b) = tokio::join!(first.put(&path, &start), second.put(&path, &start));
+        let mut statuses = [a.status, b.status];
+        statuses.sort_unstable();
+        assert_eq!(statuses, [200, 201]);
+        assert_eq!(a.json().await["instance"], b.json().await["instance"]);
+        first.ended(run).await;
+        // Nor does a late repetition.
+        assert_eq!(second.put(&path, &start).await.status, 200);
+        assert_eq!(replies(&upstream), before + 1);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn another_instance_names_the_one_that_holds_a_run(pool: PgPool) {
+    let (upstream, _home, holder) = setup(&pool).await;
+    let elsewhere = Instance::start(&upstream, &pool).await;
+    let other = holder.at(elsewhere.address).await;
+    let (run, _, start) = ChatOnDevice::new(&holder).first_run("slow", "Hello");
+    holder.put(&format!("/v1/runs/{run}"), &start).await;
+    for answer in [
+        other.follow(run, 0).await,
+        other
+            .send("POST", &format!("/v1/runs/{run}/cancel"), b"")
+            .await,
+    ] {
+        assert_eq!(answer.status, 421);
+        let refusal = answer.json().await;
+        assert_eq!(refusal["error"]["kind"], "wrongInstance");
+        assert_eq!(
+            refusal["run"]["instance"],
+            format!("http://{}", holder.instance)
+        );
+    }
+    let end = other.ended(run).await;
+    assert_eq!(end["state"], "done");
+    let events = other.follow(run, 7).await.events().await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["cursor"], 8);
+    assert_eq!(events[0]["event"]["state"], "done");
+    assert!(events[0]["event"]["revision"].as_i64().unwrap() > 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn cancel_stops_the_model_and_keeps_the_text(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("endless", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let mut events = device.follow(run, 0).await;
+    while events.event().await.unwrap()["cursor"].as_i64().unwrap() < 5 {}
+    let cancelled = device
+        .send("POST", &format!("/v1/runs/{run}/cancel"), b"")
+        .await;
+    assert_eq!(cancelled.status, 200);
+    assert_eq!(cancelled.json().await["state"], "stopped");
+    until("the gateway sees the connection close", || {
+        upstream.calls.lock().unwrap().abandoned == 1
+    })
+    .await;
+    let last = events.events().await.pop().unwrap();
+    assert_eq!(last["event"]["type"], "end");
+    assert_eq!(last["event"]["state"], "stopped");
+    let stored = chat.read(&device, reply).await;
+    assert_eq!(stored["status"], "stopped");
+    assert!(text_of(&stored).starts_with(&words(3)));
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_id_cancelled_before_its_start_never_calls_the_model(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    let cancelled = device
+        .send("POST", &format!("/v1/runs/{run}/cancel"), b"")
+        .await;
+    assert_eq!(cancelled.json().await["state"], "stopped");
+    let started = device.put(&format!("/v1/runs/{run}"), &start).await;
+    assert_eq!(started.status, 200);
+    assert_eq!(started.json().await["state"], "stopped");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(replies(&upstream), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_killed_instance_leaves_an_interrupted_reply(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let doomed = Instance::start(&upstream, &pool).await;
+    let there = device.at(doomed.address).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("endless", "Hello");
+    assert_eq!(
+        there.put(&format!("/v1/runs/{run}"), &start).await.status,
+        201
+    );
+    let mut events = there.follow(run, 0).await;
+    while events.event().await.unwrap()["cursor"].as_i64().unwrap() < 30 {}
+    drop(doomed);
+
+    assert_eq!(device.ended(run).await["state"], "interrupted");
+    let end = device.follow(run, 30).await.events().await;
+    assert_eq!(end[0]["event"]["state"], "interrupted");
+    // The text up to the last save is there, and nothing was sent again.
+    assert!(text_of(&chat.read(&device, reply).await).starts_with(&words(10)));
+    assert_eq!(replies(&upstream), 1);
+    // The chat takes the next message.
+    let mut again = start;
+    again["store"].as_object_mut().unwrap().remove("new_chat");
+    again["store"]["records"] = json!([]);
+    again["store"]["reply"]["record_id"] = json!(Uuid::now_v7());
+    again["model"] = "quick".into();
+    let next = device
+        .put(&format!("/v1/runs/{}", Uuid::now_v7()), &again)
+        .await;
+    assert_eq!(next.status, 201);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_lost_stream_goes_on_after_its_cursor(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("slow", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let mut text = String::new();
+    let mut cursor = 0;
+    // Reads a few events per connection, as on a bad network.
+    'run: loop {
+        let mut stream = device.follow(run, cursor).await;
+        for _ in 0..12 {
+            let item = stream.event().await.unwrap();
+            assert!(item["cursor"].as_u64().unwrap() > cursor);
+            cursor = item["cursor"].as_u64().unwrap();
+            match item["event"]["type"].as_str().unwrap() {
+                "snapshot" => text = text_of(&item["event"]),
+                "text" => text += item["event"]["text"].as_str().unwrap(),
+                "end" => break 'run,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(text, words(100));
+    let stored = chat.read(&device, reply).await;
+    assert_eq!(text_of(&stored), text);
+    assert_eq!(stored["run"]["cursor"], cursor);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reply_is_continued_from_the_revision_the_client_names(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, mut start) = chat.first_run("quick", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    device.ended(run).await;
+    // A later client adds a part this version does not know.
+    let stored = chat.stored(&device, reply).await;
+    let revision = stored["revision"].as_i64().unwrap() + 1;
+    let mut content = chat.open(&stored).unwrap();
+    let later = json!({ "type": "later", "kept": true });
+    content["value"]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, later.clone());
+    let write = json!({ "revision": revision, "ciphertext": chat.seal(reply, revision, &content) });
+    let path = format!("/v1/chats/{}/records/{reply}", chat.id);
+    assert_eq!(device.put(&path, &write).await.status, 204);
+
+    let store = start["store"].as_object_mut().unwrap();
+    store.remove("new_chat");
+    store.insert("records".into(), json!([]));
+    store["reply"]["append"] = true.into();
+    store["reply"]["base_revision"] = (revision - 1).into();
+    let second = Uuid::now_v7();
+    let stale = device.put(&format!("/v1/runs/{second}"), &start).await;
+    assert_eq!(stale.status, 409);
+    assert_eq!(stale.json().await["current"]["revision"], revision);
+
+    start["store"]["reply"]["base_revision"] = revision.into();
+    assert_eq!(
+        device
+            .put(&format!("/v1/runs/{second}"), &start)
+            .await
+            .status,
+        201
+    );
+    device.ended(second).await;
+    let continued = chat.read(&device, reply).await;
+    assert_eq!(continued["parts"][0], later);
+    assert_eq!(text_of(&continued), words(5).repeat(2));
+    assert_eq!(continued["responses"].as_array().unwrap().len(), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_service_writes_a_reply_in_progress(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("endless", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let write = json!({ "revision": 2, "ciphertext": chat.seal(reply, 2, &json!({})) });
+    let path = format!("/v1/chats/{}/records/{reply}", chat.id);
+    assert_eq!(
+        device.put(&path, &write).await.json().await["error"]["kind"],
+        "busy"
+    );
+    // A second run in the same chat has to wait too.
+    let (other, _, mut start) = chat.first_run("quick", "Hello");
+    start["store"].as_object_mut().unwrap().remove("new_chat");
+    let refused = device.put(&format!("/v1/runs/{other}"), &start).await;
+    assert_eq!(refused.json().await["error"]["kind"], "busy");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_model_call_keeps_its_text_and_repeats_no_upstream_text(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    for (model, kind, text) in [
+        ("broken", "service", words(5)),
+        ("poor", "quota", String::new()),
+    ] {
+        let chat = ChatOnDevice::new(&device);
+        let (run, reply, start) = chat.first_run(model, "Hello");
+        device.put(&format!("/v1/runs/{run}"), &start).await;
+        let end = device.ended(run).await;
+        assert_eq!(end["state"], "failed");
+        assert_eq!(end["error"], kind);
+        let stored = chat.read(&device, reply).await;
+        assert_eq!(stored["status"], "error");
+        assert_eq!(stored["error"]["kind"], kind);
+        assert!(!stored["error"].to_string().contains("PLANTED"));
+        assert_eq!(text_of(&stored), text);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reply_says_how_the_model_finished(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    for (reason, state, truncated, told) in [
+        ("stop", "done", false, None),
+        ("length", "done", true, None),
+        ("content_filter", "done", false, Some("content_filter")),
+        ("a_new_reason", "done", false, Some("a_new_reason")),
+        ("error", "failed", false, None),
+    ] {
+        let chat = ChatOnDevice::new(&device);
+        let (run, reply, start) = chat.first_run(&format!("finish:{reason}"), "Hello");
+        device.put(&format!("/v1/runs/{run}"), &start).await;
+        let events = device.follow(run, 0).await.events().await;
+        let event = |kind: &str| {
+            events
+                .iter()
+                .map(|item| &item["event"])
+                .find(|event| event["type"] == kind)
+        };
+        assert_eq!(event("end").unwrap()["state"], state, "{reason}");
+        let stored = chat.read(&device, reply).await;
+        // The text stays whatever the reason.
+        assert_eq!(text_of(&stored), words(5), "{reason}");
+        assert_eq!(stored["finishReason"].as_str(), told);
+        assert_eq!(stored["truncated"] == true, truncated);
+        if state == "failed" {
+            assert_eq!(event("finish"), None);
+            assert_eq!(stored["error"]["kind"], "service");
+        } else {
+            let finish = event("finish").unwrap();
+            assert_eq!(finish["reason"].as_str(), told);
+            assert_eq!(finish["truncated"], truncated);
+            assert_eq!(
+                event("end").unwrap()["usage"],
+                stored["responses"][0]["usage"]
+            );
+            assert_eq!(event("end").unwrap()["usage"]["outputTokens"], 7);
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn moved_or_edited_ciphertext_fails(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("quick", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    device.ended(run).await;
+    let stored = chat.stored(&device, reply).await;
+    assert!(chat.open(&stored).is_some());
+    let mut elsewhere = stored.clone();
+    elsewhere["id"] = json!(Uuid::now_v7());
+    assert!(chat.open(&elsewhere).is_none());
+    let mut older = stored.clone();
+    older["revision"] = 1.into();
+    assert!(chat.open(&older).is_none());
+
+    // The operator edits the stored reply: the service refuses to go on with it.
+    sqlx::query("update records set ciphertext = set_byte(ciphertext, 40, get_byte(ciphertext, 40) # 1) where id = $1")
+        .bind(reply)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let edited = chat.stored(&device, reply).await;
+    assert!(chat.open(&edited).is_none());
+    let mut next = start.clone();
+    let store = next["store"].as_object_mut().unwrap();
+    store.remove("new_chat");
+    store.insert("records".into(), json!([]));
+    store["reply"]["append"] = true.into();
+    store["reply"]["base_revision"] = edited["revision"].clone();
+    let refused = device
+        .put(&format!("/v1/runs/{}", Uuid::now_v7()), &next)
+        .await;
+    assert_eq!(refused.status, 400);
+
+    // A message sealed for another place never becomes part of a chat.
+    let (run, _, mut start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    start["store"]["records"][0]["id"] = json!(Uuid::now_v7());
+    assert_eq!(
+        device.put(&format!("/v1/runs/{run}"), &start).await.status,
+        400
+    );
+    assert_eq!(replies(&upstream), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_devices_converge(pool: PgPool) {
+    let (upstream, _home, laptop) = setup(&pool).await;
+    let elsewhere = Instance::start(&upstream, &pool).await;
+    let phone = laptop.at(elsewhere.address).await;
+    let chat = ChatOnDevice::new(&laptop);
+    let chat_path = format!("/v1/chats/{}", chat.id);
+    let summary = format!("{chat_path}/records/{}", chat.id);
+    let write = |revision: i64, title: &str| json!({ "revision": revision, "ciphertext": chat.seal(chat.id, revision, &json!({ "title": title })) });
+
+    // The phone waits at the other instance and hears of the new chat at once.
+    let waiting = {
+        let phone = phone.clone();
+        tokio::spawn(async move { phone.changes("wait=30").await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(laptop.put(&chat_path, &chat.created()).await.status, 204);
+    let heard = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(heard["chats"][0]["id"], chat.id.to_string());
+
+    // Both write the same revision: one is told, merges and writes the next.
+    let (first, second) = (write(1, "laptop"), write(1, "phone"));
+    let (a, b) = tokio::join!(laptop.put(&summary, &first), phone.put(&summary, &second));
+    let mut statuses = [a.status, b.status];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [204, 409]);
+    let refusal = if a.status == 409 { a } else { b }.json().await;
+    assert!(chat.open(&refusal["current"]).is_some());
+    assert_eq!(phone.put(&summary, &write(2, "merged")).await.status, 204);
+    let (seen, also) = (laptop.changes("").await, phone.changes("").await);
+    assert_eq!(seen, also);
+    assert_eq!(chat.open(&seen["records"][0]).unwrap()["title"], "merged");
+
+    // A deletion on one device reaches the other and leaves no content.
+    let blob = format!("{chat_path}/blobs/{}", Uuid::now_v7());
+    assert_eq!(laptop.send("PUT", &blob, b"sealed image").await.status, 204);
+    assert_eq!(phone.get(&blob).await.bytes().await, b"sealed image");
+    assert_eq!(laptop.send("DELETE", &chat_path, b"").await.status, 204);
+    let after = phone.changes(&format!("after={}", seen["cursor"])).await;
+    assert_eq!(after["chats"][0]["deleted"], true);
+    assert!(after["chats"][0].get("wrapped_key").is_none());
+    let left: i64 = sqlx::query_scalar(
+        "select (select count(*) from records) + (select count(*) from blobs) + (select sum(stored_bytes)::bigint from accounts)
+           - (select sum(octet_length(wrapped)) from key_wraps)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(phone.put(&summary, &write(3, "back")).await.status, 404);
+    assert_eq!(phone.put(&chat_path, &chat.created()).await.status, 409);
+}
+
+#[sqlx::test(migrations = false)]
+async fn deleting_a_chat_stops_its_run_on_another_instance(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let elsewhere = Instance::start(&upstream, &pool).await;
+    let other = device.at(elsewhere.address).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, _, start) = chat.first_run("endless", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let deleted = other
+        .send("DELETE", &format!("/v1/chats/{}", chat.id), b"")
+        .await;
+    assert_eq!(deleted.status, 204);
+    until("the model stops", || {
+        upstream.calls.lock().unwrap().abandoned == 1
+    })
+    .await;
+    let records: i64 = sqlx::query_scalar("select count(*) from records")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(records, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let elsewhere = Instance::start(&upstream, &pool).await;
+    let other = device.at(elsewhere.address).await;
+    for model in ["quick", "endless"] {
+        let chat = ChatOnDevice::new(&device);
+        let (run, _, start) = chat.first_run(model, "Hello");
+        device.put(&format!("/v1/runs/{run}"), &start).await;
+        if model == "quick" {
+            device.ended(run).await;
+        }
+        let mut follower = device.follow(run, 0).await;
+        let first = follower.event().await.unwrap();
+        assert_ne!(first["event"]["type"], "end");
+        let path = format!("/v1/chats/{}", chat.id);
+        assert_eq!(other.send("DELETE", &path, b"").await.status, 204);
+        // At once, whether or not the instance has heard of it.
+        let events = device.follow(run, 0).await.events().await;
+        assert_eq!(events.len(), 1, "{model}: {events:?}");
+        assert_eq!(events[0]["event"]["type"], "end");
+        // Who was reading is told that it is over.
+        let rest = tokio::time::timeout(Duration::from_secs(5), follower.events());
+        let last = rest.await.expect("the follower ends").pop().unwrap();
+        assert_eq!(last["event"]["type"], "end");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("endless", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    // As after a pause of the whole machine. A device may write from now on.
+    let revision: i64 = sqlx::query_scalar(
+        "with expired as (update runs set lease_until = now() - interval '1 second')
+         select revision from records where id = $1",
+    )
+    .bind(reply)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut stored = revision;
+    let path = format!("/v1/chats/{}/records/{reply}", chat.id);
+    let mine = json!({ "version": 1, "value": { "mine": true } });
+    loop {
+        // A save may have been under way.
+        let next = stored + 1;
+        let write = json!({ "revision": next, "ciphertext": chat.seal(reply, next, &mine) });
+        let answer = device.put(&path, &write).await;
+        if answer.status == 204 {
+            break;
+        }
+        stored = answer.json().await["current"]["revision"].as_i64().unwrap();
+    }
+    until("the model stops", || {
+        upstream.calls.lock().unwrap().abandoned == 1
+    })
+    .await;
+    assert_eq!(device.ended(run).await["state"], "interrupted");
+    let end = device.follow(run, 0).await.events().await.pop().unwrap();
+    assert_eq!(end["event"]["state"], "interrupted");
+    assert_eq!(chat.read(&device, reply).await["mine"], true);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_needs_a_chat_that_exists(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let path = format!("/v1/chats/{}", chat.id);
+    let (run, _, mut start) = chat.first_run("quick", "Hello");
+    let store = start["store"].as_object_mut().unwrap();
+    store.remove("new_chat");
+    store.insert("records".into(), json!([]));
+    let run = format!("/v1/runs/{run}");
+    assert_eq!(device.put(&run, &start).await.status, 404);
+    device.put(&path, &chat.created()).await;
+    device.send("DELETE", &path, b"").await;
+    assert_eq!(device.put(&run, &start).await.status, 404);
+    let rows: i64 =
+        sqlx::query_scalar("select (select count(*) from records) + (select count(*) from runs)")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((rows, replies(&upstream)), (0, 0));
+}
+
+#[sqlx::test(migrations = false)]
+async fn limits_hold_for_runs_too(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let start_run = async |start: &Value| {
+        let answer = device
+            .put(&format!("/v1/runs/{}", Uuid::now_v7()), start)
+            .await;
+        (answer.status, answer.json().await["error"]["kind"].clone())
+    };
+    // A temporary reply that would stay in memory.
+    let part = json!({ "type": "text", "text": "x".repeat(1024 * 1024) });
+    let temporary = json!({
+        "model": "quick",
+        "messages": [{ "role": "user", "content": "Hello" }],
+        "parts": [part],
+    });
+    assert_eq!(start_run(&temporary).await, (413, json!("tooLarge")));
+    // A wrapped key of any size.
+    let chat = ChatOnDevice::new(&device);
+    let (_, _, mut start) = chat.first_run("quick", "Hello");
+    start["store"]["new_chat"]["wrapped_key"] = json!(BASE64.encode([1; 2000]));
+    assert_eq!(start_run(&start).await, (400, json!("invalidRequest")));
+    // No model is called for a reply that could not be stored.
+    let (_, _, start) = chat.first_run("quick", "Hello");
+    sqlx::query("update accounts set stored_bytes = 2147483648 - 1000000")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(start_run(&start).await, (413, json!("storageFull")));
+    assert_eq!(replies(&upstream), 0);
+    sqlx::query("update accounts set stored_bytes = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Keys count as stored, and are taken off again.
+    let stored_bytes = async || {
+        let session = device.get("/v1/session").await.json().await;
+        session["stored_bytes"].as_i64().unwrap()
+    };
+    let other = format!("/v1/chats/{}", Uuid::now_v7());
+    device.put(&other, &chat.created()).await;
+    assert_eq!(stored_bytes().await, 60);
+    device.send("DELETE", &other, b"").await;
+    assert_eq!(stored_bytes().await, 0);
+
+    // A reply is cut off where its record is full, however it is written.
+    let (run, reply, start) = chat.first_run("noisy", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    device.ended(run).await;
+    let sealed = chat.stored(&device, reply).await;
+    let size = sealed["ciphertext"].as_str().unwrap().len() / 4 * 3;
+    assert!((300_000..1024 * 1024).contains(&size), "{size}");
+    assert_eq!(chat.open(&sealed).unwrap()["value"]["truncated"], true);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_message_that_is_nested_too_deep_starts_nothing(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    let path = format!("/v1/runs/{run}");
+    let nested = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    for messages in [
+        format!(r#"[{{"role":"user","content":{nested}}}]"#),
+        r#"[{"content":"no role"}]"#.into(),
+        "[]".into(),
+        "{}".into(),
+    ] {
+        let body = start
+            .to_string()
+            .replace(&start["messages"].to_string(), &messages);
+        assert_eq!(device.send("PUT", &path, body.as_bytes()).await.status, 400);
+    }
+    assert_eq!(device.get(&path).await.status, 404);
+    assert_eq!(replies(&upstream), 0);
+    // The id is still good, and once known it is answered whatever comes with it.
+    assert_eq!(device.put(&path, &start).await.status, 201);
+    assert_eq!(device.put(&path, &json!("nonsense")).await.status, 200);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_event_without_an_end_is_not_collected(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("flood", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let end = device.ended(run).await;
+    assert_eq!(
+        (&end["state"], &end["error"]),
+        (&json!("failed"), &json!("service"))
+    );
+    assert_eq!(chat.read(&device, reply).await["status"], "error");
+    until("the connection closes", || {
+        upstream.calls.lock().unwrap().abandoned == 1
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn keys_rotate_as_a_whole(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    device
+        .put(&format!("/v1/chats/{}", chat.id), &chat.created())
+        .await;
+    let recovery = wrap("recovery", b"secret");
+    let keys = |chat_keys: Value| json!({ "wraps": [recovery], "chat_keys": chat_keys });
+    let rewrapped = BASE64.encode([2; 60]);
+    // A chat that is left out would be lost.
+    assert_eq!(device.put("/v1/keys/2", &keys(json!({}))).await.status, 409);
+    let complete = keys(json!({ chat.id.to_string(): rewrapped }));
+    assert_eq!(device.put("/v1/keys/2", &complete).await.status, 204);
+    assert_eq!(device.put("/v1/keys/2", &complete).await.status, 409);
+    let changes = device.changes("").await;
+    assert_eq!(changes["chats"][0]["wrapped_key"], rewrapped);
+    assert_eq!(changes["chats"][0]["key_version"], 2);
+
+    let path = format!("/v1/keys/2/wraps/{}", recovery["id"].as_str().unwrap());
+    let remove = |secret: &[u8]| json!({ "removal_secret": BASE64.encode(secret) }).to_string();
+    let wrong = device
+        .send("DELETE", &path, remove(b"wrong").as_bytes())
+        .await;
+    assert_eq!(wrong.status, 403);
+    let last = device
+        .send("DELETE", &path, remove(b"secret").as_bytes())
+        .await;
+    assert_eq!(last.status, 409);
+    let next = wrap("recovery", b"next");
+    let next_path = format!("/v1/keys/2/wraps/{}", next["id"].as_str().unwrap());
+    assert_eq!(device.put(&next_path, &next).await.status, 204);
+    let removed = device
+        .send("DELETE", &path, remove(b"secret").as_bytes())
+        .await;
+    assert_eq!(removed.status, 204);
+    assert_eq!(
+        device.get("/v1/keys").await.json().await["wraps"],
+        json!([next])
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
+    let (upstream, _home, alice) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&alice);
+    let (run, _, start) = chat.first_run("quick", "Hello");
+    alice.put(&format!("/v1/runs/{run}"), &start).await;
+    alice.ended(run).await;
+    // Another user, and the same user id at the other issuer.
+    for (issuer, credential) in [("redpill", "sk-bob"), ("phala", "sk-alice")] {
+        let other = Device::new(alice.instance, issuer, credential).await;
+        assert_ne!(other.account, alice.account);
+        assert_eq!(other.changes("").await["records"], json!([]));
+        assert_eq!(other.get(&format!("/v1/runs/{run}")).await.status, 404);
+    }
+    for (issuer, credential, status) in [
+        ("phala", "sk-manual", 403),
+        ("redpill", "wrong", 401),
+        ("elsewhere", "sk-alice", 401),
+    ] {
+        let stranger = Device::stranger(alice.instance, issuer, credential).await;
+        assert_eq!(
+            stranger.get("/v1/session").await.status,
+            status,
+            "{credential}"
+        );
+    }
+    assert_eq!(alice.send("DELETE", "/v1/account", b"").await.status, 204);
+    assert_eq!(alice.get("/v1/changes").await.status, 404);
+    assert_eq!(replies(&upstream), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sealed_request_is_served_once_and_nothing_is_served_unsealed(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let now = SystemTime::now();
+    let (sealed, request) = device.seal("GET", "/v1/session", b"", now).await;
+    let first = Device::open(device.post(sealed.clone()).await, &request).await;
+    assert_eq!(first.status, 200);
+    let again = Device::open(device.post(sealed.clone()).await, &request).await;
+    assert_eq!(again.status, 409);
+
+    let old = now - Duration::from_secs(400);
+    let (late, request) = device.seal("GET", "/v1/session", b"", old).await;
+    assert_eq!(
+        Device::open(device.post(late).await, &request).await.status,
+        400
+    );
+
+    // Another instance has another key.
+    let elsewhere = Instance::start(&upstream, &pool).await;
+    let other = device.at(elsewhere.address).await;
+    let refused = other.post(sealed).await;
+    assert_eq!(refused.status(), 400);
+    assert!(refused.text().await.unwrap().contains("#ohttp-key"));
+
+    let plain = reqwest::Client::builder().no_proxy().build().unwrap();
+    let unsealed = plain
+        .get(format!("http://{}/v1/session", device.instance))
+        .bearer_auth("sk-alice")
+        .header("x-issuer", "redpill");
+    assert_eq!(unsealed.send().await.unwrap().status(), 404);
+}
+
+#[derive(Clone, Default)]
+struct Lines(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Everything any part of the process logs, at the finest level.
+fn logged() -> Lines {
+    static LINES: OnceLock<Lines> = OnceLock::new();
+    LINES
+        .get_or_init(|| {
+            let lines = Lines::default();
+            let writer = lines.clone();
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || writer.clone())
+                .init();
+            lines
+        })
+        .clone()
+}
+
+#[sqlx::test(migrations = false)]
+async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
+    let logged = logged();
+    let (_, _home, device) = setup(&pool).await;
+    let device = Device::new(device.instance, "redpill", "sk-planted-credential").await;
+    device.set_first_key().await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, _, start) = chat.first_run("quick", "a planted question");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    device.ended(run).await;
+    // A temporary chat, and requests that fail.
+    let temporary = Uuid::now_v7();
+    let mut secret = start.clone();
+    secret.as_object_mut().unwrap().remove("store");
+    assert_eq!(
+        device
+            .put(&format!("/v1/runs/{temporary}"), &secret)
+            .await
+            .status,
+        201
+    );
+    let events = device.follow(temporary, 0).await.events().await;
+    assert!(events.last().unwrap()["event"].get("revision").is_none());
+    let bad = json!({ "model": 1, "messages": "a planted question" });
+    let refused = device
+        .put(&format!("/v1/runs/{}", Uuid::now_v7()), &bad)
+        .await;
+    assert!(!refused.json().await.to_string().contains("planted"));
+
+    let mut stored = String::new();
+    for table in ["accounts", "key_wraps", "chats", "records", "blobs", "runs"] {
+        let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "select t::text from {table} t"
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        stored += &rows.join("\n");
+    }
+    assert!(stored.contains(&run.to_string()), "the rows were read");
+    let logs = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("/v1/runs/{run}/events"), "the log was read");
+    let secrets = [
+        b"planted question".as_slice(),
+        b"planted title",
+        b"word1 word2",
+        b"sk-planted-credential",
+        &chat.key,
+    ];
+    for secret in secrets {
+        for form in [
+            String::from_utf8_lossy(secret).into_owned(),
+            hex::encode(secret),
+            BASE64.encode(secret),
+        ] {
+            assert!(!stored.contains(&form), "stored: {form}");
+            assert!(!logs.contains(&form), "logged: {form}");
+        }
+    }
+}

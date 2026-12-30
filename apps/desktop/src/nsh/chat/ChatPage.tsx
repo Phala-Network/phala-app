@@ -1,7 +1,8 @@
-import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { announce, cleanup, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
-import { noticeAbove, noticeField, notify } from "../ui/Notifications";
+import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
+import { announceReply } from "./announce-reply";
 import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
 import { takeQuestions } from "./AskWindow";
@@ -102,12 +103,7 @@ export function ChatPage(props: {
     void receive(store, { files: [...files], uris: [] });
   }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
-  takeQuestions((question) => {
-    const { sent, ends, show } = store.ask(question);
-    const open = () => { endEditing(); show(); navigation.openChat(); };
-    if (!ends) open();
-    else notify(t(sent ? "ask.sent" : "ask.waiting"), sent ? "success" : "neutral", { label: t("common.open"), onPress: open });
-  });
+  takeQuestions({ store, open: (chat) => { endEditing(); store.engine.select(chat); navigation.openChat(); } });
   followNotices(store, () => { endEditing(); navigation.openChat(); props.show?.(); });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },
@@ -127,17 +123,7 @@ export function ChatPage(props: {
     offerCodeInTime(props.vault, () => savingCode.set(true));
   }
 
-  // The end of a reply is silent for who does not see it.
-  let before = { id: "", streaming: false };
-  effect(() => {
-    const now = { id: selected().id, streaming: store.streaming() };
-    if (now.id === before.id && now.streaming !== before.streaming) {
-      const reply = untracked(() => store.messages().at(-1));
-      const status = reply?.role === "assistant" ? reply.status : undefined;
-      announce(t(now.streaming ? "announce.writing" : status === "done" ? "announce.done" : status === "stopped" ? "message.stopped" : "announce.ended"));
-    }
-    before = now;
-  });
+  announceReply(() => selected().id, () => store.messages().at(-1));
 
   const list = () => <>
     <ConversationList store={store} wide={wide()} onRename={rename} onMove={moving.set} onProject={(chosen) => project.set({ project: chosen })}

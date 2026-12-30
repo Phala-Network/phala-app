@@ -1,22 +1,28 @@
-import { announce, platform, signal, Storage, Text, View, type InputRef } from "nsh";
+import { announce, keyboardFrame, platform, Scroll, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
+import { DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
+import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
+import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
+import { turnSearchOn } from "./WebSearch";
 import type { ComposerDraft } from "./unsent";
 
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
 const LONG_PASTE = 4000;
 const UNKEPT = "chat.draftsUnkept";
+/** The height that the field needs beside files and notes: header, one row of files, field, buttons. */
+const ROOMY = 280;
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
 export interface Incoming {
@@ -29,6 +35,8 @@ const problems = signal<readonly string[]>([]);
 
 /** One file at a time, so that each knows the room that is left and only one is unpacked in memory. */
 let queue = Promise.resolve();
+
+const projectSize = (store: ChatStore) => textSizeOf(store.project() ?? { files: [] });
 
 const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length + reading.length;
 
@@ -49,7 +57,7 @@ export async function addAttachments(store: ChatStore, choose: (limit: number) =
       queue = queue.then(async () => {
         if (abort.signal.aborted) return;
         const result = await readSource(source, {
-          signal: abort.signal, room: roomFor(store.unsent.draft().attachments, store.selectedModel()), readPdf: store.readPdf,
+          signal: abort.signal, room: roomFor(store.unsent.draft().attachments, store.selectedModel(), projectSize(store)), readPdf: store.readPdf,
           onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
         });
         if (typeof result === "string") { end(); add(result); }
@@ -135,13 +143,28 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     for (let number = 2; names.includes(name); number++) name = `${t("paste.name")} ${number}.txt`;
     return name;
   };
+  const dictate = () => void store.dictation.start((spoken, proven) => {
+    if (!spoken) return notify(t("dictation.empty"), "neutral");
+    // Chinese has no spaces between sentences.
+    const value = `${text()}${/[^\s\u3000-\u9fff\uff00-\uffef]$/.test(text()) ? " " : ""}${spoken}`;
+    setText(value);
+    announce(t("dictation.added"));
+    if (!proven) notify(t("dictation.unproven"), "neutral");
+    if (platform.desktop) requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
+  });
+  const canSearch = () => store.searches(store.model());
+  const searches = () => Boolean(store.selected().search) && canSearch();
   const reading = () => props.editing ? [] : store.unsent.draft().reading;
+  /** A phone on its side with the keyboard up has room for the field alone. The rest is back when the keyboard goes. */
+  const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pb-3 pt-1">
-      <Blocker store={store} attachments={attachments()} />
-      <Queue store={store} />
+      <If when={!cramped()}>
+        <Blocker store={store} attachments={attachments()} />
+        <Queue store={store} />
+      </If>
       <View class="gap-1 rounded-3xl border border-input bg-card p-1.5 shadow-xs" classList={{ "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
@@ -149,14 +172,14 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
-        <If when={attachments().length + reading().length}>
-          <View class="flex-row flex-wrap gap-2 px-2 pt-2">
+        <If when={!cramped() && attachments().length + reading().length}>
+          <Scroll horizontal keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => remove(item().id)}
                 onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />}
             </Each>
             <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
-          </View>
+          </Scroll>
         </If>
         <MessageInput
           ref={input}
@@ -178,17 +201,28 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
         <Each of={wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
         </Each>
+        <If when={!store.dictation.state()} else={<DictationBar dictation={store.dictation} />}>
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
             <ActionMenu placement="top" label={t("composer.attach")} class="size-9 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
               sections={[{ actions: [
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
                 { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, pickFiles) },
-              ] }]}>
+              ] }, ...(store.features().search ? [{ actions: [
+                { label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe", disabled: !canSearch(), onSelect: () => searches() ? store.engine.setSearch(false) : void turnSearchOn(store) },
+              ] }] : [])]}>
               <Icon source={icons.plus} />
             </ActionMenu>
           </If>
+          <If when={searches() && !props.editing}>
+            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => store.engine.setSearch(false)}
+              class="h-9 min-w-9 pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-full bg-success/10 px-2.5 hover:bg-success/20">
+              <Icon source={icons.globe} color={toneColor("success")} />
+              <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
+            </PressTarget>
+          </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
+          <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>
           <If when={store.streaming() && !props.editing?.queued}>
             <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); }} />
           </If>
@@ -196,6 +230,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
           </If>
         </View>
+        </If>
       </View>
     </View>
   );
@@ -219,7 +254,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone") };
     }
     // The files were cut for the model chosen when they were added. Another may read less.
-    if (state === "verified" && props.attachments.length && roomFor(props.attachments, store.selectedModel()) < 0) {
+    if (state === "verified" && (props.attachments.length || projectSize(store)) && roomFor(props.attachments, store.selectedModel(), projectSize(store)) < 0) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }
     if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };

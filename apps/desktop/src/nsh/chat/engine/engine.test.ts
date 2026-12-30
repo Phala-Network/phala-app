@@ -84,7 +84,7 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
   const known = (id: string) => runs.find(({ turn }) => turn.id === id);
   const transport: ChatTransport = {
     verify: async (_signal, report) => { await verify(); report(proof); },
-    listModels: async () => [],
+    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }),
     async start(turn) {
       const failure = failures.shift();
       if (failure && failure.kind !== "network") throw failure;
@@ -568,7 +568,7 @@ test("a refused Continue leaves the reply as it was, ready to go on", async () =
 
 test("a crowded service is asked again after the time it names, and the count of a temporary reply comes with its end", async () => {
   const { engine, requests, last } = await ready();
-  engine.create(true);
+  engine.create({ temporary: true });
   engine.send({ text: "Hi" }, "m");
   await settle();
   const [run] = requests;
@@ -590,7 +590,7 @@ test("a crowded service is asked again after the time it names, and the count of
 
 test("a temporary reply whose text is gone is interrupted, not complete", async () => {
   const { engine, requests, last } = await ready();
-  engine.create(true);
+  engine.create({ temporary: true });
   engine.send({ text: "one" }, "m");
   await settle();
   requests[0]!.push({ type: "text", text: "Half" });
@@ -777,7 +777,7 @@ test("a temporary chat never reaches storage, gets no title, and is gone once le
   const { engine, requests, cancelled, conversation, answer } = await ready({
     storage: { ...memory, write: (record) => { written.push(record.data); return memory.write(record); } },
   });
-  engine.create(true);
+  engine.create({ temporary: true });
   engine.send({ text: "between us" }, "m");
   await settle();
   await answer("sure");
@@ -786,7 +786,7 @@ test("a temporary chat never reaches storage, gets no title, and is gone once le
   const { id } = conversation();
   engine.send({ text: "and this" }, "m");
   await settle();
-  expect(toJson(engine.state().conversations, 0)).not.toContain("between us");
+  expect(toJson(engine.state().conversations, [], 0)).not.toContain("between us");
   engine.create();
   await engine.saved();
   expect(written).toEqual([]);
@@ -926,7 +926,7 @@ test("an export holds the shown path as Markdown, and every version as JSON", as
   await settle();
   await answer("Hello again");
   expect(toMarkdown(conversation(), { modelName: () => "Model", you: "You", attached: (name) => `Attached: ${name}` })).toBe("# A short title\n\n## You\n\n> Attached: notes.txt\n\nHi\n\n## Model\n\nHello again\n");
-  const exported = JSON.parse(toJson(engine.state().conversations, 0));
+  const exported = JSON.parse(toJson(engine.state().conversations, [], 0));
   expect([exported.version, exported.conversations[0].messages.length]).toEqual([1, 3]);
 });
 
@@ -955,7 +955,7 @@ test("an event stream is read whatever its chunks and line ends", async () => {
 
 test("the catalog's text models are listed with their limits", () => {
   expect(chatModels({ data: [
-    { id: "a", name: "A", input_modalities: ["text", "image"], context_length: 100, max_output_length: 0 },
+    { id: "a", name: "A", input_modalities: ["text", "image"], context_length: 100, max_output_length: 0, supported_features: ["tools"] },
     { id: "b", supported_endpoints: ["/v1/embeddings"] },
-  ] })).toEqual([{ id: "a", name: "A", description: undefined, acceptsImages: true, contextLength: 100, maxOutput: undefined }]);
+  ] })).toEqual([{ id: "a", name: "A", description: undefined, acceptsImages: true, takesTools: true, contextLength: 100, maxOutput: undefined }]);
 });

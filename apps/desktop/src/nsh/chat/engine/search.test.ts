@@ -1,0 +1,85 @@
+// Web search: what a reply keeps of it, and when a chat asks for it.
+import { expect, test } from "nsh/test";
+import { createChatEngine } from "./engine";
+import { toMarkdown } from "./history";
+import { citeSources } from "./markdown";
+import { applyEvent, beginRun, receiptsToCheck, weakest } from "./reply";
+import { memoryStorage, memoryValues } from "./storage";
+import { decode } from "./stored";
+import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type Conversation, type ReplyEvent, type Source, type Turn } from "./types";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const source: Source = { n: 1, url: "https://example.com/a", title: "A" };
+const blank: AssistantMessage = {
+  role: "assistant", id: "a", parentId: "u", createdAt: 0, model: "m", status: "streaming", parts: [], responses: [],
+  run: { id: "", cursor: 0, at: 0, state: "open" },
+};
+const replyOf = (...events: ReplyEvent[]) =>
+  events.map((event, index) => ({ cursor: index + 1, at: index, event })).reduce(applyEvent, beginRun(blank, { id: "r", startedAt: 0 }));
+
+const searched: ReplyEvent[] = [
+  { type: "search", query: "tides" }, { type: "receipt", receipt: { call: 1 } }, { type: "sources", sources: [source] },
+];
+const written: ReplyEvent[] = [{ type: "text", text: "High at six[1]." }, { type: "finish", truncated: false }];
+
+test("a reply keeps each query with what came of it, and a receipt for each call of the model", () => {
+  const reply = replyOf(...searched, ...written, { type: "receipt", receipt: { call: 2 } }, { type: "end", state: "done" });
+  expect(reply.parts).toEqual([{ type: "search", query: "tides", shortened: undefined, sources: [source], error: undefined }, { type: "text", text: "High at six[1]." }]);
+  expect(receiptsToCheck(reply)).toEqual([{ call: 1 }, { call: 2 }]);
+  expect(weakest(reply.responses, [{ state: "verified" }, { state: "verified" }])).toEqual({ state: "verified" });
+});
+
+test("a reply with a call that has no receipt is not proven", () => {
+  const reply = replyOf(...searched, ...written, { type: "end", state: "done" });
+  expect(weakest(reply.responses, [{ state: "verified" }])).toBe(undefined);
+});
+
+test("a snapshot stands for the receipts before it as well", () => {
+  const whole = replyOf(...searched, ...written);
+  const events = [
+    { cursor: 4, at: 3, event: { type: "snapshot" as const, parts: whole.parts, responses: whole.responses } },
+    { cursor: 5, at: 4, event: { type: "finish" as const, truncated: false } },
+    { cursor: 6, at: 5, event: { type: "receipt" as const, receipt: { call: 2 } } },
+  ];
+  const earlier = { ...blank, responses: [{ runId: "before", model: "m", receipt: { call: 0 } }] };
+  expect(events.reduce(applyEvent, beginRun(earlier, { id: "r", startedAt: 0 })).responses.map(({ receipt }) => receipt)).toEqual([{ call: 0 }, { call: 1 }, { call: 2 }]);
+});
+
+test("only a number that names a source becomes a link, and none in code", () => {
+  const link = "[\\[1\\]](<https://example.com/a>)";
+  expect(citeSources("One[1][2] and `x[1]`.\n```\ny[1]\n```\n[1](https://other.example)", [source]))
+    .toBe(`One${link}[2] and \`x[1]\`.\n\`\`\`\ny[1]\n\`\`\`\n[1](https://other.example)`);
+  expect(citeSources("One[1]", [{ ...source, url: "javascript:alert(1)" }])).toBe("One[1]");
+  expect(citeSources("One[1]", [{ ...source, url: "https://example.com/> [x](y)" }])).toBe("One[\\[1\\]](<https://example.com/%3E%20[x](y)>)");
+});
+
+test("an exported chat says what its numbers mean", () => {
+  const chat: Conversation = { id: "c", title: "Tides", createdAt: 0, updatedAt: 0, chosen: {}, messages: [{ ...replyOf(...searched, ...written), parentId: null }] };
+  expect(toMarkdown(chat, { modelName: () => "M", you: "You", attached: (name) => name })).toContain("High at six[1].\n\n- [1] A: <https://example.com/a>");
+});
+
+test("a chat asks for searches only when the user turned them on and the model can, and remembers the choice", async () => {
+  const turns: Turn[] = [];
+  const storage = memoryStorage();
+  const transport: ChatTransport = {
+    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
+    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {}, check: async () => ({ state: "verified" }),
+    start: async (turn) => { turns.push(turn); return { startedAt: 0, created: true }; },
+    follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
+  };
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, searches: (model) => model === "can" });
+  await Promise.all([engine.verify(), engine.load()]);
+  const send = async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); };
+  await send("can");
+  engine.setSearch(true);
+  await send("can");
+  await send("cannot");
+  expect(turns.map(({ search }) => search)).toEqual([undefined, true, undefined]);
+  await engine.saved();
+  const { selectedId } = engine.state();
+  expect(decode<Conversation>((await storage.record(selectedId, selectedId))!.data).search).toBe(true);
+  engine.create();
+  await send("can");
+  expect(turns.at(-1)!.search).toBe(undefined);
+  engine.dispose();
+});

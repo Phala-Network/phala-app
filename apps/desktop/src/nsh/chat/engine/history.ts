@@ -1,6 +1,6 @@
 // Finding, grouping and exporting conversations. All of it runs on this device.
-import { activePath, attachmentsOf, textOf } from "./tree";
-import type { Conversation } from "./types";
+import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
+import type { Conversation, Project } from "./types";
 
 export interface ConversationGroup {
   id: "pinned" | "today" | "yesterday" | "week" | "older";
@@ -71,16 +71,17 @@ export function toMarkdown(conversation: Conversation, { modelName, you, attache
   const sections = activePath(conversation).filter(({ erased }) => !erased).map((message) => {
     const files = attachmentsOf(message).map(({ name }) => `> ${attached(name)}`).join("\n");
     const heading = message.role === "user" ? you : modelName(message.model);
-    return [`## ${heading}`, files, textOf(message)].filter(Boolean).join("\n\n");
+    return [`## ${heading}`, files, textWithSources(message)].filter(Boolean).join("\n\n");
   });
   return `${[`# ${conversation.title}`, ...sections].join("\n\n")}\n`;
 }
 
 /** Every saved conversation with all its versions, for a backup or another app. */
-export function toJson(conversations: readonly Conversation[], now: number): string {
+export function toJson(conversations: readonly Conversation[], projects: readonly Project[], now: number): string {
   return `${JSON.stringify({
     version: 1,
     exportedAt: new Date(now).toISOString(),
+    projects,
     conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length),
   }, null, 2)}\n`;
 }

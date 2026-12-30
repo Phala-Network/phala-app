@@ -9,6 +9,7 @@ import type { Releases } from "./chat/service/channel";
 import { nativePlatform } from "./chat/service/platform-native";
 import { chatMenu } from "./chat/shortcuts";
 import { nativeSignIn } from "./chat/sign-in-native";
+import { nativeSpeech } from "./chat/speech-native";
 import { api, appearance, report, saveAppearance } from "./session";
 import { start } from "./shell";
 
@@ -16,12 +17,12 @@ export async function startWithService({ address, releases }: { address: string;
   const [host] = await Promise.all([import("chat-host"), restorePreferences()]);
   // `api` is there once the window opens.
   const setup = () => {
-    const { chatSignIn, readPdf, saveFile, sealedValues } = api;
+    const { chatSignIn, microphone, readPdf, saveFile, sealedValues } = api;
     if (!chatSignIn || !sealedValues) throw new Error("The chat needs the desktop app.");
     return {
       address, platform: nativePlatform(host, releases), device: nativeVaultDevice(sealedValues, host),
       accounts: nativeSignIn({ ...api, ...chatSignIn }, sealedValues),
-      host: { saveFile, readPdf: readPdf && pdfReader(readPdf), openDevice: openNativeDevice(sealedValues) },
+      host: { saveFile, readPdf: readPdf && pdfReader(readPdf), speech: microphone && nativeSpeech(microphone), openDevice: openNativeDevice(sealedValues) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, view: (props) => (

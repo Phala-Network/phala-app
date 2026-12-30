@@ -27,6 +27,18 @@ for (const platform of ["ios", "android"] as const) {
   }, 60_000);
 }
 
+test("on its side with the keyboard up, a phone shows the field and not the files above it", async () => {
+  const app = await open(ENTRY, { platform: "android", width: 800, height: 393 });
+  await app.waitFor("id:composer", { timeout: 20_000 });
+  await app.paste("id:composer", { text: "word ".repeat(1000) });
+  await app.waitFor("role:button[Remove Pasted text.txt]");
+  await app.setKeyboardHeight(240);
+  expect(app.shows("role:button[Remove Pasted text.txt]")).toBe(false);
+  expect(app.shows("id:composer")).toBe(true);
+  await app.setKeyboardHeight(0);
+  await app.waitFor("role:button[Remove Pasted text.txt]");
+}, 60_000);
+
 test("the safe answer is at the right on Windows, and at the left on Linux", async () => {
   for (const [platform, buttons] of [["windows", ["Move to the bin", "Delete for good now", "Cancel"]], ["linux", ["Cancel", "Move to the bin", "Delete for good now"]]] as const) {
     const app = await start(platform);

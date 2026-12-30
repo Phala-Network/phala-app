@@ -10,7 +10,8 @@ mod sign_in;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
+    Timing,
 };
 use serde_json::json;
 use sqlx::postgres::PgConnectOptions;
@@ -66,7 +67,9 @@ async fn main() {
                 repo_commit: Some("00".into()),
                 ..SourceProvenance::default()
             },
-            releases: vec![GatewayRelease::parse(gateway_release.to_string().as_bytes()).unwrap()],
+            releases: ReleaseSource::Fixed(vec![
+                GatewayRelease::parse(gateway_release.to_string().as_bytes()).unwrap(),
+            ]),
             // Only the service's own check of the gateway. The client checks all.
             quotes: QuoteCheck::Unsigned,
             issuers: vec![

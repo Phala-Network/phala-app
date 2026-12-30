@@ -249,7 +249,6 @@ test("signs in with Phala as well", async ({ page }) => {
 });
 
 test("a long chat is summarised, and the next question carries the summary", async ({ page }) => {
-  test.fixme(true, "The service does not know `kind` yet, and keeps the summary as an ordinary reply.");
   await setUp(page, newUser());
   await useModel(page, "Small");
   const read = (from) => page.getByText(new RegExp(`I read from: ${from}`));

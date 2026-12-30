@@ -23,7 +23,7 @@ async function saved() {
   const start = async (client: ChatStorage = storage) => {
     const turns: Turn[] = [];
     const transport: ChatTransport = {
-      verify: async (_signal, report) => report(proof), listModels: async () => [], check: async () => ({ state: "verified" }),
+      verify: async (_signal, report) => report(proof), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
       start: async (turn) => {
         turns.push(turn);
         const { chat, records, deleteAt } = turn.store!;

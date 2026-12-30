@@ -1,17 +1,21 @@
 import { batch, cleanup, computed, effect, network, signal, untracked } from "nsh";
+import { createDictation, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createUnsent } from "./unsent";
-import type { ChatModel, ChatState, ChatTransport } from "./engine/types";
+import type { ChatModel, ChatState, ChatTransport, Features } from "./engine/types";
+import { t } from "./i18n";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
 export interface ChatHost {
   /** Saves a file where the user chooses. */
   saveFile?: SaveFile;
   readPdf?: ReadPdf;
+  /** Without it there is no dictation. */
+  speech?: Speech;
   /**
    * Opens this device's encrypted storage for an account, for what the service
    * does not get, such as drafts. Called once at each start of the chat.
@@ -69,6 +73,7 @@ export function createChatStore(options: ChatStoreOptions) {
     device: options.device,
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
+    searches: (model) => untracked(() => searches(model)),
     onStored: (messageId) => unsent.noteStored(messageId),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
@@ -77,6 +82,7 @@ export function createChatStore(options: ChatStoreOptions) {
   publish = state.set;
 
   const models = signal<readonly ChatModel[]>([]);
+  const features = signal<Features>({});
   const lifetime = new AbortController();
   cleanup(() => {
     lifetime.abort();
@@ -89,7 +95,8 @@ export function createChatStore(options: ChatStoreOptions) {
     await engine.verify();
     if (engine.state().channel.state !== "verified") return;
     try {
-      models.set(await options.transport.listModels(lifetime.signal));
+      const [listed, offered] = await Promise.all([options.transport.listModels(lifetime.signal), options.transport.features(lifetime.signal).catch((): Features => ({}))]);
+      batch(() => { models.set(listed); features.set(offered); });
     } catch {
       // The picker keeps what it had; checking again reads them again.
     }
@@ -109,6 +116,9 @@ export function createChatStore(options: ChatStoreOptions) {
   const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
   const messages = computed(() => activePath(selected()));
 
+  const projects = computed(() => [...state().projects].sort((a, b) => a.createdAt - b.createdAt));
+  const project = computed(() => projects().find(({ id }) => id === selected().project));
+
   // A conversation keeps its model. A new one starts with the last choice.
   const preferred = signal(options.model ?? "");
   const picked = signal<Readonly<Record<string, string>>>({});
@@ -125,10 +135,21 @@ export function createChatStore(options: ChatStoreOptions) {
   const selectedModel = computed(() => models().find(({ id }) => id === model()));
 
   const open = () => online() && state().channel.state === "verified";
+  /** Whether this model can search the web, and the service does it. */
+  const searches = (id: string) => Boolean(features().search && models().find((listed) => listed.id === id)?.takesTools);
+
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
     open,
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
+  });
+
+  const dictation = createDictation({
+    speech: options.host?.speech,
+    language: () => t("language.tag"),
+    offered: () => open() && Boolean(features().transcription),
+    transcribe: options.transport.transcribe,
+    check: options.transport.check,
   });
 
   // What was written for a temporary chat goes with it.
@@ -143,6 +164,9 @@ export function createChatStore(options: ChatStoreOptions) {
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
+    projects,
+    /** That of the open chat. */
+    project,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
@@ -160,7 +184,7 @@ export function createChatStore(options: ChatStoreOptions) {
       options.onModelChange?.(id);
     },
     readPdf: options.host?.readPdf,
-    unsent,
+    unsent, dictation, features, searches,
     sendDraft: () => unsent.sendDraft(model()),
     /**
      * Asks in a new chat. What cannot be sent now waits in its message field.

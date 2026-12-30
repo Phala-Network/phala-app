@@ -27,7 +27,7 @@ async function start(chat: Conversation, reply: (turn: Turn) => number | "tooLon
   const ends = new Map<string, number>();
   const transport: ChatTransport = {
     verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
-    listModels: async () => [], cancel: async () => {}, check: async () => ({ state: "verified" }),
+    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {}, check: async () => ({ state: "verified" }),
     async start(turn) {
       turns.push(turn);
       const tokens = reply(turn);

@@ -28,7 +28,10 @@ import eyeOff from "./icons/eye-off.svg";
 import eye from "./icons/eye.svg";
 import fileText from "./icons/file-text.svg";
 import flaskConical from "./icons/flask-conical.svg";
+import folder from "./icons/folder.svg";
+import folderPlus from "./icons/folder-plus.svg";
 import folderLock from "./icons/folder-lock.svg";
+import globe from "./icons/globe.svg";
 import image from "./icons/image.svg";
 import info from "./icons/info.svg";
 import layoutGrid from "./icons/layout-grid.svg";
@@ -99,7 +102,10 @@ export const icons = {
   eyeOff,
   fileText,
   flaskConical,
+  folder,
+  folderPlus,
   folderLock,
+  globe,
   image,
   info,
   keyboard,

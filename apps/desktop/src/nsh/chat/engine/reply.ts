@@ -26,7 +26,7 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
   const next = { ...reply, run: { ...run, cursor, at } };
   switch (event.type) {
     case "snapshot":
-      return { ...next, parts: event.parts };
+      return { ...next, parts: event.parts, responses: event.responses ? [...reply.responses.filter(({ runId }) => runId !== run.id), ...event.responses] : reply.responses };
     case "text": {
       const last = reply.parts.at(-1);
       return { ...next, parts: last?.type === "text"
@@ -41,6 +41,16 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
         ? replaceLast(reply.parts, { ...last, text: last.text + event.text, ms: last.ms + ms })
         : [...reply.parts, { type: "reasoning", text: event.text, ms }] };
     }
+    case "search":
+      return { ...(event.usage ? noteResponse(next, { usage: event.usage }) : next), parts: [...reply.parts, { type: "search", query: event.query, shortened: event.shortened }] };
+    case "sources": {
+      const last = reply.parts.at(-1);
+      return {
+        ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error }) : reply.parts,
+        // The model is called again, which has a receipt of its own.
+        responses: [...reply.responses, { runId: run.id, model: reply.model }],
+      };
+    }
     case "finish":
       return { ...next, status: "done", truncated: event.truncated || undefined, finishReason: event.reason };
     case "receipt":
@@ -54,9 +64,9 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
   }
 }
 
-/** Adds to what the reply says about its last run. */
+/** Adds to what the reply says about the current call of the model. */
 export const noteResponse = (reply: AssistantMessage, about: Partial<ReplyResponse>): AssistantMessage => ({
-  ...reply, responses: reply.responses.map((response) => response.runId === reply.run.id ? { ...response, ...about } : response),
+  ...reply, responses: reply.responses.map((response, index) => index === reply.responses.length - 1 ? { ...response, ...about } : response),
 });
 
 /** Nothing more will come. */
@@ -64,13 +74,13 @@ export function endReply(reply: AssistantMessage, status: Exclude<ReplyStatus, "
   return { ...reply, status, run: { ...reply.run, state: "over" } };
 }
 
-/** The receipts to check, unless that is done. Every run of the reply counts. */
+/** The receipts to check, unless that is done. Every call of the model counts. */
 export function receiptsToCheck({ run, verification, responses }: AssistantMessage): Receipt[] {
   if (run.state !== "over" || verification?.state === "verified" || verification?.state === "failed") return [];
   return responses.flatMap(({ receipt }) => receipt ? [receipt] : []);
 }
 
-/** A reply is as proven as the weakest of its runs, and not at all when one of them has no receipt. */
+/** A reply is as proven as the weakest of the model's calls, and not at all when one of them has no receipt. */
 export function weakest(responses: readonly ReplyResponse[], found: readonly Verification[]): Verification | undefined {
   return found.find(({ state }) => state === "failed") ?? found.find(({ state }) => state === "unreachable")
     ?? (responses.every(({ receipt }) => receipt) ? found[0] : undefined);

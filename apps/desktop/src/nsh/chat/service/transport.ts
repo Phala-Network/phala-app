@@ -46,12 +46,15 @@ export function serviceTransport({ service, inVault, chats, platform }: {
   return {
     verify: service.verify,
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
+    // Nothing is offered until `/v1/features` and `/v1/transcriptions` are asked here.
+    features: async () => ({}),
+    transcribe: async () => { throw new ChatError("service", "This is not offered yet."); },
     async start(turn, signal) {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
       const reply = await askRun(turn.id, {
         method: "PUT", signal,
         body: {
-          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, store,
+          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });

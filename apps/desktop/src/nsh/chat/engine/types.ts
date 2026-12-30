@@ -77,7 +77,6 @@ export interface ReplyResponse {
   runId: string;
   model: string;
   receipt?: Receipt;
-  /** Only in the stored reply: no event carries it. */
   usage?: Usage;
 }
 
@@ -112,11 +111,14 @@ export type ChatErrorKind =
 
 export class ChatError extends Error {
   readonly kind: ChatErrorKind;
+  /** How many milliseconds the service asks to wait. */
+  readonly retryAfter?: number;
 
-  constructor(kind: ChatErrorKind, message: string) {
+  constructor(kind: ChatErrorKind, message: string, retryAfter?: number) {
     super(message);
     this.name = "ChatError";
     this.kind = kind;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -167,6 +169,8 @@ export interface AssistantMessage extends MessageBase {
   status: ReplyStatus;
   /** The model reached its output limit. */
   truncated?: boolean;
+  /** The model's own word for any other end but the usual one, such as `content_filter`. */
+  finishReason?: string;
   error?: { kind: ChatErrorKind; message: string };
   /** The service's suggestion for the chat's title. */
   title?: string;
@@ -258,11 +262,11 @@ export type ReplyEvent =
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
   /** The model finished: no text follows, and a stop changes nothing any more. */
-  | { type: "finish"; truncated: boolean }
+  | { type: "finish"; truncated: boolean; reason?: string }
   | { type: "receipt"; receipt: Receipt }
   | { type: "title"; title: string }
   /** The last event of every run, and the only one when the service kept no others: the reply is stored by then. */
-  | { type: "end"; state: "done" | "stopped" | "failed" | "interrupted"; error?: { kind: ChatErrorKind; message: string } };
+  | { type: "end"; state: "done" | "stopped" | "failed" | "interrupted"; error?: { kind: ChatErrorKind; message: string }; usage?: Usage };
 
 export interface StartedRun {
   /** By the service's clock. */

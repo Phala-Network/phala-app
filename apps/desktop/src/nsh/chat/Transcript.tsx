@@ -58,6 +58,7 @@ export function Transcript(props: {
                     last={props.messages.at(-1)?.id === message().id}
                     reconnecting={props.reconnecting.includes(message().id)}
                     modelName={modelName((message() as AssistantMessage).model)}
+                    temporary={Boolean(props.conversation.temporary)}
                     sample={props.sample}
                     reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
                     onToggleReasoning={(index) => {

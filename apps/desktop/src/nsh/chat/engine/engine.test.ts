@@ -516,6 +516,28 @@ test("a refused Continue leaves the reply as it was, ready to go on", async () =
   expect([textOf(last()), last().error]).toEqual(["Once upon", undefined]);
 });
 
+test("a crowded service is asked again after the time it names, and the count of a temporary reply comes with its end", async () => {
+  const { engine, requests, last } = await ready();
+  engine.create(true);
+  engine.send({ text: "Hi" }, "m");
+  await settle();
+  const [run] = requests;
+  run!.push({ type: "text", text: "Hel" });
+  await settle();
+  run!.lose(new ChatError("rateLimit", "Too many readers.", 60));
+  run!.push({ type: "text", text: "lo" }, { type: "finish", truncated: false, reason: "content_filter" });
+  await settle();
+  await settle();
+  expect(textOf(last())).toBe("Hel");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(textOf(last())).toBe("Hello");
+  run!.push({ type: "end", state: "done", usage: { inputTokens: 12, outputTokens: 7 } });
+  await settle();
+  expect(last().status).toBe("done");
+  expect(last().finishReason).toBe("content_filter");
+  expect(last().responses[0]!.usage).toEqual({ inputTokens: 12, outputTokens: 7 });
+});
+
 test("a temporary reply whose text is gone is interrupted, not complete", async () => {
   const { engine, requests, last } = await ready();
   engine.create(true);

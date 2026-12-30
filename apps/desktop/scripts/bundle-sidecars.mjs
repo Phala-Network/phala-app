@@ -13,6 +13,8 @@ import { assertWebBundle } from "./package-cli.mjs";
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const debug = process.argv.includes("--debug");
+// Releases have no Chat yet, and so no PDF reader.
+const withChat = process.argv.includes("--with-chat");
 const profile = debug ? "debug" : "release";
 const cargo = process.env.CARGO ?? "cargo";
 const rustc = process.env.RUSTC ?? "rustc";
@@ -54,9 +56,14 @@ if (!appStore) {
   await assertWebBundle();
 }
 
+if (withChat) sidecars.push(["phala-pdf-reader", "pdf-reader"]);
 for (const [name, packageName] of sidecars) {
   const buildArgs = ["build", "--locked", "--package", packageName, "--bin", name];
-  if (appStore) {
+  if (name === "phala-pdf-reader") {
+    // A crate of its own, so that nothing of it is in the other programs.
+    buildArgs.push("--manifest-path", "ext/pdf-reader/Cargo.toml", "--target-dir", targetDirectory,
+      "--no-default-features", "--features", appStore ? "program,mac-app-store" : "program");
+  } else if (appStore) {
     // Replacing the default features drops the CLI package's web UI.
     buildArgs.push("--no-default-features", "--features", "mac-app-store");
   }

@@ -88,6 +88,7 @@ export async function createBackend(): Promise<Backend> {
     saveProfileExport: () => invoke("export_profiles"),
     saveDiagnosticsExport: () => invoke("export_diagnostics"),
     saveFile: (name, content) => invoke("save_file", { name, content }),
+    readPdf: (file, room) => PapHost.readPdf(file, room),
     requestNotificationPermission: () => invoke("request_notification_permission"),
     openNotificationSettings: () => invoke("open_notification_settings"),
     revealSettingsFile: () => invoke("reveal_settings_file"),

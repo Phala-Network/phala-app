@@ -105,6 +105,7 @@ const platform: UiPlatform = {
     await rpc("export_diagnostics_content"),
   ),
   saveFile: undefined,
+  readPdf: undefined,
   requestNotificationPermission: async () => ({ permission: "unsupported", alertsEnabled: false }),
   openNotificationSettings: async () => undefined,
   revealSettingsFile: async () => {

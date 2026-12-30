@@ -13,9 +13,10 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::allowances::{Allowance, Rooms};
 use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
-use crate::gateway::reply_request;
+use crate::gateway::ReplyRequest;
 use crate::registry::Registry;
 use crate::reply::ENTRY;
+use crate::search::SEARCH_BYTES;
 use crate::store::{RECORD_LIMIT, RunKind};
 use crate::title;
 
@@ -39,6 +40,8 @@ struct RunStart<'a> {
     messages: &'a RawValue,
     #[serde(default)]
     title: bool,
+    #[serde(default)]
+    search: bool,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
     store: Option<StoreIn>,
@@ -113,7 +116,10 @@ impl RunStart<'_> {
         let stored = |store: &StoreIn| {
             store.read_to.is_some() && store.reply.base_revision == 0 && !store.reply.append
         };
-        !self.title && self.parts.is_none() && self.store.as_ref().is_none_or(stored)
+        !self.title
+            && !self.search
+            && self.parts.is_none()
+            && self.store.as_ref().is_none_or(stored)
     }
 }
 
@@ -121,8 +127,9 @@ impl RunStart<'_> {
 pub struct Prepared {
     pub kind: RunKind,
     pub model: String,
-    pub request: Zeroizing<Vec<u8>>,
+    pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
+    pub search: bool,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
     pub store: Option<StoreIn>,
@@ -179,12 +186,16 @@ pub fn prepare(
             return Err(ErrorKind::InvalidRequest.into());
         }
     }
-    let added = Vec::from_iter(compaction.then(compaction::message));
+    if start.search {
+        room.grow(registry.room(allowance, SEARCH_BYTES)?);
+    }
+    let added = compaction.then(compaction::message);
     Ok(Prepared {
-        request: reply_request(&start.model, start.messages, &added)?,
+        request: ReplyRequest::new(&start.model, start.messages, added),
         kind: start.kind,
         model: start.model,
         title_prompt,
+        search: start.search,
         parts,
         store: start.store,
     })

@@ -33,9 +33,14 @@ impl Releases {
                     gateways,
                     expires: never,
                     signed_until: never,
+                    root_forbidden: false,
                 });
             }
             ReleaseSource::List(list) => {
+                // It bridges a host that is down.
+                if let Ok(saved) = list.saved().await {
+                    releases.set(saved);
+                }
                 let mut wait = releases.refresh(&list).await;
                 let releases = releases.clone();
                 tokio::spawn(async move {
@@ -81,6 +86,9 @@ impl Releases {
     async fn refresh(&self, list: &ReleaseList) -> Duration {
         match list.fetch().await {
             Ok(listed) => {
+                if listed.root_forbidden {
+                    tracing::warn!("the host of the release list may hold back a newer root");
+                }
                 self.set(listed);
                 REFRESH
             }
@@ -111,6 +119,7 @@ mod tests {
                 gateways: Vec::new(),
                 expires,
                 signed_until,
+                root_forbidden: false,
             });
             assert_eq!(releases.of("example.com").is_some(), holds);
             assert_eq!(releases.hours_left(), (hours, 10));

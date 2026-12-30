@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
-use futures_util::{Stream, StreamExt};
-use reqwest::{Client, ClientBuilder, Response, StatusCode};
-use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
+use futures_util::{Stream, StreamExt, stream};
+use reqwest::{Body, Client, ClientBuilder, Response, StatusCode};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use sse_stream::{Sse, SseByteStream};
@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::error::ErrorKind;
 use crate::link::{Link, ProvenReport};
+use crate::transcription::Form;
 
 /// Silence after which a reply counts as lost. Reasoning models think long.
 const SILENCE: Duration = Duration::from_secs(300);
@@ -105,10 +106,19 @@ pub struct Finish {
     pub reason: Option<String>,
 }
 
+/// A piece of a call of a tool; the pieces of the arguments add up. Of several
+/// calls only the first counts.
+#[derive(Debug, Default, PartialEq)]
+pub struct Call {
+    pub id: String,
+    pub arguments: String,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Chunk {
     pub reasoning: Option<String>,
     pub text: Option<String>,
+    pub call: Option<Call>,
     pub finished: Option<Finish>,
     pub usage: Option<Usage>,
 }
@@ -117,12 +127,14 @@ pub struct Chunk {
 pub struct Reply {
     events: Pin<Box<dyn Stream<Item = std::result::Result<Sse, sse_stream::Error>> + Send>>,
     received: Arc<Mutex<Sha256>>,
+    model: String,
     sent: [u8; 32],
     receipt_id: Option<String>,
 }
 
-/// What a receipt must name: the bodies of one complete exchange.
+/// What a receipt must name: the model and the bodies of one complete exchange.
 pub struct Exchange {
+    model: String,
     sent: [u8; 32],
     received: [u8; 32],
     receipt_id: Option<String>,
@@ -138,26 +150,38 @@ impl Gateway {
         self.link.report(digest)
     }
 
-    /// The gateway's model list, unchanged.
-    pub async fn models(&self, credential: &str) -> Result<Bytes> {
+    /// The entries of the gateway's catalog whose models may get a prompt.
+    pub async fn models(&self, credential: &str) -> Result<Vec<Value>> {
+        #[derive(Deserialize)]
+        struct Catalog {
+            data: Vec<Value>,
+        }
         let request = |http: &Client, url| {
             http.get(url)
                 .bearer_auth(credential)
                 .timeout(Duration::from_secs(30))
         };
         let response = self.link.send(&["models"], request).await?;
-        read(accepted(response).await?, MODELS_LIMIT).await
+        let catalog = read(accepted(response).await?, MODELS_LIMIT).await?;
+        let Catalog { mut data } =
+            serde_json::from_slice(&catalog).map_err(|_| ErrorKind::Service)?;
+        let held = self.link.held().await?;
+        let is_held = |id: &str| held.contains(&id.to_ascii_lowercase());
+        data.retain(|entry| entry["id"].as_str().is_some_and(is_held));
+        Ok(data)
     }
 
-    /// Asks the model. Dropping the reply closes the connection, which stops it.
-    pub async fn reply(&self, credential: &str, body: Zeroizing<Vec<u8>>) -> Result<Reply> {
+    /// Asks the model that the body names. Dropping the reply closes the
+    /// connection, which stops it.
+    pub async fn reply(
+        &self,
+        credential: &str,
+        model: &str,
+        body: Zeroizing<Vec<u8>>,
+    ) -> Result<Reply> {
         let sent = Sha256::digest(&body[..]).into();
-        let response = self.post(credential, body).await?;
-        let receipt_id = response
-            .headers()
-            .get("x-receipt-id")
-            .and_then(|id| id.to_str().ok())
-            .map(str::to_owned);
+        let response = self.post(credential, model, body).await?;
+        let receipt_id = receipt_id(&response);
         let received = Arc::new(Mutex::new(Sha256::new()));
         let hash = received.clone();
         let mut limit = FrameLimit::default();
@@ -174,6 +198,7 @@ impl Gateway {
         Ok(Reply {
             events: Box::pin(SseByteStream::new(bytes)),
             received,
+            model: model.to_owned(),
             sent,
             receipt_id,
         })
@@ -201,7 +226,7 @@ impl Gateway {
             "provider": { "aci_verified": true },
         }))
         .map_err(|_| ErrorKind::InvalidRequest)?;
-        let response = self.post(credential, Zeroizing::new(body)).await?;
+        let response = self.post(credential, model, Zeroizing::new(body)).await?;
         let answer = read(response, ANSWER_LIMIT).await?;
         let answer: Answer = serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
         answer
@@ -211,7 +236,39 @@ impl Gateway {
             .ok_or(ErrorKind::Service)
     }
 
-    async fn post(&self, credential: &str, body: Zeroizing<Vec<u8>>) -> Result<Response> {
+    /// Has a recording transcribed, and returns the answer unread.
+    pub async fn transcribe(&self, credential: &str, form: &Form) -> Result<(Bytes, Exchange)> {
+        let request = |http: &Client, url| {
+            let pieces = form.pieces.clone().map(Ok::<_, io::Error>);
+            http.post(url)
+                .bearer_auth(credential)
+                .header("content-type", &form.content_type)
+                // A form has no member for it.
+                .header("x-aci-provider", r#"{"aci_verified":true}"#)
+                .body(Body::wrap_stream(stream::iter(pieces)))
+        };
+        let path = ["audio", "transcriptions"];
+        let response = self.link.ask_with_header(&form.model, &path, request);
+        let response = accepted(response.await?).await?;
+        let receipt_id = receipt_id(&response);
+        let answer = read(response, ANSWER_LIMIT).await?;
+        let mut sent = Sha256::new();
+        form.pieces.iter().for_each(|piece| sent.update(piece));
+        let exchange = Exchange {
+            model: form.model.clone(),
+            sent: sent.finalize().into(),
+            received: Sha256::digest(&answer).into(),
+            receipt_id,
+        };
+        Ok((answer, exchange))
+    }
+
+    async fn post(
+        &self,
+        credential: &str,
+        model: &str,
+        body: Zeroizing<Vec<u8>>,
+    ) -> Result<Response> {
         let body = Bytes::from_owner(body);
         let request = |http: &Client, url| {
             http.post(url)
@@ -220,10 +277,12 @@ impl Gateway {
                 .body(body.clone())
         };
         let path = ["chat", "completions"];
-        accepted(self.link.send(&path, request).await?).await
+        accepted(self.link.ask(model, &path, request).await?).await
     }
 
-    /// The signed receipt of a complete reply, if it is about these very bytes.
+    /// The signed receipt of a complete reply, if it is about these very bytes and
+    /// says that they went where they had to. Without one a reply counts as not
+    /// proven.
     pub async fn receipt(&self, credential: &str, exchange: &Exchange) -> Option<Value> {
         let path = ["aci", "receipts", exchange.receipt_id.as_deref()?];
         let request = |http: &Client, url| {
@@ -238,7 +297,8 @@ impl Gateway {
                 && let Ok(receipt) = read(response, RECEIPT_LIMIT).await
                 && let Ok(receipt) = serde_json::from_slice::<Value>(&receipt)
             {
-                if !matches(&receipt, exchange) {
+                if !proves(&receipt, exchange) {
+                    tracing::warn!("a receipt does not prove its reply");
                     return None;
                 }
                 if let Some(keyset) = receipt["workload_keyset_digest"].as_str() {
@@ -251,73 +311,88 @@ impl Gateway {
     }
 }
 
-/// The body of a request for a streamed reply to these messages and those `added`.
-pub fn reply_request(
-    model: &str,
-    messages: &RawValue,
-    added: &[Value],
-) -> Result<Zeroizing<Vec<u8>>> {
-    #[derive(Serialize)]
-    struct Request<'a> {
-        model: &'a str,
-        messages: Messages<'a>,
-        stream: bool,
-        stream_options: StreamOptions,
-        provider: Provider,
-    }
-    struct Messages<'a>(Vec<&'a RawValue>, &'a [Value]);
-    impl Serialize for Messages<'_> {
-        fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-            let mut list = serializer.serialize_seq(None)?;
-            self.0
-                .iter()
-                .try_for_each(|given| list.serialize_element(given))?;
-            self.1
-                .iter()
-                .try_for_each(|added| list.serialize_element(added))?;
-            list.end()
-        }
-    }
-    #[derive(Serialize)]
-    struct StreamOptions {
-        include_usage: bool,
-    }
-    #[derive(Serialize)]
-    struct Provider {
-        aci_verified: bool,
-    }
-    let request = Request {
-        model,
-        messages: Messages(
-            serde_json::from_str(messages.get()).map_err(|_| ErrorKind::InvalidRequest)?,
-            added,
-        ),
-        stream: true,
-        stream_options: StreamOptions {
-            include_usage: true,
-        },
-        provider: Provider { aci_verified: true },
-    };
-    // Large enough from the start, so that growing leaves no copy behind.
-    let added: usize = added.iter().map(|added| added.to_string().len() + 1).sum();
-    let length = messages.get().len() + added + 6 * model.len() + 256;
-    let mut body = Zeroizing::new(Vec::with_capacity(length));
-    serde_json::to_writer(&mut *body, &request).map_err(|_| ErrorKind::InvalidRequest)?;
-    Ok(body)
+/// A request for a streamed reply. Another call in the same run repeats it with
+/// more messages.
+#[derive(Default)]
+pub struct ReplyRequest {
+    /// Its JSON as far as the last message.
+    opening: Zeroizing<Vec<u8>>,
 }
 
-/// Whether a receipt names the bodies sent and received.
-fn matches(receipt: &Value, exchange: &Exchange) -> bool {
-    let hash_of = |kind: &str| {
-        receipt["event_log"]
-            .as_array()?
-            .iter()
-            .find(|event| event["type"] == kind)?["body_hash"]
-            .as_str()
+impl ReplyRequest {
+    /// `messages` is a JSON list that is not empty.
+    pub fn new(model: &str, messages: &RawValue, added: Option<Value>) -> Self {
+        let head = format!(r#"{{"model":{},"messages":"#, json!(model));
+        let messages = messages.get();
+        let messages = messages.strip_suffix(']').unwrap_or(messages);
+        let added = added.map_or(String::new(), |added| format!(",{added}"));
+        let opening = [head.as_bytes(), messages.as_bytes(), added.as_bytes()].concat();
+        Self {
+            opening: Zeroizing::new(opening),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.opening.len()
+    }
+
+    /// The body, with these messages besides, and the tool that the model may use.
+    pub fn body(&self, added: &[Value], tool: Option<Value>) -> Zeroizing<Vec<u8>> {
+        let mut rest = json!({
+            "stream": true,
+            "stream_options": { "include_usage": true },
+            "provider": { "aci_verified": true },
+        });
+        if let Some(tool) = tool {
+            rest["tools"] = json!([tool]);
+            rest["parallel_tool_calls"] = false.into();
+        }
+        let added: String = added.iter().map(|added| format!(",{added}")).collect();
+        let rest = rest.to_string();
+        // The members of `rest` follow in the same object. Made in one piece, so
+        // that growing leaves no copy behind.
+        let pieces = [
+            &self.opening[..],
+            added.as_bytes(),
+            b"],",
+            &rest.as_bytes()[1..],
+        ];
+        Zeroizing::new(pieces.concat())
+    }
+}
+
+fn receipt_id(response: &Response) -> Option<String> {
+    let id = response.headers().get("x-receipt-id")?.to_str().ok()?;
+    Some(id.to_owned())
+}
+
+/// Whether a receipt names the bodies sent and received, the model that was asked,
+/// a route to that model and only upstreams that were verified because they had to
+/// be. By which name the upstream itself knows the model is not compared: no list
+/// says what it must be.
+fn proves(receipt: &Value, exchange: &Exchange) -> bool {
+    let all = |kind: &str, holds: &dyn Fn(&Value) -> bool| {
+        let events = receipt["event_log"].as_array().into_iter().flatten();
+        let mut events = events.filter(|event| event["type"] == kind).peekable();
+        events.peek().is_some() && events.all(holds)
     };
-    let named = |hash: [u8; 32]| format!("sha256:{}", hex::encode(hash));
-    hash_of("request.received") == Some(&named(exchange.sent))
-        && hash_of("response.returned") == Some(&named(exchange.received))
+    let names = |hash: [u8; 32]| {
+        let hash = format!("sha256:{}", hex::encode(hash));
+        move |event: &Value| event["body_hash"] == hash.as_str()
+    };
+    let is_asked = |model: &str| model.eq_ignore_ascii_case(&exchange.model);
+    all("request.received", &names(exchange.sent))
+        && all("response.returned", &names(exchange.received))
+        && receipt["model"].as_str().is_some_and(is_asked)
+        && all("route.selected", &|event| {
+            // `<upstream>:<model>`
+            let route = event["target_route_id"].as_str();
+            let model = route.and_then(|route| route.split_once(':'));
+            model.is_some_and(|(_, model)| is_asked(model))
+        })
+        && all("upstream.verified", &|event| {
+            event["result"] == "verified" && event["required"] == true
+        })
 }
 
 impl Reply {
@@ -336,14 +411,13 @@ impl Reply {
 
     /// Closes the connection.
     pub fn close(self) -> Exchange {
-        let received = self
-            .received
-            .lock()
-            .expect("the hash lock is never poisoned");
+        let received = self.received.lock();
+        let received = received.expect("the hash lock is never poisoned").clone();
         Exchange {
+            model: self.model,
             sent: self.sent,
-            received: received.clone().finalize().into(),
-            receipt_id: self.receipt_id.clone(),
+            received: received.finalize().into(),
+            receipt_id: self.receipt_id,
         }
     }
 }
@@ -368,6 +442,19 @@ fn parse_chunk(data: &str) -> Result<Chunk> {
         // Servers name the reasoning text either way.
         reasoning_content: Option<String>,
         reasoning: Option<String>,
+        #[serde(default)]
+        tool_calls: Option<Vec<WireCall>>,
+    }
+    #[derive(Deserialize)]
+    struct WireCall {
+        #[serde(default)]
+        index: usize,
+        id: Option<String>,
+        function: Option<Function>,
+    }
+    #[derive(Deserialize)]
+    struct Function {
+        arguments: Option<String>,
     }
     #[derive(Deserialize)]
     struct WireUsage {
@@ -392,7 +479,16 @@ fn parse_chunk(data: &str) -> Result<Chunk> {
             content,
             reasoning_content,
             reasoning,
+            tool_calls,
         } = choice.delta;
+        let mut calls = tool_calls.into_iter().flatten();
+        chunk.call = calls.find(|call| call.index == 0).map(|call| Call {
+            id: call.id.unwrap_or_default(),
+            arguments: call
+                .function
+                .and_then(|function| function.arguments)
+                .unwrap_or_default(),
+        });
         chunk.text = filled(content);
         chunk.reasoning = filled(reasoning_content).or(filled(reasoning));
         chunk.finished = match choice.finish_reason.as_deref() {
@@ -444,9 +540,53 @@ fn failure(status: Option<StatusCode>, error: &Value) -> ErrorKind {
     } else {
         match status {
             Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => ErrorKind::Unauthorized,
+            Some(StatusCode::REQUEST_TIMEOUT) => ErrorKind::Timeout,
             Some(StatusCode::PAYLOAD_TOO_LARGE) => ErrorKind::TooLarge,
             Some(status) if status.is_client_error() => ErrorKind::InvalidRequest,
             _ => ErrorKind::Service,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_receipt_must_say_that_the_asked_model_was_verified_as_demanded() {
+        let exchange = Exchange {
+            model: "phala/model".into(),
+            sent: [1; 32],
+            received: [2; 32],
+            receipt_id: None,
+        };
+        let hash = |byte: &str| format!("sha256:{}", byte.repeat(32));
+        let good = json!({ "model": "Phala/Model", "event_log": [
+            { "type": "request.received", "body_hash": hash("01") },
+            { "type": "route.selected", "target_route_id": "machine-7:phala/model" },
+            { "type": "upstream.verified", "result": "verified", "required": true,
+              "model_id": "any name" },
+            { "type": "response.returned", "body_hash": hash("02") },
+        ]});
+        assert!(proves(&good, &exchange));
+        for (place, wrong) in [
+            ("/model", json!("phala/other")),
+            ("/event_log/0/body_hash", hash("02").into()),
+            ("/event_log/1/type", "unknown".into()),
+            ("/event_log/1/target_route_id", "phala/model:other".into()),
+            ("/event_log/2/type", "unknown".into()),
+            ("/event_log/2/result", "failed".into()),
+            ("/event_log/2/required", false.into()),
+            ("/event_log/3/body_hash", Value::Null),
+        ] {
+            let mut changed = good.clone();
+            *changed.pointer_mut(place).unwrap() = wrong;
+            assert!(!proves(&changed, &exchange), "{place}");
+        }
+        // One good event does not cover for another.
+        let mut twice = good.clone();
+        let failed = json!({ "type": "upstream.verified", "result": "failed", "required": true });
+        twice["event_log"].as_array_mut().unwrap().push(failed);
+        assert!(!proves(&twice, &exchange));
     }
 }

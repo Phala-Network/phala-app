@@ -40,9 +40,6 @@ pub struct IssuerConfig {
     /// The API root of the gateway that takes this issuer's credentials, over
     /// `https`.
     pub gateway: Url,
-    /// Phala's sign-in clients whose keys are accepted. RedPill's endpoint
-    /// answers for keys from a sign-in only.
-    pub clients: Vec<String>,
 }
 
 pub struct Issuer {
@@ -54,7 +51,7 @@ pub struct Issuer {
 
 #[derive(Deserialize)]
 struct RedpillAccount {
-    user_id: String,
+    user_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,7 +62,8 @@ struct PhalaSelf {
 
 #[derive(Deserialize)]
 struct PhalaUser {
-    id: String,
+    /// The other names an answer holds can change or pass to somebody else.
+    id: Option<String>,
 }
 
 impl Issuer {
@@ -128,19 +126,18 @@ impl Issuer {
             IssuerKind::Phala => {
                 let answer: PhalaSelf =
                     serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
-                // A key made by hand can be shared, so it names nobody.
-                let signed_in = answer
-                    .client_id
-                    .is_some_and(|client| self.config.clients.contains(&client));
-                if !signed_in {
+                // A key made by hand may be shared, and would open its maker's
+                // chats. This guards against mistakes only: a client names itself.
+                if answer.client_id.is_none() {
                     return Err(ErrorKind::Forbidden);
                 }
                 answer.user.id
             }
         };
-        if subject.is_empty() {
-            return Err(ErrorKind::Service);
-        }
+        let Some(subject) = subject.filter(|subject| !subject.is_empty()) else {
+            tracing::error!(issuer = self.name(), "an answer without a stable user id");
+            return Err(ErrorKind::Forbidden);
+        };
         Ok(subject.into())
     }
 }

@@ -197,7 +197,12 @@ async fn redpill_account(headers: HeaderMap) -> Response {
 
 async fn phala_self(headers: HeaderMap) -> Response {
     match user(&headers) {
-        Some(user) if user == "manual" => Json(json!({ "user": { "id": user } })).into_response(),
+        Some(user) if user == "manual" => {
+            Json(json!({ "user": { "id": user }, "client_id": null })).into_response()
+        }
+        Some(user) if user == "nameless" => {
+            Json(json!({ "user": { "username": user }, "client_id": "chat" })).into_response()
+        }
         Some(user) => Json(json!({ "user": { "id": user }, "client_id": "chat" })).into_response(),
         None => StatusCode::UNAUTHORIZED.into_response(),
     }
@@ -348,13 +353,11 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
                 kind: IssuerKind::Redpill,
                 identity: url("/api/oauth/account"),
                 gateway: gateway.parse().unwrap(),
-                clients: Vec::new(),
             },
             IssuerConfig {
                 kind: IssuerKind::Phala,
                 identity: url("/private_ai/self"),
                 gateway: gateway.parse().unwrap(),
-                clients: vec!["chat".into()],
             },
         ],
         origins: Vec::new(),

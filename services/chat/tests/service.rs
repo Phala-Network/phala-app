@@ -806,6 +806,7 @@ async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     }
     for (issuer, credential, status) in [
         ("phala", "sk-manual", 403),
+        ("phala", "sk-nameless", 403),
         ("redpill", "wrong", 401),
         ("elsewhere", "sk-alice", 401),
     ] {

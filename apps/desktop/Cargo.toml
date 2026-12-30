@@ -2,6 +2,7 @@
 members = [
     "aci-client",
     "agent-bridge",
+    "apple-speech",
     "chat-channel",
     "chat-recorder",
     "chat-records",

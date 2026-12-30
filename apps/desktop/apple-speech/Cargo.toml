@@ -1,0 +1,14 @@
+[package]
+name = "apple-speech"
+version.workspace = true
+description = "Turns speech into text on the iPhone or Mac itself, with the system's SpeechAnalyzer"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

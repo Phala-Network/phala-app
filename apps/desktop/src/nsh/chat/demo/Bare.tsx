@@ -2,4 +2,4 @@
 import { start } from "../app/start";
 import { ChatDemo } from "./Demo";
 
-await start((appearance) => <ChatDemo host={{}} model="" appearance={appearance} />);
+void start((appearance) => <ChatDemo host={{}} model="" appearance={appearance} />);

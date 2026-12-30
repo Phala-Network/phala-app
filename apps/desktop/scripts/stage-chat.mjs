@@ -56,6 +56,6 @@ if (service) {
   // Its tests use the demo's samples.
   await rm(path.join(chat, "demo"), { recursive: true });
   for (const file of await readdir(chat, { recursive: true })) if (/\.test\.tsx?$/.test(file)) await rm(path.join(chat, file));
-  await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nawait startWeb(${JSON.stringify(real)});\n`);
+  await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nvoid startWeb(${JSON.stringify(real)});\n`);
 } else await writeFile(path.join(app, "App.tsx"), 'import "./src/nsh/chat/demo/App";\n');
 console.log(app);

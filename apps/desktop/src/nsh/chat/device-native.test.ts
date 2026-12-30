@@ -1,13 +1,13 @@
 import { expect, test } from "nsh/test";
-import { openNativeDevice, type SealedFiles } from "./device-native";
+import { openNativeDevice, type SealedValues } from "./device-native";
 import { KeyLost } from "./engine/sealed";
 import { createDrafts } from "./engine/drafts";
 
-/** Stands in for the host: what `chat_history.rs` answers, without a key store. */
+/** Stands in for the host: what `sealed_values.rs` answers, without a key store. */
 function host(state = "ready") {
   const cleared: string[] = [];
   const saved = new Map<string, Map<string, string>>();
-  const files: SealedFiles = {
+  const files: SealedValues = {
     open: async (account) => state === "ready" ? { state, items: [...saved.get(account) ?? []], unreadable: 0 } : { state },
     set: async (account, key, data) => void saved.set(account, (saved.get(account) ?? new Map()).set(key, data)),
     clear: async (account) => { cleared.push(account); saved.delete(account); state = "ready"; },

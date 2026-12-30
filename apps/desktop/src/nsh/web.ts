@@ -106,7 +106,7 @@ const platform: UiPlatform = {
   ),
   saveFile: undefined,
   readPdf: undefined,
-  sealedFiles: undefined,
+  sealedValues: undefined,
   requestNotificationPermission: async () => ({ permission: "unsupported", alertsEnabled: false }),
   openNotificationSettings: async () => undefined,
   revealSettingsFile: async () => {

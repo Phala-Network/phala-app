@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { sampleService } from "../pilot/runs";
+import { sampleService } from "../demo/runs";
 import { createChatEngine } from "./engine";
 import { groupConversations, nearlyFull, searchConversations, toJson, toMarkdown } from "./history";
 import { displayMath } from "./markdown";

@@ -3,7 +3,6 @@ import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } fro
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
-import { BinSheet } from "./BinSheet";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
@@ -18,6 +17,7 @@ import { copyReply } from "./Messages";
 import { ProtectionSheet } from "./Protection";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
+import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { type Places, Transcript } from "./Transcript";
@@ -52,6 +52,7 @@ export function ChatPage(props: {
   const searching = signal(false);
   const settings = signal(false);
   const bin = signal(false);
+  const archive = signal(false);
   const shortcuts = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
@@ -178,6 +179,7 @@ export function ChatPage(props: {
       <ChatLayout wide={wide()} navigation={navigation} title={title()} unread={store.unread()} list={list} chat={chat} heading={heading} trailing={trailing} />
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
+      <If when={archive()}><ArchiveSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => archive.set(false)} /></If>
       <If when={bin()}><BinSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => bin.set(false)} /></If>
       <If when={choosing()}>
         {(reply) => (
@@ -190,7 +192,7 @@ export function ChatPage(props: {
       <Choices />
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} chatOnly={Boolean(props.active)} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} chatOnly={Boolean(props.active)} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

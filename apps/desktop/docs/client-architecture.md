@@ -81,8 +81,8 @@ once per backend version.
   the features it may contain. The released desktop app (`src/nsh/App.tsx`) and
   the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat as
   the first page and is for development only (`npm run dev:chat`). The web
-  app (`src/nsh/chat/pilot/App.tsx`) and the phone app (`Phone.tsx` beside it)
-  contain Chat and no proxy code. `npm run check:features` builds all four and fails when a
+  app (`src/nsh/chat/app/App.tsx`, staged by `scripts/stage-chat.mjs`) contains
+  Chat and no proxy code. `npm run check:features` builds all three and fails when a
   bundle contains a module of a feature it does not list.
 - Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
   sends only the text. PDFs are parsed apart from the chat, by pdf.js in
@@ -100,7 +100,7 @@ once per backend version.
   A sent message stays a draft until its chat has stored it. In the browser the
   key is not extractable and lives in IndexedDB (`device-web.ts`). On the
   desktop Rust seals each value with a key in the system's key store
-  (`device-native.ts`, `ext/pap-host/src/chat_history.rs`). Where a platform has
+  (`device-native.ts`, `ext/pap-host/src/sealed_values.rs`). Where a platform has
   no such store, or it is locked, drafts stay in memory and the app says so:
   nothing is written unsealed. When its key is gone while files remain, the
   settings offer to delete them and start over (`KeyLost`).

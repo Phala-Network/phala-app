@@ -3,7 +3,6 @@
 use desktop_core::agent_access;
 mod alerts;
 mod autostart;
-mod chat_history;
 mod cli;
 mod clipboard;
 mod distribution;
@@ -11,11 +10,11 @@ mod distribution;
 mod dock;
 mod pdf;
 mod permission;
+mod sealed_values;
 mod supervision;
 mod tray;
 mod update;
 
-use chat_history::{credential_store, ChatHistory};
 use desktop_core::{
     agents::Agent,
     brand::AboutLink,
@@ -33,6 +32,7 @@ use nsh_core::{
     file_dialog::{FileFilter, OpenDialog, SaveDialog},
     prelude::*,
 };
+use sealed_values::{credential_store, SealedValues};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
@@ -499,44 +499,44 @@ async fn save(dialog: SaveDialog, content: String) -> Result<(), String> {
     }
     Ok(())
 }
-/// The chat history of one account, for the chat's own storage.
-async fn chat_history(name: &str, params: &Value) -> Result<Value, String> {
-    static HISTORY: OnceLock<ChatHistory> = OnceLock::new();
+/// The sealed values of one account, for the chat's own storage.
+async fn sealed_values(name: &str, params: &Value) -> Result<Value, String> {
+    static VALUES: OnceLock<SealedValues> = OnceLock::new();
     let name = name.to_owned();
     let account: String = field(params, "account")?;
     let key: Option<String> = field(params, "key")?;
     let data: Option<String> = field(params, "data")?;
     // The credential store may ask the user, so nothing else waits for it.
     blocking(move || {
-        let history = match HISTORY.get() {
-            Some(history) => history,
+        let values = match VALUES.get() {
+            Some(values) => values,
             None => {
                 let dir = desktop_core::paths::app_data_dir()?.join("chats");
-                HISTORY.get_or_init(|| ChatHistory::new(dir, credential_store()))
+                VALUES.get_or_init(|| SealedValues::new(dir, credential_store()))
             }
         };
         let done = match (name.as_str(), key, data) {
-            ("chat_history_open", None, None) => history.open(&account).map(|opened| json!(opened)),
-            ("chat_history_set", Some(key), Some(data)) => {
-                history.set(&account, &key, &data).map(|()| Value::Null)
+            ("sealed_values_open", None, None) => values.open(&account).map(|opened| json!(opened)),
+            ("sealed_values_set", Some(key), Some(data)) => {
+                values.set(&account, &key, &data).map(|()| Value::Null)
             }
-            ("chat_history_remove", Some(key), None) => {
-                history.remove(&account, &key).map(|()| Value::Null)
+            ("sealed_values_remove", Some(key), None) => {
+                values.remove(&account, &key).map(|()| Value::Null)
             }
-            ("chat_history_clear", None, None) => history.clear(&account).map(|()| Value::Null),
+            ("sealed_values_clear", None, None) => values.clear(&account).map(|()| Value::Null),
             _ => return Err(INVALID.into()),
         };
         done.map_err(|error| {
-            tracing::warn!("Chat history: {error}");
-            "The chat history on this device could not be read or saved.".into()
+            tracing::warn!("Sealed values: {error}");
+            "What the chat keeps on this device could not be read or saved.".into()
         })
     })
     .await
 }
 
 async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
-    if name.starts_with("chat_history_") {
-        return Ok(chat_history(name, &params).await?);
+    if name.starts_with("sealed_values_") {
+        return Ok(sealed_values(name, &params).await?);
     }
     let host = host().await;
     let client = host.0.clone();

@@ -1,35 +1,46 @@
 import { type ActionSection, ActionMenu, Icon, icons } from "../ui";
-import { binConversation, exportConversation } from "./dialogs";
+import { archiveConversations, binConversations, exportConversation } from "./dialogs";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
+interface Extra {
+  /** For the chat that is open. */
+  onFind?: () => void;
+  /** Starts choosing several chats, where there is a list. */
+  onSelect?: () => void;
+}
+
 /** What can be done with one chat. */
-export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, onFind?: () => void): readonly ActionSection[] {
+export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, { onFind, onSelect }: Extra = {}): readonly ActionSection[] {
   const pinned = Boolean(conversation.pinned);
+  const archived = Boolean(conversation.archived);
   return [
     { actions: [
       ...(onFind ? [{ label: t("find.title"), icon: icons.search, symbol: "magnifyingglass", onSelect: onFind }] : []),
       { label: t("common.rename"), icon: icons.pencil, symbol: "pencil", onSelect: () => onRename(conversation) },
-      { label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => store.engine.pin(conversation.id, !pinned) },
+      ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => store.engine.pin(conversation.id, !pinned) }]),
       ...(store.saveFile ? [{ label: t("common.export"), icon: icons.download, symbol: "square.and.arrow.up", onSelect: () => void exportConversation(store, conversation) }] : []),
+      ...(onSelect ? [{ label: t("select.start"), icon: icons.listChecks, symbol: "checklist", onSelect }] : []),
     ] },
-    { actions: [{ label: t("bin.move"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => binConversation(store, conversation) }] },
+    { actions: [
+      archived ? { label: t("archive.back"), icon: icons.archiveRestore, symbol: "tray.and.arrow.up", onSelect: () => store.engine.archive(conversation.id, false) }
+        : { label: t("archive.move"), icon: icons.archive, symbol: "archivebox", onSelect: () => archiveConversations(store, [conversation]) },
+      { label: t("bin.move"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => binConversations(store, [conversation]) },
+    ] },
   ];
 }
 
 /** The same behind a "…" button. */
-export function ConversationMenu(props: {
+export function ConversationMenu(props: Extra & {
   store: ChatStore;
   conversation: Conversation;
   onRename: (conversation: Conversation) => void;
-  /** For the chat that is open. */
-  onFind?: () => void;
   /** More classes of the button. */
   class?: string;
 }) {
   return (
-    <ActionMenu align="end" label={t("list.options", { title: props.conversation.title })} sections={conversationActions(props.store, props.conversation, props.onRename, props.onFind)}
+    <ActionMenu align="end" label={t("list.options", { title: props.conversation.title })} sections={conversationActions(props.store, props.conversation, props.onRename, props)}
       class={`size-8 pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-full hover:bg-border focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-border ${props.class ?? ""}`}>
       <Icon source={icons.ellipsis} />
     </ActionMenu>

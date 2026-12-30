@@ -1,13 +1,13 @@
 {
-  "name": "Phala Chat Pilot",
-  "id": "org.dstack.phala-chat-pilot",
+  "name": "Phala",
+  "id": "com.phala.app.web",
   "version": "0.0.1",
   "locales": ["zh"],
   "entry": "App.tsx",
   "theme": "src/nsh/theme.json",
   "web": { "host": "src/nsh/chat/documents/host.js" },
   "window": {
-    "title": "Phala Chat Pilot",
+    "title": "Phala",
     "defaultSize": {
       "width": 1052,
       "height": 844

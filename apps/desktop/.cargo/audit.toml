@@ -24,4 +24,10 @@ ignore = [
     # https://github.com/Phala-Network/dcap-qvl/pull/267
     # https://github.com/ramosbugs/oauth2-rs/issues/351
     "RUSTSEC-2026-0543",
+
+    # pdf-reader -> pdf_oxide still depends on ttf-parser in its latest
+    # release. This advisory reports maintenance status. On the desktop the
+    # reader is a process of its own, with limits on time and memory.
+    # https://github.com/harfbuzz/ttf-parser/issues/217
+    "RUSTSEC-2026-0192",
 ]

@@ -452,6 +452,57 @@ pub fn conflict(current: Option<Record>) -> Error {
 mod tests {
     use super::*;
     use crate::store::a_vault;
+    use sha2::{Digest, Sha256};
+    use sqlx::postgres::PgPoolOptions;
+
+    /// Whether the content is counted first can only be seen in what the database
+    /// has read of it.
+    #[sqlx::test]
+    async fn what_finds_no_room_is_not_read(pool: PgPool) {
+        // Statistics are reported by the connection that made them.
+        let options = (*pool.connect_options()).clone();
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options);
+        let pool = pool.await.unwrap();
+        let vault = a_vault(&pool).await;
+        let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
+        // Large, and random enough, to be stored apart from its row.
+        let content: Vec<u8> = (0..1000)
+            .flat_map(|n: u32| Sha256::digest(n.to_be_bytes()))
+            .collect();
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        writer.write_record(chat, id, 1, &content).await.unwrap();
+        writer.write_blob(chat, id, &content).await.unwrap();
+        writer.commit().await.unwrap();
+        let reads = async |table: &str| -> i64 {
+            sqlx::query("select pg_stat_force_next_flush()")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let reads = sqlx::query_scalar(
+                "select idx_scan from pg_stat_all_tables
+                 where relid = (select reltoastrelid from pg_class where oid = $1::text::regclass)",
+            );
+            reads.bind(table).fetch_one(&pool).await.unwrap()
+        };
+        let before = (reads("blobs").await, reads("records").await);
+        for (full, read) in [(true, false), (false, true)] {
+            let room = |size| {
+                assert!(size >= content.len());
+                match full {
+                    true => Err(ErrorKind::RateLimit.into()),
+                    false => Ok(()),
+                }
+            };
+            let blob = read_blob(&pool, vault, chat, id, room).await;
+            let page = changes(&pool, vault, 0, ChangesFilter::default(), room).await;
+            assert_eq!((blob.is_ok(), page.is_ok()), (read, read));
+            assert_eq!(reads("blobs").await > before.0, read, "the blob");
+            assert_eq!(reads("records").await > before.1, read, "the record");
+        }
+    }
 
     #[sqlx::test]
     async fn a_vault_holds_so_many_chats(pool: PgPool) {

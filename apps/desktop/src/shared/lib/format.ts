@@ -97,6 +97,11 @@ export function formatMoney(value: number): string {
   return Math.abs(value) < 1 && fraction.length > 2 ? significantFormat.format(value) : centsFormat.format(value);
 }
 
+/** The share of responses that were protected. It is rounded down, so 100% means every one. */
+export function protectedShare(count: number, total: number): string {
+  return `${formatCount(Math.floor((count * 1000) / total) / 10)}%`;
+}
+
 /** What the usage chart plots. */
 export type UsageMetric = "tokens" | "cost" | "requests";
 

@@ -760,8 +760,7 @@ const SHARE_PAGE = "http://localhost:8124";
 
 /** Makes a link to the open chat, with what the sheet offers at first. */
 async function shareChat(page) {
-  await page.getByRole("button", { name: "Options for A title from the model" }).last().click();
-  await page.getByText("Share…", { exact: true }).click();
+  await page.getByRole("button", { name: "Share…" }).click();
   await page.getByRole("button", { name: "Create link" }).click();
   await expect(page.getByRole("dialog").getByText("The link is ready.")).toBeVisible();
   // It may be on two lines, each an element of its own.
@@ -771,6 +770,7 @@ async function shareChat(page) {
 test("whoever has the link reads the copy without an account, until it is turned off", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);
+  await expect(page.getByRole("button", { name: "Share…" })).toHaveCount(0);
   await send(page, "Shared **words**");
   await expect(reply(page, "Encrypted")).toBeVisible();
   const link = await shareChat(page);
@@ -854,7 +854,7 @@ test("a chat that changed is looked at again before it is shared, and its links 
   await send(page, "See [phala.com](https://phala.com@example.org/other)");
   await expect(reply(page, "Encrypted")).toHaveCount(2);
   await page.getByRole("button", { name: "Options for A title from the model" }).last().click();
-  await page.getByText("Share…", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Share…" }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByText("Better forgotten", { exact: true })).toBeVisible();
 

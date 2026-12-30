@@ -1,8 +1,13 @@
 import { type ActionSection, ActionMenu, Icon, icons } from "../ui";
 import { archiveConversations, binConversations, exportConversation } from "./dialogs";
+import { activePath } from "./engine/tree";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
+
+/** Whether the service makes links, and the chat has a finished message to share. */
+export const canShare = (store: ChatStore, conversation: Conversation) => Boolean(store.links.offer()) && !conversation.temporary && !conversation.binnedUntil
+  && (conversation.body === "absent" || activePath(conversation).some((message) => !message.erased && !(message.role === "assistant" && message.status === "streaming")));
 
 interface Extra {
   /** For the chat that is open. */
@@ -26,7 +31,7 @@ export function conversationActions(store: ChatStore, conversation: Conversation
       { label: t("common.rename"), icon: icons.pencil, symbol: "pencil", onSelect: () => onRename(conversation) },
       ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => { onLeave?.(); store.engine.pin(conversation.id, !pinned); } }]),
       ...(onMove && store.projects().length ? [{ label: t("project.move"), icon: icons.folder, symbol: "folder", onSelect: () => onMove(conversation) }] : []),
-      ...(onShare && store.links.offer() ? [{ label: t("share.action"), icon: icons.link, symbol: "link", onSelect: () => onShare(conversation) }] : []),
+      ...(onShare && canShare(store, conversation) ? [{ label: t("share.action"), icon: icons.link, symbol: "link", onSelect: () => onShare(conversation) }] : []),
       ...(onFind && store.saveFile ? [{ label: t("common.export"), icon: icons.download, symbol: "square.and.arrow.up", onSelect: () => void exportConversation(store, conversation) }] : []),
       ...(onSelect ? [{ label: t("select.start"), icon: icons.listChecks, symbol: "checklist", onSelect }] : []),
     ] },

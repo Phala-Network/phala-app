@@ -7,7 +7,7 @@ import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
-import { ConversationMenu } from "./ConversationMenu";
+import { canShare, ConversationMenu } from "./ConversationMenu";
 import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
@@ -159,6 +159,8 @@ export function ChatPage(props: {
   );
   const trailing = () => <>
     {props.corner}
+    {/* A narrow bar has room for the title instead: there it is in the menu alone. */}
+    <If when={wide() && canShare(store, selected())}><Button variant="ghost" label={t("share.action")} icon={icons.link} onPress={() => sharing.set(selected())} /></If>
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
     {isMobileApp && !wide() ? options() : undefined}
     <If when={selected().temporary} else={

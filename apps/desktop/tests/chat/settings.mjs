@@ -3,6 +3,7 @@
 //   hardware.json  the stand-in for Intel
 //   service.json   the service, with its releases named one by one
 //   web.json       the service, with a signed list of releases
+//   share.json     the page that shows shared chats
 //   list           that list, and in `withdrawn` a newer one without the running release
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -13,6 +14,7 @@ const { service, hardware } = JSON.parse(await readFile(path.join(folder, "setti
 const write = (name, value) => writeFile(path.join(folder, name), JSON.stringify(value));
 await write("hardware.json", hardware);
 await write("service.json", service);
+await write("share.json", { services: [service.address], report: "reports@example.com" });
 
 const { files, root, publish } = signedList();
 const entries = (prefix, releases) => Object.fromEntries(releases.map((release) => [`${prefix}-${release.release}.json`, release]));

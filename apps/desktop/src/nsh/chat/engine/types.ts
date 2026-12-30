@@ -436,6 +436,8 @@ export interface Features {
   /** `provider`: who gets the queries, by the name to show. */
   search?: { provider: string; perDay: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
+  /** Copies of chats for whoever has their link. `page`: the origin that shows them. */
+  shares?: { page: string; maxBytes: number; maxDays: number };
 }
 
 /**

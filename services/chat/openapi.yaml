@@ -340,6 +340,14 @@ paths:
                       model: {type: string, description: Its id in `GET /v1/models`, which has the price.}
                       maxBytes: {type: integer}
                       maxSeconds: {type: integer}
+                  shares:
+                    type: object
+                    description: "Links to copies of chats: `PUT /v1/shares/{share}`."
+                    required: [page, maxBytes, maxDays]
+                    properties:
+                      page: {type: string, format: uri, description: The origin of the page that shows them. A link is this and `/#1` with the secret.}
+                      maxBytes: {type: integer, description: Of a sealed copy.}
+                      maxDays: {type: integer, description: How long a link may work.}
         default: {$ref: "#/components/responses/Error"}
   /v1/transcriptions:
     post:
@@ -699,6 +707,87 @@ paths:
         "204": {description: Deleted.}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/shares:
+    get:
+      operationId: listShares
+      tags: [sealed]
+      summary: The links to copies of chats that have not ended, the newest first
+      responses:
+        "200":
+          description: The links, without the copies.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shares]
+                properties:
+                  shares: {type: array, items: {$ref: "#/components/schemas/Share"}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: endShares
+      tags: [sealed]
+      summary: End all links
+      description: As for one. Without any it changes nothing.
+      responses:
+        "204": {description: Ended.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/shares/{share}:
+    parameters: [{$ref: "#/components/parameters/Share"}]
+    put:
+      operationId: createShare
+      tags: [sealed]
+      summary: Store a sealed copy of a chat for whoever has its link
+      description: >-
+        SPEC.md §2 has the form of the copy and how its id and key come from the
+        link. Repeating it with the same `sealed_link` changes nothing. The chat must
+        exist and not be in the bin. All its links end when it is binned or
+        deleted, or when one of its messages is erased.
+      parameters:
+        - {name: chat, in: query, required: true, schema: {$ref: "#/components/schemas/Id"}}
+        - {name: sealed_link, in: query, required: true, description: "The link's secret, sealed with the chat's key as a blob with this id: 73 bytes in lowercase hex.", schema: {type: string, pattern: "^[0-9a-f]{146}$"}}
+        - {name: expires_at, in: query, required: true, description: Ahead by 30 days at most., schema: {type: string, format: date-time}}
+      requestBody:
+        required: true
+        content: {application/octet-stream: {}}
+      responses:
+        "204": {description: Stored. From now on the link works.}
+        "409":
+          description: Another copy has this id, or its link has ended.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: endShare
+      tags: [sealed]
+      summary: End a link for good
+      description: >-
+        Nobody gets the copy from then on; an answer under way may finish. The content is
+        then removed. A link that is unknown or has ended is no error.
+      responses:
+        "204": {description: Ended.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/shares/{share}/content:
+    parameters: [{$ref: "#/components/parameters/Share"}]
+    get:
+      operationId: readShare
+      tags: [outer]
+      security: []
+      summary: The sealed copy, for whoever knows its id
+      description: >-
+        The one content served outside the sealed channel: it is ciphertext, and its key
+        is only in the link. Web pages get it at the origin of `shares.page` alone. The
+        answer is never cached. A service without `shares.page` does not have it.
+      responses:
+        "200":
+          description: The ciphertext.
+          content: {application/octet-stream: {}}
+        "404":
+          description: Unknown, over, ended or removed. The answer does not tell which.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          description: The link is read too often now, or was today.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/runs:
     get:
       operationId: activeRuns
@@ -927,6 +1016,7 @@ components:
   parameters:
     Vault: {name: vault, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
     Chat: {name: chat, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    Share: {name: share, in: path, required: true, description: "Made from the link's secret.", schema: {$ref: "#/components/schemas/Id"}}
     Run:
       name: run
       in: path
@@ -987,6 +1077,17 @@ components:
         `phala-chat chat keys v1|{vault id}|{key_version}`, 32 bytes. The
         associated data is the chat id in UTF-8. The service cannot check any of
         it and stores what it gets.
+    Share:
+      type: object
+      required: [id, chat_id, sealed_link, bytes, created_at, expires_at, removed]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        chat_id: {$ref: "#/components/schemas/Id"}
+        sealed_link: {type: string, description: "As in `PUT /v1/shares/{share}`."}
+        bytes: {type: integer}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        removed: {type: boolean, description: The operator took the copy away after a report. Nobody gets it any more.}
     ChatKey:
       type: object
       required: [wrapped_key, key_version]

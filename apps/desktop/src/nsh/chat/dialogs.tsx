@@ -26,8 +26,13 @@ export async function restore(store: ChatStore, id: string) {
 const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archive.movedMany", chats: readonly Conversation[], undo: () => void) =>
   notify(chats.length === 1 ? t(one, { title: chats[0]!.title }) : t(many, { count: chats.length }), "success", { label: t("common.undo"), onPress: undo });
 
-/** No question before it, as it can be undone. */
-export function binConversations(store: ChatStore, chats: readonly Conversation[]) {
+/** No question before it, as it can be undone, unless links end with it: they do not come back. */
+export async function binConversations(store: ChatStore, chats: readonly Conversation[], onLeave?: () => void) {
+  const ids = chats.map(({ id }) => id);
+  const ends = store.links.warning(ids);
+  if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
+  onLeave?.();
+  store.links.forget(new Set(ids));
   for (const { id } of chats) store.engine.bin(id);
   said("bin.moved", "bin.movedMany", chats, () => {
     void Promise.all(chats.map(({ id }) => restore(store, id))).then((back) => { if (chats.length === 1 && back[0]) store.engine.select(chats[0]!.id); });
@@ -53,11 +58,12 @@ export async function deleteForGood(store: ChatStore, { id, title }: Conversatio
 
 /** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */
 export async function deleteMessage(store: ChatStore, message: Message) {
-  const { messages, temporary } = store.selected();
+  const { id: chat, messages, temporary } = store.selected();
   const { length: count } = withFollowing(messages, message.id).filter(({ erased }) => !erased);
   const following = count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
-  const about = temporary ? t("erase.temporary") : `${t("erase.about")} ${t("delete.how")}`;
+  if (!temporary) await store.links.fresh();
+  const about = temporary ? t("erase.temporary") : [t("erase.about"), store.links.warning([chat]), t("delete.how")].filter(Boolean).join(" ");
   const answer = await choose({
     title: t("erase.title"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about, cancel: t("common.cancel"),
     answers: [
@@ -68,6 +74,7 @@ export async function deleteMessage(store: ChatStore, message: Message) {
   if (!answer) return false;
   try {
     await store.engine.erase(message.id, answer === "following");
+    store.links.forget(new Set([chat]));
     announce(t("erase.done"));
     return true;
   } catch {
@@ -92,8 +99,9 @@ export async function emptyBin(store: ChatStore) {
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
+  await store.links.fresh();
   const answer = await choose({
-    title: t("delete.allTitle"), description: `${t("delete.all", { date: dayOf(Date.now() + BIN) })} ${t("delete.how")}`, cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: [t("delete.all", { date: dayOf(Date.now() + BIN) }), store.links.warning(), t("delete.how")].filter(Boolean).join(" "), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer === "bin") store.binAll();
@@ -103,9 +111,10 @@ export async function binAll(store: ChatStore) {
 /** Asks first when that deletes chats soon. */
 export async function setAutoDelete(store: ChatStore, days: number | undefined) {
   const now = Date.now();
+  if (days) await store.links.fresh();
   const soon = days ? store.conversations().filter((chat) => overdue(chat, days, now)) : [];
   if (soon.length && !await confirmed({
-    title: t("auto.confirmTitle", { count: soon.length }), description: `${t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) })} ${t("delete.how")}`,
+    title: t("auto.confirmTitle", { count: soon.length }), description: [t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }), store.links.warning(soon.map(({ id }) => id)), t("delete.how")].filter(Boolean).join(" "),
     confirm: t("auto.confirm"), cancel: t("common.cancel"),
   })) return;
   try {

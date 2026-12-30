@@ -40,6 +40,7 @@ export function SettingsSheet(props: {
   onSaveCode: () => void;
   onSignOut: () => void;
   onMemory: () => void;
+  onLinks: () => void;
   onArchive: () => void;
   onBin: () => void;
   onClose: () => void;
@@ -148,6 +149,11 @@ export function SettingsSheet(props: {
             <Select compact label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
+          <If when={store.links.offer()}>
+            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} onPress={props.onLinks} />
+            </SettingRow>
+          </If>
           <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} onPress={props.onArchive} />
           </SettingRow>

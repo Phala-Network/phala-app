@@ -11,6 +11,7 @@ import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
 import { createService, inVault, refusedWith } from "./service/service";
+import { type Shares, vaultShares } from "./service/shares";
 import { serviceTransport } from "./service/transport";
 import { accepts, addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, Tampered, unlock, type Vault } from "./service/vaults";
 
@@ -60,6 +61,7 @@ export interface ChatSession {
   vault: string;
   transport: ChatTransport;
   storage: ChatStorage;
+  shares?: Shares;
 }
 
 export type VaultState =
@@ -155,7 +157,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
     show({
       state: "open", vaults: setsOf(key.vault), canAddPasskey, codeMissing: lacksCode(key.vault),
       deletionStopped: vaults.some(({ id, deletesOn }) => id === key.vault && deletesOn) || undefined,
-      session: { vault: key.vault, storage, transport: serviceTransport({ service, inVault: inside, chats: storage, platform }) },
+      session: {
+        vault: key.vault, storage, transport: serviceTransport({ service, inVault: inside, chats: storage, platform }),
+        shares: vaultShares({ service: inside, vault: key.vault, cipher: platform.cipher, keyOf: storage.keyOf }),
+      },
     });
   };
   const unlocked = async (key: AccountKey, raw: Bytes, byPasskey = false) => {

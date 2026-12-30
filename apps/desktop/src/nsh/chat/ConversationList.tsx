@@ -25,6 +25,7 @@ export function ConversationList(props: {
   onSearch: () => void;
   onRename: (conversation: Conversation) => void;
   onMove: (conversation: Conversation) => void;
+  onShare: (conversation: Conversation) => void;
   /** Opens a project to change it, or a new one. */
   onProject: (project?: Project) => void;
   onChosen?: () => void;
@@ -53,17 +54,17 @@ export function ConversationList(props: {
     if (first) rows.hold(first.id);
     chosen.set(undefined);
   };
-  const act = (action: typeof binConversations) => {
+  const archive = () => {
     const chats = chosenChats();
     endChoice();
-    action(store, chats);
+    archiveConversations(store, chats);
   };
   effect(() => { if (chosen()) keymap.bind("escape", endChoice, { when: "always" }); });
   const history = () => store.history();
   const create = (project?: string) => { store.engine.create({ project }); props.onChosen?.(); };
   const entry = (conversation: () => Conversation) => (
     <If when={!chosen()} else={<Choice ref={rows.ref(() => conversation().id)} title={conversation().title} chosen={Boolean(chosen()?.has(conversation().id))} onToggle={() => toggle(conversation().id)} />}>
-      <Row ref={rows.ref(() => conversation().id)} store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onMove={props.onMove} onChosen={props.onChosen}
+      <Row ref={rows.ref(() => conversation().id)} store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onChosen={props.onChosen}
         onLeave={() => rows.hold(conversation().id)}
         onSelect={() => { rows.hold(conversation().id); chosen.set(new Set([conversation().id])); announce(t("select.count", { count: 1 })); }} />
     </If>
@@ -81,8 +82,8 @@ export function ConversationList(props: {
             <IconButton ghost size="sm" label={t("common.cancel")} icon={icons.x} onPress={endChoice} />
           </View>
           <View class="flex-row flex-wrap gap-1.5 px-1">
-            <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => act(archiveConversations)} />
-            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} disabled={!chosenChats().length} onPress={() => act(binConversations)} />
+            <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => archive()} />
+            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} disabled={!chosenChats().length} onPress={() => void binConversations(store, chosenChats(), endChoice)} />
             <Button size="sm" variant="ghost" label={t("select.all")} disabled={chosenChats().length === listed().length} onPress={() => chosen.set(new Set(listed().map(({ id }) => id)))} />
           </View>
         </View>
@@ -177,7 +178,7 @@ function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; 
   );
 }
 
-function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onChosen?: () => void; onLeave: () => void; onSelect: () => void }) {
+function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onShare: (conversation: Conversation) => void; onChosen?: () => void; onLeave: () => void; onSelect: () => void }) {
   // On a page of its own the list shows where to go, not where the user is.
   const selected = () => props.wide && props.store.selected().id === props.conversation.id;
   return (
@@ -188,7 +189,7 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>
       </PressTarget>
-      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onLeave={props.onLeave} onSelect={props.onSelect}
+      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onLeave={props.onLeave} onSelect={props.onSelect}
         class={props.wide && !selected() ? REVEALED : ""} />
     </View></ActionArea>
   );

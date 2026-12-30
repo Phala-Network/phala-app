@@ -9,6 +9,8 @@ import { noticeReply } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
+import type { Shares } from "./service/shares";
+import { createSharedLinks } from "./share/links";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
 import { ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
@@ -64,6 +66,7 @@ export interface ChatHost {
 interface ChatStoreOptions {
   transport: ChatTransport;
   storage: ChatStorage;
+  shares?: Shares;
   /** The account's id at the service. */
   account: string;
   /** This device's own storage. It holds no content. */
@@ -104,6 +107,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const features = signal<Features>({});
   /** The service does not take the sign-in any more. */
   const expired = signal(false);
+  const links = createSharedLinks(options.shares, () => features().shares);
   const lifetime = new AbortController();
   cleanup(() => {
     lifetime.abort();
@@ -118,6 +122,8 @@ export function createChatStore(options: ChatStoreOptions) {
     try {
       const [listed, offered] = await Promise.all([options.transport.listModels(lifetime.signal), options.transport.features(lifetime.signal).catch((): Features => ({}))]);
       batch(() => { models.set(listed); features.set(offered); expired.set(false); });
+      // Known in time for the question before a chat goes.
+      void links.refresh().catch(() => {});
     } catch (error) {
       expired.set(error instanceof ChatError && error.kind === "unauthorized");
       // The picker keeps what it had; checking again reads them again.
@@ -233,7 +239,7 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictation, aloud, features, searches,
+    unsent, dictation, aloud, features, searches, links,
     sendDraft: () => unsent.sendDraft(model()),
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {

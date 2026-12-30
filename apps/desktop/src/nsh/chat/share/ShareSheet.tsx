@@ -1,0 +1,121 @@
+// Makes a link to a copy of one chat. The user sees the copy first, as its readers will.
+import { announce, signal, Text, untracked, View } from "nsh";
+import { Button, icons, Muted, Section, Segmented, Sheet, Switch } from "../../ui";
+import { formatBytes } from "../attachments";
+import { copySecret } from "../clipboard";
+import { dayOf } from "../dialogs";
+import { activePath } from "../engine/tree";
+import { ChatError, type Conversation, type Message } from "../engine/types";
+import { errorText, t } from "../i18n";
+import { modelName } from "../Messages";
+import { SettingRow } from "../SettingRow";
+import type { ChatStore } from "../store";
+import { pack, sharedMessages } from "./copy";
+import { SharedChatView } from "./SharedChatView";
+
+const DAY = 24 * 60 * 60 * 1000;
+const EXPIRY = ["1", "7", "30"] as const;
+type Expiry = (typeof EXPIRY)[number];
+/** What sealing adds, at most. */
+const SEAL = 64;
+
+export function ShareSheet(props: { store: ChatStore; conversation: Conversation; /** Shows all links. */ onLinks: () => void; onClose: () => void }) {
+  const { store } = props;
+  const { id } = props.conversation;
+  const current = () => store.conversations().find((chat) => chat.id === id);
+  /** As they were when the sheet opened: what comes later is not in the preview, so it is not in the copy. */
+  const frozen = signal<{ title: string; messages: readonly Message[] } | undefined>(undefined);
+  const unread = signal(false);
+  const pictures = signal(true);
+  const files = signal(false);
+  const expiry = signal<Expiry>("7");
+  const busy = signal(false);
+  const trouble = signal("");
+  const made = signal<{ link: string; until: number } | undefined>(undefined);
+
+  void store.engine.readAll([id]).catch(() => {}).then(() => {
+    const chat = untracked(current);
+    if (!chat || chat.body) unread.set(true);
+    else frozen.set({ title: chat.title, messages: activePath(chat) });
+  });
+  const messages = () => sharedMessages(frozen()?.messages ?? [], { pictures: pictures(), files: files(), modelName: (model) => modelName(store.models(), model) });
+  const has = (type: "image" | "file") => frozen()?.messages.some(({ parts }) => parts.some((part) => part.type === type));
+
+  const why = (error: unknown) => {
+    const kind = error instanceof ChatError ? error.kind : undefined;
+    if (kind === "rateLimit") return t("share.dayLimit");
+    if (kind === "storageFull") return t("share.full");
+    return kind ? errorText(kind) : t("share.failed");
+  };
+  const create = async () => {
+    const { maxBytes } = store.links.offer()!;
+    busy.set(true);
+    trouble.set("");
+    try {
+      const sharedAt = Date.now();
+      const expiresAt = sharedAt + Number(expiry()) * DAY;
+      const copy = pack({ title: frozen()!.title, sharedAt, expiresAt, messages: messages() });
+      if (copy.length + SEAL > maxBytes) return trouble.set(t("share.tooLarge", { size: formatBytes(copy.length), limit: formatBytes(maxBytes) }));
+      made.set({ link: await store.links.create(id, copy, expiresAt), until: expiresAt });
+      announce(t("share.ready"));
+    } catch (error) {
+      trouble.set(why(error));
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  return (
+    <Sheet open title={t("share.title")} onClose={props.onClose} footer={
+      <If when={made()} else={<>
+        <Button label={t("common.cancel")} onPress={props.onClose} />
+        <Button variant="primary" label={t("share.create")} icon={icons.link} loading={busy()} disabled={!messages().length} onPress={() => void create()} />
+      </>}>
+        {(ready) => <>
+          <Button label={t("share.links")} onPress={props.onLinks} />
+          <Button ref={(button) => requestAnimationFrame(() => button.focus())} variant="primary" label={t("share.copyLink")} icon={icons.copy} onPress={() => void copySecret(ready().link, store.copySecret)} />
+        </>}
+      </If>
+    }>
+      <If when={made()} else={
+        <View class="gap-5">
+          <View class="gap-2">
+            <Muted text={t("share.anyone")} />
+            <Muted text={t("share.key")} />
+          </View>
+          <Section title={t("share.options")}>
+            <SettingRow wrap title={t("share.expires")} last={!has("image") && !has("file")}>
+              <Segmented label={t("share.expires")} value={expiry()} onChange={expiry.set}
+                options={EXPIRY.filter((days) => Number(days) <= (store.links.offer()?.maxDays ?? 0)).map((value) => ({ value, label: t(`share.days.${value}`) }))} />
+            </SettingRow>
+            <If when={has("image")}>
+              <SettingRow title={t("share.pictures")} last={!has("file")}><Switch label={t("share.pictures")} checked={pictures()} onToggle={pictures.set} /></SettingRow>
+            </If>
+            <If when={has("file")}>
+              <SettingRow title={t("share.files")} description={t("share.filesAbout")} last><Switch label={t("share.files")} checked={files()} onToggle={files.set} /></SettingRow>
+            </If>
+          </Section>
+          <If when={trouble()}><Text role="alert" class="text-sm text-destructive">{trouble()}</Text></If>
+          <Section title={t("share.preview")}>
+            <If when={frozen()} else={<View class="p-4"><Muted text={unread() ? t("export.unread") : t("share.reading")} /></View>}>
+              {(chat) => (
+                <If when={messages().length} else={<View class="p-4"><Muted text={t("share.nothing")} /></View>}>
+                  <SharedChatView inPage messages={messages()} header={<Text role="header" class="px-4 pb-2 pt-1 text-base font-semibold text-foreground">{chat().title}</Text>} />
+                </If>
+              )}
+            </If>
+          </Section>
+        </View>
+      }>
+        {(ready) => (
+          <View class="gap-4">
+            <Text class="text-sm font-medium text-foreground">{t("share.ready")}</Text>
+            <View class="rounded-(--radius-group) border border-border bg-muted px-3 py-2.5"><Text class="select-text text-sm leading-5 text-foreground">{ready().link}</Text></View>
+            <Muted text={t("share.until", { date: dayOf(ready().until) })} />
+            <Muted text={t("share.anyone")} />
+          </View>
+        )}
+      </If>
+    </Sheet>
+  );
+}

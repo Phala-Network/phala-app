@@ -21,7 +21,7 @@
     "dev": "npm run build:sidecars:debug && nsh run .",
     "dev:chat": "npm run build:sidecars:debug -- --with-chat && nsh run AppWithChat.tsx",
     "dev:ui": "nsh dev Preview.tsx --target web --host 127.0.0.1",
-    "build:ui": "nsh package Preview.tsx --target web --name preview --out .nsh/ui",
+    "build:ui": "nsh package Preview.tsx --target web --name preview --out .nsh/ui && node scripts/stage-chat.mjs && nsh package .nsh/chat/App.tsx --target web --name chat --out .nsh/ui",
     "test:ui": "npm run build:web && npm run build:ui && playwright test --config tests/ui/playwright.config.mjs",
     "dev:renderer": "nsh run . --target web",
     "dist": "node scripts/nsh-package.mjs",

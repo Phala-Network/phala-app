@@ -66,9 +66,12 @@ export function MenuSeparator() {
 /** Text between items: a heading, or what the menu is about. */
 export function MenuText(props: { title: string; detail?: string }) {
   return (
-    <View role="group" class="gap-0.5 px-3 py-1.5">
-      <Text class="truncate text-xs font-medium text-muted-foreground">{props.title}</Text>
-      <If when={props.detail}><Text class="text-xs text-muted-foreground">{props.detail}</Text></If>
+    // The name of a group, as a menu may hold nothing but items and groups.
+    <View role="group" accessibilityLabel={[props.title, props.detail].filter(Boolean).join(", ")} class="px-3 py-1.5">
+      <View accessibilityElementsHidden class="gap-0.5">
+        <Text class="truncate text-xs font-medium text-muted-foreground">{props.title}</Text>
+        <If when={props.detail}><Text class="text-xs text-muted-foreground">{props.detail}</Text></If>
+      </View>
     </View>
   );
 }

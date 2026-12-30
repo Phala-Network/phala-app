@@ -124,7 +124,10 @@ def probe():
     start(PROBE)
     # A focused rich field keeps redrawing, so its tree is read before and after.
     names = ("Rich field", "Send rich", "Input field", "Send input")
-    at = {name: middle(f"^{name}$") for name in names}
+    at = {name: middle(f"^{name}$") for name in names if name.startswith("Send")}
+    # The fields are 60 dp above their buttons; their labels are not in the tree.
+    dp = int(shell("wm density").split()[-1]) / 160
+    at |= {names[i]: (at[names[i + 1]][0], int(at[names[i + 1]][1] - 60 * dp)) for i in (0, 2)}
     shell("input tap {} {}".format(*at["Input field"]))
     time.sleep(2)
     keys = keyboard()

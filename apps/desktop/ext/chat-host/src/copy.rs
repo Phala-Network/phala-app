@@ -1,0 +1,170 @@
+use std::{
+    fs, io,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use nsh_core::{data_dir, prelude::*};
+use uuid::Uuid;
+
+use crate::failure;
+
+/// Stands for `/` in a file's name, as no key has one.
+const SLASH: &str = "_";
+/// What an interrupted write leaves.
+const PART: &str = ".part";
+
+/// Where all copies are.
+pub fn copies() -> Option<PathBuf> {
+    Some(data_dir()?.join("chat-copy"))
+}
+
+/// The copy of a vault's chats on this device: values as files, one each. They
+/// are the service's ciphertext, so there is no encryption here.
+#[class]
+pub struct ChatCopy {
+    files: Arc<Files>,
+}
+
+#[class]
+impl ChatCopy {
+    pub fn new(vault: String) -> Result<Self, JsError> {
+        let vault: Uuid = vault.parse().map_err(|_| failure("failed", "No vault."))?;
+        let dir = copies().ok_or_else(|| failure("failed", "There is no place for files."))?;
+        Ok(Self {
+            files: Arc::new(Files::new(dir.join(vault.to_string()))),
+        })
+    }
+
+    pub async fn get(this: Instance<Self>, key: String) -> Result<Option<String>, JsError> {
+        with_files(this, move |files| files.get(&key)).await
+    }
+
+    pub async fn set(this: Instance<Self>, key: String, value: String) -> Result<(), JsError> {
+        with_files(this, move |files| files.set(&key, &value)).await
+    }
+
+    pub async fn remove(this: Instance<Self>, key: String) -> Result<(), JsError> {
+        with_files(this, move |files| files.remove(&key)).await
+    }
+
+    pub async fn keys(this: Instance<Self>) -> Result<Vec<String>, JsError> {
+        with_files(this, Files::keys).await
+    }
+}
+
+async fn with_files<T: Send + 'static>(
+    this: Instance<ChatCopy>,
+    work: impl FnOnce(&Files) -> io::Result<T> + Send + 'static,
+) -> Result<T, JsError> {
+    let files = this.with(|this| this.files.clone());
+    let done =
+        chat_channel::on_network(
+            async move { tokio::task::spawn_blocking(move || work(&files)).await },
+        );
+    match done.await {
+        Ok(Ok(Ok(value))) => Ok(value),
+        // The system's message has the path, which stays here.
+        _ => Err(failure(
+            "failed",
+            "The copy of the chats could not be read or written.",
+        )),
+    }
+}
+
+struct Files {
+    dir: PathBuf,
+    /// Held while writing, so that two writes of one value do not share a file.
+    writing: Mutex<()>,
+}
+
+impl Files {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            writing: Mutex::default(),
+        }
+    }
+
+    fn path(&self, key: &str) -> io::Result<PathBuf> {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'/';
+        if key.is_empty() || !key.bytes().all(plain) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(self.dir.join(key.replace('/', SLASH)))
+    }
+
+    fn get(&self, key: &str) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.path(key)?) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            read => read.map(Some),
+        }
+    }
+
+    /// In one step: a crash leaves the old value or the new one.
+    fn set(&self, key: &str, value: &str) -> io::Result<()> {
+        let path = self.path(key)?;
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        fs::create_dir_all(&self.dir)?;
+        let part = path.with_extension(&PART[1..]);
+        let mut file = fs::File::create(&part)?;
+        file.write_all(value.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(part, path)
+    }
+
+    fn remove(&self, key: &str) -> io::Result<()> {
+        gone(fs::remove_file(self.path(key)?))
+    }
+
+    fn keys(&self) -> io::Result<Vec<String>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let mut keys = Vec::new();
+        for entry in entries {
+            let name = entry?.file_name();
+            let name = Path::new(&name).to_string_lossy();
+            if !name.ends_with(PART) {
+                keys.push(name.replace(SLASH, "/"));
+            }
+        }
+        Ok(keys)
+    }
+}
+
+fn gone(removed: io::Result<()>) -> io::Result<()> {
+    match removed {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_are_kept_under_their_names_and_nowhere_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files::new(dir.path().join("vault"));
+        assert_eq!(files.keys().unwrap(), [""; 0]);
+        files.set("record/a-1/b", "one").unwrap();
+        files.set("record/a-1/b", "two").unwrap();
+        files.set("cursor/", "3").unwrap();
+        fs::write(dir.path().join("vault/record_c.part"), "cut").unwrap();
+        let mut keys = Files::new(dir.path().join("vault")).keys().unwrap();
+        keys.sort();
+        assert_eq!(keys, ["cursor/", "record/a-1/b"]);
+        assert_eq!(files.get("record/a-1/b").unwrap().as_deref(), Some("two"));
+        files.remove("record/a-1/b").unwrap();
+        files.remove("record/a-1/b").unwrap();
+        assert_eq!(files.get("record/a-1/b").unwrap(), None);
+        for outside in ["", "../a", "a_b", "a.part", "a\\b"] {
+            assert!(files.set(outside, "x").is_err(), "{outside}");
+        }
+    }
+}

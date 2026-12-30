@@ -76,10 +76,7 @@ impl Verifier {
         nonce: String,
         key: &str,
     ) -> (Proof, Result<u64, String>) {
-        let at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let at = now();
         let (checks, not_after) = match self.appraise(&report, &nonce, at).await {
             Ok(appraisal) => judge(&appraisal, key),
             Err(reason) => (Vec::new(), Err(reason)),
@@ -93,7 +90,12 @@ impl Verifier {
         (proof, not_after)
     }
 
-    async fn appraise(&self, report: &[u8], nonce: &str, now: u64) -> Result<Appraisal, String> {
+    pub(crate) async fn appraise(
+        &self,
+        report: &[u8],
+        nonce: &str,
+        now: u64,
+    ) -> Result<Appraisal, String> {
         let report: AttestationReport =
             serde_json::from_slice(report).map_err(|error| format!("not a report: {error}"))?;
         appraise_report(AppraisalInputs {
@@ -116,21 +118,32 @@ impl Verifier {
     }
 }
 
+/// Unix seconds.
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Whether all of these checks were made and passed, and what the first that failed says.
+pub(crate) fn outcome(appraisal: &Appraisal, parts: &[CheckId]) -> (bool, String) {
+    let results = appraisal.results.iter();
+    let results: Vec<_> = results.filter(|part| parts.contains(&part.id)).collect();
+    let failed = results.iter().find(|part| !part.passed());
+    let told = failed.or(results.first());
+    (
+        results.len() == parts.len() && failed.is_none(),
+        told.map_or_else(String::new, |part| part.detail.clone()),
+    )
+}
+
 /// All three have to pass: hardware that answered this nonce, a listed release,
 /// and the very key that requests are sealed to.
 fn judge(appraisal: &Appraisal, key: &str) -> (Vec<Check>, Result<u64, String>) {
     let of = |id, parts: &[CheckId]| {
-        let results = appraisal.results.iter();
-        let results: Vec<_> = results.filter(|part| parts.contains(&part.id)).collect();
-        // The first that failed says why.
-        let told = results.iter().find(|part| !part.passed());
-        Check {
-            id,
-            passed: results.len() == parts.len() && told.is_none(),
-            detail: told
-                .or(results.first())
-                .map_or_else(String::new, |part| part.detail.clone()),
-        }
+        let (passed, detail) = outcome(appraisal, parts);
+        Check { id, passed, detail }
     };
     let keyset = appraisal.identity.as_ref().map(|identity| &identity.keyset);
     let listed = keyset.filter(|keyset| {

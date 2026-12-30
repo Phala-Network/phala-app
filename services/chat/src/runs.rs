@@ -19,6 +19,7 @@ use crate::job::{Job, ReplyStore, supervise};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{Prepared, StoreIn, prepare, reserve_base};
+use crate::search::SEARCH_BYTES;
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
 use crate::{App, Stage, now_ms};
 
@@ -31,8 +32,8 @@ const ID_AHEAD: Duration = Duration::from_secs(5 * 60);
 /// What a run needs besides its request and the reply it continues: the text,
 /// its last events, and the copies made to save it.
 const RUN_BYTES: usize = 4 * 1024 * 1024;
-/// The request made of what came, and what that holds decoded. What came is
-/// counted since it arrived.
+/// The request made of what came, and what that holds decoded; then the request
+/// and the body that is sent. What came is counted since it arrived.
 const REQUEST_COPIES: usize = 2;
 
 /// Whether a run is new.
@@ -72,9 +73,13 @@ pub async fn start(
         model,
         request,
         title_prompt,
+        search,
         parts,
         store: input,
     } = prepared?;
+    if search && app.search.is_none() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
 
     let mut writer = Writer::begin(&app.database.requests, vault).await?;
     if let Some(run) = writer.run(id).await? {
@@ -129,8 +134,8 @@ pub async fn start(
         None => log.continue_parts(parts),
     }
     let content = Zeroizing::new(log.limit().map_err(|_| ErrorKind::TooLarge)?);
-    let held = 2 * log.weight() + RUN_BYTES;
-    room.shrink(request.len() + held);
+    let held = 2 * log.weight() + RUN_BYTES + if search { SEARCH_BYTES } else { 0 };
+    room.shrink(REQUEST_COPIES * request.len() + held);
     let mut store = store.map(|(store, _)| store);
     if let Some(store) = &mut store {
         // From now on every device finds the reply and its run.
@@ -149,6 +154,7 @@ pub async fn start(
         model,
         request,
         title_prompt,
+        search,
         store,
         active: active.clone(),
         place,

@@ -26,9 +26,11 @@ mod reply;
 mod request;
 mod routes;
 mod runs;
+mod search;
 mod server;
 mod store;
 mod title;
+mod transcription;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,6 +52,7 @@ pub use guest::GuestError;
 pub use issuer::{IssuerConfig, IssuerKind};
 pub use link::QuoteCheck;
 pub use releases::ReleaseSource;
+pub use search::{PROVIDER_ADDRESS, SearchConfig};
 pub use server::serve;
 
 use releases::Releases;
@@ -67,6 +70,11 @@ pub struct Config {
     pub releases: ReleaseSource,
     pub quotes: QuoteCheck,
     pub issuers: Vec<IssuerConfig>,
+    /// Turns recordings into text, by its id at every gateway. Without one the
+    /// service does not offer it.
+    pub transcription_model: Option<String>,
+    /// Without it no run may search the web.
+    pub search: Option<SearchConfig>,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
     pub timing: Timing,
@@ -130,6 +138,8 @@ struct State {
     timing: Timing,
     database: store::Database,
     issuers: Vec<Arc<issuer::Issuer>>,
+    transcription_model: Option<String>,
+    search: Option<search::Search>,
     allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
@@ -180,6 +190,8 @@ impl App {
             timing,
             database: store::Database::new((*pool.connect_options()).clone()),
             issuers: Vec::new(),
+            transcription_model: None,
+            search: None,
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -235,6 +247,10 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         instance: config.instance,
         timing: config.timing,
         issuers,
+        transcription_model: config.transcription_model,
+        search: config
+            .search
+            .map(|search| search::Search::new(search, http)),
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),

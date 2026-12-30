@@ -82,6 +82,17 @@ struct Proven {
     seen: Arc<SpkiObservations>,
     since: Instant,
     not_after: u64,
+    obeys_header_at: Vec<String>,
+}
+
+/// What a report says that was found good.
+struct Accepted {
+    not_after: u64,
+    /// The TLS keys it attests for this address.
+    pins: Vec<String>,
+    /// The paths where the gateway obeys a demand for verified hardware that
+    /// stands in a header.
+    obeys_header_at: Vec<String>,
 }
 
 pub struct Link {
@@ -124,9 +135,33 @@ impl Link {
         path: &[&str],
         request: impl Fn(&Client, Url) -> RequestBuilder,
     ) -> Result<Response, ErrorKind> {
+        self.send_if(|_| true, self.url(path), request).await
+    }
+
+    /// The same for a request that demands verified hardware in a header. A
+    /// gateway that does not say that it obeys this header gets nothing.
+    pub async fn send_with_header(
+        &self,
+        path: &[&str],
+        request: impl Fn(&Client, Url) -> RequestBuilder,
+    ) -> Result<Response, ErrorKind> {
+        let url = self.url(path);
+        let obeys = |proven: &Proven| proven.obeys_header_at.iter().any(|path| path == url.path());
+        self.send_if(obeys, url.clone(), request).await
+    }
+
+    async fn send_if(
+        &self,
+        suits: impl Fn(&Proven) -> bool,
+        url: Url,
+        request: impl Fn(&Client, Url) -> RequestBuilder,
+    ) -> Result<Response, ErrorKind> {
         let mut proven = self.proven().await?;
         for again in [true, false] {
-            match request(&proven.http, self.url(path)).send().await {
+            if !suits(&proven) {
+                break;
+            }
+            match request(&proven.http, url.clone()).send().await {
                 Ok(response) => return Ok(response),
                 Err(error) if is_pin_mismatch(&error) => {
                     self.doubt(proven.since).await;
@@ -184,24 +219,20 @@ impl Link {
             .use_preconfigured_tls(tls)
             .build()
             .map_err(|_| Refusal::Client)?;
-        let (not_after, pins) = self.check(&http, &seen).await?;
+        let accepted = self.check(&http, &seen).await?;
         // The one connection so far showed a key among these.
-        seen.pin(&self.host, &pins);
+        seen.pin(&self.host, &accepted.pins);
         Ok(Proven {
             http,
             seen,
             since: Instant::now(),
-            not_after,
+            not_after: accepted.not_after,
+            obeys_header_at: accepted.obeys_header_at,
         })
     }
 
-    /// Asks for a fresh report and checks it. Returns until when it holds, and
-    /// the TLS keys it attests for this address.
-    async fn check(
-        &self,
-        http: &Client,
-        seen: &SpkiObservations,
-    ) -> Result<(u64, Vec<String>), Refusal> {
+    /// Asks for a fresh report and checks it.
+    async fn check(&self, http: &Client, seen: &SpkiObservations) -> Result<Accepted, Refusal> {
         // A machine of a release that does not list this host does not belong here.
         let (releases, expires) = self.releases.of(&self.host).ok_or(Refusal::NoList)?;
         let mut nonce = [0; 32];
@@ -265,7 +296,13 @@ impl Link {
             nonce,
             report: raw.into(),
         });
-        Ok((identity.keyset.not_after.min(expires), appraisal.tls_pins))
+        Ok(Accepted {
+            not_after: identity.keyset.not_after.min(expires),
+            pins: appraisal.tls_pins,
+            obeys_header_at: report
+                .service_capabilities
+                .supported_multipart_constraint_endpoints,
+        })
     }
 
     fn passed(&self, result: &CheckResult) -> bool {

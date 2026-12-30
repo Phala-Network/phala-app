@@ -60,6 +60,7 @@ configs:
             "gateway": "https://tee.redpill.ai/v1"
           }
         ],
+        "transcription_model": "qwen/qwen3-asr-1.7b",
         "origins": [],
         "gateway_releases": {"named": [
           {

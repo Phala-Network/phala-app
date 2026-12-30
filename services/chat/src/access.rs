@@ -49,6 +49,10 @@ impl Owner {
         }
     }
 
+    pub fn person(&self) -> (&'static str, &str) {
+        (self.issuer, &self.subject)
+    }
+
     pub fn is(&self, other: &Self) -> bool {
         self.issuer == other.issuer
             && self.subject == other.subject

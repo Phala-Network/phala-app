@@ -38,10 +38,12 @@ use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::request::ChatKeyIn;
 use crate::runs::{self, Started};
+use crate::search::PROVIDER;
 use crate::store::{
     self, BLOB_LIMIT, ChangesFilter, DeleteDate, Erasure, KeyWrap, NewVault, RECORD_LIMIT, Vault,
     Writer,
 };
+use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::{App, now_ms};
 
 /// The largest request: a run with images.
@@ -62,6 +64,11 @@ pub fn router(app: App) -> Router {
         .route("/v1/vaults/{vault}/deletion", post(ask_deletion))
         .route("/v1/vault", get(vault).delete(delete_vault))
         .route("/v1/models", get(models))
+        .route("/v1/features", get(features))
+        .route(
+            "/v1/transcriptions",
+            post(transcribe).layer(DefaultBodyLimit::max(RECORDING_LIMIT)),
+        )
         .route("/v1/keys/{version}", put(rotate_key))
         .route(
             "/v1/keys/{version}/wraps/{wrap}",
@@ -403,6 +410,52 @@ async fn models(caller: Caller) -> Result<Response> {
         .models(&caller.sign_in.credential)
         .await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], models).into_response())
+}
+
+async fn features(State(app): State<App>, _member: Member) -> Response {
+    let mut features = json!({});
+    if let Some(search) = &app.search {
+        features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
+    }
+    if let Some(model) = &app.transcription_model {
+        features["transcription"] = json!({
+            "model": model,
+            "maxBytes": RECORDING_LIMIT,
+            "maxSeconds": RECORDING_SECONDS,
+        });
+    }
+    Json(features).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TranscriptionQuery {
+    language: Option<String>,
+}
+
+async fn transcribe(
+    State(app): State<App>,
+    member: Member,
+    Asked(query): Asked<TranscriptionQuery>,
+    headers: HeaderMap,
+    Content(recording): Content,
+) -> Result<Json<Transcript>> {
+    let model = app.transcription_model.as_deref();
+    let model = model.ok_or(ErrorKind::NotFound)?;
+    let content_type = headers.get(header::CONTENT_TYPE);
+    let content_type = content_type.and_then(|value| value.to_str().ok());
+    let form = Form::new(
+        model,
+        content_type.unwrap_or_default(),
+        query.language.as_deref(),
+        recording,
+    )?;
+    let SignIn {
+        issuer, credential, ..
+    } = &member.sign_in;
+    Ok(Json(
+        transcription::transcribe(&issuer.gateway, credential, form).await?,
+    ))
 }
 
 async fn gateway_report(member: Member, Params(digest): Params<String>) -> Result<Response> {

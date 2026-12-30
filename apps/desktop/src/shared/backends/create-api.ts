@@ -28,6 +28,8 @@ export interface WebSession {
   /** Exchanges the web UI password for an `HttpOnly` session cookie. */
   signIn(password: string): Promise<void>;
   signOut(): Promise<void>;
+  /** The command name the host shows for its CLI, known once signed in. */
+  command(): string;
   /** Called with a notice when the session ends, here or on the server. */
   onEnded(listener: (notice: string) => void): () => void;
 }

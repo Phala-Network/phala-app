@@ -421,6 +421,7 @@ async fn sign_out(Extension(gate): Extension<Arc<Gate>>, jar: CookieJar) -> Resp
 async fn bootstrap() -> Json<WebBootstrap> {
     Json(WebBootstrap {
         version: BUILD_VERSION.to_string(),
+        command: desktop_core::shown_command::shown_command().to_string(),
     })
 }
 

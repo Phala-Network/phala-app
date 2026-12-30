@@ -11,6 +11,12 @@ pub const CLI: &str = "private-ai-proxy";
 /// left alone and never blocks an update, a registration or its removal.
 pub const PHALA_AI: &str = "phala-ai";
 
+/// The Windows `.cmd` file of an alias. A `.cmd` shim cannot set the
+/// executable's `argv[0]`, so it names the alias it runs as (`%~n0`) in the
+/// environment instead, as the npm launcher and symlinks do through `argv[0]`.
+/// The Windows archive ships the same file (`scripts/package-cli.mjs`).
+pub const ALIAS_SHIM: &[u8] = include_bytes!("../../cli/manage/alias.cmd");
+
 #[derive(Deserialize)]
 struct Distribution {
     binaries: IndexMap<String, String>,

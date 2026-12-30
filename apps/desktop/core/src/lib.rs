@@ -24,6 +24,7 @@ pub mod protection;
 pub mod protocol;
 #[cfg(feature = "server")]
 pub mod serve;
+pub mod shown_command;
 pub mod sse;
 pub mod supervisor;
 pub mod transport;

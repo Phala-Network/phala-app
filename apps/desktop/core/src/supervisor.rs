@@ -253,7 +253,8 @@ fn record_automatic_skip_notice(data: &std::path::Path, names: &[&str]) -> Optio
         names => format!("{} are set", names.join(", ")),
     };
     Some(format!(
-        "Automatic supervision was skipped because {variables}. To keep protection across logins, set those variables in the service manager's environment first, then run `phala-ai service enable`."
+        "Automatic supervision was skipped because {variables}. To keep protection across logins, set those variables in the service manager's environment first, then run `{} service enable`.",
+        crate::shown_command::shown_command()
     ))
 }
 
@@ -384,7 +385,10 @@ pub fn login_service_status() -> LoginServiceStatus {
             AutomaticBlockers::Eligible => (None, "Disabled".into()),
             AutomaticBlockers::Declined => (
                 Some(Reason::DisabledByUser),
-                "Disabled by phala-ai service disable".into(),
+                format!(
+                    "Disabled by {} service disable",
+                    crate::shown_command::shown_command()
+                ),
             ),
             AutomaticBlockers::Unsupported => (
                 Some(Reason::AutomaticRegistrationUnavailable),
@@ -423,10 +427,10 @@ pub fn start() -> Result<bool, String> {
         return Ok(false);
     }
     if !platform::start() {
-        return Err(
-            "Cannot start the background service through its login startup. Run phala-ai doctor."
-                .into(),
-        );
+        return Err(format!(
+            "Cannot start the background service through its login startup. Run {} doctor.",
+            crate::shown_command::shown_command()
+        ));
     }
     Ok(true)
 }

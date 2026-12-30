@@ -36,6 +36,7 @@ use crate::{
     contracts::AppState,
     paths::agent_environment::{self, ClientEnvironment},
     protocol::{self, rpc, Call, Command, ErrorCode, ShutdownMode, Version},
+    shown_command::shown_command,
     sse::DataLines,
     transport,
 };
@@ -66,7 +67,6 @@ const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_LIMIT: usize = 4;
 const SUPERVISION_RECHECK: Duration = Duration::from_secs(10);
 const STARTUP_IN_PROGRESS: &str = "Background service startup or an update is already in progress.";
-const OTHER_BUILD: &str = "A background service of another Phala version is running. Run phala-ai service start to replace it.";
 const OTHER_INSTALLATION: &str = "The running background service belongs to another installation. Update it through its owning package manager.";
 /// A package manager updated this installation while an older client was
 /// open: the newer backend stays, and only restarting the client catches up.
@@ -316,10 +316,14 @@ impl Client {
                 return Err(match diagnostic {
                     Some(diagnostic) => {
                         format!(
-                            "Background service readiness timed out: {diagnostic}. Run phala-ai doctor."
+                            "Background service readiness timed out: {diagnostic}. Run {} doctor.",
+                            shown_command()
                         )
                     }
-                    None => "Background service readiness timed out. Run phala-ai doctor.".into(),
+                    None => format!(
+                        "Background service readiness timed out. Run {} doctor.",
+                        shown_command()
+                    ),
                 });
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -1133,9 +1137,10 @@ async fn open_at(endpoint: &Path, timeout: Duration) -> io::Result<Connection> {
 async fn open_current() -> Result<Connection, String> {
     match open().await {
         Ok(connection) if connection.version.version == protocol::BUILD_VERSION => Ok(connection),
-        Ok(connection) => Err(newer_backend(&connection.version)
-            .unwrap_or(OTHER_BUILD)
-            .into()),
+        Ok(connection) => Err(newer_backend(&connection.version).map_or_else(
+            || format!("A background service of another Phala version is running. Run {} service start to replace it.", shown_command()),
+            Into::into,
+        )),
         Err(error) => Err(connection_error(error)),
     }
 }
@@ -1189,12 +1194,13 @@ fn http_error(error: hyper::Error) -> io::Error {
 }
 
 pub fn agent_environment_hint(name: &str, supervised: bool) -> String {
+    let command = shown_command();
     if supervised && cfg!(target_os = "linux") {
-        format!("Match {name} in the systemd user environment (environment.d), then run phala-ai service restart.")
+        format!("Match {name} in the systemd user environment (environment.d), then run {command} service restart.")
     } else if supervised && cfg!(target_os = "macos") {
-        format!("Match {name} in the launchd environment, then run phala-ai service restart. launchctl setenv lasts only for the current login.")
+        format!("Match {name} in the launchd environment, then run {command} service restart. launchctl setenv lasts only for the current login.")
     } else {
-        format!("Run phala-ai service restart from a shell with the desired {name} setting, then retry.")
+        format!("Run {command} service restart from a shell with the desired {name} setting, then retry.")
     }
 }
 
@@ -1292,7 +1298,7 @@ fn connection_error(error: io::Error) -> String {
     }
     match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-            "Background service is not running. Run phala-ai service start.".into()
+            format!("Background service is not running. Run {} service start.", shown_command())
         }
         io::ErrorKind::PermissionDenied => {
             "Management endpoint access denied. Use the same OS user as the background service.".into()
@@ -1305,8 +1311,7 @@ fn connection_error(error: io::Error) -> String {
             "Incompatible or invalid management protocol. Update the client and background service together."
                 .into()
         }
-        _ => "Management connection failed. Run phala-ai doctor; do not automatically retry mutations."
-            .into(),
+        _ => format!("Management connection failed. Run {} doctor; do not automatically retry mutations.", shown_command()),
     }
 }
 

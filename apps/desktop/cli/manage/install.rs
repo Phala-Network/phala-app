@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use desktop_core::contracts::CommandRegistration;
+use desktop_core::{contracts::CommandRegistration, shown_command};
 
 pub use platform::{install, status, uninstall};
 
@@ -15,29 +15,13 @@ fn current_executable() -> Result<PathBuf, String> {
     Ok(executable)
 }
 
-/// `phala-ai`, unless another program has that name.
-fn shown_command(phala_ai_taken: bool) -> String {
-    if phala_ai_taken {
-        desktop_core::distribution::CLI
-    } else {
-        desktop_core::distribution::PHALA_AI
-    }
-    .into()
-}
-
 #[cfg(any(windows, test))]
 mod windows_alias {
     use std::fs::{self, OpenOptions};
     use std::io::{self, Write};
     use std::path::Path;
 
-    use desktop_core::distribution::PHALA_AI;
-
-    /// A `.cmd` shim cannot set the executable's `argv[0]`, so it names the
-    /// alias it runs as (`%~n0`) in the environment instead, as the npm
-    /// launcher and symlinks do through `argv[0]`. The Windows archive ships
-    /// the same file (`scripts/package-cli.mjs`).
-    const SCRIPT: &[u8] = include_bytes!("alias.cmd");
+    use desktop_core::distribution::{ALIAS_SHIM, PHALA_AI};
 
     pub(super) fn install(executable: &Path) -> Result<(), String> {
         reject_alias_collision(executable)?;
@@ -62,7 +46,7 @@ mod windows_alias {
         let alias = alias_path(executable, name, "cmd");
         match OpenOptions::new().write(true).create_new(true).open(&alias) {
             Ok(mut file) => {
-                let written = file.write_all(SCRIPT).and_then(|()| file.sync_all());
+                let written = file.write_all(ALIAS_SHIM).and_then(|()| file.sync_all());
                 drop(file);
                 if written.is_err() {
                     fs::remove_file(&alias)
@@ -113,7 +97,7 @@ mod windows_alias {
 
     pub(super) fn matches(alias: &Path) -> Result<bool, String> {
         fs::read(alias)
-            .map(|bytes| bytes == SCRIPT)
+            .map(|bytes| bytes == ALIAS_SHIM)
             .map_err(|_| format!("Cannot verify the {} alias", alias.display()))
     }
 
@@ -147,7 +131,7 @@ mod windows_alias {
         #[test]
         fn the_shim_is_a_crlf_batch_file_naming_its_alias() {
             // `.gitattributes` checks the file out with CRLF on every platform.
-            let text = std::str::from_utf8(SCRIPT).unwrap();
+            let text = std::str::from_utf8(ALIAS_SHIM).unwrap();
             assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
             assert!(text.contains("set \"PRIVATE_AI_PROXY_ALIAS=%~n0\""));
             assert!(text.ends_with("\"%~dp0private-ai-proxy.exe\" %*\r\n"));
@@ -163,7 +147,7 @@ mod windows_alias {
             for name in desktop_core::distribution::aliases() {
                 assert_eq!(
                     fs::read(root.path().join(format!("{name}.cmd"))).unwrap(),
-                    SCRIPT
+                    ALIAS_SHIM
                 );
             }
             uninstall(&executable).unwrap();
@@ -177,7 +161,7 @@ mod windows_alias {
             fs::write(&unrelated, b"other").unwrap();
             install(&executable).unwrap();
             assert!(phala_ai_taken(&executable));
-            assert_eq!(fs::read(root.path().join("pap.cmd")).unwrap(), SCRIPT);
+            assert_eq!(fs::read(root.path().join("pap.cmd")).unwrap(), ALIAS_SHIM);
             uninstall(&executable).unwrap();
             assert!(!root.path().join("pap.cmd").exists());
             assert_eq!(fs::read(unrelated).unwrap(), b"other");
@@ -210,8 +194,9 @@ mod platform {
     enum CommandState {
         Missing,
         ManagedLink,
-        /// Names the path this app had before an update renamed it.
-        RenamedLink,
+        /// Names the path this app had before an update renamed it, or a
+        /// `phala-ai` left by a removed installation.
+        StaleLink,
         Executable,
         /// Another program's `phala-ai`.
         Unrelated,
@@ -291,7 +276,10 @@ mod platform {
             .iter()
             .any(|(_, state)| matches!(state, CommandState::Unrelated));
         Ok(CommandRegistration {
-            command: shown_command(taken),
+            command: shown_command::name(
+                taken || shown_command::taken_on_path(path_value, executable),
+            )
+            .into(),
             executable: executable.to_path_buf(),
             command_path,
             installed,
@@ -308,6 +296,14 @@ mod platform {
             .map(|name| {
                 let path = directory.join(name);
                 match command_state(executable, &path) {
+                    // 0.17.0 does not know this name, so uninstalling it
+                    // leaves the link the install script made.
+                    Err(_)
+                        if name == desktop_core::distribution::PHALA_AI
+                            && names_removed_cli(&path) =>
+                    {
+                        Ok((path, CommandState::StaleLink))
+                    }
                     Err(_) if name == desktop_core::distribution::PHALA_AI => {
                         Ok((path, CommandState::Unrelated))
                     }
@@ -324,7 +320,7 @@ mod platform {
         for (path, state) in commands {
             match state {
                 CommandState::Missing => {}
-                CommandState::RenamedLink => fs::remove_file(&path)
+                CommandState::StaleLink => fs::remove_file(&path)
                     .map_err(|_| format!("Cannot replace {}", path.display()))?,
                 CommandState::ManagedLink | CommandState::Executable | CommandState::Unrelated => {
                     continue
@@ -354,7 +350,7 @@ mod platform {
             }
         }
         for (path, state) in commands {
-            if matches!(state, CommandState::ManagedLink | CommandState::RenamedLink) {
+            if matches!(state, CommandState::ManagedLink | CommandState::StaleLink) {
                 fs::remove_file(&path).map_err(|_| format!("Cannot remove {}", path.display()))?;
             }
         }
@@ -362,6 +358,13 @@ mod platform {
             sync_directory(directory)?;
         }
         Ok(())
+    }
+
+    fn names_removed_cli(link: &Path) -> bool {
+        fs::read_link(link).is_ok_and(|target| {
+            target.is_absolute()
+                && target.file_name() == Some(desktop_core::distribution::CLI.as_ref())
+        }) && fs::metadata(link).is_err_and(|error| error.kind() == ErrorKind::NotFound)
     }
 
     fn command_state(executable: &Path, command_path: &Path) -> Result<CommandState, String> {
@@ -374,7 +377,7 @@ mod platform {
         if metadata.file_type().is_symlink() {
             let previous = desktop_core::launch::path_before_rename(executable);
             if previous.is_some() && fs::read_link(command_path).ok() == previous {
-                return Ok(CommandState::RenamedLink);
+                return Ok(CommandState::StaleLink);
             }
             let target = command_path.canonicalize().map_err(|_| {
                 format!(
@@ -503,7 +506,7 @@ mod platform {
         let directory = PathBuf::from("/usr/local/bin");
         match command_state(executable, &directory.join("private-ai-proxy")) {
             Ok(CommandState::ManagedLink | CommandState::Executable) => Some(directory),
-            Ok(CommandState::Missing | CommandState::RenamedLink | CommandState::Unrelated)
+            Ok(CommandState::Missing | CommandState::StaleLink | CommandState::Unrelated)
             | Err(_) => None,
         }
     }
@@ -513,7 +516,7 @@ mod platform {
         let directory = PathBuf::from("/usr/bin");
         match command_state(executable, &directory.join("private-ai-proxy")) {
             Ok(CommandState::ManagedLink | CommandState::Executable) => Some(directory),
-            Ok(CommandState::Missing | CommandState::RenamedLink | CommandState::Unrelated)
+            Ok(CommandState::Missing | CommandState::StaleLink | CommandState::Unrelated)
             | Err(_) => None,
         }
     }
@@ -670,6 +673,38 @@ mod platform {
         }
 
         #[test]
+        fn a_phala_ai_link_left_by_a_removed_installation_is_replaced() {
+            let root = tempdir().unwrap();
+            let executable = executable(root.path());
+            let directory = root.path().join("bin");
+            fs::create_dir(&directory).unwrap();
+            let link = directory.join("phala-ai");
+            let left = root.path().join("versions/0.17.0/private-ai-proxy");
+            let shown = || {
+                inspect(&executable, &directory, None, false)
+                    .unwrap()
+                    .command
+            };
+
+            std::os::unix::fs::symlink(&left, &link).unwrap();
+            assert_eq!(shown(), "phala-ai");
+            unregister_commands(&executable, &directory).unwrap();
+            assert!(fs::symlink_metadata(&link).is_err());
+
+            std::os::unix::fs::symlink(&left, &link).unwrap();
+            register_commands(&executable, &directory).unwrap();
+            assert_eq!(link.canonicalize().unwrap(), executable);
+
+            // Any other broken link may belong to another program.
+            fs::remove_file(&link).unwrap();
+            let other = root.path().join("other-program");
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+            register_commands(&executable, &directory).unwrap();
+            assert_eq!(fs::read_link(&link).unwrap(), other);
+            assert_eq!(shown(), "private-ai-proxy");
+        }
+
+        #[test]
         fn broken_link_is_never_replaced() {
             let root = tempdir().unwrap();
             let executable = executable(root.path());
@@ -808,7 +843,7 @@ mod platform {
         let taken = windows_alias::phala_ai_taken(&executable)
             || reject_alias_conflict(&executable, desktop_core::distribution::PHALA_AI).is_err();
         Ok(CommandRegistration {
-            command: shown_command(taken),
+            command: shown_command::name(taken).into(),
             executable: PathBuf::from(path_text(&executable)?),
             command_path: PathBuf::from(path_text(&command_path)?),
             installed,

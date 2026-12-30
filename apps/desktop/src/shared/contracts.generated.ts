@@ -413,7 +413,11 @@ export type DistributionCapabilities = { channel: DistributionChannel, nativeUpd
  * `GET /api/bootstrap` on the web UI; it also tells whether this browser has
  * a session.
  */
-export type WebBootstrap = { version: string, };
+export type WebBootstrap = { version: string,
+/**
+ * The command name to show for the host's CLI.
+ */
+command: string, };
 /**
  * A project resource Settings, the Help menu and the tray link to. The
  * renderer receives the URLs as generated constants.

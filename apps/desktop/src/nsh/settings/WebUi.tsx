@@ -1,6 +1,6 @@
 import { signal, View } from "nsh";
 import type { JSX } from "nsh";
-import { api, applyState, isWeb, notify, state } from "../session";
+import { api, applyState, hostCommand, isWeb, notify, state } from "../session";
 import { Button, SheetContent, Field } from "../ui";
 import { DEFAULT_WEB_UI_CONFIG, WEB_UI_PASSWORD_MIN_LENGTH, type WebUiConfig, type WebUiStatus } from "../../shared/contracts";
 import { AuthoredError } from "../../shared/lib/error-message";
@@ -76,7 +76,7 @@ export function WebUi(props: { onClose: () => void }): JSX.Element {
     })) return;
     if (isWeb && status.enabled && !config.enabled && !await confirm({
       title: "Turn off the web UI?",
-      message: "This browser session ends now. Turn the web UI on again from the desktop app or with phala-ai settings set web-ui.enabled true.",
+      message: `This browser session ends now. Turn the web UI on again from the desktop app or with ${hostCommand()} settings set web-ui.enabled true.`,
       confirmLabel: "Turn Off",
     })) return;
     if (passwordChanged) {

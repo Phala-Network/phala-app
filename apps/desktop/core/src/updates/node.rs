@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(
             super::super::node_steps(&node, "private-ai-proxy@1.1.0", true).unwrap(),
             [
-                super::super::STOP_STEP,
+                super::super::stop_step().as_str(),
                 r"npm 'install' '--global' '--prefix' 'C:\Node Prefix' '--include=optional' 'private-ai-proxy@1.1.0'",
             ]
         );

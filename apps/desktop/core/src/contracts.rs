@@ -834,6 +834,8 @@ pub struct NotificationConfiguration {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct WebBootstrap {
     pub version: String,
+    /// The command name to show for the host's CLI.
+    pub command: String,
 }
 
 #[cfg(test)]

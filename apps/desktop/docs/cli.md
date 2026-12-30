@@ -95,6 +95,8 @@ scripts keep working.
   `pap completions bash` for `pap`.
 - If another program already has a `phala-ai` file in the command directory,
   installing and updating leave it alone and register only the old names.
+- While another program's `phala-ai` comes first on `PATH`, messages name
+  `private-ai-proxy` instead.
 
 ## ACI Commands
 

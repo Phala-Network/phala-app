@@ -324,7 +324,8 @@ impl SessionManager {
         let mut runtime = self.lock()?;
         if let Some(error) = &runtime.state.endpoint_error {
             return Err(Error::invalid_state(format!(
-                "The Local API is unavailable: {error}. Free the port or choose another with `phala-ai settings set local-api.port <port>`."
+                "The Local API is unavailable: {error}. Free the port or choose another with `{} settings set local-api.port <port>`.",
+                desktop_core::shown_command::shown_command()
             )));
         }
         if runtime.task.is_some() {

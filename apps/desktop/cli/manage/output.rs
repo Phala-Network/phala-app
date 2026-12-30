@@ -1,6 +1,6 @@
 //! Printing: compact JSON, or a human rendering chosen by the command.
 
-use desktop_core::client::CallError;
+use desktop_core::{client::CallError, shown_command::shown_command};
 use serde_json::Value;
 
 use super::{
@@ -60,7 +60,8 @@ pub(super) fn render(action: &Action, value: &Value) -> String {
             command: App::Open { .. },
         } => match value["url"].as_str() {
             Some(url) => format!(
-                "Web UI (sign in with `phala-ai web-ui password show`):\n{}{}",
+                "Web UI (sign in with `{} web-ui password show`):\n{}{}",
+                shown_command(),
                 safe(url),
                 if value["browserOpened"] == true {
                     "\nOpened in your browser."
@@ -79,14 +80,15 @@ pub(super) fn render(action: &Action, value: &Value) -> String {
             Profiles::Export { .. } => exported(value),
             Profiles::Use { id } => format!("Selected profile: {}\n{}", safe(id), status(value)),
             Profiles::Login(_) => format!(
-                "Account saved. Use phala-ai start to enable protection.\n{}",
+                "Account saved. Use {} start to enable protection.\n{}",
+                shown_command(),
                 status(value)
             ),
             Profiles::Remove { id } => format!("Deleted profile: {}", safe(id)),
             Profiles::Add { .. } | Profiles::Verify { .. } | Profiles::Edit { .. } => {
                 let mut result = format!("Profile verified and saved.\n{}", status(value));
                 if value["sessionActive"] != true {
-                    result.push_str("\nStart protection with phala-ai start.");
+                    result.push_str(&format!("\nStart protection with {} start.", shown_command()));
                 }
                 result
             }
@@ -228,7 +230,8 @@ fn status(value: &Value) -> String {
         if let Some(status) = login_service {
             result.push_str(&format!("\nStarts at login: {status}"));
         }
-        result.push_str("\nStart protection: phala-ai start\nStart background service (resumes saved protection): phala-ai service start\nRestore agents without it: phala-ai stop --offline");
+        let command = shown_command();
+        result.push_str(&format!("\nStart protection: {command} start\nStart background service (resumes saved protection): {command} service start\nRestore agents without it: {command} stop --offline"));
         return result;
     }
     let state = value.get("gateway").unwrap_or(value);

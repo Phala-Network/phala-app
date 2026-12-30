@@ -647,6 +647,8 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
         "parts": [part],
     });
     assert_eq!(start_run(&temporary).await, (413, json!("tooLarge")));
+    let named = json!({ "model": "m".repeat(257), "messages": temporary["messages"] });
+    assert_eq!(start_run(&named).await, (400, json!("invalidRequest")));
     // A wrapped key of any size.
     let chat = ChatOnDevice::new(&device);
     let (_, _, mut start) = chat.first_run("quick", "Hello");

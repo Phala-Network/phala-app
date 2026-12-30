@@ -22,6 +22,10 @@ const LEAST_ROOM: usize = 64 * 1024;
 const END_ROOM: usize = 128 * 1024;
 /// More than any part's members besides its text.
 const PART_COST: usize = 64;
+/// A member of a map, with its hash and its place in the index. Maps are lists
+/// here (`preserve_order`, which `aci-protocol` turns on): they begin with room
+/// for four, and double.
+pub const ENTRY: usize = size_of::<String>() + size_of::<Value>() + 16;
 /// Earlier events are forgotten: a snapshot stands for them. Nothing but text
 /// and reasoning is ever that old.
 const EVENTS_KEPT: usize = 1024;
@@ -137,7 +141,7 @@ pub struct ReplyLog {
     written: usize,
     /// How many more bytes of JSON the text may take.
     room: usize,
-    /// About what the parts and responses hold in memory.
+    /// About what `value`, the earlier responses and the parts hold in memory.
     weight: usize,
     usage: Option<Usage>,
     gone: bool,
@@ -161,6 +165,7 @@ impl ReplyLog {
             run,
             started_at,
             model,
+            weight: weigh_members(&value),
             value,
             earlier_responses: Vec::new(),
             parts: Vec::new(),
@@ -168,7 +173,6 @@ impl ReplyLog {
             forgotten: 0,
             written: 0,
             room: TEXT_LIMIT,
-            weight: 0,
             usage: None,
             gone: false,
         }
@@ -191,16 +195,15 @@ impl ReplyLog {
                 *into = items;
             }
         }
-        self.weight = weigh_all(&self.parts)
-            + weigh_all(&self.earlier_responses)
-            + value.values().map(weigh).sum::<usize>();
+        self.weight =
+            weigh_all(&self.parts) + weigh_all(&self.earlier_responses) + weigh_members(&value);
         self.value = value;
         Ok(())
     }
 
     /// Goes on with a reply that is not stored.
     pub fn continue_parts(&mut self, parts: Vec<Value>) {
-        self.weight = weigh_all(&parts);
+        self.weight += weigh_all(&parts);
         self.parts = parts;
     }
 
@@ -266,12 +269,12 @@ impl ReplyLog {
     fn append(&mut self, kind: &str, text: &str, ms: Option<i64>) {
         let cost: usize = text.chars().map(escaped_len).sum();
         self.room = self.room.saturating_sub(cost);
-        self.weight += text.len();
         if let Some(Value::Object(part)) = self.parts.last_mut()
             && part.get("type").is_some_and(|last| last == kind)
             && let Some(Value::String(last)) = part.get_mut("text")
         {
             last.push_str(text);
+            self.weight += text.len();
             if let Some(ms) = ms {
                 let before = part.get("ms").and_then(Value::as_i64).unwrap_or(0);
                 part.insert("ms".into(), (before + ms).into());
@@ -283,7 +286,7 @@ impl ReplyLog {
             part["ms"] = ms.into();
         }
         self.room = self.room.saturating_sub(PART_COST);
-        self.weight += PART_COST * 4;
+        self.weight += weigh(&part);
         self.parts.push(part);
     }
 
@@ -305,11 +308,14 @@ impl ReplyLog {
                     + match &event.event {
                         Event::Text { text } | Event::Reasoning { text } => text.len(),
                         Event::Receipt { receipt } => weigh(receipt),
-                        _ => 0,
+                        Event::Title { title } => title.len(),
+                        Event::Finish { reason, .. } => reason.as_ref().map_or(0, String::len),
+                        Event::Snapshot { parts } => weigh_all(parts),
+                        Event::End { .. } => 0,
                     }
             })
             .sum();
-        self.weight + events
+        size_of::<Self>() + self.model.len() + self.weight + events
     }
 
     pub fn cursor(&self) -> usize {
@@ -490,16 +496,24 @@ fn weigh(value: &Value) -> usize {
         + match value {
             Value::String(text) => text.len(),
             Value::Array(items) => weigh_all(items),
-            Value::Object(members) => members
-                .iter()
-                .map(|(name, value)| size_of::<String>() + name.len() + weigh(value))
-                .sum(),
+            Value::Object(members) => weigh_members(members),
             _ => 0,
         }
 }
 
 fn weigh_all(values: &[Value]) -> usize {
     values.iter().map(weigh).sum()
+}
+
+fn weigh_members(members: &Map<String, Value>) -> usize {
+    let list = match members.len() {
+        0 => 0,
+        length => 2 * ENTRY * length.max(2),
+    };
+    let held = members
+        .iter()
+        .map(|(name, value)| name.len() + weigh(value) - size_of::<Value>());
+    list + held.sum::<usize>()
 }
 
 #[cfg(test)]
@@ -619,6 +633,34 @@ mod tests {
         let mut full = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
         full.continue_parts(vec![json!("x".repeat(900 * 1024))]);
         assert!(full.limit().is_err());
+    }
+
+    #[test]
+    fn all_that_a_log_keeps_has_weight() {
+        let weight = |model: usize, events: Vec<Event>| {
+            let mut log = ReplyLog::new(Uuid::nil(), 0, "m".repeat(model), None);
+            for event in events {
+                log.push(1, event);
+            }
+            log.weight()
+        };
+        let long = || "x".repeat(1000);
+        let finish = |reason| Event::Finish {
+            truncated: false,
+            reason,
+        };
+        let title = |title| Event::Title { title };
+        assert_eq!(weight(1000, vec![]), weight(0, vec![]) + 1000);
+        assert_eq!(
+            weight(0, vec![finish(Some(long())), title(long())]),
+            weight(0, vec![finish(None), title(String::new())]) + 2000
+        );
+        // Text is kept as an event and in its part.
+        assert!(weight(0, vec![text(&long())]) >= weight(0, vec![]) + 2000);
+        // Small maps cost far more than their JSON.
+        let mut log = ReplyLog::new(Uuid::nil(), 0, String::new(), None);
+        log.continue_parts(vec![json!({ "": 0 }); 1000]);
+        assert!(log.weight() > 500_000);
     }
 
     #[test]

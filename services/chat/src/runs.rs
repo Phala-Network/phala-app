@@ -32,6 +32,7 @@ const ID_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How far a client's clock may be ahead.
 const ID_AHEAD: Duration = Duration::from_secs(5 * 60);
 const MESSAGES: usize = 10_000;
+const MODEL_LENGTH: usize = 256;
 /// How deep JSON from a client may be nested. Every reader takes this much.
 const DEPTH: usize = 64;
 /// What a run needs besides its request and the reply it continues: the text,
@@ -254,6 +255,9 @@ fn prepare(body: &[u8]) -> Result<Prepared> {
     }
     let invalid = |_| Error::from(ErrorKind::InvalidRequest);
     let start: RunStart<'_> = serde_json::from_slice(body).map_err(invalid)?;
+    if start.model.len() > MODEL_LENGTH {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {

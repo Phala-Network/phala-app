@@ -11,6 +11,7 @@
 mod chats;
 mod deletion;
 mod runs;
+mod shares;
 mod vaults;
 
 use std::time::Duration;
@@ -23,6 +24,7 @@ use uuid::Uuid;
 pub use chats::*;
 pub use deletion::*;
 pub use runs::*;
+pub use shares::*;
 pub use vaults::*;
 
 use crate::error::{ErrorKind, Result};
@@ -42,6 +44,8 @@ const LOCKED: &str = "55P03";
 /// less urgent.
 pub struct Database {
     pub requests: PgPool,
+    /// Reads shared copies for strangers, who keep nobody else waiting.
+    pub readers: PgPool,
     /// Saves replies.
     pub runs: PgPool,
     /// Keeps the leases of runs, and listens. If these had to wait, replies that
@@ -63,7 +67,8 @@ impl Database {
                 .connect_lazy_with(options)
         };
         Self {
-            requests: pool(20, hurried.clone()),
+            requests: pool(17, hurried.clone()),
+            readers: pool(3, hurried.clone()),
             runs: pool(8, hurried.clone()),
             leases: pool(3, hurried),
             // It prepares the tables too, which may take long.
@@ -83,6 +88,7 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_vaults(pool).await?;
     purge_chats(pool).await?;
     delete_due(pool).await?;
+    end_expired(pool).await?;
     // Last, because it may take long.
     purge_deleted(pool).await
 }

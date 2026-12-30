@@ -303,11 +303,15 @@ pub async fn delete_vault(pool: &PgPool, vault: Uuid, only_unused: bool) -> Resu
     writer.commit().await
 }
 
-/// Removes what deleted chats held and erased blobs, and then the vault if it is deleted too. A
+/// Removes what deleted chats held, erased blobs and ended shares, and then the vault if it is deleted too. A
 /// little at a time, so that the vault can be used in between. It counts as stored
 /// until it is gone. What is broken off is finished by the hourly upkeep.
 pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
-    for (table, erased) in [("blobs", "held.erased"), ("records", "false")] {
+    for (table, over) in [
+        ("blobs", "held.erased"),
+        ("records", "false"),
+        ("shares", "held.ended_at is not null"),
+    ] {
         loop {
             let Some(mut writer) = Writer::begin_any(pool, vault).await? else {
                 return Ok(());
@@ -316,7 +320,7 @@ pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
                 "with batch as (
                    select chat_id, id, greatest(octet_length(ciphertext), 4096) as size
                    from {table} as held
-                   where vault_id = $1 and ({erased} or exists (
+                   where vault_id = $1 and ({over} or exists (
                      select from chats where vault_id = $1 and id = held.chat_id and deleted_at is not null))
                    limit $2
                  ), few as (
@@ -357,6 +361,8 @@ pub(super) async fn purge_deleted(pool: &PgPool) -> Result<()> {
         "select id from vaults where deleted_at is not null
          union
          select vault_id from blobs where erased
+         union
+         select vault_id from shares where ended_at is not null
          union
          select vault_id from chats where deleted_at is not null and (
            exists (select from records where vault_id = chats.vault_id and chat_id = chats.id)

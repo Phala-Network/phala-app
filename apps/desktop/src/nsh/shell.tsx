@@ -228,7 +228,7 @@ function App(props: { chat?: Chat }) {
       <If when={status() === "failed"}><View class="m-auto"><Button label="Try again" onPress={retry} /></View></If>
       <If when={status() === "signIn"}><Login /></If>
       <If when={status() === "ready"}><Workspace focus={focus} chat={props.chat} /></If>
-      <Notifications />
+      <Notifications noField={page() !== "chat"} />
       <Choices />
     </View>
   );

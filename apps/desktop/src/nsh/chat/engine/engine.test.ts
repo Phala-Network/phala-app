@@ -801,7 +801,7 @@ test("a temporary chat never reaches storage, gets no title, and is gone once le
   const { id } = conversation();
   engine.send({ text: "and this" }, "m");
   await settle();
-  expect(toJson(engine.state().conversations, [], 0)).not.toContain("between us");
+  expect(toJson(engine.state().conversations, [], engine.state().settings, 0)).not.toContain("between us");
   engine.create();
   await engine.saved();
   expect(written).toEqual([]);
@@ -941,7 +941,7 @@ test("an export holds the shown path as Markdown, and every version as JSON", as
   await settle();
   await answer("Hello again");
   expect(toMarkdown(conversation(), { modelName: () => "Model", you: "You", attached: (name) => `Attached: ${name}` })).toBe("# A short title\n\n## You\n\n> Attached: notes.txt\n\nHi\n\n## Model\n\nHello again\n");
-  const exported = JSON.parse(toJson(engine.state().conversations, [], 0));
+  const exported = JSON.parse(toJson(engine.state().conversations, [], engine.state().settings, 0));
   expect([exported.version, exported.conversations[0].messages.length]).toEqual([1, 3]);
 });
 

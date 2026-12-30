@@ -12,7 +12,7 @@ interface Question {
 
 const question = signal<Question | undefined>(undefined);
 
-/** Asks in a browser, which has no alert of its own. `Choices` shows it. */
+/** Asks where the system has no alert of its own. `Choices` shows it. */
 export const askChoice = (asked: Omit<Question, "answer">) => new Promise<string | undefined>((resolve) => {
   question()?.answer();
   question.set({ ...asked, answer: (id) => { question.set(undefined); resolve(id); } });

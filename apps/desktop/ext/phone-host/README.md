@@ -8,6 +8,7 @@ It has no proxy code.
 | --- | --- | --- |
 | `key_store.rs` | Tells `chat-host` where the phone keeps the chat's sealed values, and opens the key store for their keys | the native stores of `keyring-core`: the iOS Keychain, and the Android Keystore |
 | `files.rs`, `files.ts` | Offer an export in the phone's share sheet, and take what other apps share | `nsh-extra` (`share`) |
+| `shared.rs` | Opens what the iPhone's share extension (`../../phone/share`) sealed for the app | HPKE (RFC 9180): `hpke` here, CryptoKit there |
 | `lock.rs` | Asks the phone who holds it, and keeps the app out of the app switcher's picture | iOS `LAContext`; Android's own screen for it, as `BiometricPrompt` needs Java |
 
 Rules:
@@ -22,6 +23,9 @@ Rules:
 - An export is written to the app's private cache and deleted when the sheet
   closes. Android does not say when the chosen app has read the file, so there it
   is deleted at the next start. Errors and logs never name it.
+- What other apps share to Phala on an iPhone lies sealed until the app takes it.
+  On Android the system hands over a readable copy, in the app's private cache,
+  which is deleted as soon as it is read.
 
 The app's id is `com.phala.app` on both phones, in `../../phone/nsh.json`. Test
 builds add `.test` and `.probe`. The names under which keys are stored do not

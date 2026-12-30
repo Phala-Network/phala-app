@@ -82,6 +82,7 @@ jobs:
       - run: node scripts/stage-phone.mjs
       - name: Package Chat
         run: |
+          phone/share/build.sh .nsh/phone
           nsh package .nsh/phone --target ios-simulator --out "$RUNNER_TEMP/chat"
           du -sh "$RUNNER_TEMP"/chat/*.app
       - name: Package the probe app

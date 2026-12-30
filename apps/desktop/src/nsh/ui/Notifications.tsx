@@ -1,4 +1,4 @@
-import { cleanup, effect, Overlay, safeArea, Scroll, signal, Text } from "nsh";
+import { cleanup, effect, Overlay, safeArea, Scroll, signal, Text, untracked } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { toneColor } from "./Display";
@@ -14,7 +14,7 @@ interface NoticeAction {
 }
 const notice = signal<{ message: string; tone: NoticeTone; action?: NoticeAction } | undefined>(undefined);
 const sheetOpen = signal(false);
-/** The height at the bottom of the page that a notice must not cover, such as a message field. */
+/** The height at the bottom of the chat page that a notice must not cover: the message field. */
 export const noticeAbove = signal(0);
 
 export function notify(message: string, tone: NoticeTone = "success", action?: NoticeAction) {
@@ -23,9 +23,9 @@ export function notify(message: string, tone: NoticeTone = "success", action?: N
 
 // NSH overlays belong to their window or dialog. Keep one interactive toast
 // in the active root so a modal backdrop never covers its dismiss button.
-export function Notifications(props: { inSheet?: boolean }) {
+export function Notifications(props: { inSheet?: boolean; /** The page shown has no message field. */ noField?: boolean }) {
   if (props.inSheet) {
-    sheetOpen.set(true);
+    effect(() => untracked(() => sheetOpen.set(true)));
     cleanup(() => sheetOpen.set(false));
   }
   const expanded = signal(false);
@@ -39,7 +39,7 @@ export function Notifications(props: { inSheet?: boolean }) {
     return () => clearTimeout(timer);
   });
   return (
-    <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.inSheet ? 0 : noticeAbove()) }}>
+    <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.inSheet || props.noField ? 0 : noticeAbove()) }}>
       <ToastStack class="w-80 max-w-full" placement="bottomRight" closeOnEscape={false} onExpandedChange={({ expanded: open }) => expanded.set(open)}>
         <If when={current()}>
           {(item) => (

@@ -12,6 +12,9 @@ use nsh_core::{cache_dir, prelude::*};
 use nsh_extra::share::{show, ShareAction, ShareRequest};
 use uuid::Uuid;
 
+#[cfg(target_os = "ios")]
+use crate::shared;
+
 /// In the app's private cache, which no backup includes.
 const EXPORTS: &str = "exports";
 
@@ -20,6 +23,13 @@ const MAX_SHARED: u64 = 50 * 1024 * 1024 + 1;
 
 /// A shared file that nobody took in this time is left from an earlier run.
 const LEFT: Duration = Duration::from_secs(60);
+
+/// A file, or a text in UTF-8, which has no name.
+#[derive(JsObject)]
+pub struct SharedItem {
+    pub name: Option<String>,
+    pub content: Vec<u8>,
+}
 
 /// Files the user takes out of the app or brings in.
 #[module]
@@ -59,6 +69,21 @@ impl PhoneFiles {
         on_disk(move || take(&inbox.ok_or(io::ErrorKind::NotFound)?, Path::new(&path)))
             .await
             .map_err(|_| JsError::Error("The shared file could not be read.".to_owned()))
+    }
+
+    /// Takes one thing that the iPhone's share extension sealed for the app,
+    /// until there is none. Android shares to the app itself.
+    pub async fn next_shared() -> Result<Option<SharedItem>, JsError> {
+        #[cfg(target_os = "ios")]
+        return on_disk(crate::key_store::next_shared)
+            .await
+            .map(|item| item.map(|shared::Item { name, content }| SharedItem { name, content }))
+            .map_err(|error| {
+                tracing::warn!("Shared items: {error}");
+                JsError::Error("What was shared could not be read.".to_owned())
+            });
+        #[cfg(not(target_os = "ios"))]
+        Ok(None)
     }
 
     /// Deletes what earlier runs left. To be called once at the start.

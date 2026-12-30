@@ -183,8 +183,31 @@ for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\
   });
 }
 
-// An iPhone gets text and links only through an extension, which the app has not yet.
-if (platform === "android") {
+if (platform === "ios") {
+  await test("a link and a file come through the share sheet, sealed", async () => {
+    // A chat's export, which this app can share to itself like any other file.
+    await toList();
+    await press(CHAT);
+    await press(`Options for ${CHAT}`);
+    await press("Export");
+    await until(() => phone.sharing(), "no share sheet");
+    await phone.shareTo("Phala Test");
+    await see("Ready in Phala");
+    await shot("shared-to-phala");
+    assert.deepEqual(phone.sharedSealed(CHAT), { items: 1, readable: 0 });
+    await press("OK");
+    phone.openPage("https://example.com/");
+    await phone.sharePage();
+    await phone.shareTo("Phala Test");
+    await see("Ready in Phala");
+    await press("OK");
+    phone.launch();
+    await see(/^Remove .*\.md$/, 60);
+    await until(() => phone.nodes().some(({ value }) => value.includes("https://example.com/")), "the link did not arrive");
+    await shot("shared-arrived");
+    assert.deepEqual(phone.sharedSealed(CHAT), { items: 0, readable: 0 });
+  });
+} else {
   await test("text shared from another app opens the app with it, unsent", async () => {
     phone.kill();
     phone.shareText("Shared from elsewhere");

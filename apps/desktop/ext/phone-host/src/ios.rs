@@ -1,6 +1,12 @@
 //! The iPhone calls that have no safe Rust form.
 
-use std::{cell::RefCell, io, path::Path, ptr::NonNull, sync::Mutex};
+use std::{
+    cell::RefCell,
+    io,
+    path::{Path, PathBuf},
+    ptr::NonNull,
+    sync::Mutex,
+};
 
 use block2::RcBlock;
 use objc2::{
@@ -9,7 +15,7 @@ use objc2::{
     MainThreadMarker, MainThreadOnly,
 };
 use objc2_foundation::{
-    NSError, NSNotification, NSNotificationCenter, NSNumber, NSString,
+    NSError, NSFileManager, NSNotification, NSNotificationCenter, NSNumber, NSString,
     NSURLIsExcludedFromBackupKey, NSURL,
 };
 use objc2_local_authentication::{LAContext, LAPolicy};
@@ -28,6 +34,14 @@ pub(crate) fn keep_out_of_backups(folder: &Path) -> io::Result<()> {
     // SAFETY: this key takes a boolean as an NSNumber.
     unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey) }
         .map_err(|error| io::Error::other(format!("error {}", error.code())))
+}
+
+/// Where the share extension leaves things for the app.
+pub(crate) fn shared_folder() -> Option<PathBuf> {
+    let group = NSString::from_str("group.com.phala.app");
+    let url = NSFileManager::defaultManager()
+        .containerURLForSecurityApplicationGroupIdentifier(&group)?;
+    Some(PathBuf::from(url.path()?.to_string()).join("Shared"))
 }
 
 /// A face, a fingerprint or the passcode.

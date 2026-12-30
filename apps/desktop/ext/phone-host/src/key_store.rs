@@ -53,6 +53,30 @@ fn open() -> Result<Arc<CredentialStore>, Error> {
     Ok(store)
 }
 
+/// The next thing that the share extension left. Its key is made at the first
+/// call, before which the extension takes nothing.
+#[cfg(target_os = "ios")]
+pub(crate) fn next_shared() -> io::Result<Option<crate::shared::Item>> {
+    use crate::shared::{new_key, next, publish_key};
+    let folder = crate::ios::shared_folder().ok_or(io::ErrorKind::NotFound)?;
+    keep_out_of_backups(&folder)?;
+    let policy =
+        std::collections::HashMap::from([("access-policy", "after-first-unlock-this-device-only")]);
+    let entry = open()
+        .and_then(|store| store.build(chat_host::KEY_SERVICE, "share extension", Some(&policy)))
+        .map_err(io::Error::other)?;
+    let key = match entry.get_secret() {
+        Err(Error::NoEntry) => {
+            let key = new_key();
+            entry.set_secret(&key).map_err(io::Error::other)?;
+            key
+        }
+        key => key.map_err(io::Error::other)?,
+    };
+    publish_key(&folder, &key)?;
+    next(&folder, &key)
+}
+
 /// Headless tests have no key store.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn open() -> Result<Arc<CredentialStore>, Error> {

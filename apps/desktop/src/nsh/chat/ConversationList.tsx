@@ -71,7 +71,7 @@ export function ConversationList(props: {
           </View>
           <View class="flex-row flex-wrap gap-1.5 px-1">
             <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => act(archiveConversations)} />
-            <Button size="sm" variant="danger" label={t("common.delete")} icon={icons.trash} disabled={!chosenChats().length} onPress={() => act(binConversations)} />
+            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} disabled={!chosenChats().length} onPress={() => act(binConversations)} />
             <Button size="sm" variant="ghost" label={t("select.all")} disabled={chosenChats().length === listed().length} onPress={() => chosen.set(new Set(listed().map(({ id }) => id)))} />
           </View>
         </View>

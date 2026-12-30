@@ -44,7 +44,7 @@ export function chatMenu(show: () => void): MenuItem {
 
 /** Binds them while `active` says so: a page that is hidden must not take keys from the one shown. */
 export function bindShortcuts(commands: Commands, active: () => boolean) {
-  commandsNow.set(commands);
+  effect(() => untracked(() => commandsNow.set(commands)));
   cleanup(() => { if (untracked(commandsNow) === commands) commandsNow.set(undefined); });
   effect(() => {
     if (!active()) return;

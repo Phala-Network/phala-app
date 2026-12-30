@@ -2,6 +2,7 @@
 import { dateFits, deleteDate } from "./auto-delete";
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
+import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
@@ -9,7 +10,7 @@ import { BIN, type ChatStorage, type KeyValues } from "./storage";
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
-  type FilePart, type MessagePart, type Project, type ProjectFile, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
+  type ChatSettings, type FilePart, type Memory, type MessagePart, type Project, type ProjectFile, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
 } from "./types";
 
 export interface EngineOptions {
@@ -188,7 +189,7 @@ export function createChatEngine(options: EngineOptions) {
     })) : undefined;
   };
   const instructionsFor = (conversation: Conversation) =>
-    [state.settings.instructions, projectOf(conversation)?.instructions].filter(Boolean).join("\n\n") || undefined;
+    [state.settings.instructions, projectOf(conversation)?.instructions, state.settings.remember && !conversation.temporary && memoryText(state.settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** Reads a chat's messages, once, and goes on with the runs they still wait for. */
   const read = (id: string): Promise<void> => {
@@ -361,7 +362,9 @@ export function createChatEngine(options: EngineOptions) {
     const { signal } = run.abort;
     const finish = async (end: End) => {
       const stored = await answered(recall(id, replyId));
-      if (!signal.aborted) settle(run, (reply) => ended(reply, stored, end));
+      if (signal.aborted) return;
+      settle(run, (reply) => ended(reply, stored, end));
+      if (begin && !begin.turn.resume && end.state === "done") void remember(id, replyId);
     };
     /** Set until the service has confirmed the start. */
     let unconfirmed = begin;
@@ -458,6 +461,38 @@ export function createChatEngine(options: EngineOptions) {
       if (open()) await pause(run, Math.max(wait, retryDelay(attempts++)));
       wait = 0;
     }
+  };
+
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">) => {
+    publish({ ...state, settings: { ...state.settings, ...change } });
+    records.saveSettings(change, ({ memories }) => { if (change.memories && change.memories === state.settings.memories) publish({ ...state, settings: { ...state.settings, memories } }); });
+  };
+
+  /** Asks what to keep of the question, once for each. Nobody waits for it, and a failure keeps nothing. */
+  const remember = async (id: string, replyId: string) => {
+    const conversation = find(id);
+    const reply = replyOf(id, replyId);
+    const question = conversation?.messages.find((message) => message.id === reply?.parentId);
+    if (!conversation || !reply || reply.compaction || conversation.temporary || !state.settings.remember || question?.role !== "user" || versionsOf(conversation, reply).length > 1) return;
+    const text = ownWords(textOf(question));
+    if (!text) return;
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(state.settings.memories ?? []), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    let answer = "";
+    try {
+      await answered(transport.start(turn, lifetime.signal));
+      for await (const item of transport.follow(turn.id, 0, lifetime.signal)) {
+        if (item === "alive") continue;
+        const { event } = item;
+        if (event.type === "snapshot") answer = textOf(event);
+        else if (event.type === "text") answer += event.text;
+        else if (event.type === "end" && event.state !== "done") return;
+      }
+    } catch {
+      return;
+    }
+    const { remember: on, memories = [] } = state.settings;
+    const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }));
+    if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
   };
 
   /** Tries lost streams and unconfirmed stops again now, as when the connection is back. */
@@ -781,6 +816,9 @@ export function createChatEngine(options: EngineOptions) {
       publish({ ...state, settings: { ...state.settings, ...change } });
       records.saveSettings(change);
     },
+
+    /** Turns it on or off, or changes the list. Off, nothing is used or added, and the list stays. */
+    setMemory,
 
     /** Deletes each chat for good so many days after its last message, or never. Rejects when it could not be set. */
     async setAutoDelete(days: number | undefined) {

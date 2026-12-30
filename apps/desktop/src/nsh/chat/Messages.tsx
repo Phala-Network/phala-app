@@ -30,6 +30,9 @@ export interface MessageActions {
   branch?: (message: AssistantMessage) => void;
   remove: (message: Message) => void;
   quote: (passage: string) => void;
+  /** What was kept for later chats of the message with this id. */
+  remembered: (id: string) => readonly string[];
+  openMemory: () => void;
   openBilling: () => void;
 }
 

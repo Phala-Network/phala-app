@@ -158,6 +158,17 @@
   "settings.instructions": "Custom instructions",
   "settings.instructionsAbout": "What every reply should know about you, or how it should be written. Sent encrypted with each message.",
   "settings.instructionsExample": "For example: I am a teacher. Keep answers short, and use metric units.",
+  "memory.title": "Memory",
+  "memory.use": "Remember things across chats",
+  "memory.about": "After each new question, the model is asked again what to remember, which uses some of your allowance. Temporary chats are left out.",
+  "memory.list": "What is remembered",
+  "memory.listAbout": "One thing per line. Every reply reads this list while memory is on.",
+  "memory.example": "For example: I live in Lisbon.",
+  "memory.none": "Nothing yet.",
+  "memory.count": "Saved: %{count}",
+  "memory.kept": "Remembered: %{text}",
+  "memory.open": "Open the list",
+  "memory.tooMuch": "At most %{count} lines, each with at most %{length} characters.",
   "settings.general": "General",
   "settings.theme": "Theme",
   "settings.system": "System",
@@ -527,5 +538,6 @@
   "compact.waiting": "This chat is too long for the model, so earlier messages are being summarised first. Your question is sent after that. Keep this page open.",
   "demo.longChat": "Questions for the week",
   "demo.project": "Home renovation",
-  "demo.projectInstructions": "We are renovating a flat from 1965. Use metric units and prices in euros."
+  "demo.projectInstructions": "We are renovating a flat from 1965. Use metric units and prices in euros.",
+  "demo.memory": "Lives in Lisbon."
 }

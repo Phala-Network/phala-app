@@ -32,6 +32,7 @@ export function SettingsSheet(props: {
   appearance: AppearanceSetting;
   /** The key to the chats, where the service keeps them. */
   vault?: VaultStore;
+  onMemory: () => void;
   onArchive: () => void;
   onBin: () => void;
   /** The app has other pages, which these settings do not reach. */
@@ -42,6 +43,7 @@ export function SettingsSheet(props: {
   const instructions = signal(store.settings().instructions);
   const changed = () => instructions().trim() !== store.settings().instructions;
   const saved = signal(false);
+  const memories = () => store.settings().memories?.length ?? 0;
   const days = () => store.settings().autoDeleteDays;
   /** Another version of the app may offer other times. */
   const choices = () => [...new Set([...AUTO_DELETE, days() ?? 7])].sort((a, b) => a - b);
@@ -74,6 +76,14 @@ export function SettingsSheet(props: {
               <Button variant="primary" label={saved() ? t("common.saved") : t("common.save")} disabled={!changed()} onPress={() => { store.engine.setInstructions(instructions()); saved.set(true); }} />
             </View>
           </View>
+        </Section>
+        <Section title={t("memory.title")}>
+          <SettingRow title={t("memory.use")} description={t("memory.about")}>
+            <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
+          </SettingRow>
+          <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
+            <Button label={t("common.open")} accessibilityLabel={t("memory.list")} onPress={props.onMemory} />
+          </SettingRow>
         </Section>
         <Section title={t("settings.general")}>
           <SettingRow title={t("settings.language")} description={props.chatOnly ? t("settings.languageChat") : undefined}>

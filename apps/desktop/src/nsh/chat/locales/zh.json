@@ -158,6 +158,17 @@
   "settings.instructions": "自定义指令",
   "settings.instructionsAbout": "希望每条回复了解的关于你的信息，或回复的写法。随每条消息加密发送。",
   "settings.instructionsExample": "例如：我是一名教师。回答请简短，并使用公制单位。",
+  "memory.title": "记忆",
+  "memory.use": "跨聊天记住内容",
+  "memory.about": "每次提出新问题后，会再请模型判断该记住什么，这会占用一些额度。临时聊天不会被记住。",
+  "memory.list": "已记住的内容",
+  "memory.listAbout": "每行一条。开启记忆时，每条回复都会读取这份列表。",
+  "memory.example": "例如：我住在里斯本。",
+  "memory.none": "还没有内容。",
+  "memory.count": "已保存 %{count} 条",
+  "memory.kept": "已记住：%{text}",
+  "memory.open": "打开列表",
+  "memory.tooMuch": "最多 %{count} 行，每行最多 %{length} 个字符。",
   "settings.general": "通用",
   "settings.theme": "主题",
   "settings.system": "跟随系统",
@@ -527,5 +538,6 @@
   "compact.waiting": "这个聊天超出了模型能读取的长度，因此会先总结较早的消息，之后再发送你的问题。请保持此页面打开。",
   "demo.longChat": "本周的问题",
   "demo.project": "旧房翻新",
-  "demo.projectInstructions": "我们正在翻新一套 1965 年的公寓。请使用公制单位，价格用欧元。"
+  "demo.projectInstructions": "我们正在翻新一套 1965 年的公寓。请使用公制单位，价格用欧元。",
+  "demo.memory": "住在里斯本。"
 }

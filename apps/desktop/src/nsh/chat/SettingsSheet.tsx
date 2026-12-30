@@ -36,9 +36,9 @@ export function SettingsSheet(props: {
   appearance: AppearanceSetting;
   /** The key to the chats, where the service keeps them. */
   vault?: VaultStore;
-  onImport: () => void;
   onSaveCode: () => void;
   onMemory: () => void;
+  onImport: () => void;
   onArchive: () => void;
   onBin: () => void;
   /** The app has other pages, which these settings do not reach. */
@@ -46,13 +46,13 @@ export function SettingsSheet(props: {
   onClose: () => void;
 }) {
   const { store } = props;
+  const memories = () => store.settings().memories?.length ?? 0;
   const before = store.settings().instructions;
   const instructions = signal(before);
   // Like the other settings, they hold without a button of their own.
   cleanup(() => untracked(() => {
     if (instructions().trim() !== before) store.engine.setInstructions(instructions());
   }));
-  const memories = () => store.settings().memories?.length ?? 0;
   const days = () => store.settings().autoDeleteDays;
   /** Another version of the app may offer other times. */
   const choices = () => [...new Set([...AUTO_DELETE, days() ?? 7])].sort((a, b) => a - b);

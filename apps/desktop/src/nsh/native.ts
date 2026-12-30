@@ -3,6 +3,7 @@ import { Application, Window } from "nsh/desktop";
 import { mainWindow } from "./main-window";
 import { AuthoredError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
+let Microphone: UiPlatform["microphone"];
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../shared/backends/create-api";
 import { UNAVAILABLE_STATE } from "../shared/contracts";
 import type { DownloadEvent, UiEvent, UiEventPayloads } from "../shared/contracts";
@@ -46,7 +47,9 @@ function eventStream(onProgress: (event: DownloadEvent) => void): UiTransport["s
 }
 
 export async function createBackend(): Promise<Backend> {
-  ({ PapHost } = await import("pap-host"));
+  // The host of macOS has no microphone.
+  const host: Pick<typeof import("pap-host"), "PapHost"> & { Microphone?: UiPlatform["microphone"] } = await import("pap-host");
+  ({ PapHost, Microphone } = host);
   let download: ((event: DownloadEvent) => void) | undefined;
   async function closeWindow() {
     const win = Window.get("main");

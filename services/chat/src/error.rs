@@ -46,7 +46,7 @@ impl ErrorKind {
             Self::NotFound => "This does not exist.",
             Self::InvalidRequest => "The request is not valid.",
             Self::Conflict => "Something newer is stored.",
-            Self::Binned => "This chat is in the bin.",
+            Self::Binned => "This is in the bin.",
             Self::TooLarge => "This is too large.",
             Self::StorageFull => "The vault's storage is full.",
             Self::Quota => "The credit is used up.",

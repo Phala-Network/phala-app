@@ -1,0 +1,111 @@
+import { expect, test } from "nsh/test";
+import { createChatEngine } from "./engine";
+import { type ChatStorage, memoryValues, plainStorage } from "./storage";
+import { encodeMessage, recordsOf } from "./stored";
+import { activePath, textOf } from "./tree";
+import { CHANNEL_CHECKS, type ChatTransport, type Conversation, type Message } from "./types";
+
+/** Stores what comes with a run, and a reply of one word with it, as the service does. */
+const answering = (storage: ChatStorage): ChatTransport => ({
+  verify: async (_, report) => report({ checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })) } as never),
+  listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }), cancel: async () => {},
+  async start({ id, model, store }) {
+    const { chat, records, reply } = store!;
+    const over: Message = {
+      role: "assistant", id: reply.id, parentId: reply.parentId, createdAt: reply.createdAt, model, status: "done", responses: [],
+      parts: [{ type: "text", text: "Yes" }], run: { id, cursor: 2, at: 1, state: "over" },
+    };
+    for (const record of [...records, { chat, id: reply.id, revision: reply.baseRevision + 1, data: encodeMessage(over) }]) await storage.write(record);
+    return { created: true, startedAt: 1 };
+  },
+  async *follow() {
+    yield { cursor: 2, at: 1, event: { type: "end", state: "done" } };
+  },
+});
+const chat: Conversation = {
+  id: "chat", title: "First", createdAt: 1, updatedAt: 1, chosen: {},
+  messages: [{ role: "user", id: "q1", parentId: null, createdAt: 1, parts: [{ type: "text", text: "Question" }] }],
+};
+
+/** One storage that tells each device of the writes of all, as the service does. */
+async function devices(count: number) {
+  const shared = plainStorage(memoryValues());
+  for (const record of recordsOf(chat)) await shared.write(record);
+  const listeners = new Set<(chat: string) => void>();
+  const told = <A extends [any, ...unknown[]], T>(task: (...args: A) => Promise<T>) => async (...args: A) => {
+    const result = await task(...args);
+    const id: string = typeof args[0] === "string" ? args[0] : args[0].chat;
+    for (const listener of listeners) listener(id);
+    return result;
+  };
+  const connect = (): ChatStorage => {
+    const news = new Set<string>();
+    let wake = () => {};
+    listeners.add((id) => { news.add(id); wake(); });
+    return {
+      ...shared, write: told(shared.write), bin: told(shared.bin), restore: told(shared.restore), remove: told(shared.remove), erase: told(shared.erase),
+      async changes() {
+        if (!news.size) await new Promise<void>((resolve) => { wake = resolve; });
+        const ids = [...news];
+        news.clear();
+        const heads = await shared.heads();
+        return ids.map((id) => ({ chat: id, head: heads.find((head) => head.chat === id) }));
+      },
+    };
+  };
+  return Promise.all(Array.from({ length: count }, async () => {
+    const storage = connect();
+    const engine = createChatEngine({ transport: answering(storage), storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
+    await engine.verify();
+    await engine.load();
+    return { engine, now: (id = "chat") => engine.state().conversations.find((each) => each.id === id), id: () => engine.state().selectedId };
+  }));
+}
+const until = async (what: () => boolean) => {
+  for (let tries = 0; !what(); tries++) {
+    if (tries > 200) throw new Error(`Never happened: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+const texts = (conversation: Conversation | undefined) => conversation ? activePath(conversation).map(textOf) : [];
+
+test("what one device writes shows in the chat that is open on another", async () => {
+  const [here, there] = await devices(2);
+  for (const { engine } of [here!, there!]) {
+    engine.select("chat");
+    await engine.readAll(["chat"]);
+  }
+  here!.engine.send({ text: "More" }, "m");
+  await until(() => texts(there!.now()).join() === "Question,More,Yes");
+  // Nobody has to be told of a reply that was read on the other device.
+  expect(there!.now()!.unread).toBe(undefined);
+  // Another version does not take the place of the one that is being read.
+  here!.engine.edit(activePath(here!.now()!)[1]!.id, "Else", "m");
+  await until(() => there!.now()!.messages.length === 5 && texts(here!.now()).join() === "Question,Else,Yes");
+  expect(texts(there!.now())).toEqual(["Question", "More", "Yes"]);
+  await here!.engine.erase(activePath(here!.now()!)[1]!.id, false);
+  await until(() => Boolean(there!.now()!.messages.find(({ erased }) => erased)));
+  for (const { engine } of [here!, there!]) engine.dispose();
+});
+
+test("new, renamed, binned and deleted chats, and the settings, show on another device", async () => {
+  const [here, there] = await devices(2);
+  await there!.engine.readAll(["chat"]);
+  here!.engine.create();
+  here!.engine.send({ text: "Hello" }, "m");
+  const id = here!.id();
+  await until(() => there!.now(id)?.title === "Hello");
+  // Its messages wait until it is opened.
+  expect(there!.now(id)!.body).toBe("absent");
+  there!.engine.select(id);
+  await until(() => texts(there!.now(id)).join() === "Hello,Yes");
+  here!.engine.rename("chat", "Renamed");
+  await until(() => there!.now()!.title === "Renamed");
+  here!.engine.setInstructions("Be brief.");
+  await until(() => there!.engine.state().settings.instructions === "Be brief.");
+  here!.engine.bin("chat");
+  await until(() => Boolean(there!.now()?.binnedUntil));
+  here!.engine.emptyBin();
+  await until(() => !there!.now());
+  for (const { engine } of [here!, there!]) engine.dispose();
+});

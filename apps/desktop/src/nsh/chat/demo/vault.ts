@@ -52,7 +52,12 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     create: make, startNew: make,
     createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
     offerCode: () => act(() => amend({ code: CODE })),
-    codeSaved: () => act(() => state().state === "open" ? amend({ code: undefined, codeMissing: false }) : begin({ canAddPasskey: true })),
+    codeSaved: () => act(() => {
+      const current = state();
+      if (current.state === "open") amend({ code: undefined, codeMissing: false, canAddPasskey: !current.codeMissing });
+      else begin({ canAddPasskey: true });
+    }),
+    replaceCode: () => amend({ code: CODE }),
     back: () => state().state === "open" ? amend({ code: undefined }) : state.set(locked()),
     unlockWithCode: (text) => act(() => {
       if (text.trim().toUpperCase() !== CODE) return "wrongCode";

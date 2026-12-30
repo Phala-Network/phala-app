@@ -5,15 +5,13 @@ use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Chat, Writer, take_time};
+use super::{Chat, Writer};
 use crate::error::{ErrorKind, Result};
 use crate::request::RecordIn;
 
-/// How many chats a round of the upkeep looks up at a time.
-const DUE_PAGE: usize = 1000;
-
 /// When a chat is deleted by itself; none for never.
 #[derive(Debug, Deserialize, Serialize, FromRow)]
+#[serde(deny_unknown_fields)]
 pub struct DeleteDate {
     pub id: Uuid,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -22,6 +20,7 @@ pub struct DeleteDate {
 
 /// Messages to erase, and what else holds them.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Erasure {
     /// Up to here the client has read the chat's changes.
     pub read_to: i64,
@@ -34,19 +33,19 @@ pub struct Erasure {
 }
 
 /// Deletes the chats whose time in the bin is over or whose date has come.
+/// `remove_deleted` then removes what they held.
 pub(super) async fn delete_due(pool: &PgPool) -> Result<()> {
-    loop {
-        let due: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "select vault_id, id from chats
-             where least(delete_at, binned_until) <= now() and deleted_at is null limit $1",
-        )
-        .bind(DUE_PAGE as i64)
-        .fetch_all(pool)
-        .await?;
-        for &(vault, chat) in &due {
-            let mut writer = match Writer::begin(pool, vault).await {
-                Err(error) if error.kind == ErrorKind::NotFound => continue,
-                writer => writer?,
+    let due: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
+        "select vault_id, array_agg(id) from chats
+         where least(delete_at, binned_until) <= now() and deleted_at is null group by vault_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (vault, chats) in due {
+        for chat in chats {
+            // One that is busy or gone is left for the next time.
+            let Ok(mut writer) = Writer::begin(pool, vault).await else {
+                break;
             };
             // Another instance may have deleted it, or a device have kept it.
             if writer.is_due(chat).await? {
@@ -54,71 +53,56 @@ pub(super) async fn delete_due(pool: &PgPool) -> Result<()> {
                 writer.commit().await?;
             }
         }
-        if due.len() < DUE_PAGE {
-            return Ok(());
-        }
     }
+    Ok(())
 }
 
 /// Removes old markers of deleted chats. Clients that were away for longer read
 /// everything again.
 pub(super) async fn purge_chats(pool: &PgPool) -> Result<()> {
-    sqlx::query(
-        "with gone as (
-           delete from chats where deleted_at < now() - interval '90 days' returning vault_id, seq
-         ), last as (
-           select vault_id, max(seq) as seq from gone group by vault_id
-         )
-         update vaults set purged_seq = greatest(purged_seq, last.seq) from last where vaults.id = last.vault_id",
-    )
-    .execute(pool)
+    const OLD: &str = "deleted_at < now() - interval '90 days'";
+    let vaults: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select distinct vault_id from chats where {OLD}"
+    )))
+    .fetch_all(pool)
     .await?;
+    for vault in vaults {
+        // One that is busy or gone is left for the next time.
+        let Ok(mut writer) = Writer::begin(pool, vault).await else {
+            continue;
+        };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "with gone as (delete from chats where vault_id = $1 and {OLD} returning seq)
+             update vaults set purged_seq = greatest(purged_seq, (select max(seq) from gone)) where id = $1"
+        )))
+        .bind(vault)
+        .execute(&mut *writer.tx)
+        .await?;
+        writer.commit().await?;
+    }
     Ok(())
 }
 
 impl Writer {
-    /// Deletes a chat and all it holds, and leaves an id-only marker.
+    /// Deletes a chat: its key goes at once, an id-only marker stays, and what it
+    /// held is gone for everybody. `remove_deleted` then removes that.
     pub async fn delete_chat(&mut self, id: Uuid) -> Result<()> {
-        // Repeating it changes nothing.
-        match self.chat(id).await {
+        let key = match self.chat(id).await {
+            // Repeating it changes nothing.
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(()),
-            chat => chat?,
+            chat => chat?.wrapped_key,
         };
-        take_time(&mut self.tx).await?;
+        self.store_bytes(-(key.map_or(0, |key| key.len()) as i64))?;
         sqlx::query("update runs set state = 'stopped', ended_at = now() where vault_id = $1 and chat_id = $2 and state = 'running'")
             .bind(self.vault)
             .bind(id)
             .execute(&mut *self.tx)
             .await?;
-        for (delete, measure) in [
-            (
-                "delete from records where vault_id = $1 and chat_id = $2",
-                "select coalesce(sum(greatest(octet_length(ciphertext), 4096)), 0)::bigint from records where vault_id = $1 and chat_id = $2",
-            ),
-            (
-                "delete from blobs where vault_id = $1 and chat_id = $2",
-                "select coalesce(sum(greatest(octet_length(ciphertext), 4096)), 0)::bigint from blobs where vault_id = $1 and chat_id = $2",
-            ),
-            (
-                "update chats set wrapped_key = null, delete_at = null, binned_until = null, deleted_at = now() where vault_id = $1 and id = $2",
-                "select octet_length(wrapped_key)::bigint from chats where vault_id = $1 and id = $2",
-            ),
-        ] {
-            let freed: i64 = sqlx::query_scalar(measure)
-                .bind(self.vault)
-                .bind(id)
-                .fetch_one(&mut *self.tx)
-                .await?;
-            self.store_bytes(-freed)?;
-            sqlx::query(delete)
-                .bind(self.vault)
-                .bind(id)
-                .execute(&mut *self.tx)
-                .await?;
-        }
         let seq = self.next_seq();
         sqlx::query(
-            "update chats set seq = $3, updated_at = now() where vault_id = $1 and id = $2",
+            "update chats set wrapped_key = null, delete_at = null, binned_until = null,
+               deleted_at = now(), seq = $3, updated_at = now()
+             where vault_id = $1 and id = $2",
         )
         .bind(self.vault)
         .bind(id)
@@ -214,11 +198,10 @@ impl Writer {
         .await?)
     }
 
-    /// Writes what is left over messages, and removes their images and every
-    /// compaction that may hold them.
+    /// Writes what is left over messages, and removes every compaction that may hold
+    /// them. Their images are gone for everybody, and `remove_deleted` removes them.
     pub async fn erase(&mut self, chat: Uuid, erasure: &Erasure) -> Result<()> {
         self.require_open(chat).await?;
-        take_time(&mut self.tx).await?;
         let messages: Vec<Uuid> = erasure.messages.iter().map(|message| message.id).collect();
         let stopped: Vec<Uuid> = sqlx::query_scalar(
             "update runs set state = 'stopped', ended_at = now()
@@ -255,18 +238,14 @@ impl Writer {
                 .await?;
         }
         self.remove_compactions(chat, &compactions).await?;
-        let freed: i64 = sqlx::query_scalar(
-            "with gone as (
-               delete from blobs where vault_id = $1 and chat_id = $2 and id = any($3) returning ciphertext
-             )
-             select coalesce(sum(greatest(octet_length(ciphertext), 4096)), 0)::bigint from gone",
+        sqlx::query(
+            "update blobs set erased = true where vault_id = $1 and chat_id = $2 and id = any($3)",
         )
         .bind(self.vault)
         .bind(chat)
         .bind(&erasure.blobs)
-        .fetch_one(&mut *self.tx)
+        .execute(&mut *self.tx)
         .await?;
-        self.store_bytes(-freed)?;
         // Instances forget the runs that wrote any of it.
         sqlx::query("update runs set record_id = null where vault_id = $1 and chat_id = $2 and record_id = any($3)")
             .bind(self.vault)
@@ -274,13 +253,17 @@ impl Writer {
             .bind([messages, compactions].concat())
             .execute(&mut *self.tx)
             .await?;
-        // A compaction from an older copy of the chat is refused from here on.
-        sqlx::query("update chats set erased_seq = $3 where vault_id = $1 and id = $2")
-            .bind(self.vault)
-            .bind(chat)
-            .bind(self.seq)
-            .execute(&mut *self.tx)
-            .await?;
+        // A compaction from an older copy of the chat is refused from here on, and
+        // devices that follow only the chats learn of it.
+        let seq = self.next_seq();
+        sqlx::query(
+            "update chats set erased_seq = $3, seq = $3, updated_at = now() where vault_id = $1 and id = $2",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(seq)
+        .execute(&mut *self.tx)
+        .await?;
         Ok(())
     }
 

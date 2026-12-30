@@ -27,3 +27,9 @@ test("a chat made in the native app opens in another one with the recovery code"
   await other.waitFor("label:/^Encrypted\\. About this reply/", { timeout: 20_000 });
   expect(other.shows("label:/^Not verified/")).toBe(false);
 }, 120_000);
+
+test("chats start with a passkey alone, and a new code takes the place of the old one, on every device", async () => {
+  const app = await open("./Keys.tsx", { platform: "linux", network: "live" });
+  await app.waitFor("text:/^(Passed|Failed)/", { timeout: 40_000 });
+  expect(app.texts()).toEqual(["Passed"]);
+}, 60_000);

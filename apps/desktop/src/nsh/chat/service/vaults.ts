@@ -14,6 +14,8 @@ export interface Vault {
   wraps: readonly KeyWrap[];
 }
 
+const REPLACE_TRIES = 3;
+
 interface Page {
   more: boolean;
   vaults: { id: string; created_on: string; used_on: string; deletes_on?: string; key_version: number; wraps: KeyWrap[] }[];
@@ -64,6 +66,25 @@ export async function unlock(service: Service, vaults: readonly Vault[], open: (
     if (await accepts(service, key)) return { key, raw };
   }
   return undefined;
+}
+
+/**
+ * Puts a new key in the place of the vault's key. Only `wraps` open the vault then: no
+ * earlier code or passkey, and no other device. `wrapFor` wraps the key of every chat.
+ */
+export async function replaceKey(service: Service, key: AccountKey, raw: Bytes, wraps: readonly KeyWrap[], wrapFor: (next: AccountKey) => Promise<Record<string, string>>): Promise<AccountKey> {
+  const next = await holdKey(raw, { vault: key.vault, version: key.version + 1 });
+  const [{ secret }, { verifier }] = await Promise.all([accessSecret(key), accessSecret(next)]);
+  for (let tries = 1; ; tries++) {
+    const chat_keys = await wrapFor(next);
+    try {
+      await service.send({ method: "PUT", path: `/v1/keys/${next.version}`, secret, body: { access_verifier: verifier, wraps, chat_keys } });
+      return next;
+    } catch (error) {
+      // Another device made or deleted a chat meanwhile.
+      if (!refusedWith(error, "conflict") || tries === REPLACE_TRIES) throw error;
+    }
+  }
 }
 
 export const askDeletion = async (service: Service, vault: string): Promise<string> =>

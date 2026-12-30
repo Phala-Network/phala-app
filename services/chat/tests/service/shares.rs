@@ -6,13 +6,13 @@ use crate::*;
 
 const MIB: usize = 1024 * 1024;
 
-fn in_days(days: i64) -> String {
+pub fn in_days(days: i64) -> String {
     let format = &time::format_description::well_known::Rfc3339;
     let time = time::OffsetDateTime::now_utc() + time::Duration::days(days);
     time.format(format).unwrap()
 }
 
-fn path(share: Uuid, chat: Uuid, expires_at: &str) -> String {
+pub fn path(share: Uuid, chat: Uuid, expires_at: &str) -> String {
     let link = hex::encode([5; 73]);
     format!("/v1/shares/{share}?chat={chat}&sealed_link={link}&expires_at={expires_at}")
 }

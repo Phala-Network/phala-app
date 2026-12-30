@@ -65,6 +65,8 @@ export interface ChatSession {
 export type VaultState =
   | { state: "checking" }
   | { state: "unreachable" }
+  /** The service does not take the sign-in any more. What the device keeps stays. */
+  | { state: "expired" }
   /** The service could not be verified. Nothing was sent. */
   | { state: "failed"; detail: string; /** The check that failed, if it was one of them. */ check?: ChannelCheckId }
   /** The service answered for another set of chats than the one unlocked. There is no way on. */
@@ -181,11 +183,13 @@ export function createVaultStore({ account, name, address, platform, device, pas
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
     else if (failure instanceof NotVerified) show({ state: "failed", detail: failure.message, check: failure.check });
-    else show({ state: "unreachable" });
+    else show({ state: failure instanceof ChatError && failure.kind === "unauthorized" ? "expired" : "unreachable" });
   };
 
   /** From the start: whether this device's key still opens the chats it used before. */
   const check = async () => {
+    // The sign-in may be another account's by now, which knows nothing of these chats.
+    if (closed) return;
     show({ state: "checking" });
     error.set(undefined);
     try {
@@ -195,7 +199,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
         if (!key) return showLocked();
         if (await accepts(service, key)) return open(key);
         // Deleted, by another device. Else its key was replaced: the copy stays for when it is unlocked.
-        if (!vaults.some(({ id }) => id === key.vault)) await forget(key);
+        if (!closed && !vaults.some(({ id }) => id === key.vault)) await forget(key);
         showLocked();
       } catch (failure) {
         // The copy can be read, and the chat itself says what is wrong with the service.

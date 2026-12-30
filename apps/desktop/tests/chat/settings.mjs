@@ -3,7 +3,8 @@
 //   hardware.json  the stand-in for Intel
 //   service.json   the service, with its releases named one by one
 //   web.json       the service, with a signed list of releases
-//   list           that list, and in `withdrawn` a newer one without the running release
+//   list           that list, and newer ones without the running release: `withdrawn` has another
+//                  one of the service, and `none` has none
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { signedList } from "./signed-list.mjs";
@@ -30,4 +31,6 @@ publish(1, { ...gateways, ...entries("chat", service.releases.service) });
 await save(".");
 publish(2, { ...gateways, "chat-other.json": { ...running, release: "other", app: { ...running.app, compose_hash: "00".repeat(32) } } });
 await save("withdrawn");
+publish(3, gateways);
+await save("none");
 await write("web.json", { ...service, releases: { url: "http://localhost:8123/list", root: JSON.parse(root(1)) } });

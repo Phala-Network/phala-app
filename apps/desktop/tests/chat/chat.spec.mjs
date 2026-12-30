@@ -532,9 +532,9 @@ test("a long chat is summarised, and the next question carries the summary", asy
   await expect(read("Summary of the earlier conversation")).toBeVisible();
 });
 
-/** The page gets the list on which another release has taken the place of the running one. */
-const withdraw = (page) => standIn(page, "**/list/**", async (route) =>
-  route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/list/", "/list/withdrawn/") }) }));
+/** The page gets a list without the running release: on `withdrawn` another one has taken its place, on `none` there is none of the service. */
+const withdraw = (page, list = "withdrawn") => standIn(page, "**/list/**", async (route) =>
+  route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/list/", `/list/${list}/`) }) }));
 const notReleased = "This is not a version that Phala has released, so nothing was sent.";
 
 test("nothing is sent to a service that is not the released one", async ({ page }) => {
@@ -545,6 +545,15 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   await expect(page.getByText(notReleased)).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
+});
+
+test("nothing is sent while the list names no release of the service", async ({ page }) => {
+  await withdraw(page, "none");
+  const asked = [];
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request); });
+  await signIn(page, newUser());
+  await expect(page.getByText(notReleased)).toBeVisible();
+  expect(asked).toEqual([]);
 });
 
 test("a withdrawn release stays refused when an older list comes again", async ({ page }) => {

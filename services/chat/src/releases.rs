@@ -27,10 +27,14 @@ impl Releases {
     pub async fn start(source: ReleaseSource) -> Self {
         let releases = Self::default();
         match source {
-            ReleaseSource::Fixed(gateways) => releases.set(ListedReleases {
-                gateways,
-                expires: SystemTime::UNIX_EPOCH + Duration::from_secs(u32::MAX.into()),
-            }),
+            ReleaseSource::Fixed(gateways) => {
+                let never = SystemTime::UNIX_EPOCH + Duration::from_secs(u32::MAX.into());
+                releases.set(ListedReleases {
+                    gateways,
+                    expires: never,
+                    signed_until: never,
+                });
+            }
             ReleaseSource::List(list) => {
                 let mut wait = releases.refresh(&list).await;
                 let releases = releases.clone();
@@ -54,6 +58,19 @@ impl Releases {
         let releases = listed.gateways.iter().filter(|release| release.lists(host));
         (SystemTime::now() < listed.expires)
             .then(|| (releases.cloned().collect(), expires.as_secs()))
+    }
+
+    /// In how many hours the list expires, and in how many it needs the holders.
+    /// 0 when that is over, or when there is no list.
+    pub fn hours_left(&self) -> (u64, u64) {
+        let listed = self.0.read().expect("the lock is never poisoned");
+        let hours = |at: SystemTime| {
+            let left = at.duration_since(SystemTime::now()).unwrap_or_default();
+            left.as_secs() / 3600
+        };
+        listed.as_ref().map_or((0, 0), |listed| {
+            (hours(listed.expires), hours(listed.signed_until))
+        })
     }
 
     fn set(&self, listed: ListedReleases) {
@@ -83,15 +100,20 @@ mod tests {
     fn a_list_says_nothing_after_it_has_expired() {
         let releases = Releases::default();
         assert!(releases.of("example.com").is_none());
-        for (expires, holds) in [
-            (SystemTime::now() - Duration::from_secs(1), false),
-            (SystemTime::now() + Duration::from_secs(60), true),
+        assert_eq!(releases.hours_left(), (0, 0));
+        let now = SystemTime::now();
+        let signed_until = now + Duration::from_secs(10 * 3600 + 60);
+        for (expires, holds, hours) in [
+            (now - Duration::from_secs(1), false, 0),
+            (now + Duration::from_secs(2 * 3600 + 60), true, 2),
         ] {
             releases.set(ListedReleases {
                 gateways: Vec::new(),
                 expires,
+                signed_until,
             });
             assert_eq!(releases.of("example.com").is_some(), holds);
+            assert_eq!(releases.hours_left(), (hours, 10));
         }
     }
 }

@@ -31,7 +31,7 @@ It can add, change or sign no release: that takes two holders. It can decide whi
 
 The key signs snapshot and timestamp, because tuf-on-ci has one key for both. Without the key, whoever controls the network can only keep a client on what it has, for at most 3 days.
 
-Expiry is judged by the client's clock. The service gets its clock from the host. A host that sets it back can therefore keep the service on an old list for as long as it wants, and show it old files if it has lost its state. It still cannot add a release.
+Expiry is judged by the client's clock. The host cannot set the clock of the service back, as long as its compose keeps `secure_time` on (SPEC §6). Holders check that before they sign an entry `chat-*.json`.
 
 After a theft, two holders replace the key: `tuf-on-ci-delegate sign/online-key timestamp`. Clients that get the new root refuse the stolen key. Whoever can also keep the new root from a client is stopped only by the 30 days.
 
@@ -52,10 +52,28 @@ Needed: a repository made from [tuf-on-ci-template](https://github.com/theupdate
 1. Its author adds `targets/gateway-<name>.json` on a branch `sign/<name>` and pushes it. The author's own signature is never one of the two; the tool does not check that, so whoever merges does.
 2. Two holders run `tuf-on-ci-sign sign/<name>`. Before the PIN, each compares the compose hash with what they computed themselves from the released source and image.
 3. The pull request is merged. CI signs and publishes. The service reads the list every hour, clients daily and when they meet a release they do not know.
-4. An hour after that the rollout may start. Both the old and the new release stay listed while both answer.
+4. The rollout may start, with one check before any traffic moves (below). Both the old and the new release stay listed while both answer.
 5. After the rollout the old file is removed in the same way.
 
+**The check before traffic moves.** Chat stops if its gateway changes to a release that is not listed. So whoever rolls a gateway out runs the example `release_list` of `aci-client`, with the `measurements.json` that the new replica was checked against:
+
+```sh
+release_list <url of the list> 1.root.json <empty directory> measurements.json
+```
+
+It reads the list as the service does, and fails if the list does not hold or does not have exactly this release. Traffic moves only if it passed, and at least an hour ago, because services read the list every hour.
+
 A withdrawal is step 1 with the file removed. It reaches a running service within 70 minutes: it reads the list every hour and checks its gateway again every 10 minutes.
+
+## Alerts
+
+Each service logs `release list` every hour, with two numbers. An alert on any of these goes to the holders and whoever runs the service:
+
+| Alert when | It means |
+| --- | --- |
+| `expires_in_hours` is under 36 | CI has not signed for a day and a half. Chat stops when it reaches 0 |
+| `signed_for_hours` is under 240 | The holders are 4 days late. Two must sign within 10 days |
+| no such line for 2 hours | The service does not run, or its logs do not arrive |
 
 ## A lost key or a holder who leaves
 

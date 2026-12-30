@@ -194,7 +194,7 @@ pub async fn start(config: Config, pool: PgPool) -> Result<Router, StartError> {
     listener.listen(store::CHANGED).await?;
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
-    tokio::spawn(purge(app.clone()));
+    tokio::spawn(hourly(app.clone(), releases));
     Ok(ohttp::router(
         key,
         proof,
@@ -241,10 +241,12 @@ async fn keep_leases(app: App) {
     }
 }
 
-async fn purge(app: App) {
+async fn hourly(app: App, releases: Releases) {
     let mut tick = interval(Duration::from_secs(60 * 60));
     loop {
         tick.tick().await;
+        let (expires_in_hours, signed_for_hours) = releases.hours_left();
+        tracing::info!(expires_in_hours, signed_for_hours, "release list");
         let _ = store::purge(&app.pool).await;
         if let Ok((many_vaults, at_the_limit)) = store::unusual_people(&app.pool).await {
             tracing::info!(many_vaults, at_the_limit, "people");

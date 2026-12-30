@@ -100,6 +100,15 @@ client_sees() {
     echo "ok   the client says${2:+ $2 days later}: ${seen//$'\n'/, }"
 }
 
+# The check before traffic moves to a gateway: whether its release is listed.
+may_roll_out() {
+    local answer=no
+    if "$read_list" "http://127.0.0.1:$port" "$work/first-root.json" "$(mktemp -d -p "$work")" \
+        "$releases/$1.json" >>"$work/log" 2>&1; then answer=yes; fi
+    [ "$answer" = "$2" ] || fail "$1 may be rolled out: $answer"
+    echo "ok   $1 may be rolled out: $2"
+}
+
 author_pushes() {
     git push -q origin "HEAD:$event"
 }
@@ -158,6 +167,8 @@ event_is yes
 merge
 ci_signs
 client_sees "gateway-stable-2026-12-24"
+may_roll_out gateway-stable-2026-12-24 yes
+may_roll_out gateway-rapid-2026-12-29 no
 
 step "Every day: CI alone signs the timestamp, and nothing else changes"
 before=$(version targets)-$(version snapshot)-$(version timestamp)
@@ -204,5 +215,6 @@ event_is yes
 merge
 ci_signs
 client_sees "no gateway release is listed"
+may_roll_out gateway-stable-2026-12-24 no
 
 printf '\nThe rehearsal is complete.\n'

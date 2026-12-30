@@ -36,6 +36,8 @@ pub struct ListedReleases {
     pub gateways: Vec<GatewayRelease>,
     /// After this the list says nothing any more.
     pub expires: SystemTime,
+    /// After this it needs new signatures of the holders. CI alone renews the rest.
+    pub signed_until: SystemTime,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -86,13 +88,11 @@ impl ReleaseList {
             return Err(ReleaseListError::State(self.state.clone()));
         }
 
-        let expires = timestamp
-            .expires
-            .min(snapshot.expires)
-            .min(targets.expires)
-            .min(trusted.root().expires);
-        let expires =
-            SystemTime::try_from(expires).map_err(|error| Error::Malformed(error.to_string()))?;
+        let time = |at: jiff::Timestamp| {
+            SystemTime::try_from(at).map_err(|error| Error::Malformed(error.to_string()))
+        };
+        let signed_until = time(targets.expires.min(trusted.root().expires))?;
+        let expires = time(timestamp.expires.min(snapshot.expires))?.min(signed_until);
         let names: Vec<_> = targets
             .targets
             .keys()
@@ -105,7 +105,11 @@ impl ReleaseList {
             let release = GatewayRelease::parse(&entry);
             gateways.push(release.map_err(|error| ReleaseListError::Entry { name, error })?);
         }
-        Ok(ListedReleases { gateways, expires })
+        Ok(ListedReleases {
+            gateways,
+            expires,
+            signed_until,
+        })
     }
 }
 

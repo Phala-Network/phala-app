@@ -1,6 +1,6 @@
 mod list_host;
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use aci_client::aci::release_list::ReleaseListError;
 use aci_client::aci::verifier::GatewayRelease;
@@ -35,9 +35,9 @@ async fn a_release_is_accepted_while_it_is_listed() {
     let names: Vec<_> = list.gateways.iter().map(|release| release.name()).collect();
     let named = |file| GatewayRelease::parse(file).unwrap().name().to_owned();
     assert_eq!(names, [named(RAPID), named(STABLE)]);
-    // The timestamp is the first to run out.
-    let left = list.expires.duration_since(SystemTime::now()).unwrap();
-    assert!(left <= Duration::from_secs(2 * 24 * 60 * 60), "{left:?}");
+    // The timestamp is the first to run out, then what the holders signed.
+    let days = |at: SystemTime| at.duration_since(SystemTime::now()).unwrap().as_secs() / 86_400;
+    assert_eq!((days(list.expires), days(list.signed_until)), (1, 89));
 
     host.publish(Edition {
         version: 2,

@@ -128,7 +128,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_gets_the_file_and_the_limit_and_nothing_of_the_app() {
-        let seen = with(r#"n=$(/usr/bin/wc -c); echo "{\"text\":\"$1 $n $(/usr/bin/env | /bin/grep -c HOME)\",\"of\":1}""#, TIME).await;
+        let seen = with(r#"n=$(/usr/bin/wc -c); echo "{\"text\":\"$1 $((n)) $(/usr/bin/env | /usr/bin/grep -c HOME)\",\"of\":1}""#, TIME).await;
         assert_eq!(seen, r#"[{"text":"100 1048576 0","of":1}]"#);
     }
 }

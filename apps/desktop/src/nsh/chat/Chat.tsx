@@ -7,7 +7,7 @@ import type { AppearanceSetting } from "./SettingsSheet";
 import type { ServicePlatform } from "./service/channel";
 import { type ChatHost, createChatStore } from "./store";
 import { lastSelected, rememberSelected } from "./tab";
-import { type ChatSession, createVaultStore, type Passkeys, type VaultDevice } from "./vault-store";
+import { type ChatSession, createVaultStore, type Passkeys, type VaultDevice, type VaultStore } from "./vault-store";
 import { VaultPage } from "./VaultPage";
 
 const MODEL = "chat.model";
@@ -28,14 +28,14 @@ interface Shown {
   active?: () => boolean;
 }
 
-function OpenChat(props: Shown & { accounts: AccountStore; account: Account; session: ChatSession; model: string }) {
+function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vaultStore: VaultStore; session: ChatSession; model: string }) {
   const { vault, transport, storage } = props.session;
   const store = createChatStore({
     account: vault, transport, storage, device: Storage, host: props.setup.host, selected: lastSelected(),
     model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
   });
   rememberSelected(store);
-  return <ChatPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} active={props.active} />;
+  return <ChatPage store={store} accounts={props.accounts} account={props.account} vault={props.vaultStore} appearance={props.appearance} active={props.active} />;
 }
 
 function Unlocked(props: Shown & { accounts: AccountStore; account: Account; model: string }) {
@@ -49,7 +49,7 @@ function Unlocked(props: Shown & { accounts: AccountStore; account: Account; mod
   };
   return (
     <If when={session()} else={<VaultPage vault={vault} accounts={accounts} />}>
-      <Each of={[session()!]}>{(open) => <OpenChat {...props} session={open()} />}</Each>
+      <Each of={[session()!]}>{(open) => <OpenChat {...props} vaultStore={vault} session={open()} />}</Each>
     </If>
   );
 }

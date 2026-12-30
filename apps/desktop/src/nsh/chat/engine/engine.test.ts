@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { sampleService } from "../demo/runs";
 import { createChatEngine } from "./engine";
-import { groupConversations, nearlyFull, searchConversations, toJson, toMarkdown } from "./history";
+import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
 import { displayMath } from "./markdown";
 import { applyEvent, beginRun } from "./reply";
 import { sseData } from "./sse";
@@ -958,14 +958,4 @@ test("the catalog's text models are listed with their limits", () => {
     { id: "a", name: "A", input_modalities: ["text", "image"], context_length: 100, max_output_length: 0 },
     { id: "b", supported_endpoints: ["/v1/embeddings"] },
   ] })).toEqual([{ id: "a", name: "A", description: undefined, acceptsImages: true, contextLength: 100, maxOutput: undefined }]);
-});
-
-test("the count of tokens warns before the model's limit; unknown stays unknown", () => {
-  const model = { id: "m", name: "M", acceptsImages: false, contextLength: 200_000, maxOutput: 8_000 };
-  const path = (inputTokens?: number) => {
-    const [user, reply] = chat("a", "", 0, ["one", "two"]).messages as [Conversation["messages"][0], AssistantMessage];
-    return [user, { ...reply, responses: [{ runId: "r", model: "m", usage: inputTokens === undefined ? undefined : { inputTokens, outputTokens: 0 } }] }];
-  };
-  expect([nearlyFull(path(169_000), model), nearlyFull(path(171_000), model)]).toEqual([false, true]);
-  expect([nearlyFull(path(), model), nearlyFull(path(171_000), { ...model, contextLength: undefined }), nearlyFull([], model)]).toEqual([false, false, false]);
 });

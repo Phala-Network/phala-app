@@ -1,8 +1,8 @@
 // What protects a chat, in plain words. A line shows a check only when this
 // device made it; whatever rests on the service's word says so.
-import { Clipboard, locale, platform, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, locale, platform, Text, View, type JSX } from "nsh";
 import type { Tone } from "../../shared/contracts";
-import { Button, Detail, Icon, icons, PressTarget, Section, Sheet, toneColor, TONE_TEXT, Value, type IconSource } from "../ui";
+import { Button, Detail, Disclosure, Icon, icons, Section, Sheet, toneColor, TONE_TEXT, Value, type IconSource } from "../ui";
 import { notify } from "../ui/Notifications";
 import { type AssistantMessage, CHANNEL_CHECKS, type Verification } from "./engine/types";
 import { t } from "./i18n";
@@ -163,7 +163,6 @@ function Sample(props: { text?: string }) {
 }
 
 function Experts(props: { evidence: object; name: string; saveFile?: SaveFile; children?: JSX.Element }) {
-  const open = signal(false);
   const evidence = () => `${JSON.stringify(props.evidence, null, 2)}\n`;
   const save = async () => {
     try {
@@ -177,22 +176,15 @@ function Experts(props: { evidence: object; name: string; saveFile?: SaveFile; c
     notify(t("common.copied"));
   };
   return (
-    <View class="gap-3">
-      <PressTarget accessibilityLabel={t("protect.experts")} accessibilityState={{ expanded: open() }} onPress={() => open.set(!open())}
-        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-full">
-        <Text class="text-sm font-semibold text-foreground">{t("protect.experts")}</Text>
-        <Icon source={open() ? icons.chevronDown : icons.chevronRight} size={14} muted />
-      </PressTarget>
-      <If when={open()}>
-        <View class="gap-3 px-0.5">
-          {props.children}
-          <View class="flex-row pt-1">
-            <If when={props.saveFile} else={<Button label={t("protect.copy")} icon={icons.copy} onPress={() => void copy()} />}>
-              <Button label={t("protect.download")} icon={icons.download} onPress={() => void save()} />
-            </If>
-          </View>
+    <Disclosure label={t("protect.experts")}>
+      <View class="gap-3 px-0.5">
+        {props.children}
+        <View class="flex-row pt-1">
+          <If when={props.saveFile} else={<Button label={t("protect.copy")} icon={icons.copy} onPress={() => void copy()} />}>
+            <Button label={t("protect.download")} icon={icons.download} onPress={() => void save()} />
+          </If>
         </View>
-      </If>
-    </View>
+      </View>
+    </Disclosure>
   );
 }

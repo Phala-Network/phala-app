@@ -1,5 +1,6 @@
-import { type Bounds, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
+import { type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
 import { Button, IconButton, icons } from "../ui";
+import { compactionBelow } from "./engine/compaction";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
@@ -8,6 +9,7 @@ import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import type { SaveFile } from "./save-file";
 import { QUOTE_KEYS } from "./shortcuts";
+import { Summary } from "./Summary";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
@@ -97,6 +99,14 @@ export function Transcript(props: {
     const index = props.messages.findIndex(({ id }) => id === place?.messageId);
     if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
   });
+  const moving = signal(false);
+  let still: ReturnType<typeof setTimeout> | undefined;
+  const noteMove = () => {
+    moving.set(true);
+    clearTimeout(still);
+    still = setTimeout(() => moving.set(false), 150);
+  };
+  cleanup(() => clearTimeout(still));
   // List cells are reused, so a row's own state is kept here, by message and part.
   const reasoning = signal<Record<string, boolean>>({});
   const openCode = signal<ReadonlySet<string>>(new Set());
@@ -105,6 +115,7 @@ export function Transcript(props: {
   const foldsOf = ({ id, status }: AssistantMessage) => {
     if (status === "streaming") written.add(id);
     return written.has(id) ? undefined : {
+      moving,
       isOpen: (code: string) => openCode().has(`${id} ${code}`),
       found: (code: string) => {
         const here = match();
@@ -203,6 +214,7 @@ export function Transcript(props: {
             // Growing text never moves the page up, so that was the reader.
             if (y < offset() - 1) following.set(false);
             offset.set(y);
+            noteMove();
             void keepPlace();
             marked.set(undefined);
           }}
@@ -223,6 +235,7 @@ export function Transcript(props: {
                       message={message() as AssistantMessage}
                       version={version(message())}
                       asked={!props.messages.find(({ id }) => id === message().parentId)?.erased}
+                      makingRoom={Boolean(props.conversation.compactions?.some(({ status }) => status === "streaming"))}
                       last={props.messages.at(-1)?.id === message().id}
                       reconnecting={props.reconnecting.includes(message().id)}
                       modelName={modelName((message() as AssistantMessage).model)}
@@ -241,6 +254,12 @@ export function Transcript(props: {
                   }>
                     <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} actions={props.actions} />
                   </If>
+                </If>
+                <If when={compactionBelow(props.conversation, message().id)}>
+                  {(compaction) => (
+                    <Summary compaction={compaction()} modelName={modelName(compaction().model)} sample={props.sample} saveFile={props.saveFile}
+                      open={Boolean(reasoning()[compaction().id])} onToggle={() => reasoning.update((open) => ({ ...open, [compaction().id]: !open[compaction().id] }))} />
+                  )}
                 </If>
               </View>
             );

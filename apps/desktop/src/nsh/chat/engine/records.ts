@@ -3,8 +3,9 @@
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatRecord, type ChatStorage, type DeleteDate, RevisionConflict } from "./storage";
 import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, mergeHead, mergeMessage } from "./stored";
-import { shellOf, withFollowing } from "./tree";
-import { ChatError, type ChatSettings, type Conversation, type Message, type TurnStore } from "./types";
+import { isUsable } from "./compaction";
+import { covers, eraseFrom, shellOf, withFollowing } from "./tree";
+import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Message, type TurnStore } from "./types";
 
 export interface RecordsOptions {
   storage: ChatStorage;
@@ -21,8 +22,9 @@ export interface RecordsOptions {
 /** How often to read a chat again that other devices write in at the same time. */
 const ERASE_TRIES = 5;
 
+const roleOf = ({ data }: ChatRecord) => decode<{ role: string }>(data).role;
 /** Not a summary of messages, or something a newer version stores beside them. */
-const isMessage = ({ data }: ChatRecord) => ["user", "assistant"].includes(decode<{ role: string }>(data).role);
+const isMessage = (record: ChatRecord) => ["user", "assistant"].includes(roleOf(record));
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : []);
 
 export function createRecords({ storage, account, find, update, onUnsaved, onStored }: RecordsOptions) {
@@ -80,8 +82,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   /** What is not stored yet. A reply is the service's to write until its run is over. */
-  const changed = ({ messages: all }: Conversation) => all.filter((message) => {
+  const changed = ({ messages: all, compactions = [] }: Conversation) => [...all, ...compactions].filter((message) => {
     const stored = storedMessages.get(message.id);
+    // A summary is only ever written here as a copy, for a chat made from another.
+    if (message.role === "assistant" && message.compaction && (stored || !isUsable(message))) return false;
     return message !== stored && (message.role === "user" || message.run.state === "over")
       && !(stored && encodeMessage(stored) === encodeMessage(message));
   });
@@ -146,14 +150,14 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const setDates = async (days: number | undefined, now: number) => {
     const dates = (await storage.heads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
       if (chat === account) return [];
-      let updatedAt: number;
+      let head: Head;
       try {
-        ({ updatedAt } = decode<Head>(data));
+        head = decode<Head>(data);
       } catch {
         // Nobody knows how old it is.
         return !days && deleteAt ? [{ chat, deleteAt: null }] : [];
       }
-      return dateFits({ updatedAt, deleteAt }, days, now) ? [] : [{ chat, deleteAt: deleteDate({ updatedAt }, days, now) }];
+      return dateFits({ ...head, deleteAt }, days, now) ? [] : [{ chat, deleteAt: deleteDate(head, days, now) }];
     });
     if (!dates.length) return;
     for (const { chat, deleteAt } of await storage.setDeleteDates(dates)) update(chat, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
@@ -199,10 +203,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return { conversations, unfinished, settings, unreadable };
     },
 
-    /** One chat's messages with their images, oldest first. */
-    async messages(chat: string): Promise<Message[]> {
-      const found = await Promise.all((await storage.records(chat)).filter((record) => record.id !== chat && isMessage(record)).map(open));
-      return found.sort((a, b) => a.createdAt - b.createdAt);
+    /** One chat's messages with their images, oldest first, and the summaries of them. */
+    async messages(chat: string): Promise<{ messages: Message[]; compactions: AssistantMessage[] }> {
+      const records = (await storage.records(chat)).filter((record) => record.id !== chat && (isMessage(record) || roleOf(record) === "compaction"));
+      const found = (await Promise.all(records.map(open))).sort((a, b) => a.createdAt - b.createdAt);
+      const isCompaction = (message: Message): message is AssistantMessage => message.role === "assistant" && Boolean(message.compaction);
+      return { messages: found.filter((message) => !isCompaction(message)), compactions: found.filter(isCompaction) };
     },
 
     /** One message as it is stored now. */
@@ -241,6 +247,23 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return started;
     },
 
+    /**
+     * Starts the run of a compaction. When one of the messages it covers was
+     * deleted on another device, it is a `conflict`, and the chat is as it should be.
+     */
+    compact: <T>(id: string, { id: compactionId, parentId, createdAt }: AssistantMessage, covered: readonly Message[], send: (store: TurnStore) => Promise<T>) => inTurn(async () => {
+      const readTo = await storage.readTo(id);
+      const erased = (await storage.records(id)).filter((record) => record.id !== id && isMessage(record) && decodeMessage(record.data).erased);
+      const gone = new Set(erased.map((record) => record.id));
+      if (covered.some((message) => !message.erased && gone.has(message.id))) {
+        erased.forEach(known);
+        for (const { id: messageId, data } of erased) storedMessages.set(messageId, decodeMessage(data));
+        update(id, (conversation) => eraseFrom(conversation, gone));
+        throw new ChatError("conflict", "A message was deleted.");
+      }
+      return send({ chat: id, readTo, records: [], reply: { id: compactionId, parentId: parentId!, createdAt, baseRevision: 0 } });
+    }),
+
     /** The only way a chat reaches storage: a temporary or empty one never does. */
     save(id: string) {
       const conversation = find(id);
@@ -266,6 +289,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     erase: (chat: string, messageId: string, following: boolean) => inTurn(async () => {
       for (let tries = 1; ; tries++) {
         // As it is stored now: another device may have written, and it has everything that must go.
+        const readTo = await storage.readTo(chat);
         const stored = (await storage.records(chat)).filter(({ id }) => id !== chat).map((record) => ({ record, message: decodeMessage(record.data) }));
         const messages = stored.filter(({ record }) => isMessage(record)).map(({ message }) => message);
         const erased = following ? withFollowing(messages, messageId) : messages.filter(({ id }) => id === messageId);
@@ -275,20 +299,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
         const used = new Set(messages.filter(({ id }) => !ids.has(id)).flatMap(imagesOf));
         const shells = erased.filter((message) => !message.erased).map((message): ChatRecord =>
           ({ chat, id: message.id, revision: revisionOf.get(message.id)! + 1, data: encodeMessage(shellOf(message)) }));
-        const covered = (from: Message) => {
-          const seen = new Set<string>();
-          for (let at = from.parentId; at && !seen.has(at); at = messages.find(({ id }) => id === at)?.parentId ?? null) {
-            if (ids.has(at)) return true;
-            seen.add(at);
-          }
-          return false;
-        };
         const removed = erased.flatMap(imagesOf).filter((id) => !used.has(id));
         try {
           if (shells.length) {
             await storage.erase(chat, {
-              messages: shells, images: removed,
-              compactions: stored.filter(({ record, message }) => !isMessage(record) && covered(message)).map(({ record }) => record.id),
+              readTo, messages: shells, images: removed,
+              compactions: stored.filter(({ record, message }) => !isMessage(record) && covers(messages, message, ids)).map(({ record }) => record.id),
             });
           }
         } catch (error) {

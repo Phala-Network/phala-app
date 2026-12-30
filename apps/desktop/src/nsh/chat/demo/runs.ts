@@ -2,11 +2,11 @@
 // with the page open or not. It opens no connection and proves nothing.
 import { applyEvent, beginRun } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
-import { decode, encode } from "../engine/stored";
+import { decodeMessage, encodeMessage } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
-import { sampleFor } from "./samples";
+import { sampleFor, samples } from "./samples";
 import { t } from "../i18n";
 
 export interface SampleServiceOptions {
@@ -79,11 +79,11 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     const { run, events } = await load(id) ?? {};
     const record = run?.reply && await chats.record(run.reply.chat, run.reply.id);
     if (!run || !record) return;
-    const reply = decode<AssistantMessage>(record.data);
+    const reply = decodeMessage(record.data) as AssistantMessage;
     if (reply.run.id !== id || reply.run.state !== "open") return;
     const whole = events!.reduce(applyEvent, reply);
     const responses = whole.responses.map((response) => response.runId === id && response.receipt ? { ...response, usage: run.usage } : response);
-    await write({ ...record, revision: record.revision + 1, data: encode({ ...whole, responses }) });
+    await write({ ...record, revision: record.revision + 1, data: encodeMessage({ ...whole, responses }) });
   };
   const write = (record: Parameters<ChatStorage["write"]>[0]) =>
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
@@ -120,7 +120,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
       await wait(pace * 10, signal);
       if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
-      if (state() === "tooLong") throw new ChatError("contextTooLong", "This chat is too long for the model. Start a new chat, or choose a model that reads more.");
+      if (state() === "tooLong" && !turn.compaction && !turn.summary) throw new ChatError("contextTooLong", "This chat is too long for the model. Start a new chat, or choose a model that reads more.");
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = now();
       if (store) {
@@ -128,10 +128,10 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
         const base = await chats.record(chat, id);
         if ((base?.revision ?? 0) !== baseRevision) throw new ChatError("conflict", "This chat was changed in another tab.");
         for (const item of records) await write(item);
-        const reply: AssistantMessage = base ? decode(base.data)
-          : { role: "assistant", id, parentId, createdAt, model: turn.model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at: startedAt, state: "open" } };
-        await write({ chat, id, revision: baseRevision + 1, data: encode(beginRun(reply, { id: turn.id, startedAt })) });
-        await chats.setDeleteDates([{ chat, deleteAt }]);
+        const reply: AssistantMessage = base && turn.resume ? decodeMessage(base.data) as AssistantMessage
+          : { role: "assistant", ...(turn.compaction && { compaction: true }), id, parentId, createdAt, model: turn.model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at: startedAt, state: "open" } };
+        await write({ chat, id, revision: baseRevision + 1, data: encodeMessage(beginRun(reply, { id: turn.id, startedAt })) });
+        if (deleteAt !== undefined) await chats.setDeleteDates([{ chat, deleteAt }]);
       }
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, startedAt)));
       return { startedAt, created: true };
@@ -177,13 +177,19 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 }
 
 function record(turn: Turn, state: DemoState, pace: number, startedAt: number): SampleRun {
+  if (turn.compaction) {
+    return {
+      reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: [], startedAt, pace, truncated: false, verified: true,
+      usage: { inputTokens: 3000, outputTokens: 80 }, reasoning: "", text: samples.summary.text,
+    };
+  }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const sample = sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
     reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: turn.resume ? turn.messages.at(-1)!.parts : [],
     startedAt, pace, truncated, verified: state !== "unverified",
-    usage: { inputTokens: state === "nearlyFull" ? 250_000 : 400, outputTokens: 200 },
+    usage: { inputTokens: state === "summarised" ? 250_000 : 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
     reasoning: turn.resume ? "" : sample.reasoning ?? "",
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),

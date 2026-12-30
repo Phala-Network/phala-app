@@ -55,7 +55,7 @@ async function phala({ account }: Registration, token: string): Promise<Kept> {
     key: token,
     account: {
       id: `phala-${user.id ?? user.username}`, provider: "phala", name: user.username, email: user.email,
-      workspaces: [{ id: workspace.slug, name: workspace.name }], workspaceId: workspace.slug,
+      workspace: workspace.name,
     },
   };
 }
@@ -73,8 +73,7 @@ async function redpill({ account, key }: Registration, token: string): Promise<K
     key: api_key, unconfirmed: true,
     account: {
       id: `redpill-${found.user_id}`, provider: "redpill", name: found.user_name,
-      // A key is for one workspace. Another one takes another sign-in.
-      workspaces: [{ id: String(workspace.id), name: workspace.name }], workspaceId: String(workspace.id),
+      workspace: workspace.name,
     },
   };
 }
@@ -152,9 +151,6 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       const { key } = left ? config[left.account.provider] : {};
       // The user is out in any case. A key that stays can be deleted at the provider.
       if (left && key) await ask(key, { method: "DELETE", headers: bearer(left.key) }).catch(() => {});
-    },
-    async useWorkspace() {
-      throw new Error("Sign in again to use another workspace.");
     },
     async openBilling() {
       window.open(kept?.account.provider === "phala" ? "https://cloud.phala.com" : "https://redpill.ai", "_blank", "noopener");

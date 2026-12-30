@@ -150,6 +150,8 @@ export function Reply(props: {
   last: boolean;
   /** Its stream is lost for now. */
   reconnecting: boolean;
+  /** Earlier messages are being summarised. */
+  makingRoom: boolean;
   modelName: string;
   temporary: boolean;
   saveFile?: SaveFile;
@@ -164,6 +166,8 @@ export function Reply(props: {
 }) {
   const streaming = () => props.message.status === "streaming";
   const stopping = () => props.message.run.state === "cancelling";
+  /** The model could not read it all. The question is sent again once there is room. */
+  const waiting = () => props.last && props.makingRoom && props.message.error?.kind === "contextTooLong";
   const text = () => textOf(props.message);
   const parts = () => props.message.parts;
   /** The part being written now. */
@@ -198,7 +202,8 @@ export function Reply(props: {
       </If>
       <If when={props.message.finishReason === "content_filter"}><Note text={t("message.filtered")} /></If>
       <If when={props.message.status === "stopped"}><Note text={t("message.stopped")} /></If>
-      <If when={props.message.error}>
+      <If when={waiting()}><View role="status"><Note text={t("compact.waiting")} /></View></If>
+      <If when={waiting() ? undefined : props.message.error}>
         {(error) => (
           <View role="alert" class="flex-row items-start gap-2 rounded-(--radius-group) border border-destructive/30 bg-destructive/10 px-3 py-2.5">
             <View class="pt-0.5"><Icon source={error().kind === "verification" ? icons.shieldX : icons.triangleAlert} color={toneColor("danger")} /></View>

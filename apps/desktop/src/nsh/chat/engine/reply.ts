@@ -6,6 +6,7 @@ export function changeReply(conversation: Conversation, replyId: string, update:
   return {
     ...conversation,
     messages: conversation.messages.map((message) => message.id === replyId && message.role === "assistant" ? update(message) : message),
+    compactions: conversation.compactions?.map((compaction) => compaction.id === replyId ? update(compaction) : compaction),
   };
 }
 

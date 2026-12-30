@@ -2,13 +2,14 @@ import type { Account, AccountProvider, AccountService } from "../account-store"
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "../engine/storage";
 import { recordsOf } from "../engine/stored";
 import type { AssistantMessage, Attachment, ChatModel, Conversation, Message, UserMessage } from "../engine/types";
+import { t } from "../i18n";
 import { wait } from "./runs";
 import { type Sample, samples } from "./samples";
 
 /** What the preview shows. Everything but `normal` is a state real use can reach. */
 export type DemoState =
   | "normal" | "checking" | "checkFailed" | "unreachable" | "offline"
-  | "outOfCredit" | "nearlyFull" | "tooLong" | "modelGone" | "unverified" | "cutOff" | "lost"
+  | "outOfCredit" | "summarised" | "tooLong" | "modelGone" | "unverified" | "cutOff" | "lost"
   | "loading" | "empty" | "long";
 
 const GLM = "z-ai/glm-5.3";
@@ -30,13 +31,12 @@ export const MODELS: readonly ChatModel[] = [
 export function mockAccounts(onBilling: () => void): AccountService {
   const accounts: Record<AccountProvider, Account> = {
     redpill: {
-      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspaceId: "personal",
-      workspaces: [{ id: "personal", name: "Personal" }, { id: "studio", name: "Harbor Studio" }],
+      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspace: "Personal",
       plan: { name: "Pro", usedPercent: 38, resets: "Monday" }, balanceUsd: 12.4,
     },
     phala: {
-      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspaceId: "alex",
-      workspaces: [{ id: "alex", name: "Alex's workspace" }], balanceUsd: 25,
+      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspace: "Alex's workspace",
+      balanceUsd: 25,
     },
   };
   let current: AccountProvider | undefined = "redpill";
@@ -47,10 +47,6 @@ export function mockAccounts(onBilling: () => void): AccountService {
       return accounts[(current = provider)];
     },
     async signOut() { current = undefined; },
-    async useWorkspace(id) {
-      const provider = current ?? "redpill";
-      return (accounts[provider] = { ...accounts[provider], workspaceId: id });
-    },
     async openBilling() { onBilling(); },
   };
 }
@@ -59,7 +55,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 /** Raise the number when the records change: a demo keeps no old ones. */
-const CHATS = "demo.chats2.";
+const CHATS = "demo.chats3.";
 const SEEDED = "demo.seeded.";
 
 /**
@@ -99,6 +95,7 @@ function sampleChats(now: number): Conversation[] {
     versions("announcement", noon - 9 * DAY),
     conversation("sql", minutes(12), [samples.sql], { model: GLM }),
     conversation("kyoto", minutes(95), [samples.kyoto]),
+    conversation("house", noon - DAY - HOUR, [samples.heatPump, samples.sourdough, samples.quadratic, samples.report], { title: t("demo.longChat") }),
     conversation("notes", noon - DAY + HOUR, [samples.notes], {
       model: KIMI,
       attachments: [{ type: "file", id: "sample-notes", name: "monday-meeting.md", mediaType: "text/markdown", size: 2310, text: "Sample notes" }],
@@ -121,7 +118,7 @@ function sent(id: string, parentId: string | null, createdAt: number, text: stri
 function replied(id: string, parentId: string, createdAt: number, { reasoning, text }: Sample, model: string): AssistantMessage {
   return {
     role: "assistant", id, parentId, createdAt, model, status: "done",
-    responses: [{ runId: id, model, receipt: { valid: true } }], verification: { state: "verified" }, run: { id, cursor: 1, at: createdAt, state: "over" },
+    responses: [{ runId: id, model, receipt: { valid: true }, usage: { inputTokens: 1200, outputTokens: 300 } }], verification: { state: "verified" }, run: { id, cursor: 1, at: createdAt, state: "over" },
     parts: [...(reasoning ? [{ type: "reasoning" as const, text: reasoning, ms: 4000 }] : []), { type: "text", text }],
   };
 }

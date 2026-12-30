@@ -122,9 +122,10 @@ try {
   assert.ok(!existsSync(OLD) && !existsSync(NEW), "The app is already installed");
   console.log("Install 0.17.0");
   run("ditto", path.join(oldBundles, "macos/Private AI Proxy.app"), OLD);
-  cli(OLD, "--yes", "settings", "set", "notifications.enabled", "false");
   publish(newVersion, { "darwin-aarch64": archive("Private AI Proxy.app.tar.gz"), "darwin-aarch64-phala": archive("Phala.app.tar.gz") });
   let pid = await open(OLD);
+  await waitFor("the 0.17.0 service", () => backend(OLD), 120_000);
+  cli(OLD, "--yes", "settings", "set", "notifications.enabled", "false");
   await assertInstalled(OLD, { version: "0.17.0", id: PREVIOUS_ID });
 
   console.log(`0.17.0 updates itself to ${newVersion}, keeps its folder and reopens`);

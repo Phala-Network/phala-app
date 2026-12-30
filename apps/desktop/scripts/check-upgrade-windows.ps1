@@ -46,12 +46,12 @@ $stable = Join-Path $env:RUNNER_TEMP 'stable-setup.exe'
 Invoke-WebRequest $feed.platforms.$target.url -OutFile $stable
 try {
   Run-Setup $stable "/S /D=$installDir"
-  & $cli --yes settings set notifications.enabled false | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Could not change a setting of the published release' }
   $app = Start-Process -FilePath $desktop -ArgumentList '--autostart' -PassThru
   $before = Wait-Backend
+  & $cli --yes settings set notifications.enabled false | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not change a setting of the published release' }
   for ($attempt = 0; $attempt -lt 60; $attempt++) {
-    $entry = (Get-ItemProperty $runKey).$runName
+    $entry = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).$runName
     if ($entry) { break }
     Start-Sleep -Milliseconds 500
   }

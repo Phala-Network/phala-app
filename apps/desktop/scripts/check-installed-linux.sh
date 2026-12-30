@@ -34,8 +34,8 @@ stable_url="$(jq -er --arg target "linux-$(uname -m)-deb" '.platforms[$target].u
 curl -fsSL -o "$scratch/stable.deb" "$stable_url"
 sudo apt-get install -y "$scratch/stable.deb"
 mkdir "$upgraded_home"
-as_upgraded_user --yes settings set notifications.enabled false
 as_upgraded_user service start
+as_upgraded_user --yes settings set notifications.enabled false
 sudo dpkg -i "$deb"
 bash scripts/check-linux-identity.sh
 # The new version replaces the running backend and keeps its data.

@@ -59,6 +59,9 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     return length || body || temporary ? id : NEW;
   };
 
+  /** Whether this device keeps what is written here. Unset until that is known. */
+  const lasting = signal<boolean | undefined>(undefined);
+  void device.then((opened) => lasting.set(Boolean(opened)), () => lasting.set(false));
   const kept = device.then((opened) => opened && createDrafts({
     storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)),
   }), () => undefined);
@@ -163,6 +166,7 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
 
   const queue = () => queues()[place()] ?? [];
   return {
+    lasting,
     draft: () => drafts()[place()] ?? NO_DRAFT,
     writeDraft: (update: (draft: ComposerDraft) => ComposerDraft) => changeDraft(place(), update),
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */

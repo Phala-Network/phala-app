@@ -366,6 +366,17 @@ mod tests {
         );
     }
 
+    /// `src/nsh/chat/device-native.ts` reads this form.
+    #[test]
+    fn what_was_opened_keeps_its_form() {
+        let form = |opened: &Opened| serde_json::to_string(opened).unwrap();
+        assert_eq!(
+            form(&ready(&[("one", "text")], 2)),
+            r#"{"state":"ready","items":[["one","text"]],"unreadable":2}"#
+        );
+        assert_eq!(form(&Opened::Locked), r#"{"state":"locked"}"#);
+    }
+
     #[test]
     fn a_changed_moved_or_newer_file_is_reported_and_kept() {
         let temp = tempfile::tempdir().unwrap();

@@ -97,8 +97,11 @@ once per backend version.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the
-  key is not extractable and lives in IndexedDB (`device-web.ts`). A platform
-  without `openDevice` keeps drafts in memory: nothing is written unsealed.
+  key is not extractable and lives in IndexedDB (`device-web.ts`). On the
+  desktop Rust seals each value with a key in the system's key store
+  (`device-native.ts`, `ext/pap-host/src/chat_history.rs`). Where a platform has
+  no such store, or it is locked, drafts stay in memory and the app says so:
+  nothing is written unsealed.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue

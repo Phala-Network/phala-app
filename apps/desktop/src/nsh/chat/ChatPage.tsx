@@ -1,8 +1,8 @@
-import { announce, effect, keyboardFrame, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { announce, effect, keyboardFrame, safeAreaInsets, Scroll, signal, Storage, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Sheet as Drawer } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons } from "../ui";
-import { Notifications } from "../ui/Notifications";
+import { Notifications, notify } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { BinSheet } from "./BinSheet";
@@ -24,6 +24,7 @@ import { Transcript } from "./Transcript";
 
 /** From this width the conversations stay beside the chat. */
 const WIDE = 768;
+const UNKEPT = "chat.draftsUnkept";
 
 export function ChatPage(props: {
   store: ChatStore;
@@ -76,6 +77,16 @@ export function ChatPage(props: {
     // Beside other pages, the app's own settings have this key.
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
+
+  // Said once on a device, and always in the settings.
+  effect(() => {
+    if (store.unsent.lasting() !== false) return;
+    void Storage.getItem(UNKEPT).then((said) => {
+      if (said) return;
+      notify(t("drafts.unkept"), "neutral");
+      return Storage.setItem(UNKEPT, "1");
+    }).catch(() => {});
+  });
 
   // The end of a reply is silent for who does not see it.
   let before = { id: "", streaming: false };

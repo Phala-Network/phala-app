@@ -94,6 +94,8 @@
   "bin.emptyAbout": "These chats are deleted from the service at once. This cannot be undone.",
   "bin.gone": "This chat was already deleted for good.",
   "bin.failed": "The chat could not be restored. Try again.",
+  "drafts.title": "Unsent messages",
+  "drafts.unkept": "This device cannot store unsent messages safely now, so drafts and queued messages are kept only until the app closes.",
   "export.failed": "The file could not be saved.",
   "export.unread": "This chat could not be read.",
   "export.someUnread": "Some chats could not be read, so nothing was exported.",

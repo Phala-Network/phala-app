@@ -94,6 +94,8 @@
   "bin.emptyAbout": "这些聊天会立即从服务中删除，且无法撤销。",
   "bin.gone": "这个聊天已被永久删除。",
   "bin.failed": "无法恢复聊天，请重试。",
+  "drafts.title": "未发送的消息",
+  "drafts.unkept": "此设备目前无法安全存储未发送的消息，因此草稿和排队的消息只保留到应用关闭。",
   "export.failed": "文件未能保存。",
   "export.unread": "无法读取这个聊天。",
   "export.someUnread": "部分聊天无法读取，因此没有导出任何内容。",

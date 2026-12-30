@@ -18,7 +18,8 @@ export interface ChatHost {
    * does not get, such as drafts. Called once at each start of the chat.
    *
    * - Return `sealedStorage(plainStorage(values, `${account}.`), key)`. It does
-   *   all the sealing; the platform supplies `key` and `values`.
+   *   all the sealing; the platform supplies `key` and `values`. Where native code
+   *   seals each value itself, as on the desktop, `plainStorage` over that is enough.
    * - `key`: AES-256-GCM, random, one for each account, imported as not
    *   extractable. Its bytes rest only in the system's key store, bound to this
    *   device: not synced and in no backup. The first call makes it; calls at the
@@ -30,7 +31,7 @@ export interface ChatHost {
    *   locked, refuses or fails, reject. Never replace a key that may still be
    *   there, and never keep one anywhere else.
    * - After a rejection, or without this function, drafts and queued messages
-   *   last until the app closes and nothing is written. That is safe, not an error.
+   *   last until the app closes and nothing is written. The app says so by itself.
    * - Log neither key nor values.
    */
   openDevice?: (account: string) => Promise<ChatStorage>;

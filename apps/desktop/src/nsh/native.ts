@@ -89,6 +89,11 @@ export async function createBackend(): Promise<Backend> {
     saveDiagnosticsExport: () => invoke("export_diagnostics"),
     saveFile: (name, content) => invoke("save_file", { name, content }),
     readPdf: (file, room) => PapHost.readPdf(file, room),
+    sealedFiles: {
+      open: (account) => invoke("chat_history_open", { account }),
+      set: (account, key, data) => invoke("chat_history_set", { account, key, data }),
+      remove: (account, key) => invoke("chat_history_remove", { account, key }),
+    },
     requestNotificationPermission: () => invoke("request_notification_permission"),
     openNotificationSettings: () => invoke("open_notification_settings"),
     revealSettingsFile: () => invoke("reveal_settings_file"),

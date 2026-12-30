@@ -83,6 +83,7 @@ export function SettingsSheet(props: {
               <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
             </Row>
           </If>
+          <If when={store.unsent.lasting() === false}><Row title={t("drafts.title")} description={t("drafts.unkept")} /></If>
           <Row title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
             <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />
           </Row>

@@ -219,7 +219,8 @@ not configure a provider or access credentials.
 
 ## Release Contract
 
-Releases are cut by merging the release-please PR. The release tag then builds
+Releases are cut by merging the release-please PR and
+[tagging it](distribution.md#running-release-please). The release tag then builds
 and publishes the GitHub release, the updater feeds, the Mac App Store build
 (stable only) and npm; see
 [Release orchestration](distribution.md#release-orchestration) and

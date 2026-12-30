@@ -34,15 +34,15 @@ remain at native API and process boundaries, not throughout product components.
 
 Versions, changelog and tags come from
 [release-please](https://github.com/googleapis/release-please)
-(`release-please-config.json`, `.release-please-manifest.json`). On every push
-to `main` that touches `apps/desktop`, `Desktop release PR` keeps a release PR
-open. The PR carries the next version in `package.json`,
+(`release-please-config.json`, `.release-please-manifest.json`). A maintainer
+[runs its CLI](#running-release-please) to open or refresh the release PR and,
+after merging it, to tag the release. The PR carries the next version in `package.json`,
 `src-tauri/tauri.conf.json`, the workspace `Cargo.toml` (every crate inherits
 its `version`) and `Cargo.lock`, plus the new `CHANGELOG.md` section built from
 Conventional Commit titles.
-After the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) passes, merging the
-PR tags the merge commit `desktop-v<version>` and creates a draft GitHub
-release with that changelog section as its notes.
+After the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) passes and the PR is
+merged, `github-release` tags the merge commit `desktop-v<version>` and creates
+a draft GitHub release with that changelog section as its notes.
 
 This repository builds and signs. The downloads are a release in the repository
 named in `packaging/release-repository.txt`, because installed apps and CLIs,
@@ -61,9 +61,7 @@ publishes it.
   going from `<version>-beta.N` to `<version>` needs a commit on `main` whose
   message has the footer `Release-As: <version>`
   ([release-please: Release-As](https://github.com/googleapis/release-please#how-do-i-change-the-version-number)).
-  An empty commit, as in the release-please README example, pushes nothing
-  under `apps/desktop/`, so run `Desktop release PR` from the Actions tab
-  (`workflow_dispatch`) afterwards. The next release PR then proposes `<version>`.
+  The next `release-pr` run then proposes `<version>`.
   A pull request cannot carry an empty commit: GitHub's rebase merge drops it
   and marks the pull request merged with `main` unchanged. Through a pull
   request, put the footer in the squash commit message of a real change.
@@ -75,13 +73,42 @@ publishes it.
   for example to list a `refactor` PR's user-visible fixes. release-please uses
   the text after the first occurrence of the start marker in the body, so do
   not mention the marker anywhere else in the PR description, and separate
-  entries with blank lines. Then run `Desktop release PR` manually to refresh
+  entries with blank lines. Then run `release-pr` again to refresh
   the release PR.
 - **Shared crates**: `aci-protocol` and `aci-verify` come from
   [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at the commit pinned in `cli/Cargo.toml` and
   `runtime/Cargo.toml`. To take a change, update both `rev` values and
   `Cargo.lock` in one commit whose Conventional Commit title describes the
   user-visible change.
+
+### Running release-please
+
+Use the release-please version that the pinned action in
+`desktop-release-please.yml` contains, with a maintainer's token that can write
+contents, pull requests and issues in this repository. Unlike
+events created with `GITHUB_TOKEN`, a push or pull request made with it starts
+workflows, so the release PR runs CI and the tag starts the release.
+
+```sh
+release_please() {
+  npx --yes release-please@17.6.0 "$@" \
+    --token="$(gh auth token)" \
+    --repo-url=Phala-Network/phala-app \
+    --target-branch=main \
+    --config-file=apps/desktop/release-please-config.json \
+    --manifest-file=apps/desktop/.release-please-manifest.json
+}
+
+release_please release-pr --dry-run   # show the version and changelog
+release_please release-pr             # open or refresh the release PR
+release_please github-release         # after merging it: tag and draft the release
+```
+
+`github-release` acts on the merged release PR labelled `autorelease: pending`.
+Run it before the next `release-pr`. The options are described in the
+[release-please CLI reference](https://github.com/googleapis/release-please/blob/main/docs/cli.md).
+
+`desktop-release-please.yml`, which does the same with a GitHub App token, stays in the tree but is disabled on GitHub.
 
 The tag starts `Desktop release` (`desktop-release.yml`), which runs only for
 release tags and calls `Desktop Native Shell` (`desktop-native.yml`) at the tagged
@@ -186,25 +213,22 @@ the window is reachable, and the profile and settings are retained.
 
 ### Release GitHub App
 
-Workflows never start from events that `GITHUB_TOKEN` creates. `Desktop release
-PR` therefore acts as a GitHub App, so its release PR runs CI and its tag starts
-the release build. The Homebrew tap's `update.yml`
+The release job and the legacy feed bridge act as a GitHub App to write to the
+public release repository, with a token limited to that repository and to
+Contents. The Homebrew tap's `update.yml`
 ([`Dstack-TEE/homebrew-private-ai`](https://github.com/Dstack-TEE/homebrew-private-ai))
-uses the same App, so its update pull requests run the tap's tests. Until both
-settings below exist, the workflow fails with a message naming them.
+uses the same App, so its update pull requests run the tap's tests. The App is
+private to `Dstack-TEE`, so it cannot be installed on this repository;
+[release-please](#running-release-please) runs with a maintainer's token
+instead.
 
-The release job and the legacy feed bridge also use it to write to the public
-release repository, with a token limited to that repository and to Contents.
-
-1. Create a GitHub App that can be installed in both organizations (a private
-   App can be installed only by its owner). Disable its
+1. Create a GitHub App in `Dstack-TEE`. Disable its
    webhook. It needs these repository permissions, with nothing else beyond the
    mandatory Metadata read:
-   - Contents: read and write (release commits, tags, draft releases);
-   - Pull requests: read and write (the release PR);
-   - Issues: read and write (release PR labels).
-2. Install it only on `Phala-Network/phala-app`,
-   `Dstack-TEE/private-ai-gateway` and `Dstack-TEE/homebrew-private-ai`.
+   - Contents: read and write (tags and releases, tap branches);
+   - Pull requests: read and write (the tap's update pull requests).
+2. Install it only on `Dstack-TEE/private-ai-gateway` and
+   `Dstack-TEE/homebrew-private-ai`.
    In `Dstack-TEE/private-ai-gateway`, let it bypass the ruleset that protects
    `desktop-v*` tags.
 3. Store the App's client ID as the repository variable
@@ -216,8 +240,7 @@ To rotate the key:
 
 1. Generate a new private key in the App settings.
 2. Replace the secret here and in the tap.
-3. Confirm the next `Desktop release PR` run and a manual run of the tap's
-   `update.yml` succeed.
+3. Confirm the next release and a manual run of the tap's `update.yml` succeed.
 4. Delete the old key in the App settings.
 
 Installation tokens last one hour and are minted per run, so nothing else
@@ -236,7 +259,7 @@ that reads repository secrets, so limit write access to release maintainers.
 
 | Workflow | Secrets | Variables |
 | --- | --- | --- |
-| `desktop-release-please.yml` | `DESKTOP_RELEASE_APP_PRIVATE_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
+| `desktop-release-please.yml` (disabled) | `DESKTOP_RELEASE_APP_PRIVATE_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
 | `desktop-native.yml` (release job) | `DESKTOP_RELEASE_APP_PRIVATE_KEY`, `LINUX_SIGNING_KEY` | `DESKTOP_RELEASE_APP_CLIENT_ID` |
 | `desktop-package.yml` | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `LINUX_SIGNING_KEY`, `TAURI_SIGNING_PRIVATE_KEY`; optional: `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | `TAURI_UPDATER_PUBLIC_KEY` |
 | `desktop-mac-app-store.yml` | `MAC_APP_STORE_API_ISSUER`, `MAC_APP_STORE_API_KEY`, `MAC_APP_STORE_API_PRIVATE_KEY`, `MAC_APP_STORE_APPLICATION_CERTIFICATE`, `MAC_APP_STORE_APPLICATION_CERTIFICATE_PASSWORD`, `MAC_APP_STORE_INSTALLER_CERTIFICATE`, `MAC_APP_STORE_INSTALLER_CERTIFICATE_PASSWORD`, `MAC_APP_STORE_PROVISIONING_PROFILE` | `MAC_APP_STORE_APPLICATION_IDENTITY`, `MAC_APP_STORE_INSTALLER_IDENTITY` |
@@ -339,9 +362,10 @@ Homebrew skips on betas or while the tap update is pending.
 #### Releasing a beta
 
 1. Run the [pre-tag live E2E gate](#pre-tag-live-e2e-gate) on `main`.
-2. Review and merge the beta PR from `Desktop release PR`. release-please
-   creates the beta tag and starts `Desktop release`.
-3. [Confirm the published artifacts](#confirming-published-artifacts).
+2. Run `release-pr` ([Running release-please](#running-release-please)), then
+   review and merge the beta PR once its CI passes.
+3. Run `github-release`. It creates the beta tag, which starts `Desktop release`.
+4. [Confirm the published artifacts](#confirming-published-artifacts).
 
 #### Promoting a beta to stable
 
@@ -356,18 +380,10 @@ lists only the commits since the last beta, so curate the notes before merging.
    workflow on the reviewed main commit for signed Mac testing. Complete the
    [signed Mac and TestFlight gates](mac-app-store.md#signed-mac-and-testflight-gates)
    before merging the stable release PR.
-3. Push an empty commit with the stable version in a `Release-As` footer, then
-   run `Desktop release PR`, because an empty commit does not match its path
-   filter:
-
-   ```sh
-   git switch main && git pull --ff-only
-   git commit --allow-empty -m "chore(desktop): release <version>" -m "Release-As: <version>"
-   git push origin main
-   gh workflow run desktop-release-please.yml --ref main
-   ```
-
-   For a PR-based promotion, squash-merge a PR that touches `apps/desktop` with `gh pr merge <number> --squash --body 'Release-As: <version>'`, then dispatch `Desktop release PR` if needed.
+3. Put the stable version in a `Release-As` footer on `main`: squash-merge a PR
+   that touches `apps/desktop` with
+   `gh pr merge <number> --squash --body 'Release-As: <version>'`. Then run
+   [`release-pr`](#running-release-please).
 
 4. Curate the release PR (`gh pr list --label "autorelease: pending"`) using the
    previous stable release (`gh release view desktop-v<previous> --repo Dstack-TEE/private-ai-gateway`) or its
@@ -389,12 +405,13 @@ lists only the commits since the last beta, so curate the notes before merging.
      the first line, then one plain, user-facing sentence per line for changes
      relevant to Mac App Store users.
 
-   When `Desktop release PR` refreshes the PR, release-please rewrites the body
+   When `release-pr` refreshes the PR, release-please rewrites the body
    and force-updates the release branch from `main`, dropping manual commits.
    After a rerun that refreshes the PR, redo the curated PR body,
    `CHANGELOG.md`, and `release_notes.txt` edits.
 5. Save both update feeds, which [stopping a bad stable
-   release](#stopping-a-bad-stable-release) restores, then merge the PR:
+   release](#stopping-a-bad-stable-release) restores, then merge the PR and run
+   [`github-release`](#running-release-please):
 
    ```sh
    pkg=$(cat apps/desktop/packaging/linux-repository-url.txt)

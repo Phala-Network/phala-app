@@ -3,7 +3,7 @@ import { mount } from "nsh";
 import { Menu, Window } from "nsh/desktop";
 import { askEntry } from "./chat/AskWindow";
 import { deviceChoice } from "./chat/device-choice";
-import { ChatDemo } from "./chat/pilot/Demo";
+import { ChatDemo } from "./chat/demo/Demo";
 
 const appearance = deviceChoice("chat.appearance", ["system", "light", "dark"]);
 

@@ -9,7 +9,7 @@ import { deviceChoice } from "../device-choice";
 import { t } from "../i18n";
 import { restorePreferences } from "../preferences";
 import type { ChatHost } from "../store";
-import { ChatDemo, readChoices } from "./Demo";
+import { ChatDemo, readChoices } from "../demo/Demo";
 
 const appearance = deviceChoice("chat.appearance", ["system", "light", "dark"], setColorScheme);
 

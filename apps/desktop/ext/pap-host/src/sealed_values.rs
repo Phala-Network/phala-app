@@ -1,7 +1,7 @@
-//! The chat history on this device. Every chat, setting and draft of an
-//! account is one file, sealed with a random key of that account that only the
-//! system's credential store keeps. Without that store nothing is written: the
-//! renderer then keeps the chats in memory and says so.
+//! The small secrets the chat keeps on this device, such as drafts. Each value
+//! of an account is one file, sealed with a random key of that account that only
+//! the system's credential store keeps. Without that store nothing is written:
+//! the renderer then keeps the values in memory and says so.
 //!
 //! This follows Signal Desktop and Element Desktop, which keep a random
 //! database key behind Electron's `safeStorage` (Keychain, DPAPI, Secret
@@ -72,14 +72,14 @@ pub(crate) enum KeyError {
     Missing,
 }
 
-pub(crate) struct ChatHistory {
+pub(crate) struct SealedValues {
     dir: PathBuf,
     store: Option<Arc<CredentialStore>>,
     /// The keys of the accounts opened so far. The lock also orders the writes.
     ciphers: Mutex<HashMap<String, XChaCha20Poly1305>>,
 }
 
-impl ChatHistory {
+impl SealedValues {
     pub(crate) fn new(dir: PathBuf, store: Option<Arc<CredentialStore>>) -> Self {
         Self {
             dir,
@@ -138,7 +138,7 @@ impl ChatHistory {
         if let Some(entry) = self.entry(account) {
             match entry.delete_credential() {
                 Ok(()) | Err(KeyringError::NoEntry) => {}
-                Err(error) => tracing::warn!("Cannot delete the chat history key: {error}"),
+                Err(error) => tracing::warn!("Cannot delete the key of the sealed values: {error}"),
             }
         }
         for path in files(&self.account_dir(account))? {
@@ -190,7 +190,7 @@ impl ChatHistory {
             // Not only `NoStorageAccess`: a locked macOS keychain is reported
             // as a failure of the platform.
             Err(error) => {
-                tracing::warn!("Cannot read the chat history key: {error}");
+                tracing::warn!("Cannot read the key of the sealed values: {error}");
                 return Err(KeyError::Locked);
             }
         };
@@ -230,7 +230,7 @@ fn file_name(key: &str) -> String {
 }
 
 fn not_open() -> io::Error {
-    io::Error::other("the chat history is not open")
+    io::Error::other("the sealed values are not open")
 }
 
 /// The saved files, without the temporary ones an interrupted write left.
@@ -323,8 +323,8 @@ mod tests {
         mock::Store::new().unwrap()
     }
 
-    fn history(dir: &Path, store: &Arc<CredentialStore>) -> ChatHistory {
-        ChatHistory::new(dir.join("chats"), Some(store.clone()))
+    fn values(dir: &Path, store: &Arc<CredentialStore>) -> SealedValues {
+        SealedValues::new(dir.join("chats"), Some(store.clone()))
     }
 
     fn ready(items: &[(&str, &str)], unreadable: usize) -> Opened {
@@ -337,8 +337,8 @@ mod tests {
         }
     }
 
-    fn only_file(history: &ChatHistory, account: &str) -> PathBuf {
-        let files = files(&history.account_dir(account)).unwrap();
+    fn only_file(values: &SealedValues, account: &str) -> PathBuf {
+        let files = files(&values.account_dir(account)).unwrap();
         assert_eq!(files.len(), 1);
         files.into_iter().next().unwrap()
     }
@@ -347,7 +347,7 @@ mod tests {
     fn a_saved_chat_opens_after_a_restart_and_is_not_readable_on_disk() {
         let temp = tempfile::tempdir().unwrap();
         let store = store();
-        let first = history(temp.path(), &store);
+        let first = values(temp.path(), &store);
         assert_eq!(first.open("alice").unwrap(), ready(&[], 0));
         first
             .set("alice", "conversation/1", "a private title")
@@ -361,7 +361,7 @@ mod tests {
             assert!(!bytes.windows(clear.len()).any(|at| at == clear.as_bytes()));
         }
         assert_eq!(
-            history(temp.path(), &store).open("alice").unwrap(),
+            values(temp.path(), &store).open("alice").unwrap(),
             ready(&[("conversation/1", "a private reply")], 0)
         );
     }
@@ -380,10 +380,10 @@ mod tests {
     #[test]
     fn a_changed_moved_or_newer_file_is_reported_and_kept() {
         let temp = tempfile::tempdir().unwrap();
-        let history = history(temp.path(), &store());
-        history.open("alice").unwrap();
-        history.set("alice", "one", "text").unwrap();
-        let path = only_file(&history, "alice");
+        let values = values(temp.path(), &store());
+        values.open("alice").unwrap();
+        values.set("alice", "one", "text").unwrap();
+        let path = only_file(&values, "alice");
         let good = fs::read(&path).unwrap();
 
         let mut last = good.clone();
@@ -392,35 +392,35 @@ mod tests {
         version[MAGIC.len()] += 1;
         for bad in [last, version, good[..20].to_vec(), Vec::new()] {
             fs::write(&path, &bad).unwrap();
-            assert_eq!(history.open("alice").unwrap(), ready(&[], 1));
+            assert_eq!(values.open("alice").unwrap(), ready(&[], 1));
             assert_eq!(fs::read(&path).unwrap(), bad);
         }
 
         fs::remove_file(&path).unwrap();
         fs::write(path.with_file_name(file_name("two")), &good).unwrap();
-        assert_eq!(history.open("alice").unwrap(), ready(&[], 1));
+        assert_eq!(values.open("alice").unwrap(), ready(&[], 1));
     }
 
     #[test]
     fn accounts_have_their_own_keys_and_files() {
         let temp = tempfile::tempdir().unwrap();
-        let history = history(temp.path(), &store());
-        history.open("alice").unwrap();
-        history.open("bob").unwrap();
-        history.set("alice", "one", "from alice").unwrap();
-        history.set("bob", "one", "from bob").unwrap();
+        let values = values(temp.path(), &store());
+        values.open("alice").unwrap();
+        values.open("bob").unwrap();
+        values.set("alice", "one", "from alice").unwrap();
+        values.set("bob", "one", "from bob").unwrap();
         assert_eq!(
-            history.open("alice").unwrap(),
+            values.open("alice").unwrap(),
             ready(&[("one", "from alice")], 0)
         );
 
-        fs::copy(only_file(&history, "alice"), only_file(&history, "bob")).unwrap();
-        assert_eq!(history.open("bob").unwrap(), ready(&[], 1));
+        fs::copy(only_file(&values, "alice"), only_file(&values, "bob")).unwrap();
+        assert_eq!(values.open("bob").unwrap(), ready(&[], 1));
 
-        history.clear("bob").unwrap();
-        assert_eq!(history.open("bob").unwrap(), ready(&[], 0));
+        values.clear("bob").unwrap();
+        assert_eq!(values.open("bob").unwrap(), ready(&[], 0));
         assert_eq!(
-            history.open("alice").unwrap(),
+            values.open("alice").unwrap(),
             ready(&[("one", "from alice")], 0)
         );
     }
@@ -429,7 +429,7 @@ mod tests {
     fn an_interrupted_write_keeps_the_last_saved_chat() {
         let temp = tempfile::tempdir().unwrap();
         let store = store();
-        let first = history(temp.path(), &store);
+        let first = values(temp.path(), &store);
         first.open("alice").unwrap();
         first.set("alice", "one", "saved").unwrap();
         // What a crash between writing and renaming leaves behind.
@@ -438,7 +438,7 @@ mod tests {
         fs::write(&partial, b"PHCH").unwrap();
 
         assert_eq!(
-            history(temp.path(), &store).open("alice").unwrap(),
+            values(temp.path(), &store).open("alice").unwrap(),
             ready(&[("one", "saved")], 0)
         );
         assert!(!partial.exists());
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn without_a_credential_store_nothing_is_written() {
         let temp = tempfile::tempdir().unwrap();
-        let none = ChatHistory::new(temp.path().join("chats"), None);
+        let none = SealedValues::new(temp.path().join("chats"), None);
         assert_eq!(none.open("alice").unwrap(), Opened::StoreUnavailable);
         assert!(none.set("alice", "one", "text").is_err());
 
@@ -464,21 +464,21 @@ mod tests {
             credential.set_error(error);
         };
         // Before the first chat is saved, when a new key would lose nothing yet.
-        let first = history(temp.path(), &keys);
+        let first = values(temp.path(), &keys);
         assert_eq!(first.open("alice").unwrap(), ready(&[], 0));
         for error in [
             KeyringError::NoStorageAccess("locked".into()),
             KeyringError::PlatformFailure("interaction not allowed".into()),
         ] {
             refuse(error);
-            let locked = history(temp.path(), &keys);
+            let locked = values(temp.path(), &keys);
             assert_eq!(locked.open("alice").unwrap(), Opened::Locked);
             assert!(locked.set("alice", "one", "text").is_err());
         }
         // The key is still the one made first.
         first.set("alice", "one", "text").unwrap();
         assert_eq!(
-            history(temp.path(), &keys).open("alice").unwrap(),
+            values(temp.path(), &keys).open("alice").unwrap(),
             ready(&[("one", "text")], 0)
         );
     }
@@ -487,11 +487,11 @@ mod tests {
     fn a_lost_or_wrong_key_never_replaces_saved_chats() {
         let temp = tempfile::tempdir().unwrap();
         let keys = store();
-        let first = history(temp.path(), &keys);
+        let first = values(temp.path(), &keys);
         first.open("alice").unwrap();
         first.set("alice", "one", "text").unwrap();
 
-        let lost = history(temp.path(), &store());
+        let lost = values(temp.path(), &store());
         assert_eq!(lost.open("alice").unwrap(), Opened::KeyMissing);
         assert!(lost.set("alice", "one", "new").is_err());
 
@@ -511,7 +511,7 @@ mod tests {
     #[test]
     #[ignore = "uses the system's credential store"]
     fn the_system_credential_store_keeps_a_key() {
-        struct Cleared<'a>(&'a ChatHistory, &'a str);
+        struct Cleared<'a>(&'a SealedValues, &'a str);
         impl Drop for Cleared<'_> {
             fn drop(&mut self) {
                 let _ = self.0.clear(self.1);
@@ -520,11 +520,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let account = format!("test-{}", std::process::id());
         let store = credential_store().expect("a credential store");
-        let first = history(temp.path(), &store);
+        let first = values(temp.path(), &store);
         let cleared = Cleared(&first, &account);
         assert_eq!(first.open(&account).unwrap(), ready(&[], 0));
         first.set(&account, "one", "text").unwrap();
-        let again = history(temp.path(), &credential_store().unwrap());
+        let again = values(temp.path(), &credential_store().unwrap());
         assert_eq!(again.open(&account).unwrap(), ready(&[("one", "text")], 0));
         drop(cleared);
         assert!(matches!(

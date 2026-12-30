@@ -2,8 +2,10 @@ import { announce, effect, keyboardFrame, safeAreaInsets, Scroll, signal, Text, 
 import { Sheet as Drawer } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons } from "../ui";
+import { Notifications } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
+import { BinSheet } from "./BinSheet";
 import { Composer, type Editing, receive } from "./Composer";
 import { ConversationList, UnreadDot } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
@@ -45,6 +47,7 @@ export function ChatPage(props: {
   const renaming = signal<Conversation | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
+  const bin = signal(false);
   const shortcuts = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
@@ -112,7 +115,7 @@ export function ChatPage(props: {
             <View class="min-w-0 flex-1 flex-row items-center gap-1.5 pl-2">
               <If when={selected().temporary}><Icon source={icons.messageCircleDashed} muted /></If>
               <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
-              <If when={written() && !selected().temporary}>
+              <If when={written() && !selected().temporary && !selected().binnedUntil}>
                 <ConversationMenu store={store} conversation={selected()} onRename={renaming.set} />
               </If>
             </View>
@@ -158,12 +161,14 @@ export function ChatPage(props: {
       <Drawer side="left" open={drawer() && !wide()} onOpenChange={({ open }) => drawer.set(open)} accessibilityLabel={t("page.conversations")}
         backdropClass="bg-neutral-950/40" popupClass="h-full w-72 border-r border-border bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         {sidebar(() => drawer.set(false))}
+        <Notifications inSheet />
       </Drawer>
       <If when={searching()}><SearchDialog store={store} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
+      <If when={bin()}><BinSheet store={store} onChosen={endEditing} onClose={() => bin.set(false)} /></If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

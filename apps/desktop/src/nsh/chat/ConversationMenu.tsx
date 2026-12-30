@@ -1,6 +1,6 @@
 import { View } from "nsh";
 import { Icon, icons, Menu, MenuItem, MenuSeparator } from "../ui";
-import { deleteConversation, exportConversation } from "./dialogs";
+import { binConversation, exportConversation } from "./dialogs";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
@@ -28,7 +28,7 @@ export function ConversationMenu(props: {
         <MenuItem label={t("common.export")} icon={icons.download} onSelect={() => void exportConversation(store, props.conversation)} />
       </If>
       <MenuSeparator />
-      <MenuItem destructive label={t("common.delete")} icon={icons.trash} onSelect={() => void deleteConversation(store, props.conversation)} />
+      <MenuItem destructive label={t("bin.move")} icon={icons.trash} onSelect={() => binConversation(store, props.conversation)} />
     </Menu>
   );
 }

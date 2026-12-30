@@ -37,6 +37,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     writes = writes.then(task).then(() => unsaved.delete(id), () => unsaved.add(id)).then(() => onUnsaved(unsaved.size > 0));
   };
 
+  /** Another device put the chat into the bin. What was not saved is, once it is restored. */
+  const noteBinned = async (id: string, error: unknown) => {
+    if (!(error instanceof ChatError && error.kind === "binned")) throw error;
+    const binnedUntil = (await storage.heads()).find(({ chat }) => chat === id)?.binnedUntil;
+    update(id, (conversation) => ({ ...conversation, binnedUntil }));
+  };
+
   /** Writes the next revision, merged with the stored one when that is news. Returns what is stored then. */
   const put = async <T>(chat: string, id: string, value: T, form: (value: T) => string, merge: (theirs: T, ours: T) => T): Promise<T> => {
     for (;;) {
@@ -145,10 +152,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           }
           const head = decode<Head>(record.data);
           heads.set(record.chat, head);
-          conversations.push({ id: record.chat, ...headOf(head), messages: [], body: "absent" });
+          conversations.push({ id: record.chat, ...headOf(head), binnedUntil: record.binnedUntil, messages: [], body: "absent" });
           if (head.unfinished) unfinished.push(record.chat);
         } catch {
-          unreadable += 1;
+          if (!record.binnedUntil) unreadable += 1;
         }
       }
       return { conversations, unfinished, settings, unreadable };
@@ -191,19 +198,51 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
         }
         return result;
       });
-      writes = started.then(() => {}, () => {});
-      enqueue(id, () => writeChat(id));
+      writes = started.then(() => {}, (error) => noteBinned(id, error).catch(() => {}));
+      enqueue(id, async () => { if (!find(id)?.binnedUntil) await writeChat(id).catch((error) => noteBinned(id, error)); });
       return started;
     },
 
     /** The only way a chat reaches storage: a temporary or empty one never does. */
     save(id: string) {
       const conversation = find(id);
-      if (conversation && !conversation.temporary && (conversation.body || conversation.messages.length)) enqueue(id, () => writeChat(id));
+      if (!conversation || conversation.temporary || conversation.binnedUntil || !(conversation.body || conversation.messages.length)) return;
+      enqueue(id, () => writeChat(id).catch((error) => noteBinned(id, error)));
     },
 
     saveSettings: (settings: ChatSettings) =>
       enqueue(account, async () => void await put(account, account, settings, encode, (theirs, ours) => ({ ...theirs, ...ours }))),
+
+    /** The chat is back in the list when this fails. */
+    bin: (id: string) => enqueue(id, async () => {
+      try {
+        const binnedUntil = await storage.bin(id);
+        // Unless it was taken out again meanwhile.
+        update(id, (conversation) => conversation.binnedUntil ? { ...conversation, binnedUntil } : conversation);
+      } catch (error) {
+        update(id, (conversation) => ({ ...conversation, binnedUntil: undefined }));
+        throw error;
+      }
+    }),
+
+    /** Tells whether the chat is out of the bin, or `gone` for good. */
+    restore: (id: string) => new Promise<"restored" | "gone" | "failed">((resolve) => enqueue(id, () => storage.restore(id).then(() => resolve("restored"), (error) => {
+      resolve(error instanceof ChatError && error.kind === "notFound" ? "gone" : "failed");
+    }))),
+
+    /** Puts every chat into the bin, those this version cannot read included. */
+    binAll: () => enqueue("all", async () => {
+      for (const { chat, binnedUntil } of await storage.heads()) {
+        if (chat === account || binnedUntil) continue;
+        const until = await storage.bin(chat);
+        update(chat, (conversation) => ({ ...conversation, binnedUntil: until }));
+      }
+    }),
+
+    /** Deletes what is in the bin for good, chats this version cannot read included. */
+    emptyBin: () => enqueue("bin", async () => {
+      for (const { chat, binnedUntil } of await storage.heads()) if (binnedUntil) await storage.remove(chat);
+    }),
 
     remove: (id: string) => enqueue(id, () => storage.remove(id)),
 

@@ -36,6 +36,8 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
       return data && open(data, "blob", chat, id);
     },
     writeBlob: async (chat, id, data) => storage.writeBlob(chat, id, await seal(data, "blob", chat, id)),
+    bin: storage.bin,
+    restore: storage.restore,
     remove: storage.remove,
   };
 

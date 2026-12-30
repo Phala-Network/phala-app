@@ -135,7 +135,9 @@ export function createChatStore(options: ChatStoreOptions) {
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
     engine, connect, online, models, model, selected, messages, selectedModel,
-    conversations: computed(() => state().conversations.filter(({ temporary, messages: { length }, body }) => !temporary && (body || length))),
+    conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
+    /** The chats in the bin, the last one put there first. */
+    bin: computed(() => state().conversations.filter(({ binnedUntil }) => binnedUntil).sort((a, b) => b.binnedUntil! - a.binnedUntil!)),
     channel: () => state().channel,
     settings: () => state().settings,
     history: () => state().history,
@@ -149,10 +151,16 @@ export function createChatStore(options: ChatStoreOptions) {
     readPdf: options.host?.readPdf,
     unsent,
     sendDraft: () => unsent.sendDraft(model()),
-    /** Deletes a chat, and what was written for it and not sent. */
+    /** Deletes a chat for good, and what was written for it and not sent. */
     remove(id: string) {
       engine.remove(id);
       unsent.forget([id]);
+    },
+    /** Deletes the chats in the bin for good. */
+    emptyBin() {
+      const ids = state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id);
+      engine.emptyBin();
+      unsent.forget(ids);
     },
     removeAll() {
       engine.removeAll();
@@ -160,12 +168,12 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
-    unread: computed(() => state().conversations.some(({ unread }) => unread)),
+    unread: computed(() => state().conversations.some(({ unread, binnedUntil }) => unread && !binnedUntil)),
     /** Whether the next message may be more than the model reads. */
     nearlyFull: computed(() => nearlyFull(messages(), selectedModel())),
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
     /** Whether the service has yet to confirm a stop. */
     stopping: computed(() => messages().some((message) => message.role === "assistant" && message.run.state === "cancelling")),
-    ready: computed(() => online() && !selected().body && state().channel.state === "verified" && Boolean(selectedModel())),
+    ready: computed(() => online() && !selected().body && !selected().binnedUntil && state().channel.state === "verified" && Boolean(selectedModel())),
   };
 }

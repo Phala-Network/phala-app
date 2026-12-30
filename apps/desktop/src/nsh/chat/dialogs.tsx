@@ -18,14 +18,32 @@ async function confirmed(title: string, description: string, confirmLabel: strin
   return action === "confirm";
 }
 
-export async function deleteConversation(store: ChatStore, { id, title }: Conversation) {
-  if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("common.delete"))) store.remove(id);
+/** The day a chat in the bin is deleted for good. */
+export const binDate = (until: number) => new Date(until).toLocaleDateString(t("language.tag"), { month: "long", day: "numeric" });
+
+export async function restore(store: ChatStore, id: string) {
+  const result = await store.engine.restore(id);
+  if (result === "gone") notify(t("bin.gone"), "danger");
+  else if (result === "failed") notify(t("bin.failed"), "danger");
+  return result === "restored";
 }
 
-export async function deleteAll(store: ChatStore) {
-  if (await confirmed(t("delete.allTitle"), t("delete.all"), t("delete.allConfirm"))) {
-    store.removeAll();
-  }
+/** No question before it, as it can be undone. */
+export function binConversation(store: ChatStore, { id, title }: Conversation) {
+  store.engine.bin(id);
+  notify(t("bin.moved", { title }), "success", { label: t("common.undo"), onPress: () => void restore(store, id).then((back) => { if (back) store.engine.select(id); }) });
+}
+
+export async function deleteForGood(store: ChatStore, { id, title }: Conversation) {
+  if (await confirmed(t("delete.oneTitle"), t("delete.one", { title }), t("bin.deleteNow"))) store.remove(id);
+}
+
+export async function emptyBin(store: ChatStore) {
+  if (await confirmed(t("bin.emptyTitle"), t("bin.emptyAbout"), t("bin.empty"))) store.emptyBin();
+}
+
+export async function binAll(store: ChatStore) {
+  if (await confirmed(t("delete.allTitle"), t("delete.all"), t("delete.allConfirm"))) store.engine.binAll();
 }
 
 async function save(store: ChatStore, name: string, content: string) {

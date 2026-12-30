@@ -59,6 +59,9 @@ const SILENCE = 45_000;
 /** Failures that say nothing about a run that has started: its events are asked for again. */
 const PASSING: ReadonlySet<ChatErrorKind> = new Set(["network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
 
+/** How long the service keeps a chat in the bin. */
+const BIN = 30 * 24 * 60 * 60 * 1000;
+
 type End = Extract<ReplyEvent, { type: "end" }>;
 
 /** A run to start, and its reply as it was before. */
@@ -504,6 +507,7 @@ export function createChatEngine(options: EngineOptions) {
   const streaming = (id: string) => Boolean(find(id)?.messages.some((message) => message.role === "assistant" && message.status === "streaming"));
   /** Whether a new run may start here. While one is still open, its stream is tried again instead. */
   const free = (id: string) => {
+    if (find(id)?.binnedUntil) return false;
     if (streaming(id)) {
       reconnect();
       return false;
@@ -523,6 +527,18 @@ export function createChatEngine(options: EngineOptions) {
     change(selectedId, (conversation) => ({ ...conversation, unread: undefined }));
     save(selectedId);
   };
+  /** Opens a new chat in place of the open one. */
+  const leave = () => {
+    const next = empty();
+    show([next, ...state.conversations], next.id);
+  };
+  /** Forgets chats here, and ends what goes on in them. */
+  const drop = (ids: readonly string[]) => {
+    ids.forEach(discard);
+    const rest = state.conversations.filter(({ id }) => !ids.includes(id));
+    const next = ids.includes(state.selectedId) ? empty() : undefined;
+    publish({ ...state, conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state.selectedId });
+  };
   const messageOf = (id: string, messageId: string) => find(id)?.messages.find((message) => message.id === messageId);
 
   return {
@@ -535,7 +551,7 @@ export function createChatEngine(options: EngineOptions) {
     verify,
 
     /** Reads the messages of these chats, as for a search or an export. */
-    async readAll(ids: readonly string[] = state.conversations.map(({ id }) => id)) {
+    async readAll(ids: readonly string[] = state.conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id)) {
       await Promise.all(ids.map(read));
     },
 
@@ -566,12 +582,50 @@ export function createChatEngine(options: EngineOptions) {
       save(id);
     },
 
+    /** Puts a chat into the bin. A reply being written goes on, so that nothing is missing when the chat is restored. */
+    bin(id: string) {
+      const conversation = find(id);
+      if (!conversation || conversation.temporary || conversation.binnedUntil) return;
+      // The service tells the exact time.
+      change(id, (current) => ({ ...current, binnedUntil: now() + BIN }));
+      if (id === state.selectedId) leave();
+      records.bin(id);
+    },
+
+    /** Puts every chat into the bin, those this version cannot read included. */
+    binAll() {
+      publish({
+        ...state, history: { ...state.history, unreadable: 0 },
+        conversations: state.conversations.map((conversation) => conversation.binnedUntil || conversation.temporary ? conversation : { ...conversation, binnedUntil: now() + BIN }),
+      });
+      leave();
+      records.binAll();
+    },
+
+    /** Takes a chat out of the bin. `gone`: it was deleted for good meanwhile. */
+    async restore(id: string) {
+      const conversation = find(id);
+      if (!conversation) return "gone";
+      const { binnedUntil } = conversation;
+      if (!binnedUntil) return "restored";
+      change(id, (current) => ({ ...current, binnedUntil: undefined }));
+      const result = await records.restore(id);
+      if (result === "restored") save(id);
+      else if (result === "gone") drop([id]);
+      else change(id, (current) => ({ ...current, binnedUntil }));
+      return result;
+    },
+
+    /** Deletes the chats in the bin for good. */
+    emptyBin() {
+      drop(state.conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id));
+      records.emptyBin();
+    },
+
+    /** Deletes a chat for good, from the bin or not. */
     remove(id: string) {
       if (!find(id)) return;
-      discard(id);
-      const rest = state.conversations.filter((conversation) => conversation.id !== id);
-      const next = id === state.selectedId ? empty() : undefined;
-      publish({ ...state, conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state.selectedId });
+      drop([id]);
       records.remove(id);
     },
 

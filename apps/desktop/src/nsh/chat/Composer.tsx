@@ -7,6 +7,7 @@ import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Sourc
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
+import { binDate, restore } from "./dialogs";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
 import type { ComposerDraft } from "./unsent";
@@ -191,8 +192,10 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
 function Blocker(props: { store: ChatStore }) {
   const { store } = props;
-  const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string } | undefined => {
+  const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void } | undefined => {
     const { state } = store.channel();
+    const { id, binnedUntil } = store.selected();
+    if (binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(binnedUntil) }), retry: t("bin.restore"), act: () => void restore(store, id) };
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
     if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t("composer.failed"), retry: t("composer.checkAgain") };
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };
@@ -211,7 +214,7 @@ function Blocker(props: { store: ChatStore }) {
           classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning" }}>
           <Icon source={current().icon} color={toneColor(current().tone)} />
           <Text class="min-w-0 flex-1 basis-48 text-sm leading-5 text-foreground">{current().text}</Text>
-          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={icons.rotateCw} onPress={() => void store.connect()} />}</If>
+          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? icons.undo2 : icons.rotateCw} onPress={() => current().act ? current().act!() : void store.connect()} />}</If>
         </View>
       )}
     </If>

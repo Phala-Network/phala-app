@@ -61,6 +61,7 @@ import sun from "./icons/sun.svg";
 import trash from "./icons/trash-2.svg";
 import triangleAlert from "./icons/triangle-alert.svg";
 import type from "./icons/type.svg";
+import undo2 from "./icons/undo-2.svg";
 import users from "./icons/users.svg";
 import wifiOff from "./icons/wifi-off.svg";
 import x from "./icons/x.svg";
@@ -126,6 +127,7 @@ export const icons = {
   trash,
   triangleAlert,
   type,
+  undo2,
   users,
   wifiOff,
   x,

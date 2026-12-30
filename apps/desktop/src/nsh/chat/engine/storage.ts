@@ -1,3 +1,5 @@
+import { ChatError } from "./types";
+
 /** One encrypted entry at the service, and one entry here: a message, or what the list shows of a chat. */
 export interface ChatRecord {
   chat: string;
@@ -6,6 +8,12 @@ export interface ChatRecord {
   /** Counts up from 1 with each write. */
   revision: number;
   data: string;
+}
+
+/** The record that describes a chat, and what the service says about the chat. */
+export interface ChatHead extends ChatRecord {
+  /** The chat is in the bin, and deleted for good at this time. */
+  binnedUntil?: number;
 }
 
 /** Someone else wrote the record first: another tab, or another device. */
@@ -25,7 +33,7 @@ export class RevisionConflict extends Error {
  */
 export interface ChatStorage {
   /** The record that describes each chat, and the settings. */
-  heads(): Promise<ChatRecord[]>;
+  heads(): Promise<ChatHead[]>;
   /** Every record of one chat. */
   records(chat: string): Promise<ChatRecord[]>;
   /** One record as it is now. */
@@ -38,7 +46,15 @@ export interface ChatStorage {
   /** An image, kept apart from its message and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;
-  /** Deletes a chat with all its records and images. */
+  /**
+   * Puts a chat into the bin, and tells when it is deleted for good. Nothing of it
+   * is lost until then, but it takes nothing new: `ChatError` with `binned`.
+   * Doing it again changes nothing. A chat that is gone is `notFound`.
+   */
+  bin(chat: string): Promise<number>;
+  /** Takes a chat out of the bin. One that is gone is `notFound`. */
+  restore(chat: string): Promise<void>;
+  /** Deletes a chat with all its records and images, for good. */
   remove(chat: string): Promise<void>;
 }
 
@@ -50,10 +66,25 @@ export interface KeyValues {
   keys(): Promise<string[]>;
 }
 
+/** How long the bin keeps a chat. The service decides it. */
+const BIN = 30 * 24 * 60 * 60 * 1000;
+
 /** Keeps the data as it is given: for memory, tests and sample chats only. */
-export function plainStorage(values: KeyValues, prefix = ""): ChatStorage {
+export function plainStorage(values: KeyValues, prefix = "", now = Date.now): ChatStorage {
   const place = (chat: string, id: string) => `${prefix}${chat}/${id}`;
   const image = (chat: string, id: string) => place(chat, `image/${id}`);
+  const bin = (chat: string) => place(chat, "bin/until");
+  const binnedUntil = async (chat: string) => Number(await values.getItem(bin(chat))) || undefined;
+  const existing = async (chat: string) => {
+    if (await values.getItem(place(chat, chat)) === null) throw new ChatError("notFound", "The chat was deleted.");
+  };
+  /** A reply that was under way when its chat went into the bin is still saved. */
+  const takesNew = async (chat: string) => {
+    if (await binnedUntil(chat)) throw new ChatError("binned", "The chat is in the bin.");
+  };
+  const remove = async (chat: string) => {
+    for (const key of await values.keys()) if (key.startsWith(place(chat, ""))) await values.removeItem(key);
+  };
   const read = async (chat: string, id: string): Promise<ChatRecord | undefined> => {
     const value = await values.getItem(place(chat, id));
     if (value === null) return undefined;
@@ -69,23 +100,41 @@ export function plainStorage(values: KeyValues, prefix = ""): ChatStorage {
   /** The check and the write are one step, so writes take turns. */
   let last = Promise.resolve();
   return {
-    heads: async () => readAll((await list()).filter(([chat, id]) => chat === id)),
+    async heads() {
+      const heads = await Promise.all((await readAll((await list()).filter(([chat, id]) => chat === id)))
+        .map(async (head) => ({ ...head, binnedUntil: await binnedUntil(head.chat) })));
+      const over = heads.filter((head) => head.binnedUntil && head.binnedUntil <= now());
+      for (const { chat } of over) await remove(chat);
+      return heads.filter((head) => !over.includes(head));
+    },
     records: async (chat) => readAll((await list()).filter(([owner]) => owner === chat)),
     record: read,
     write({ chat, id, revision, data }) {
       const written = last.then(async () => {
         const current = await read(chat, id);
         if (current && current.revision !== revision - 1) throw new RevisionConflict(current);
+        if (!current) await takesNew(chat);
         await values.setItem(place(chat, id), `${revision} ${data}`);
       });
       last = written.catch(() => {});
       return written;
     },
     readBlob: async (chat, id) => await values.getItem(image(chat, id)) ?? undefined,
-    writeBlob: (chat, id, data) => values.setItem(image(chat, id), data),
-    async remove(chat) {
-      for (const key of await values.keys()) if (key.startsWith(place(chat, ""))) await values.removeItem(key);
+    async writeBlob(chat, id, data) {
+      await takesNew(chat);
+      await values.setItem(image(chat, id), data);
     },
+    async bin(chat) {
+      await existing(chat);
+      const until = await binnedUntil(chat) ?? now() + BIN;
+      await values.setItem(bin(chat), String(until));
+      return until;
+    },
+    async restore(chat) {
+      await existing(chat);
+      await values.removeItem(bin(chat));
+    },
+    remove,
   };
 }
 

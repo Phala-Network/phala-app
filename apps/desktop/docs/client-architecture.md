@@ -100,6 +100,9 @@ once per backend version.
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue
   waits for the user.
+- Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can
+  undo for 30 days. The service deletes it then, not the client. A chat in the
+  bin can be read, and saves nothing until it is restored.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

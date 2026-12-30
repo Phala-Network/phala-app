@@ -9,7 +9,7 @@ import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainSto
 import { decode, encode, recordsOf } from "./stored";
 import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { chatModels, contextOf } from "./wire";
-import { ChatError, type AssistantMessage, type ChatTransport, type Conversation, type ReplyEvent, type RunEvent, type Turn } from "./types";
+import { CHANNEL_CHECKS, ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation, type ReplyEvent, type RunEvent, type Turn } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -17,6 +17,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
  * A service whose runs the test writes event by event. It keeps them whoever is
  * reading, and stores the replies as the contract says.
  */
+const proof: ChannelProof = { at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} };
+
 function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStorage = memoryStorage()) {
   const runs: ReturnType<typeof newRun>[] = [];
   const cancelled: string[] = [];
@@ -81,7 +83,7 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
   }
   const known = (id: string) => runs.find(({ turn }) => turn.id === id);
   const transport: ChatTransport = {
-    verify,
+    verify: async (_signal, report) => { await verify(); report(proof); },
     listModels: async () => [],
     async start(turn) {
       const failure = failures.shift();
@@ -165,6 +167,26 @@ test("nothing is sent before the channel is verified, or after it fails", async 
   expect(engine.send({ text: "hello" }, "m")).toBe(true);
   await settle();
   expect(requests.length).toBe(1);
+});
+
+test("the channel opens only when this device made every check, and shows none after it lost its proof", async () => {
+  const service = scripted();
+  let found: ChannelProof = { ...proof, checks: proof.checks.slice(0, 2) };
+  service.transport.verify = async (_signal, report) => report(found);
+  const { engine, requests } = await ready({ service });
+  expect(engine.state().channel.state).toBe("failed");
+  expect(engine.send({ text: "secret" }, "m")).toBe(false);
+  found = { ...proof, checks: proof.checks.map((check) => ({ ...check, passed: check.id !== "release" })) };
+  await engine.verify();
+  expect(engine.state().channel.state).toBe("failed");
+  found = proof;
+  await engine.verify();
+  expect(engine.state().channel).toEqual({ state: "verified", proof });
+  engine.send({ text: "Hi" }, "m");
+  await settle();
+  requests[0]!.lose(new ChatError("verification", "The key changed."));
+  await settle();
+  expect(engine.state().channel).toEqual({ state: "failed", detail: "The key changed.", proof: undefined });
 });
 
 test("an unreachable service blocks sending but is not a failed check", async () => {

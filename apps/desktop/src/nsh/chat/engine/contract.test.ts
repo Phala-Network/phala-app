@@ -6,7 +6,7 @@ import { createChatEngine } from "./engine";
 import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, encode } from "./stored";
-import type { AssistantMessage, ChatTransport, RunEvent } from "./types";
+import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type RunEvent } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** What JSON keeps: members that are not set are not there. */
@@ -35,7 +35,7 @@ for (const run of runs) {
     await storage.write({ chat, id: record.id, revision: 1, data: encode(begun) });
     const { event: end } = events.at(-1)!;
     const transport: ChatTransport = {
-      verify: async () => {}, listModels: async () => [], cancel: async () => {},
+      verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], cancel: async () => {},
       start: async () => { throw new Error("Nothing starts here."); },
       async *follow(_id, after) {
         await storage.write({ chat, id: record.id, revision: 2, data: JSON.stringify(run.record) });
@@ -67,7 +67,7 @@ test("contract: records are read, and written back without losing what this vers
   const [image] = records[0]!.content.value.parts!;
   await storage.writeBlob(records[0]!.chat, (image as { id: string }).id, "data:image/png;base64,AAAA");
   const transport: ChatTransport = {
-    verify: async () => {}, listModels: async () => [], cancel: async () => {}, start: async () => ({ startedAt: 0, created: true }),
+    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], cancel: async () => {}, start: async () => ({ startedAt: 0, created: true }),
     follow: async function* () {}, check: async () => ({ state: "verified" }),
   };
   const engine = createChatEngine({ transport, storage, account, device: memoryValues(), onChange: () => {} });

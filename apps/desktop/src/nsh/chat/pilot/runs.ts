@@ -4,7 +4,7 @@ import { applyEvent, beginRun } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, encode } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
-import { type AssistantMessage, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Turn, type Usage } from "../engine/types";
+import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
 import { sampleFor } from "./samples";
 import { t } from "../i18n";
@@ -44,6 +44,18 @@ const KEEP = 24 * 60 * 60 * 1000;
 /** How long "Connection lost" lasts. */
 const OUTAGE = 4000;
 
+/** Shaped like a real one. Nothing in it can be mistaken for a measurement. */
+const SAMPLE_PROOF = {
+  facts: [
+    { name: "Hardware", value: "Intel TDX (sample)" },
+    { name: "Release", value: "chat 0.0.0-sample" },
+    { name: "Compose hash", value: "sample-compose-hash" },
+    { name: "OS image", value: "sample-os-image-hash" },
+    { name: "Sealing key", value: "sample-key-digest" },
+  ],
+  evidence: { sample: true, note: "Made up for the demo. A real file holds the hardware quote, the release list entry and the sealing key.", quote: "sample" },
+};
+
 export function sampleService(options: SampleServiceOptions): ChatTransport {
   const { state, storage, chats } = options;
   const pace = options.pace ?? 24;
@@ -77,11 +89,24 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
 
   return {
-    async verify(signal) {
-      await wait(pace * 30, signal);
+    async verify(signal, report) {
+      const checks: { id: ChannelCheckId; passed: boolean; detail: string }[] = [];
+      const made = (id: ChannelCheckId, detail: string, passed = true) => {
+        checks.push({ id, passed, detail });
+        report({ at: now(), checks: [...checks], ...SAMPLE_PROOF });
+      };
+      await wait(pace * 10, signal);
       while (state() === "checking") await wait(200, signal);
-      if (state() === "checkFailed") throw new ChatError("verification", t("demo.badSignature"));
       if (state() === "unreachable") throw new ChatError("network", "The service did not answer.");
+      made("hardware", "Sample: Intel TDX quote, signature chain to the Intel root");
+      await wait(pace * 10, signal);
+      if (state() === "checkFailed") {
+        made("release", t("demo.badRelease"), false);
+        throw new ChatError("verification", t("demo.badRelease"));
+      }
+      made("release", "Sample: compose hash, OS image and boot registers equal release 0.0.0");
+      await wait(pace * 10, signal);
+      made("key", "Sample: SHA-256 of the sealing key equals the report's data");
     },
 
     listModels: async () => [...options.models()],

@@ -8,9 +8,10 @@ import { Composer, receive } from "./Composer";
 import { ConversationList, UnreadDot } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
 import { RenameSheet } from "./dialogs";
-import { EncryptionLock } from "./Encryption";
+import { ChannelLock } from "./Encryption";
 import type { Conversation, UserMessage } from "./engine/types";
 import { t } from "./i18n";
+import { ProtectionSheet } from "./Protection";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
 import type { ChatStore } from "./store";
@@ -78,7 +79,7 @@ export function ChatPage(props: {
               </If>
             </View>
             {props.corner}
-            <EncryptionLock compact={!wide()} scope="conversation" verification={store.channel()} sample={props.sample} />
+            <ChannelLock compact={!wide()} store={store} sample={props.sample} />
             <If when={selected().temporary} else={
               <If when={!written()}>
                 <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create(true)} />
@@ -89,9 +90,9 @@ export function ChatPage(props: {
           </View>
           <Each of={[selected().id]}>
             {() => (
-              <If when={written()} else={<Welcome store={store} suggestions={props.suggestions ?? []} />}>
+              <If when={written()} else={<Welcome store={store} suggestions={props.suggestions ?? []} sample={props.sample} />}>
                 <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-                <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} actions={{
+                <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} actions={{
                   busy: store.streaming,
                   ready: store.ready,
                   edit: editing.set,
@@ -141,7 +142,8 @@ function Unread(props: { failed: boolean; onRetry: () => void }) {
   );
 }
 
-function Welcome(props: { store: ChatStore; suggestions: readonly string[] }) {
+function Welcome(props: { store: ChatStore; suggestions: readonly string[]; sample?: string }) {
+  const explaining = signal(false);
   const temporary = () => Boolean(props.store.selected().temporary);
   return (
     <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center">
@@ -151,6 +153,8 @@ function Welcome(props: { store: ChatStore; suggestions: readonly string[] }) {
           <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary()
             ? t("page.temporaryAbout")
             : t("page.welcomeAbout")}</Text>
+          <Button variant="link" label={t("protect.link")} onPress={() => explaining.set(true)} />
+          <If when={explaining()}><ProtectionSheet store={props.store} sample={props.sample} onClose={() => explaining.set(false)} /></If>
         </View>
         <If when={!temporary() && props.suggestions.length}>
           <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">

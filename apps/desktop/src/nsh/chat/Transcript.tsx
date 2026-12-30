@@ -4,6 +4,7 @@ import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { type MessageActions, Reply, SentMessage, type Version } from "./Messages";
+import type { SaveFile } from "./save-file";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
@@ -17,6 +18,7 @@ export function Transcript(props: {
   reconnecting: readonly string[];
   models: readonly ChatModel[];
   sample?: string;
+  saveFile?: SaveFile;
   actions: MessageActions;
 }) {
   let list: ListRef | undefined;
@@ -61,6 +63,7 @@ export function Transcript(props: {
                     modelName={modelName((message() as AssistantMessage).model)}
                     temporary={Boolean(props.conversation.temporary)}
                     sample={props.sample}
+                    saveFile={props.saveFile}
                     reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
                     onToggleReasoning={(index) => {
                       const key = `${message().id} ${index}`;

@@ -2,11 +2,12 @@ import { Clipboard, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
-import { EncryptionLock } from "./Encryption";
+import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
 import { errorText, t } from "./i18n";
 import { Caret, Markdown } from "./Markdown";
+import type { SaveFile } from "./save-file";
 
 export interface MessageActions {
   busy: () => boolean;
@@ -83,6 +84,7 @@ export function Reply(props: {
   reconnecting: boolean;
   modelName: string;
   temporary: boolean;
+  saveFile?: SaveFile;
   sample?: string;
   /** Whether the reasoning at this place among the parts is open. */
   reasoningOpen: (index: number) => boolean;
@@ -106,7 +108,7 @@ export function Reply(props: {
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
         <Text class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
         <If when={props.message.verification}>
-          {(verification) => <EncryptionLock scope="reply" verification={verification()} sample={props.sample} />}
+          {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>

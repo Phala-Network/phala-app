@@ -4,6 +4,7 @@ import type { Tone } from "../../shared/contracts";
 import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
+import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
@@ -74,8 +75,15 @@ export interface Editing {
   save: (text: string) => void;
 }
 
+/** The message field, for the page around it. */
+export interface MessageField {
+  focus: () => void;
+  /** Adds a passage to what is written, and puts the caret after it. */
+  quote: (passage: string) => void;
+}
+
 /** Writes a new message, or changes `editing`. */
-export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd: () => void; /** Hands out how to put the caret in the field. */ onFocusable?: (focus: () => void) => void }) {
+export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   problems.set([]);
   const edited = signal(props.editing?.text ?? "");
@@ -88,13 +96,21 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     const run = !focused() ? undefined : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined;
     if (run) keymap.bind("escape", run, { when: "always" });
   });
-  props.onFocusable?.(() => input?.focus());
 
   const text = () => props.editing ? edited() : store.unsent.draft().text;
   const setText = (value: string) => {
     if (props.editing) edited.set(value);
     else store.unsent.writeDraft((draft) => ({ ...draft, text: value }));
   };
+  props.onField?.({
+    focus: () => input?.focus(),
+    quote(passage) {
+      const value = withQuote(text(), passage);
+      setText(value);
+      // The field has the new text by then.
+      requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
+    },
+  });
   const attachments = () => props.editing?.attachments ?? store.unsent.draft().attachments;
   const remove = (id: string) => {
     problems.set([]);

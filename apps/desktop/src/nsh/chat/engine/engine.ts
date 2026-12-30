@@ -1,5 +1,6 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { uuidv7 } from "./ids";
+import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
 import { BIN, type ChatStorage, type KeyValues } from "./storage";
@@ -740,5 +741,7 @@ function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
 }
 
 function firstLine(message: UserMessage): string {
-  return cutTitle(textOf(message).split("\n", 1)[0]!) || attachmentsOf(message)[0]?.name || "New chat";
+  const passages = passagesOf(textOf(message));
+  const { text = "" } = passages.find(({ quote }) => !quote) ?? passages[0] ?? {};
+  return cutTitle(text.trim().split("\n", 1)[0]!) || attachmentsOf(message)[0]?.name || "New chat";
 }

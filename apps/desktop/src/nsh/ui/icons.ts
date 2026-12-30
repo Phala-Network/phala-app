@@ -60,6 +60,7 @@ import shieldX from "./icons/shield-x.svg";
 import shield from "./icons/shield.svg";
 import squarePen from "./icons/square-pen.svg";
 import sun from "./icons/sun.svg";
+import textQuote from "./icons/text-quote.svg";
 import trash from "./icons/trash-2.svg";
 import triangleAlert from "./icons/triangle-alert.svg";
 import type from "./icons/type.svg";
@@ -127,6 +128,7 @@ export const icons = {
   shieldX,
   squarePen,
   sun,
+  textQuote,
   trash,
   triangleAlert,
   type,

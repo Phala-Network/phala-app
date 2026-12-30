@@ -6,7 +6,7 @@ import { Notifications } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { BinSheet } from "./BinSheet";
-import { Composer, type Editing, receive } from "./Composer";
+import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList, UnreadDot } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
 import { RenameSheet } from "./dialogs";
@@ -69,10 +69,11 @@ export function ChatPage(props: {
     return item && { text: item.text, attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
 
-  let focusMessage = () => {};
+  let field: MessageField | undefined;
+  const focusMessage = () => field?.focus();
   const create = () => { endEditing(); drawer.set(false); store.engine.create(); focusMessage(); };
   bindShortcuts({
-    create, focusMessage: () => focusMessage(),
+    create, focusMessage,
     search: () => { drawer.set(false); searching.set(true); },
     copyReply: () => {
       const reply = store.messages().findLast((message) => message.role === "assistant");
@@ -145,6 +146,7 @@ export function ChatPage(props: {
                   edit: (message) => { endEditing(); editing.set(message); },
                   retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); },
                   chooseModel: choosing.set,
+                  quote: (passage) => field?.quote(passage),
                   sayWish: (reply) => { endEditing(); wishing.set(reply); },
                   resume: (reply) => store.engine.resume(reply.id),
                   switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
@@ -156,7 +158,7 @@ export function ChatPage(props: {
           </Each>
           {/* A draft belongs to its conversation, or to the message being edited. */}
           <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-            {() => <Composer store={store} editing={change()} onEditEnd={endEditing} onFocusable={(focus) => { focusMessage = focus; }} />}
+            {() => <Composer store={store} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
           </Each>
           <If when={dropping()}>
             <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>

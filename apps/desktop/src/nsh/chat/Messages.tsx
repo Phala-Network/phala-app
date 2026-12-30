@@ -5,6 +5,7 @@ import { AttachmentChip } from "./AttachmentChip";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
+import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { errorText, t } from "./i18n";
 import { Caret, type CodeFolds, Markdown } from "./Markdown";
@@ -20,6 +21,7 @@ export interface MessageActions {
   sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
   switchVersion: (message: Message, step: number) => void;
+  quote: (passage: string) => void;
   openBilling: () => void;
 }
 
@@ -68,8 +70,15 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
         </View>
       </If>
       <If when={text()}>
-        <View class="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5">
-          <Text accessibilityLabel={t("message.sent", { text: text() })} class="select-text text-[15px] leading-6 text-foreground">{text()}</Text>
+        <View class="max-w-[85%] gap-2 rounded-2xl bg-muted px-4 py-2.5">
+          <Each of={passagesOf(text())}>
+            {(passage, index) => (
+              <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
+                <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
+                  class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-[15px] leading-6 text-foreground": !passage().quote }}>{passage().text}</Text>
+              </View>
+            )}
+          </Each>
         </View>
       </If>
       <View class="-mr-2 flex-row items-center">

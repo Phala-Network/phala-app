@@ -5,6 +5,7 @@
   "locales": ["zh"],
   "entry": "App.tsx",
   "theme": "src/nsh/theme.json",
+  "web": { "host": "src/nsh/chat/documents/host.js" },
   "window": {
     "title": "Phala Chat Pilot",
     "defaultSize": {
@@ -19,6 +20,7 @@
   "capabilities": {
     "clipboard": true,
     "picker": true,
+    "host": ["asset.url"],
     "windows": {
       "kinds": [
         "normal"

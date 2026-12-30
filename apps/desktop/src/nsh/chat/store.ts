@@ -3,8 +3,16 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { nearlyFull } from "./engine/history";
 import { activePath } from "./engine/tree";
+import type { ReadPdf } from "./documents/document";
 import { downloadFile, type SaveFile } from "./save-file";
 import type { Attachment, ChatModel, ChatState, ChatTransport } from "./engine/types";
+
+/** What a platform does for the chat. What it cannot do, the app does not offer. */
+export interface ChatHost {
+  /** Saves a file where the user chooses. */
+  saveFile?: SaveFile;
+  readPdf?: ReadPdf;
+}
 
 export interface ChatStoreOptions {
   transport: ChatTransport;
@@ -20,16 +28,26 @@ export interface ChatStoreOptions {
   selected?: string;
   /** Whether the device has a connection. */
   online?: () => boolean;
-  /** Saves a file where the user chooses. Without it nothing can be exported. */
-  saveFile?: SaveFile;
+  host?: ChatHost;
+}
+
+/** A file whose text is not read yet. */
+export interface Reading {
+  id: string;
+  name: string;
+  /** Pages so far, when they are counted. */
+  pages?: { read: number; of: number };
+  cancel: () => void;
 }
 
 export interface ComposerDraft {
   text: string;
   attachments: readonly Attachment[];
+  /** They do not hold up the message: what is read after it was sent waits for the next one. */
+  reading: readonly Reading[];
 }
 
-const NO_DRAFT: ComposerDraft = { text: "", attachments: [] };
+const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
 
 export type ChatStore = ReturnType<typeof createChatStore>;
 
@@ -102,7 +120,7 @@ export function createChatStore(options: ChatStoreOptions) {
   };
 
   return {
-    saveFile: options.saveFile ?? downloadFile,
+    saveFile: options.host?.saveFile ?? downloadFile,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, messages: { length }, body }) => !temporary && (body || length))),
     channel: () => state().channel,
@@ -116,11 +134,24 @@ export function createChatStore(options: ChatStoreOptions) {
       options.onModelChange?.(id);
     },
     draft: () => drafts()[draftKey()] ?? NO_DRAFT,
-    /** Changes the draft of the chat that is open now, whichever one is by the time a file is read. */
-    draftWriter() {
+    readPdf: options.host?.readPdf,
+    writeDraft(update: (draft: ComposerDraft) => ComposerDraft) {
       const key = draftKey();
-      return (update: (draft: ComposerDraft) => ComposerDraft) =>
-        drafts.update((all) => ({ ...all, [key]: update(all[key] ?? NO_DRAFT) }));
+      drafts.update((all) => ({ ...all, [key]: update(all[key] ?? NO_DRAFT) }));
+    },
+    /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */
+    writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft) {
+      const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));
+      if (key !== undefined) drafts.update((all) => ({ ...all, [key]: update(all[key]!) }));
+    },
+    /** Sends the draft and empties it. Files still being read stay with the chat. */
+    sendDraft() {
+      const from = draftKey();
+      const { id } = selected();
+      const { reading, ...draft } = drafts()[from] ?? NO_DRAFT;
+      if (!engine.send(draft, model())) return false;
+      drafts.update(({ [from]: _sent, ...others }) => ({ ...others, [id]: { ...NO_DRAFT, reading } }));
+      return true;
     },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */

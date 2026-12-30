@@ -2,13 +2,13 @@ import { effect, keymap, platform, signal, Text, View, type InputRef } from "nsh
 import { Input } from "nsh/base";
 import type { Tone } from "../../shared/contracts";
 import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSource } from "../ui";
-import { AttachmentChip } from "./AttachmentChip";
-import { attach, type Added, MAX_ATTACHMENTS, pickFiles, pickImages, sourceOf, sourceOfUri } from "./attachments";
+import { AttachmentChip, ReadingChip } from "./AttachmentChip";
+import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
-import type { ChatStore } from "./store";
+import type { ChatStore, ComposerDraft } from "./store";
 
 const LINE = 24;
 
@@ -21,21 +21,43 @@ export interface Incoming {
 /** Why the last files were refused, until the next change. */
 const problems = signal<readonly string[]>([]);
 
-/** Adds what `load` reads to the draft of the chat that is open now. */
-export async function addAttachments(store: ChatStore, load: (limit: number) => Promise<Added>) {
-  const write = store.draftWriter();
-  const limit = MAX_ATTACHMENTS - store.draft().attachments.length;
+/** One file at a time, so that each knows the room that is left and only one is unpacked in memory. */
+let queue = Promise.resolve();
+
+const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length + reading.length;
+
+/** Adds the files that `choose` gives to the draft of the chat that is open now. */
+export async function addAttachments(store: ChatStore, choose: (limit: number) => Promise<Source[]>) {
+  problems.set([]);
+  const add = (problem: string) => problems.update((all) => [...all, problem]);
   try {
-    const added = await load(limit);
-    problems.set(added.problems);
-    write((draft) => ({ ...draft, attachments: [...draft.attachments, ...added.attachments].slice(0, MAX_ATTACHMENTS) }));
+    // Marked before anything is awaited: the user may open another chat while a dialog is up.
+    const limit = MAX_ATTACHMENTS - countOf(store.draft());
+    const sources = await choose(limit);
+    if (sources.length > limit) add(t("attach.tooMany", { count: MAX_ATTACHMENTS }));
+    for (const source of sources.slice(0, limit)) {
+      const id = crypto.randomUUID();
+      const abort = new AbortController();
+      const end = () => store.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id) }));
+      store.writeDraft((draft) => ({ ...draft, reading: [...draft.reading, { id, name: source.name, cancel: () => { abort.abort(); end(); } }] }));
+      queue = queue.then(async () => {
+        if (abort.signal.aborted) return;
+        const result = await readSource(source, {
+          signal: abort.signal, room: roomFor(store.draft().attachments, store.selectedModel()), readPdf: store.readPdf,
+          onPage: (read, of) => store.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
+        });
+        if (typeof result === "string") { end(); add(result); }
+        // It takes the place of its own mark.
+        else store.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
+      }).catch(() => {});
+    }
   } catch {
-    problems.set([t("attach.unread")]);
+    add(t("attach.unread"));
   }
 }
 
-export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttachments(store, async (limit) =>
-  attach([...files.map(sourceOf), ...await Promise.all(uris.map(sourceOfUri))], limit));
+export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttachments(store, async () =>
+  [...files.map(sourceOf), ...await Promise.all(uris.map(sourceOfUri))]);
 
 /** Writes a new message, or another version of `editing`. */
 export function Composer(props: { store: ChatStore; editing?: UserMessage; onEditEnd: () => void; /** Hands out how to put the caret in the field. */ onFocusable?: (focus: () => void) => void }) {
@@ -56,12 +78,12 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
   const text = () => props.editing ? edited() : store.draft().text;
   const setText = (value: string) => {
     if (props.editing) edited.set(value);
-    else store.draftWriter()((draft) => ({ ...draft, text: value }));
+    else store.writeDraft((draft) => ({ ...draft, text: value }));
   };
   const attachments = () => props.editing ? attachmentsOf(props.editing) : store.draft().attachments;
   const remove = (id: string) => {
     problems.set([]);
-    store.draftWriter()((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
+    store.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
   const wrongModel = () => attachments().some(({ type }) => type === "image") && store.selectedModel()?.acceptsImages === false;
   const canSend = () => store.ready() && !wrongModel() && Boolean(text().trim() || attachments().length);
@@ -69,17 +91,14 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
   const send = () => {
     if (!canSend() || store.streaming()) return;
     if (props.editing) store.engine.edit(props.editing.id, text(), store.model());
-    else {
-      const clear = store.draftWriter();
-      if (!store.engine.send(store.draft(), store.model())) return;
-      clear(() => ({ text: "", attachments: [] }));
-    }
+    else if (!store.sendDraft()) return;
     problems.set([]);
     // An input method may still be composing: end it, so the field shows the empty draft.
     input?.commitComposition();
     if (props.editing) props.onEditEnd();
   };
-  const full = () => attachments().length >= MAX_ATTACHMENTS;
+  const reading = () => props.editing ? [] : store.draft().reading;
+  const full = () => countOf(store.draft()) >= MAX_ATTACHMENTS;
 
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pb-3 pt-1">
@@ -91,11 +110,12 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
-        <If when={attachments().length}>
+        <If when={attachments().length + reading().length}>
           <View class="flex-row flex-wrap gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => remove(item().id)} />}
             </Each>
+            <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
           </View>
         </If>
         <Input

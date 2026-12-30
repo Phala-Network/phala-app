@@ -11,7 +11,7 @@ const nsh = process.env.NSH_BIN || "nsh";
 
 /** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
 const SHARED = [/^src\/nsh\/ui\//, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//];
-const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined : module.startsWith("src/nsh/chat/") ? "chat" : "proxy";
+const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined : /^(src\/nsh\/chat|node_modules\/pdfjs-dist)\//.test(module) ? "chat" : "proxy";
 const STAGED = ".nsh/chat-pilot/";
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 

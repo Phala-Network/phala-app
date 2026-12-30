@@ -31,6 +31,15 @@ export interface FilePart {
   /** Bytes of the original file. */
   size: number;
   text: string;
+  /** How much of the document `text` holds: always when it has pages, otherwise only when it was too long. */
+  extent?: Extent;
+}
+
+export interface Extent {
+  unit: "page" | "slide" | "sheet" | "percent";
+  /** The first so many of them. */
+  read: number;
+  of: number;
 }
 
 export type Attachment = ImagePart | FilePart;

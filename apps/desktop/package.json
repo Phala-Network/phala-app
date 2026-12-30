@@ -39,6 +39,7 @@
   "dependencies": {
     "@lobehub/icons-static-svg": "^1.107.0",
     "ipaddr.js": "^2.5.0",
+    "pdfjs-dist": "6.5.438",
     "shlex": "3.0.1"
   },
   "devDependencies": {

@@ -79,10 +79,14 @@ once per backend version.
 - Each build target has its own entry file, and `scripts/features.json` lists
   the features it may contain. The released desktop app (`src/nsh/App.tsx`) and
   the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat as
-  the first page and is for development only (`npm run dev:chat`). The phone and
-  web app (`src/nsh/chat/pilot/App.tsx`) contains Chat and no proxy code.
-  `npm run check:features` builds all three and fails when a bundle contains a
-  module of a feature it does not list.
+  the first page and is for development only (`npm run dev:chat`). The web
+  app (`src/nsh/chat/pilot/App.tsx`) and the phone app (`Phone.tsx` beside it)
+  contain Chat and no proxy code. `npm run check:features` builds all four and fails when a
+  bundle contains a module of a feature it does not list.
+- Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
+  sends only the text. PDFs are parsed apart from the chat: in the browser by
+  pdf.js in a worker. Word, PowerPoint and Excel files are zipped XML, read by
+  `office.ts` with limits on their entries and unpacked size.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

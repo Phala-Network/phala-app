@@ -41,8 +41,9 @@ function openChannel(origin: string, releases: Releases, credential: () => Crede
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {
     const { OhttpError } = await verifier();
     if (!(error instanceof OhttpError)) throw channelError({ message: "" });
-    if (error.transcript) report?.(proofOf(error.transcript));
-    throw channelError(error);
+    const proof = error.transcript && proofOf(error.transcript);
+    if (proof) report?.(proof);
+    throw channelError(error, proof);
   };
   return {
     async confirm(_signal, report) {

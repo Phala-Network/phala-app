@@ -1,6 +1,6 @@
 // What a platform brings to reach the chat service: the sealed channel, the
 // encryption of chats, and the check of a gateway's report. The rest is shared.
-import { type ChannelProof, ChatError, type Receipt } from "../engine/types";
+import { type ChannelCheckId, type ChannelProof, ChatError, type Receipt } from "../engine/types";
 
 export interface SealedRequest {
   method: "GET" | "PUT" | "POST" | "DELETE";
@@ -65,11 +65,22 @@ export interface ServicePlatform {
   refuteReceipt(receipt: Receipt, gateway: GatewayReport): Promise<string | undefined>;
 }
 
+/** The service could not be verified, so nothing was sent. */
+export class NotVerified extends ChatError {
+  /** The check that failed, if it was one of them. */
+  readonly check?: ChannelCheckId;
+
+  constructor(message: string, checks: ChannelProof["checks"] = []) {
+    super("verification", message);
+    this.check = checks.find(({ passed }) => !passed)?.id;
+  }
+}
+
 /** What an error of the channel leaves open: whether the request arrived. The web's verifier and the native module name them alike. */
-export function channelError({ code, status, message }: { code?: unknown; status?: unknown; message: string }): ChatError {
+export function channelError({ code, status, message }: { code?: unknown; status?: unknown; message: string }, proof?: Pick<ChannelProof, "checks">): ChatError {
   switch (code) {
     case "attestation":
-      return new ChatError("verification", message);
+      return new NotVerified(message, proof?.checks);
     case "refused":
       return status === 413 ? new ChatError("tooLarge", "The request is too large.") : new ChatError("network", message);
     case "date":

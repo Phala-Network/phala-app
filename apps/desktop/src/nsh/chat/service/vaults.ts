@@ -19,6 +19,7 @@ interface Page {
   vaults: { id: string; created_on: string; used_on: string; deletes_on?: string; key_version: number; wraps: KeyWrap[] }[];
 }
 
+/** The oldest first. */
 export async function listVaults(service: Service): Promise<Vault[]> {
   const vaults: Vault[] = [];
   for (let query = ""; ;) {
@@ -26,7 +27,7 @@ export async function listVaults(service: Service): Promise<Vault[]> {
     vaults.push(...page.vaults.map((vault): Vault => ({
       id: vault.id, createdOn: vault.created_on, usedOn: vault.used_on, deletesOn: vault.deletes_on, keyVersion: vault.key_version, wraps: vault.wraps,
     })));
-    if (!page.more || !page.vaults.length) return vaults;
+    if (!page.more || !page.vaults.length) return vaults.sort((one, other) => one.createdOn.localeCompare(other.createdOn));
     query = `?after=${vaults.at(-1)!.id}`;
   }
 }

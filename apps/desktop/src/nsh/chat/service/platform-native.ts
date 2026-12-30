@@ -36,7 +36,7 @@ export interface ChatHostModule {
   };
 }
 
-const explained = (error: unknown) => channelError(error as Error);
+const explained = (error: unknown, proof?: string | null) => channelError(error as Error, proof ? JSON.parse(proof) : undefined);
 
 function openChannel({ ChatChannel }: ChatHostModule, origin: string, releases: string[]): SealedChannel {
   let channel: NativeChannel | undefined;
@@ -46,7 +46,7 @@ function openChannel({ ChatChannel }: ChatHostModule, origin: string, releases: 
       try {
         await opened().confirm();
       } catch (error) {
-        throw explained(error);
+        throw explained(error, channel?.proof());
       } finally {
         const proof = channel?.proof();
         if (proof) report({ facts: [], ...JSON.parse(proof) } satisfies ChannelProof);
@@ -59,7 +59,7 @@ function openChannel({ ChatChannel }: ChatHostModule, origin: string, releases: 
       const settle = () => signal.removeEventListener("abort", stop);
       const failed = (error: unknown) => {
         settle();
-        return signal.aborted ? signal.reason : explained(error);
+        return signal.aborted ? signal.reason : explained(error, channel?.proof());
       };
       signal.addEventListener("abort", stop, { once: true });
       try {

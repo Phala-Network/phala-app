@@ -124,10 +124,7 @@ def probe():
     start(PROBE)
     # A focused rich field keeps redrawing, so its tree is read before and after.
     names = ("Rich field", "Send rich", "Input field", "Send input")
-    at = {name: middle(f"^{name}$") for name in names if name.startswith("Send")}
-    # The fields are 60 dp above their buttons; their labels are not in the tree.
-    dp = int(shell("wm density").split()[-1]) / 160
-    at |= {names[i]: (at[names[i + 1]][0], int(at[names[i + 1]][1] - 60 * dp)) for i in (0, 2)}
+    at = {name: middle(f"^{name}$") for name in names}
     shell("input tap {} {}".format(*at["Input field"]))
     time.sleep(2)
     keys = keyboard()
@@ -189,6 +186,7 @@ def scroll():
     print("measure memory", re.findall(r"TOTAL PSS:\s+\d+", shell(f"dumpsys meminfo {PILOT}")))
 
 
+shell("settings put global hide_error_dialogs 1")
 shell("settings put secure show_ime_with_hard_keyboard 1")
 print("device", shell("getprop ro.build.version.release").strip(), shell("wm size").strip(), shell("wm density").strip())
 print("installed", [line for line in shell("pm list packages").split() if "dstack" in line])

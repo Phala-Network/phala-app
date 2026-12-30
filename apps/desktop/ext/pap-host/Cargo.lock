@@ -4089,6 +4089,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-dev"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3928d00248499170333a52ca42b0376e0405dd6b9a3f8fd581dbf730803f058a"
+dependencies = [
+ "base64 0.22.1",
+ "dunce",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nsh-engine"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4136,9 +4149,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-i18n"
-version = "0.10.1"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07faaa64dc50485fdee70a188b47499547191e13f98e140e8d4571a0c40f5840"
+checksum = "c9852e21a7af22ebdc73f257317619771831aa7a55ea482cbf0326ae2139853f"
 
 [[package]]
 name = "nsh-js"
@@ -4904,12 +4917,15 @@ dependencies = [
  "block2",
  "chacha20poly1305",
  "chat-host",
- "chat-recorder",
  "hex",
  "keyring-core",
  "minisign",
  "minisign-verify",
  "nsh-core",
+ "nsh-dev",
+ "nsh-i18n",
+ "nsh-macros",
+ "nsh-package",
  "nsh-updater",
  "objc2",
  "objc2-app-kit",

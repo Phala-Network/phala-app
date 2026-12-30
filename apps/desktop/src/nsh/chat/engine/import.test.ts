@@ -3,10 +3,11 @@ import { zip } from "../documents/zip-fixture";
 import { readExportFile } from "../import-file";
 import { deleteDate } from "./auto-delete";
 import { createChatEngine } from "./engine";
-import { readExport } from "./import";
+import { toJson } from "./history";
+import { type ImportedChats, originOf, readExport } from "./import";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf, versionsOf } from "./tree";
-import { CHANNEL_CHECKS, ChatError, type ChatTransport } from "./types";
+import { CHANNEL_CHECKS, ChatError, type ChatTransport, type Conversation, type WholeProject } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
 let made = 0;
@@ -96,7 +97,7 @@ test("imported chats are stored and opened like others, and a failure keeps thos
     return stored.write(record);
   } });
   const counts: number[] = [];
-  expect(await engine.importChats([one!, two!], new AbortController().signal, (count) => counts.push(count))).toBe(1);
+  expect(await engine.importChats([one!, two!], [], new AbortController().signal, (count) => counts.push(count))).toEqual({ imported: 1, refused: [], whole: false });
   expect(counts).toEqual([1]);
   expect((await stored.heads()).map(({ chat }) => chat)).toEqual([one!.id]);
   expect((await stored.records(two!.id)).length).toBe(0);
@@ -107,6 +108,48 @@ test("imported chats are stored and opened like others, and a failure keeps thos
   const shown = again.state().conversations.find(({ id }) => id === one!.id)!;
   expect(shown.imported).toEqual(one!.imported);
   expect(activePath(shown).map(textOf)).toEqual(["[image]\n\nWhen is high tide?", "At one."]);
+  again.dispose();
+});
+
+test("a chat that is too large is named, and the others are stored", async () => {
+  const stored = memoryStorage();
+  const { chats } = readExport(["a", "b", "c", "d", "e"].map((id) => ({ ...tides, conversation_id: id, title: id })), options)!;
+  const engine = await started({ ...stored, write: async (record) => {
+    if (record.chat === chats[1]!.id) throw new ChatError("tooLarge", "Too large.");
+    return stored.write(record);
+  } });
+  expect(await engine.importChats(chats, [], new AbortController().signal, () => {})).toEqual({ imported: 4, refused: [{ title: "b", kind: "tooLarge" }], whole: true });
+  expect((await stored.heads()).length).toBe(4);
+  engine.dispose();
+});
+
+test("our own export comes back in another account: versions, images, project and its files", async () => {
+  const image = { type: "image", id: "i", name: "a.png", dataUrl: "data:image/png;base64,AA==" } as const;
+  const [plain] = readExport([tides], options)!.chats;
+  const chat: Conversation = { ...plain!, imported: undefined, pinned: true, project: "p", messages: plain!.messages.map((message, at) => at ? message : { ...message, parts: [image, ...message.parts] }) };
+  const project: WholeProject = { id: "p", name: "Sea", instructions: "Be brief.", createdAt: 1, files: [{ id: "f", name: "a.txt", mediaType: "text/plain", size: 1, textSize: 1, text: "A" }] };
+  const file = new TextEncoder().encode(toJson([chat], [project], { instructions: "Be kind.", memories: [{ id: "m", text: "I live in Lisbon.", createdAt: 2, from: "b" }] }, 0));
+  const read = await readExportFile(file, options);
+  if (typeof read === "string") throw new Error(read);
+  expect([read.instructions, read.memories]).toEqual(["Be kind.", [{ id: read.memories[0]!.id, text: "I live in Lisbon.", createdAt: 2 }]]);
+  expect([read.source, read.chats.map(originOf), read.unreadable]).toEqual(["Phala", [originOf({ id: chat.id })], 0]);
+
+  const stored = memoryStorage();
+  const first = await started(stored);
+  expect(await first.importChats(read.chats, read.projects, new AbortController().signal, () => {})).toEqual({ imported: 1, refused: [], whole: true });
+  // The rest of a file later on finds the project.
+  await first.importChats((await readExportFile(file, options) as ImportedChats).chats, read.projects, new AbortController().signal, () => {});
+  first.dispose();
+
+  const again = await started(stored);
+  await again.readAll();
+  const { projects, conversations } = again.state();
+  const shown = conversations.find(({ imported }) => imported)!;
+  expect([shown.pinned, shown.project === projects[0]!.id, projects.length]).toEqual([true, true, 1]);
+  expect(activePath(shown).map(textOf)).toEqual(activePath(chat).map(textOf));
+  expect(versionsOf(shown, activePath(shown)[1]!).length).toBe(2);
+  expect(shown.messages.flatMap(({ parts }) => parts).find((part) => part.type === "image")).toMatchObject({ name: "a.png", dataUrl: image.dataUrl });
+  expect((await again.wholeProjects())[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
   again.dispose();
 });
 

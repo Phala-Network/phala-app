@@ -12,32 +12,41 @@ interface Question {
 
 const question = signal<Question | undefined>(undefined);
 
-/** Asks where a browser has no alert of its own with room for several actions. `Choices` shows it. */
+/** Asks where the system has no alert of its own. `Choices` shows it. */
 export const askChoice = (asked: Omit<Question, "answer">) => new Promise<string | undefined>((resolve) => {
   question()?.answer();
   question.set({ ...asked, answer: (id) => { question.set(undefined); resolve(id); } });
 });
 
-/** The actions below each other, as the systems do when they are long. The way out is last, and has the focus. */
+/** One action beside the way out, several below each other. The way out has the focus, unless nothing can be lost. */
 export function Choices(): JSX.Element {
   return (
     <If when={question()}>
       {(asked) => {
-        let cancel: ViewRef | undefined;
+        const only = () => asked().actions[0]!;
+        // As it opens rather than in `onOpen`, which waits for the fade: a quick Return would find nothing.
+        const focus = (node: ViewRef) => queueMicrotask(() => node.focus());
         return (
           <Dialog open role="alertdialog" animation="fade" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
-            autoFocus={false} onOpen={() => cancel?.focus()} onOpenChange={({ open }) => { if (!open) asked().answer(); }}
+            onOpenChange={({ open }) => { if (!open) asked().answer(); }}
             class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-card p-5 shadow-md" backdropClass="bg-neutral-950/40">
             <View class="gap-2">
               <Text role="header" class="text-base font-semibold text-foreground">{asked().title}</Text>
               <Text class="text-sm leading-5 text-muted-foreground">{asked().description}</Text>
             </View>
-            <View class="gap-2">
-              <Each of={asked().actions} key={({ id }) => id}>
-                {(action) => <Button wide size="md" variant={action().role === "destructive" ? "danger" : "outline"} label={action().label} onPress={() => asked().answer(action().id)} />}
-              </Each>
-              <Button wide size="md" ref={(node) => { cancel = node; }} label={asked().cancel} onPress={() => asked().answer()} />
-            </View>
+            <If when={asked().actions.length === 1} else={
+              <View class="gap-2">
+                <Each of={asked().actions} key={({ id }) => id}>
+                  {(action) => <Button wide size="md" variant={action().role === "destructive" ? "danger" : "outline"} label={action().label} onPress={() => asked().answer(action().id)} />}
+                </Each>
+                <Button wide size="md" ref={focus} label={asked().cancel} onPress={() => asked().answer()} />
+              </View>
+            }>
+              <View class="flex-row flex-wrap justify-end gap-2">
+                <Button size="md" ref={(node) => { if (only().role === "destructive") focus(node); }} label={asked().cancel} onPress={() => asked().answer()} />
+                <Button size="md" ref={(node) => { if (only().role !== "destructive") focus(node); }} variant={only().role === "destructive" ? "danger" : "primary"} label={only().label} onPress={() => asked().answer(only().id)} />
+              </View>
+            </If>
           </Dialog>
         );
       }}

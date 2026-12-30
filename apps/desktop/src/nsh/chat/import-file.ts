@@ -1,5 +1,5 @@
-// The file of an export: the zip as ChatGPT and Claude send it, or the
-// `conversations.json` in it. It is read on this device, and its chats alone.
+// The file of an export: the zip as ChatGPT and Claude send it, the
+// `conversations.json` in it, or what "Export all chats" saved. It is read on this device, and its chats alone.
 import { DocumentError } from "./documents/document";
 import { openZip } from "./documents/zip";
 import { type ImportedChats, type ImportOptions, readExport } from "./engine/import";
@@ -19,7 +19,7 @@ export async function readExportFile(file: Uint8Array, options: ImportOptions): 
       const part = readExport(JSON.parse(new TextDecoder().decode(content)), options);
       if (!part) return "unknown";
       whole = whole ? {
-        source: part.source, chats: whole.chats.concat(part.chats), files: whole.files + part.files,
+        ...part, chats: whole.chats.concat(part.chats), files: whole.files + part.files,
         documents: whole.documents + part.documents, unreadable: whole.unreadable + part.unreadable,
       } : part;
     }

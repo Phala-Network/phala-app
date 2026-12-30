@@ -70,7 +70,7 @@ export function encodeMessage(message: Message): string {
   });
 }
 
-/** A chat without images, as records written once. */
+/** A chat as records written once. Its images are kept apart. */
 export const recordsOf = (conversation: Conversation): ChatRecord[] => [
   ...conversation.messages.map((message) => ({ chat: conversation.id, id: message.id, revision: 1, data: encodeMessage(message) })),
   { chat: conversation.id, id: conversation.id, revision: 1, data: encode(headOf(conversation)) },

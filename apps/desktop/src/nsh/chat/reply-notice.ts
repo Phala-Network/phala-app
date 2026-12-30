@@ -1,5 +1,5 @@
 // Tells who asked that a reply is ready while they look at something else. It never says what about: others may see the screen.
-import { cleanup, effect, lifecycle, type NotificationPermission, Notifications, signal } from "nsh";
+import { cleanup, computed, effect, lifecycle, type NotificationPermission, Notifications, signal } from "nsh";
 import { isMobileApp } from "../ui";
 import { deviceChoice } from "./device-choice";
 import { t } from "./i18n";
@@ -28,10 +28,13 @@ export function noticeReply(chat: string, whole: boolean) {
 export function followNotices(store: ChatStore, show: () => void) {
   if (isMobileApp) return;
   effect(() => {
-    if (lifecycle() !== "active") return;
     // The user may have been in the system's settings.
-    void Notifications.permission().then(permission.set, () => {});
-    void Notifications.close(PREFIX + store.selected().id).catch(() => {});
+    if (lifecycle() === "active") void Notifications.permission().then(permission.set, () => {});
+  });
+  // The chat itself changes with every piece of a reply.
+  const chosen = computed(() => store.selected().id);
+  effect(() => {
+    if (lifecycle() === "active") void Notifications.close(PREFIX + chosen()).catch(() => {});
   });
   const pressed = signal<string | undefined>(undefined);
   cleanup(Notifications.on("press", ({ id }) => { if (id.startsWith(PREFIX)) pressed.set(id.slice(PREFIX.length)); }));

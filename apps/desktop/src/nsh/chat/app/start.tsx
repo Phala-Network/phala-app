@@ -3,6 +3,7 @@ import { type JSX, mount, setColorScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Head } from "nsh/web";
 import { applyPlatform } from "../../ui";
+import { Choices } from "../../ui/Choices";
 import { Notifications } from "../../ui/Notifications";
 import { AppLock, type PhoneUser } from "../AppLock";
 import { deviceChoice } from "../device-choice";
@@ -24,6 +25,7 @@ export async function start(chat: (appearance: AppearanceSetting) => JSX.Element
           <Head lang={t("language.tag")} />
           {lock ? <AppLock user={lock}>{() => chat(appearance)}</AppLock> : chat(appearance)}
           <Notifications />
+          <Choices />
         </View>
       )}
     </Window>

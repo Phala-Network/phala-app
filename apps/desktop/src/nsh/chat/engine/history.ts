@@ -1,6 +1,6 @@
 // Finding, grouping and exporting conversations. All of it runs on this device.
 import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
-import type { Conversation, Project } from "./types";
+import type { ChatSettings, Conversation, WholeProject } from "./types";
 
 export interface ConversationGroup {
   id: "pinned" | "today" | "yesterday" | "week" | "older";
@@ -76,11 +76,12 @@ export function toMarkdown(conversation: Conversation, { modelName, you, attache
   return `${[`# ${conversation.title}`, ...sections].join("\n\n")}\n`;
 }
 
-/** Every saved conversation with all its versions, for a backup or another app. */
-export function toJson(conversations: readonly Conversation[], projects: readonly Project[], now: number): string {
+/** Every saved conversation with all its versions, for a backup, another account or another app. `readExport` reads it. */
+export function toJson(conversations: readonly Conversation[], projects: readonly WholeProject[], { instructions, memories }: ChatSettings, now: number): string {
   return `${JSON.stringify({
     version: 1,
     exportedAt: new Date(now).toISOString(),
+    settings: { instructions, memories },
     projects,
     conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length),
   }, null, 2)}\n`;

@@ -32,8 +32,6 @@ export interface News {
 
 /** How often to read a chat again that other devices write in at the same time. */
 const ERASE_TRIES = 5;
-/** Messages of a chat from another app that are stored at the same time. The service works on 3 requests of a person, and leaves one for what they do meanwhile. */
-const AT_ONCE = 2;
 
 const roleOf = ({ data }: ChatRecord) => decode<{ role: string }>(data).role;
 /** Not a summary of messages, or something a newer version stores beside them. */
@@ -382,24 +380,21 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       enqueue(id, () => writeChat(id).catch((error) => noteBinned(id, error)));
     },
 
-    /** Stores a chat from another app. What was written of one that fails is removed. */
-    add: (conversation: Conversation) => inTurn(async () => {
-      const { id } = conversation;
-      const [first, ...rest] = recordsOf(conversation);
-      // The one that describes the chat, without which nobody finds it.
-      const head = rest.pop()!;
+    /** Stores a chat that is not here yet, beside other writes. What was written of one that fails is removed. */
+    async add(conversation: Conversation) {
+      const { id, messages } = conversation;
+      const records = recordsOf(conversation);
       try {
-        // It also makes the chat's key.
-        await storage.write(first!);
-        for (let from = 0; from < rest.length; from += AT_ONCE) await Promise.all(rest.slice(from, from + AT_ONCE).map((record) => storage.write(record)));
-        await storage.write(head);
+        for (const { parts } of messages) for (const part of parts) if (part.type === "image") await storage.writeBlob(id, part.id, part.dataUrl);
+        // The one that describes the chat is last: without it nobody finds the chat.
+        for (const record of records) await storage.write(record);
       } catch (error) {
         await storage.remove(id).catch(() => {});
         throw error;
       }
-      known(head);
+      known(records.at(-1)!);
       heads.set(id, headOf(conversation));
-    }),
+    },
 
     /** `stored` gets what the service has then. */
     saveSettings: (change: Partial<ChatSettings>, stored?: (settings: ChatSettings) => void) => enqueue(account, async () => {

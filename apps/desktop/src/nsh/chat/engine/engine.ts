@@ -10,7 +10,7 @@ import { BIN, type ChatStorage, type HeadChange, type KeyValues } from "./storag
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
   CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
-  type ChatSettings, type FilePart, type Memory, type MessagePart, type Project, type ProjectFile, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
+  type ChatSettings, type FilePart, type Memory, type MessagePart, type Project, type ProjectFile, type WholeProject, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
 } from "./types";
 
 export interface EngineOptions {
@@ -791,34 +791,58 @@ export function createChatEngine(options: EngineOptions) {
       save(state.selectedId);
     },
 
+    /** The projects with the texts of their files, for an export. Rejects when one cannot be read. */
+    wholeProjects: (): Promise<WholeProject[]> => Promise.all(state.projects.map(async (project) => ({
+      ...project, files: await Promise.all(project.files.map(async (file) => ({ ...file, text: await records.projectFile(project.id, file.id) }))),
+    }))),
+
     /**
-     * Stores chats from another app, one after another, and tells how many there
-     * are so far. Ends when the signal says so or the service takes no more.
+     * Stores chats from a file, a few at a time, and tells how many there are so
+     * far. Ends when the signal says so or the service takes no more. Tells what
+     * it could not take because of what is in it, and whether it saw the whole file.
      */
-    async importChats(chats: readonly Conversation[], signal: AbortSignal, onProgress: (imported: number) => void): Promise<number> {
+    async importChats(chats: readonly Conversation[], projects: readonly WholeProject[], signal: AbortSignal, onProgress: (imported: number) => void) {
       let imported = 0;
       let fresh: Conversation[] = [];
+      const refused: { title: string; kind: ChatErrorKind }[] = [];
+      let over = false;
       /** Not one by one, as each change draws the list again. */
       const list = () => {
         publish({ ...state, conversations: [...state.conversations, ...fresh] });
         fresh = [];
       };
-      for (const chat of chats) {
-        if (signal.aborted || lifetime.signal.aborted) break;
+      /** False when the service takes no more. */
+      const tried = async (title: string, store: () => Promise<void>) => {
         try {
-          await records.add(chat);
+          await store();
         } catch (error) {
-          // Only what is wrong with this one chat does not hold up the others.
-          if (error instanceof ChatError && ["tooLarge", "invalidRequest"].includes(error.kind)) continue;
-          break;
+          if (error instanceof ChatError && ["tooLarge", "invalidRequest"].includes(error.kind)) refused.push({ title, kind: error.kind });
+          else over = true;
         }
-        fresh.push({ ...chat, messages: [], body: "absent" });
-        onProgress(imported += 1);
-        if (fresh.length === LISTED) list();
+      };
+      /** The projects here, by their ids in the file. */
+      const places = new Map<string, string>();
+      for (const { id, files, ...project } of projects) {
+        if (over || signal.aborted) break;
+        const same = state.projects.find((here) => here.id === id) ?? state.projects.find(({ name, instructions }) => name === project.name && instructions === project.instructions);
+        await tried(project.name, async () => { places.set(id, (same ?? await this.saveProject({ ...project, files: files.map((file) => ({ ...file, id: newId() })) })).id); });
       }
+      const waiting = [...chats];
+      const lane = async () => {
+        for (let next; !over && !signal.aborted && !lifetime.signal.aborted && (next = waiting.shift());) {
+          const chat = { ...next, project: next.project && places.get(next.project) };
+          await tried(chat.title, async () => {
+            await records.add(chat);
+            fresh.push({ ...chat, messages: [], body: "absent" });
+            onProgress(imported += 1);
+            if (fresh.length === LISTED) list();
+          });
+        }
+      };
+      await Promise.all(Array.from({ length: LANES }, lane));
       list();
       renewDates();
-      return imported;
+      return { imported, refused, whole: !over && !waiting.length };
     },
 
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
@@ -1054,6 +1078,8 @@ export function createChatEngine(options: EngineOptions) {
 const NO_TITLE = "New chat";
 /** So many imported chats come into the list at a time. */
 const LISTED = 50;
+/** Chats of a file that are stored at the same time: the service works on so many requests of a person. What the person does meanwhile takes its turn. */
+const LANES = 3;
 
 function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();

@@ -6,13 +6,12 @@ import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { pickFiles, readSource, roomFor } from "./attachments";
 import { sizeOf } from "./documents/document";
 import type { ProjectDraft } from "./engine/engine";
-import type { Conversation, Project } from "./engine/types";
+import { type Conversation, MAX_INSTRUCTIONS, type Project } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 import type { Reading } from "./unsent";
 
 const MAX_NAME = 80;
-const MAX_INSTRUCTIONS = 4000;
 const MAX_FILES = 20;
 
 export const textSizeOf = ({ files }: Pick<Project, "files">) => files.reduce((size, { textSize }) => size + textSize, 0);

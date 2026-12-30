@@ -36,7 +36,6 @@ tracing = "0.1"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 auto-launch = "0.6"
-chat-recorder = { path = "../../chat-recorder" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
@@ -57,6 +56,15 @@ windows = { version = "0.101", features = ["UI_Notifications"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "6"
 zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
+
+# Not built from here. NSH asks for any 0.10 of these, and a newer one beside
+# its other crates does not fit. This holds them at one version in the workspace
+# that `nsh` generates, which has no lock of ours.
+[target.'cfg(any())'.dependencies]
+nsh-dev = "=0.10.0"
+nsh-i18n = "=0.10.0"
+nsh-macros = "=0.10.0"
+nsh-package = "=0.10.0"
 
 [dev-dependencies]
 minisign = "0.11"

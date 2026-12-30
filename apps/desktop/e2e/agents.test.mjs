@@ -448,7 +448,7 @@ async function startProtection() {
   const result = run(PAP, args, { stdio: serviceStdio(args) });
   if (result.status === 0) return;
   const reason = result.stderr?.trim() ?? "see the command output";
-  assert.match(reason, /Cannot reach .+ keeps retrying until pap stop\./s, `pap start --yes exited ${result.status}: ${reason}`);
+  assert.match(reason, /Cannot reach .+ keeps retrying until (?:phala-app|pap) stop\./s, `pap start --yes exited ${result.status}: ${reason}`);
   console.log(`pap start --yes: ${reason}`);
   await waitFor("protection after a network error", () => protection() === "protected", 90_000);
   // Only a successful start registers the service to run at login.

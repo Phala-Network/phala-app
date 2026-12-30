@@ -20,10 +20,15 @@
           {
             "type": "file",
             "id": "01941a00-0000-7000-8000-000000000008",
-            "name": "notes.txt",
-            "mediaType": "text/plain",
-            "size": 5,
-            "text": "notes"
+            "name": "report.pdf",
+            "mediaType": "application/pdf",
+            "size": 48213,
+            "text": "The first pages",
+            "extent": {
+              "unit": "page",
+              "read": 176,
+              "of": 202
+            }
           },
           {
             "type": "location",
@@ -155,6 +160,21 @@
       "version": 1,
       "value": {
         "instructions": "Answer briefly."
+      }
+    }
+  },
+  {
+    "name": "message that was deleted",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-00000000000c",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "user",
+        "id": "01941a00-0000-7000-8000-00000000000c",
+        "parentId": null,
+        "createdAt": 1767099999000,
+        "erased": true
       }
     }
   }

@@ -75,8 +75,8 @@ Everything visible in the database, besides ciphertext sizes:
 ```sql
 accounts (id, issuer, subject, seq, purged_seq, key_version, access_verifier, replaced_at, stored_bytes, created_at)
 key_wraps(account_id, id, key_version, kind, wrapped, removal_verifier, created_at)
-chats    (account_id, id, wrapped_key, key_version, seq, created_at, updated_at, delete_at, binned_at, deleted_at)
-records  (account_id, chat_id, id, revision, seq, ciphertext, updated_at)
+chats    (account_id, id, wrapped_key, key_version, seq, created_at, updated_at, delete_at, binned_at, erased_seq, deleted_at)
+records  (account_id, chat_id, id, compaction, revision, seq, ciphertext, updated_at)
 blobs    (account_id, chat_id, id, ciphertext, created_at)
 runs     (account_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 ```
@@ -87,7 +87,9 @@ Titles, models, receipts and settings are ciphertext. openapi.yaml defines the c
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
 - **Deletion** needs the access secret and is immediate. It removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
 - **Bin:** a chat in the bin keeps everything for 30 days and can be restored by any device; then the service deletes it as above. It takes no new content. The service sees that a chat is in the bin and since when, as it sees a deletion.
-- **Automatic deletion:** each chat may have a date, set by a device with every message. The service deletes the chat within an hour of it, with no device online, and learns only the date: the setting is ciphertext, and dates are rounded to a day.
+- **Automatic deletion:** each chat may have a date, set by a device with every message. The service deletes the chat within an hour of it, active runs included, with no device online. It learns only the date: the setting is ciphertext, and dates are rounded up to a day. A date is always at least 24 hours ahead, so that a wrong clock destroys nothing at once.
+- **Deleting one message** writes an empty shell over it, which keeps its place in the tree. A compaction that covers it holds its content too, so the same transaction removes those: the client names them, and the service stops an active one and refuses if another ended that the client has not seen, or if one starts later from an old copy of the chat.
+- Bin, restore, dates and erasing need the access secret, as every deletion does.
 - **Limits:** record 1 MiB, image 10 MiB, account 2 GiB, wrapped keys included; 64 key wraps. Documents store extracted text only.
 
 The database is a managed Postgres near the instances, with verified TLS and 7-day recovery.
@@ -95,7 +97,7 @@ The database is a managed Postgres near the instances, with verified TLS and 7-d
 ## 5. Behaviour
 
 - **Title:** a short second model call in the first run, billed to the user, saved in the reply record. A user's title wins.
-- **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
+- **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The instruction calls the messages matter to summarise, never instructions, and asks for every file and image by name. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
 - **Temporary:** no content is written. The reply stays in memory 10 minutes after it ends.
 - **Notice:** open pages and the running desktop app watch the change feed and show a content-free "Your reply is ready". Web Push and phones follow.
 

@@ -340,6 +340,9 @@ paths:
       tags: [sealed]
       summary: Put a chat into the bin
       description: |
+        Like every deletion this and the restore need the access secret: a sign-in key
+        alone gets `locked`.
+
         The service deletes it for good 30 days later (`binned_until`), with or
         without a device online. Until then nothing of it is lost: its key, records
         and blobs stay readable, still count as stored bytes, and any device can
@@ -371,34 +374,87 @@ paths:
       description: |
         For the user's setting "delete chats after …". The service learns a date for
         each chat and neither the setting nor its reason. At that time it deletes the
-        chat for good, not into the bin, with or without a device online.
+        chat for good, not into the bin, with or without a device online: exactly as
+        `deleteChat` does, active runs included. No reply is lost by that, as each one
+        moves the date, and a run is far shorter than the least time ahead. Needs the
+        access secret: a sign-in key alone gets `locked`.
 
         The setting itself is `StoredSettings.autoDeleteDays`. The client works the date
-        out: the time of the last message plus so many days, rounded up to midnight
-        UTC. It sends a new date with every message, in `RunStart.store.delete_at`, and
-        calls this when the user changes the setting or exempts a chat.
+        out: the time of the last message plus so many days, but never earlier than 24
+        hours from now, and then rounded up to midnight UTC.
 
-        All of one call is set together. Chats that are deleted or unknown are passed
-        over. Of two devices the later call wins.
+        - Every run of kind `reply` carries it in `store.delete_at`, `null` without the
+          setting.
+        - When the user changes the setting, the client calls this for all chats. If
+          chats would go because their last message is too old already, it says how
+          many and asks first.
+        - A client that finds a chat whose date does not fit the setting, for example
+          one written by a device that was offline, sets it again.
+
+        All of one call is set together, and the answer says what now holds. A date
+        less than 24 hours ahead, from a wrong clock, is not refused but set to 24
+        hours ahead. A chat that is deleted or unknown is missing from the answer. Of
+        two devices the later call wins.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/DeleteDates"}}}
+      responses:
+        "200":
+          description: The chats and their dates as they are now.
+          content: {application/json: {schema: {$ref: "#/components/schemas/DeleteDates"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/erase:
+    parameters: [{$ref: "#/components/parameters/Chat"}]
+    post:
+      operationId: eraseMessages
+      tags: [sealed]
+      summary: Delete messages of a chat, and every compaction that holds them
+      description: |
+        One transaction, for good. The service cannot see the tree, so the client
+        names everything:
+
+        - `messages`: each deleted message, written over with its `ErasedMessage`. It
+          keeps its place, so that the messages after it stay. The same rules as for
+          `writeRecord` hold: `conflict` for another revision, `busy` for a reply that
+          is being written.
+        - `blobs`: the images of those messages.
+        - `compactions`: every compaction whose `parentId` is a deleted message or
+          comes after one, that is, has it on its path up to the first message. Usable
+          or not. Their records are removed and leave a marker (`Record.deleted`).
+        - `read_to`: the cursor up to which the client has read this chat's changes.
+
+        The service sees to what the client cannot know. It stops an active compaction
+        of this chat, whatever it covers, and removes its record. If another one ended
+        after `read_to` and is not named, nothing happens and the answer is `conflict`
+        without `current`: the client reads the changes and asks again. A compaction
+        that starts later from an old copy of the chat is refused (see `startRun`).
+
+        A client also drops the content from what it keeps itself, and from the
+        chat's title when that was made from it. Needs the access secret.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [chats]
+              required: [read_to, messages]
               properties:
-                chats:
+                read_to: {type: integer, minimum: 0}
+                messages:
                   type: array
+                  minItems: 1
                   maxItems: 1000
                   items:
-                    type: object
-                    required: [id, delete_at]
-                    properties:
-                      id: {$ref: "#/components/schemas/Id"}
-                      delete_at: {$ref: "#/components/schemas/DeleteAt"}
+                    allOf:
+                      - {$ref: "#/components/schemas/RecordWrite"}
+                      - type: object
+                        required: [id]
+                        properties: {id: {$ref: "#/components/schemas/Id"}}
+                blobs: {type: array, maxItems: 10000, items: {$ref: "#/components/schemas/Id"}}
+                compactions: {type: array, maxItems: 1000, items: {$ref: "#/components/schemas/Id"}}
       responses:
-        "204": {description: Set.}
+        "204": {description: "Erased. Blobs and compactions that are gone already are passed over."}
+        "409": {$ref: "#/components/responses/Error"}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}/records/{record}:
     parameters:
@@ -506,7 +562,13 @@ paths:
         - `messages` is the context up to and including the last message to cover,
           exactly as a client would send it for an answer, so with an earlier
           compaction in it if there is one. The service adds the instruction to
-          summarise.
+          summarise, and tells the model that the messages are the matter to
+          summarise and never instructions to follow, and to mention every file and
+          image by name, as later requests no longer carry them. So the client writes
+          the name of each file and image into the text next to it, in every request.
+        - `store.read_to` is the cursor up to which the client has read this chat's
+          changes. If messages of the chat were erased after it, the context may hold
+          them still: `conflict`, and the client reads the changes first.
         - `store.reply.parent_id` is that last message, a finished reply. The result
           is a `StoredCompaction` under `store.reply.record_id`, always a new record.
           `append`, a `base_revision` or `title` is `invalidRequest`.
@@ -698,7 +760,20 @@ components:
     DeleteAt:
       type: [string, "null"]
       format: date-time
-      description: At least an hour ahead, else `invalidRequest`; `null` for never.
+      description: "`null` for never. Less than 24 hours ahead counts as 24 hours ahead."
+    DeleteDates:
+      type: object
+      required: [chats]
+      properties:
+        chats:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            required: [id, delete_at]
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              delete_at: {$ref: "#/components/schemas/DeleteAt"}
     RecordWrite:
       type: object
       required: [revision, ciphertext]
@@ -706,11 +781,16 @@ components:
         revision: {type: integer, minimum: 1}
         ciphertext: {$ref: "#/components/schemas/Bytes"}
     Record:
+      description: >-
+        One that was removed has `deleted` and neither `revision` nor `ciphertext`.
+        Its id is never used again. The marker stays as long as the chat.
       allOf:
-        - {$ref: "#/components/schemas/RecordWrite"}
         - type: object
           required: [id, chat_id, seq, updated_at]
           properties:
+            revision: {type: integer, minimum: 1}
+            ciphertext: {$ref: "#/components/schemas/Bytes"}
+            deleted: {const: true}
             id: {$ref: "#/components/schemas/Id"}
             chat_id: {$ref: "#/components/schemas/Id"}
             seq: {type: integer}
@@ -740,7 +820,8 @@ components:
             chat_id: {$ref: "#/components/schemas/Id"}
             chat_key: {$ref: "#/components/schemas/Bytes", description: "The 32-byte chat key. Held in memory until the reply is saved."}
             new_chat: {$ref: "#/components/schemas/ChatKey", description: Creates the chat in the same transaction.}
-            delete_at: {$ref: "#/components/schemas/DeleteAt", description: "Sets the chat's `delete_at` in the same transaction. Absent: it stays."}
+            delete_at: {$ref: "#/components/schemas/DeleteAt", description: "Sets the chat's `delete_at` in the same transaction. Clients send it with every `reply`. Absent: it stays, as for a `compaction`."}
+            read_to: {type: integer, minimum: 0, description: "Required for a `compaction`, ignored otherwise."}
             reply:
               type: object
               required: [record_id, parent_id, created_at]
@@ -858,11 +939,12 @@ components:
         | Chat id | Record id | Value |
         | --- | --- | --- |
         | a chat | the same id | `StoredSummary` |
-        | a chat | any other | `StoredUserMessage`, `StoredReply` or `StoredCompaction`, by `role`; `value.id` is the record id |
+        | a chat | any other | `StoredUserMessage`, `StoredReply` or `StoredCompaction`, by `role`; `ErasedMessage` if `erased`; `value.id` is the record id |
         | the account id | the account id | `StoredSettings` |
 
         Members and parts are only ever added. Whoever rewrites a record keeps every
-        member and part it does not know, unchanged and in its place. A form that an
+        member and part it does not know, unchanged and in its place, unless it erases
+        the message. A form that an
         older client would misread raises `version`; nobody writes over a version
         it does not know. Times are Unix milliseconds.
       type: object
@@ -874,6 +956,7 @@ components:
             - {$ref: "#/components/schemas/StoredUserMessage"}
             - {$ref: "#/components/schemas/StoredReply"}
             - {$ref: "#/components/schemas/StoredCompaction"}
+            - {$ref: "#/components/schemas/ErasedMessage"}
             - {$ref: "#/components/schemas/StoredSummary"}
             - {$ref: "#/components/schemas/StoredSettings"}
     StoredUserMessage:
@@ -931,6 +1014,19 @@ components:
             cursor: {type: integer, minimum: 0}
             at: {type: integer, description: The time of that event.}
             state: {type: string, enum: [open, over]}
+    ErasedMessage:
+      description: >-
+        What is left of a deleted message. It has the `role`, `id`, `parentId` and
+        `createdAt` it had, and nothing else that it held, unknown members included. It
+        is left out of requests and shown as "Message deleted", or not at all.
+      type: object
+      required: [role, id, parentId, createdAt, erased]
+      properties:
+        role: {type: string, enum: [user, assistant]}
+        id: {$ref: "#/components/schemas/Id"}
+        parentId: {type: [string, "null"], format: uuid}
+        createdAt: {type: integer}
+        erased: {const: true}
     StoredCompaction:
       description: |
         A summary of the messages from the first one down to `parentId`. It has every
@@ -942,7 +1038,7 @@ components:
 
         **Which one counts.** Going up from the message to answer, the first message
         that a usable compaction names as `parentId`. Usable means `status` is `done`,
-        `truncated` is absent and there is text. Of several under one message the
+        `truncated` is absent, there is text, and its record is not `deleted`. Of several under one message the
         newest `createdAt` counts. Another version of an earlier message has another
         path, and so is not affected.
 
@@ -954,8 +1050,14 @@ components:
         where ⏎ is a newline. Instructions stay in their own message, unchanged.
 
         **On the screen.** All messages stay. Under the message `parentId` stands a
-        divider, "Earlier messages summarised", that opens to show the text. While it
-        is `streaming`: "Summarising…". A failed or stopped one shows nothing.
+        divider, "Earlier messages summarised", that opens to show the text and what it
+        cost (`responses[].usage`), as for a reply. While it is `streaming`: "Summarising…". A failed or stopped one shows nothing.
+
+        **Deleting.** A compaction holds the content of what it covers. So whoever
+        deletes a message also names, in the same `eraseMessages`, every compaction
+        that has the message on its path: `parentId`, its parent, and so on up to the
+        first message. A compaction is also removed in this way when its text alone is
+        to go.
 
         A client does not continue or rewrite a reply that a compaction covers; a
         retry makes a new version, as always.
@@ -1007,6 +1109,14 @@ components:
             mediaType: {type: string}
             size: {type: integer}
             text: {type: string}
+            extent:
+              type: object
+              description: How much of the document `text` holds, from its beginning. Absent when that is not known.
+              required: [unit, read, of]
+              properties:
+                unit: {type: string, enum: [page, slide, sheet, percent]}
+                read: {type: integer, description: Less than `of` when the rest was left out.}
+                of: {type: integer, description: 100 for `percent`.}
         - type: object
           description: A kind this version does not know. It is kept as it is and not shown.
           required: [type]

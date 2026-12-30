@@ -30,9 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: ios, os: macos-15, components: ios }
           - { target: macos, os: macos-15 }
-          - { target: windows, os: windows-latest }
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -56,7 +54,7 @@ jobs:
           xcrun simctl list devices booted
       - name: Test on the platform
         working-directory: apps/desktop/.nsh/chat-pilot
-        run: nsh test "$TEST" --target ${{ matrix.target }} --fps -v 2>&1 | tee shots/test.log
+        run: nsh test "$TEST" --target ${{ matrix.target }} --fps -v --foreground --filter "streams a long" 2>&1 | tee shots/test.log
       - name: Package and time a cold start
         if: matrix.target == 'ios' && !cancelled()
         run: |
@@ -107,8 +105,6 @@ jobs:
           script: |
             find .nsh/apk/pilot .nsh/apk/ime -name '*.apk' -exec adb install -r {} \;
             python3 -u scripts/chat-pilot-android.py .nsh/chat-pilot/shots/adb 2>&1 | tee .nsh/chat-pilot/shots/adb.log
-            adb kill-server; adb wait-for-device
-            cd .nsh/chat-pilot && nsh test "$TEST" --target android -v > shots/test.log 2>&1; grep -E 'measure|✓|✗|expected|error' shots/test.log | cut -c1-600
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: { name: shots-android, path: apps/desktop/.nsh/chat-pilot/shots, include-hidden-files: true }

@@ -10,8 +10,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-PILOT = "org.dstack.phala-chat-pilot"
-PROBE = "org.dstack.phala-chat-ime"
+PILOT = "org.dstack.phala_chat_pilot"
+PROBE = "org.dstack.phala_chat_ime"
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
 

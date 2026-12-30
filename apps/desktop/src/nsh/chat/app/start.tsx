@@ -1,35 +1,29 @@
 // The app for phones and the web: Chat, the account, settings and verification.
 // Until the service exists it only runs with sample replies.
-import { mount, setColorScheme, signal, Storage, View } from "nsh";
+import { mount, setColorScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Head } from "nsh/web";
 import { applyPlatform } from "../../ui";
 import { Notifications } from "../../ui/Notifications";
-import type { Appearance } from "../SettingsSheet";
-import { restoreLanguage, t } from "../i18n";
+import { deviceChoice } from "../device-choice";
+import { t } from "../i18n";
+import { restorePreferences } from "../preferences";
 import type { ChatHost } from "../store";
-import { ChatDemo, readChoices } from "./Demo";
+import { ChatDemo, readChoices } from "../demo/Demo";
 
-const APPEARANCE = "chat.appearance";
+const appearance = deviceChoice("chat.appearance", ["system", "light", "dark"], setColorScheme);
 
 /** `host` is what this platform does for the chat. */
 export async function start(host: ChatHost) {
   applyPlatform();
-  const [{ model }, saved] = await Promise.all([readChoices(), Storage.getItem(APPEARANCE), restoreLanguage()]);
-  const appearance = signal<Appearance>(saved === "light" || saved === "dark" ? saved : "system");
-  setColorScheme(appearance());
-  const setAppearance = (value: Appearance) => {
-    appearance.set(value);
-    setColorScheme(value);
-    void Storage.setItem(APPEARANCE, value);
-  };
+  const [{ model }] = await Promise.all([readChoices(), appearance.restore(), restorePreferences()]);
   mount(() => (
     <Window id="main">
       {() => (
         <View class="flex-1">
           {/* A screen reader takes its voice from the page's language. */}
           <Head lang={t("language.tag")} />
-          <ChatDemo host={host} model={model} appearance={{ value: appearance, set: setAppearance }} />
+          <ChatDemo host={host} model={model} appearance={appearance} />
           <Notifications />
         </View>
       )}

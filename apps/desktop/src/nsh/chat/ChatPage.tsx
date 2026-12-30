@@ -4,6 +4,7 @@ import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
+import { takeQuestions } from "./AskWindow";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
@@ -81,6 +82,7 @@ export function ChatPage(props: {
     void receive(store, { files: [...files], uris: [] });
   }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
+  takeQuestions((question) => { endEditing(); store.ask(question); navigation.openChat(); });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },
     search: () => searching.set(true),

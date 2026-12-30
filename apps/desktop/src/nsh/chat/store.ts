@@ -138,6 +138,8 @@ export function createChatStore(options: ChatStoreOptions) {
     temporary = selected().temporary ? id : undefined;
   });
 
+  const ready = computed(() => online() && !selected().body && !selected().binnedUntil && state().channel.state === "verified" && Boolean(selectedModel()));
+
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
     incoming: options.host?.incoming,
@@ -160,6 +162,12 @@ export function createChatStore(options: ChatStoreOptions) {
     readPdf: options.host?.readPdf,
     unsent,
     sendDraft: () => unsent.sendDraft(model()),
+    /** Asks in a new chat. What cannot be sent now waits in its message field. */
+    ask(question: string) {
+      engine.create();
+      if (ready() && unsent.sendText(question, model())) return;
+      unsent.writeDraft((draft) => ({ ...draft, text: [draft.text, question].filter(Boolean).join("\n\n") }));
+    },
     /** Deletes a chat for good, and what was written for it and not sent. */
     remove(id: string) {
       engine.remove(id);
@@ -183,6 +191,6 @@ export function createChatStore(options: ChatStoreOptions) {
     streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
     /** Whether the service has yet to confirm a stop. */
     stopping: computed(() => messages().some((message) => message.role === "assistant" && message.run.state === "cancelling")),
-    ready: computed(() => online() && !selected().body && !selected().binnedUntil && state().channel.state === "verified" && Boolean(selectedModel())),
+    ready,
   };
 }

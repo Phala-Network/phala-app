@@ -10,12 +10,12 @@ const targets = JSON.parse(await readFile(path.join(import.meta.dirname, "featur
 const nsh = process.env.NSH_BIN || "nsh";
 
 /** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
-const SHARED = [/^src\/nsh\/ui\//, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//];
+const SHARED = [/^src\/nsh\/(ui\/|theme\.json$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined : /^(src\/nsh\/chat|node_modules\/pdfjs-dist)\//.test(module) ? "chat" : "proxy";
-const STAGED = ".nsh/chat-pilot/";
+const STAGED = ".nsh/chat/";
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 
-execFileSync(process.execPath, ["scripts/stage-chat-pilot.mjs", "--phone"], { cwd: root, stdio: "ignore" });
+execFileSync(process.execPath, ["scripts/stage-chat.mjs"], { cwd: root, stdio: "ignore" });
 const failures = [];
 const { entry: released } = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 if (released !== targets.desktop.entry) failures.push(`releases build ${released}, not the entry checked here`);

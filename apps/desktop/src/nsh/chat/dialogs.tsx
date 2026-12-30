@@ -2,6 +2,7 @@ import { announce, signal } from "nsh";
 import { Button, Field, Sheet } from "../ui";
 import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
+import { deleteDate, overdue } from "./engine/auto-delete";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
 import { withFollowing } from "./engine/tree";
@@ -9,8 +10,10 @@ import type { Conversation, Message } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
-/** The day a chat in the bin is deleted for good. */
-export const binDate = (until: number) => new Date(until).toLocaleDateString(t("language.tag"), { month: "long", day: "numeric" });
+export const dayOf = (time: number) => new Date(time).toLocaleDateString(t("language.tag"), { month: "long", day: "numeric" });
+
+/** The day a chat in the bin is deleted for good. Automatic deletion may come first. */
+export const binDate = ({ binnedUntil, deleteAt }: Conversation) => dayOf(Math.min(binnedUntil ?? Infinity, deleteAt ?? Infinity));
 
 export async function restore(store: ChatStore, id: string) {
   const result = await store.engine.restore(id);
@@ -88,11 +91,26 @@ export async function emptyBin(store: ChatStore) {
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
   const answer = await choose({
-    title: t("delete.allTitle"), description: t("delete.all", { date: binDate(Date.now() + BIN) }), cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: t("delete.all", { date: dayOf(Date.now() + BIN) }), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer === "bin") store.engine.binAll();
   else if (answer === "now") store.removeAll();
+}
+
+/** Asks first when that deletes chats soon. */
+export async function setAutoDelete(store: ChatStore, days: number | undefined) {
+  const now = Date.now();
+  const soon = days ? store.conversations().filter((chat) => overdue(chat, days, now)) : [];
+  if (soon.length && !await confirmed({
+    title: t("auto.confirmTitle", { count: soon.length }), description: t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }),
+    confirm: t("auto.confirm"), cancel: t("common.cancel"),
+  })) return;
+  try {
+    await store.engine.setAutoDelete(days);
+  } catch {
+    notify(t("auto.failed"), "danger");
+  }
 }
 
 async function save(store: ChatStore, name: string, content: string) {

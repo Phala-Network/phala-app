@@ -16,17 +16,20 @@ const shell = (command) => adb("shell", command);
 const mock = async (path, method = "GET") => (await fetch(`http://127.0.0.1:${PORT}/mock/${path}`, { method })).text();
 
 let steps = [];
-const log = spawn("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], { stdio: ["ignore", "pipe", "inherit"] });
-let rest = "";
-log.stdout.setEncoding("utf8").on("data", (text) => {
-  const lines = (rest + text).split("\n");
-  rest = lines.pop();
-  for (const line of lines) {
-    console.log(`  ${line}`);
-    const at = line.indexOf("probe {");
-    if (at >= 0) steps.push(JSON.parse(line.slice(at + 6)));
-  }
-});
+function readLog() {
+  const log = spawn("adb", ["logcat", "-T", "1", "-v", "raw", "-s", "nsh"], { stdio: ["ignore", "pipe", "inherit"] });
+  let rest = "";
+  log.stdout.setEncoding("utf8").on("data", (text) => {
+    const lines = (rest + text).split("\n");
+    rest = lines.pop();
+    for (const line of lines) {
+      console.log(`  ${line}`);
+      const at = line.indexOf("probe {");
+      if (at >= 0) steps.push(JSON.parse(line.slice(at + 6)));
+    }
+  });
+  return log;
+}
 
 async function until(matches, seconds = 45) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) {
@@ -51,10 +54,13 @@ async function test(name, work) {
   console.log(`ok: ${name} (${Date.now() - started} ms)`);
 }
 
+let log;
 const server = spawn(service, [`127.0.0.1:${PORT}`], { stdio: "inherit" });
 try {
+  // Restarts adb on the device, which ends whatever used it.
   adb("root");
   adb("wait-for-device");
+  log = readLog();
   adb("reverse", `tcp:${PORT}`, `tcp:${PORT}`);
   adb("install", "-r", apk);
   let key;
@@ -141,7 +147,10 @@ try {
     assert.deepEqual([foreign.before, foreign.after], ["lost", "lost"]);
   });
   console.log("\nall passed");
+} catch (error) {
+  console.log(adb("logcat", "-d", "-b", "crash,main", "-t", "150", "*:W"));
+  throw error;
 } finally {
-  log.kill();
+  log?.kill();
   server.kill();
 }

@@ -43,8 +43,10 @@ impl Sample {
 /// Opens the contract's samples, which libsodium sealed
 /// (`services/chat/fixtures/sealed.json`), and refuses them elsewhere.
 pub fn replay_samples() -> Result<(), String> {
-    let samples: Samples = serde_json::from_str(include_str!("../tests/fixtures/sealed.json"))
-        .map_err(|error| error.to_string())?;
+    let samples: Samples = serde_json::from_str(include_str!(
+        "../../../../../services/chat/fixtures/sealed.json"
+    ))
+    .map_err(|error| error.to_string())?;
     let bytes = |text: &str| {
         BASE64_STANDARD
             .decode(text)

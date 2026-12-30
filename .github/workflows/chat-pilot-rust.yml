@@ -1,0 +1,54 @@
+# Temporary: do the verifier crates and the TLS client compile for phones?
+name: Chat pilot Rust
+
+on:
+  push:
+    branches: [feat/chat-pilot]
+    paths: [.github/workflows/chat-pilot-rust.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-ios, os: macos-15 }
+          - { target: aarch64-linux-android, os: ubuntu-24.04 }
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Write the probe crate
+        run: |
+          mkdir -p probe/src && cd probe
+          cat > Cargo.toml <<'TOML'
+          [package]
+          name = "verifier-probe"
+          version = "0.0.0"
+          edition = "2021"
+          [lib]
+          crate-type = ["staticlib"]
+          [dependencies]
+          aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+          aci-verify = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+          dcap-qvl = { version = "0.7.0", default-features = false, features = ["std", "report", "rustcrypto"] }
+          reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "stream"] }
+          rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+          TOML
+          echo 'pub use {aci_protocol, aci_verify, dcap_qvl, reqwest, rustls};' > src/lib.rs
+      - name: Build for the phone
+        working-directory: probe
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang" CXX_aarch64_linux_android="$bin/aarch64-linux-android24-clang++"
+            export AR_aarch64_linux_android="$bin/llvm-ar" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
+            export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          fi
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          cargo +stable build --release --target ${{ matrix.target }}
+          ls -l target/${{ matrix.target }}/release/*.a
+          cargo +stable tree --target ${{ matrix.target }} -e normal -i ring || true

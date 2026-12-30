@@ -6,7 +6,7 @@ use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::Writer;
+use super::{Writer, cost, take_time};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -15,6 +15,8 @@ pub const RECORD_LIMIT: usize = 1024 * 1024;
 pub const RECORD_CONTENT_LIMIT: usize = RECORD_LIMIT - OVERHEAD;
 pub const BLOB_LIMIT: usize = 10 * 1024 * 1024;
 
+/// How many chats a vault may hold, with the markers of those deleted.
+const CHATS: i64 = 20_000;
 const CHANGES_PAGE: usize = 500;
 const CHANGES_BYTES: i64 = 8 * 1024 * 1024;
 
@@ -202,6 +204,13 @@ impl Writer {
             Some(_) => return Err(ErrorKind::Conflict.into()),
             None => {}
         }
+        let chats: i64 = sqlx::query_scalar("select count(*) from chats where vault_id = $1")
+            .bind(self.vault)
+            .fetch_one(&mut *self.tx)
+            .await?;
+        if chats >= CHATS {
+            return Err(ErrorKind::StorageFull.into());
+        }
         self.store_bytes(wrapped_key.len() as i64)?;
         let seq = self.next_seq();
         sqlx::query("insert into chats (vault_id, id, wrapped_key, key_version, seq) values ($1, $2, $3, $4, $5)")
@@ -237,6 +246,7 @@ impl Writer {
         if self.require_chat(id).await.is_err() {
             return Ok(());
         }
+        take_time(&mut self.tx).await?;
         sqlx::query("update runs set state = 'stopped', ended_at = now() where vault_id = $1 and chat_id = $2 and state = 'running'")
             .bind(self.vault)
             .bind(id)
@@ -245,11 +255,11 @@ impl Writer {
         for (delete, measure) in [
             (
                 "delete from records where vault_id = $1 and chat_id = $2",
-                "select coalesce(sum(octet_length(ciphertext)), 0)::bigint from records where vault_id = $1 and chat_id = $2",
+                "select coalesce(sum(greatest(octet_length(ciphertext), 4096)), 0)::bigint from records where vault_id = $1 and chat_id = $2",
             ),
             (
                 "delete from blobs where vault_id = $1 and chat_id = $2",
-                "select coalesce(sum(octet_length(ciphertext)), 0)::bigint from blobs where vault_id = $1 and chat_id = $2",
+                "select coalesce(sum(greatest(octet_length(ciphertext), 4096)), 0)::bigint from blobs where vault_id = $1 and chat_id = $2",
             ),
             (
                 "update chats set wrapped_key = null, deleted_at = now() where vault_id = $1 and id = $2",
@@ -316,13 +326,13 @@ impl Writer {
             return Err(ErrorKind::Busy.into());
         }
         let current = self.record(chat, id).await?;
-        let (stored, size) = current
-            .as_ref()
-            .map_or((0, 0), |record| (record.revision, record.ciphertext.len()));
+        let (stored, replaced) = current.as_ref().map_or((0, 0), |record| {
+            (record.revision, cost(record.ciphertext.len()))
+        });
         if revision != stored + 1 {
             return Err(conflict(current));
         }
-        self.store_bytes(ciphertext.len() as i64 - size as i64)?;
+        self.store_bytes(cost(ciphertext.len()) - replaced)?;
         self.put_record(chat, id, revision, ciphertext).await
     }
 
@@ -334,12 +344,12 @@ impl Writer {
         id: Uuid,
         stored: i64,
         ciphertext: &[u8],
-        replaced: usize,
+        replaced: i64,
     ) -> Result<()> {
         if ciphertext.len() > RECORD_LIMIT {
             return Err(ErrorKind::TooLarge.into());
         }
-        self.stored_bytes += ciphertext.len() as i64 - replaced as i64;
+        self.stored_bytes += cost(ciphertext.len()) - replaced;
         self.put_record(chat, id, stored + 1, ciphertext).await
     }
 
@@ -390,7 +400,7 @@ impl Writer {
             Some(_) => return Err(ErrorKind::Conflict.into()),
             None => {}
         }
-        self.store_bytes(ciphertext.len() as i64)?;
+        self.store_bytes(cost(ciphertext.len()))?;
         sqlx::query(
             "insert into blobs (vault_id, chat_id, id, ciphertext) values ($1, $2, $3, $4)",
         )
@@ -405,7 +415,7 @@ impl Writer {
 
     pub async fn delete_blob(&mut self, chat: Uuid, id: Uuid) -> Result<()> {
         let freed: Option<i32> = sqlx::query_scalar(
-            "delete from blobs where vault_id = $1 and chat_id = $2 and id = $3 returning octet_length(ciphertext)",
+            "delete from blobs where vault_id = $1 and chat_id = $2 and id = $3 returning greatest(octet_length(ciphertext), 4096)",
         )
         .bind(self.vault)
         .bind(chat)
@@ -420,5 +430,32 @@ pub fn conflict(current: Option<Record>) -> Error {
     Error {
         current: current.map(Box::new),
         ..ErrorKind::Conflict.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::a_vault;
+
+    #[sqlx::test]
+    async fn a_vault_holds_so_many_chats(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        // Most of them deleted: their markers count.
+        sqlx::query(
+            "insert into chats (vault_id, id, key_version, seq, deleted_at)
+             select $1, gen_random_uuid(), 1, 0, now() from generate_series(2, $2::bigint)",
+        )
+        .bind(vault)
+        .bind(CHATS)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        let last = Uuid::now_v7();
+        writer.create_chat(last, b"wrapped", 1).await.unwrap();
+        let refused = writer.create_chat(Uuid::now_v7(), b"wrapped", 1).await;
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::StorageFull);
+        writer.create_chat(last, b"wrapped", 1).await.unwrap();
     }
 }

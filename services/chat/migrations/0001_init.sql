@@ -33,7 +33,6 @@ create table people (
 create table key_wraps (
   vault_id uuid not null references vaults on delete cascade,
   id uuid not null,
-  key_version int not null,
   kind text not null check (kind in ('passkey', 'recovery')),
   wrapped text not null,
   removal_verifier text not null,
@@ -96,3 +95,4 @@ create table runs (
 create unique index runs_one_per_chat on runs (vault_id, chat_id) where state = 'running';
 create index runs_running on runs (instance) where state = 'running';
 create index runs_created on runs (created_at);
+create index runs_recent on runs (vault_id, created_at);

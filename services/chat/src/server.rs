@@ -1,0 +1,103 @@
+//! The connections. Anybody may open one, so each holds little, and none stays
+//! whose other side does not read or does not say what it wants.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
+use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+use tokio::time::sleep;
+use tokio_io_timeout::TimeoutStream;
+
+const CONNECTIONS: usize = 4096;
+/// What is kept of a connection's bytes, in each direction.
+const BUFFER: usize = 32 * 1024;
+const HEADER_TIME: Duration = Duration::from_secs(60);
+/// How long the other side may take nothing of what is sent to it.
+const SILENCE: Duration = Duration::from_secs(20);
+
+/// Serves everybody who connects, for good.
+pub async fn serve(listener: TcpListener, router: Router) {
+    serve_with(listener, router, CONNECTIONS, SILENCE).await;
+}
+
+async fn serve_with(listener: TcpListener, router: Router, connections: usize, silence: Duration) {
+    let places = Arc::new(Semaphore::new(connections));
+    while let Ok(place) = places.clone().acquire_owned().await {
+        let Ok((stream, _)) = listener.accept().await else {
+            // Such as too many open files. That passes.
+            sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let mut stream = TimeoutStream::new(stream);
+        stream.set_write_timeout(Some(silence));
+        let service = TowerToHyperService::new(router.clone());
+        tokio::spawn(async move {
+            let _place = place;
+            // It ends in an error when the other side leaves or is too slow.
+            let _ = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(HEADER_TIME)
+                .max_buf_size(BUFFER)
+                .serve_connection(TokioIo::new(Box::pin(stream)), service)
+                .await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, Bytes};
+    use axum::routing::get;
+    use futures_util::{StreamExt, stream};
+    use std::convert::Infallible;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
+    #[tokio::test]
+    async fn who_reads_nothing_is_dropped_and_makes_place() {
+        let held = Arc::new(());
+        let answer = held.clone();
+        let router = Router::new()
+            .route(
+                "/large",
+                get(async move || {
+                    let piece = Ok::<_, Infallible>(Bytes::from(vec![0; 64 * 1024]));
+                    Body::from_stream(stream::repeat(piece).map(move |piece| {
+                        let _held = &answer;
+                        piece
+                    }))
+                }),
+            )
+            .route("/small", get("small"));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(serve_with(listener, router, 1, Duration::from_millis(300)));
+
+        let mut idle = TcpStream::connect(address).await.unwrap();
+        idle.write_all(b"GET /large HTTP/1.1\r\nhost: here\r\n\r\n")
+            .await
+            .unwrap();
+        while Arc::strong_count(&held) < 3 {
+            sleep(Duration::from_millis(5)).await;
+        }
+        // The only place is taken until the reader has been silent for too long.
+        let mut next = TcpStream::connect(address).await.unwrap();
+        next.write_all(b"GET /small HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut read = String::new();
+        let reading = next.read_to_string(&mut read);
+        tokio::time::timeout(Duration::from_secs(5), reading)
+            .await
+            .expect("the silent reader is dropped")
+            .unwrap();
+        assert!(read.ends_with("small"), "{read}");
+        assert_eq!(Arc::strong_count(&held), 2, "the answer is gone");
+    }
+}

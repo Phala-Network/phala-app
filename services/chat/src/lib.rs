@@ -8,6 +8,7 @@
 compile_error!("`stand-ins` skips a check of the hardware: it is for tests only");
 
 mod access;
+mod answer;
 mod crypto;
 mod error;
 mod gateway;
@@ -16,12 +17,14 @@ mod issuer;
 mod job;
 mod link;
 mod ohttp;
+mod people;
 mod proof;
 mod registry;
 mod reply;
 mod request;
 mod routes;
 mod runs;
+mod server;
 mod store;
 mod title;
 
@@ -33,7 +36,7 @@ pub use aci_client::aci::types::SourceProvenance;
 pub use aci_client::aci::verifier::GatewayRelease;
 use aci_ohttp::OhttpGatewayKey;
 use axum::{Router, http::HeaderValue};
-use sqlx::{PgPool, postgres::PgListener};
+use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
@@ -43,6 +46,7 @@ use zeroize::Zeroizing;
 pub use guest::GuestError;
 pub use issuer::{IssuerConfig, IssuerKind};
 pub use link::QuoteCheck;
+pub use server::serve;
 
 pub struct Config {
     /// This instance's public address. One process at a time uses it.
@@ -89,7 +93,7 @@ impl Default for Timing {
 pub enum StartError {
     #[error("the database could not be prepared")]
     Migrate(#[from] sqlx::migrate::MigrateError),
-    #[error("the database could not be reached")]
+    #[error("the database could not be reached, or did not prove itself")]
     Database(#[from] sqlx::Error),
     #[error("the HTTP client could not be made")]
     Http(#[from] reqwest::Error),
@@ -112,9 +116,12 @@ struct App(Arc<State>);
 
 struct State {
     config: Config,
-    pool: PgPool,
+    database: store::Database,
     issuers: Vec<Arc<issuer::Issuer>>,
+    people: people::People,
     registry: registry::Registry,
+    /// What answers on their way may hold.
+    answers: people::Budget,
     /// Vaults that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
 }
@@ -130,7 +137,7 @@ impl std::ops::Deref for App {
 #[cfg(test)]
 impl App {
     /// An instance without issuers, HTTP or background work.
-    fn idle(pool: PgPool, timing: Timing) -> Self {
+    fn idle(pool: sqlx::PgPool, timing: Timing) -> Self {
         Self(Arc::new(State {
             config: Config {
                 instance: "here".into(),
@@ -143,22 +150,27 @@ impl App {
                 origins: Vec::new(),
                 timing,
             },
-            pool,
+            database: store::Database::new((*pool.connect_options()).clone()),
             issuers: Vec::new(),
+            people: people::People::default(),
             registry: registry::Registry::default(),
+            answers: people::Budget::new(answer::ANSWER_BYTES),
             changed: broadcast::channel(1).0,
         }))
     }
 }
 
-/// Starts an instance and returns its router. The sealing key is made here, is
+/// Starts an instance and returns its router, for `serve`. The sealing key is made here, is
 /// held in memory only, and is gone with the process.
-pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartError> {
+pub async fn start(mut config: Config, database: PgConnectOptions) -> Result<Router, StartError> {
     if config.source.is_unknown() || config.releases.is_empty() {
         return Err(StartError::Incomplete);
     }
-    store::MIGRATOR.run(&pool).await?;
-    store::interrupt_instance(&pool, &config.instance)
+    let database = store::Database::new(database);
+    // Whether it can be reached at all.
+    drop(database.upkeep.acquire().await?);
+    store::MIGRATOR.run(&database.upkeep).await?;
+    store::interrupt_instance(&database.leases, &config.instance)
         .await
         .map_err(|_| StartError::Runs)?;
     let mut seed = Zeroizing::new([0; 32]);
@@ -188,11 +200,13 @@ pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartErro
     let app = App(Arc::new(State {
         config,
         issuers,
+        people: people::People::default(),
         registry: registry::Registry::default(),
+        answers: people::Budget::new(answer::ANSWER_BYTES),
         changed: broadcast::channel(1024).0,
-        pool,
+        database,
     }));
-    let mut listener = PgListener::connect_with(&app.pool).await?;
+    let mut listener = PgListener::connect_with(&app.database.leases).await?;
     listener.listen(store::CHANGED).await?;
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
@@ -241,8 +255,8 @@ async fn purge(app: App) {
     let mut tick = interval(Duration::from_secs(60 * 60));
     loop {
         tick.tick().await;
-        let _ = store::purge(&app.pool).await;
-        if let Ok((many_vaults, at_the_limit)) = store::unusual_people(&app.pool).await {
+        let _ = store::purge(&app.database.upkeep).await;
+        if let Ok((many_vaults, at_the_limit)) = store::unusual_people(&app.database.upkeep).await {
             tracing::info!(many_vaults, at_the_limit, "people");
         }
     }

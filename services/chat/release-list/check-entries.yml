@@ -1,0 +1,35 @@
+# For .github/workflows/ of the list's repository, where main requires this check.
+# Clients refuse the whole list for one entry that they do not understand.
+name: Entries
+
+on:
+  push:
+    branches: ['sign/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  entries:
+    name: Clients understand every entry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: list
+          persist-credentials: false
+      # At the commit of the oldest client in use, set when the list is made.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Phala-Network/phala-app
+          ref: COMMIT
+          path: app
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+      - run: mkdir -p list/targets
+      - run: cargo run --locked -p aci-client --example release_entries -- "$GITHUB_WORKSPACE/list/targets"
+        working-directory: app/apps/desktop

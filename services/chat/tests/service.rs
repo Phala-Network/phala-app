@@ -1674,6 +1674,10 @@ async fn only_releases_on_a_list_that_holds_are_accepted(pool: PgPool) {
         ..Edition::default()
     });
     assert_eq!(models().await, 200);
+    // The host is down when an instance starts: the saved list bridges that.
+    let files = std::mem::take(&mut *host.files.lock().unwrap());
+    assert_eq!(models().await, 200);
+    *host.files.lock().unwrap() = files;
     // Withdrawn.
     host.publish(Edition {
         version: 3,

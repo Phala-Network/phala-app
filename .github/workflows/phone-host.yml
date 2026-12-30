@@ -6,6 +6,7 @@ on:
     paths: &paths
       - .github/workflows/phone-host.yml
       - apps/desktop/chat-channel/**
+      - apps/desktop/chat-recorder/**
       - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**
       - apps/desktop/phone/**
@@ -110,7 +111,7 @@ jobs:
       - name: Package
         run: |
           rm -f ~/.android/debug.keystore
-          nsh package "$APP" --target android --abi x86_64 --out "$RUNNER_TEMP/out"
+          (cd "$APP" && nsh package . --target android --abi x86_64 --out "$RUNNER_TEMP/out")
           cp "$(find "$RUNNER_TEMP/out" -name '*.apk')" "$RUNNER_TEMP/app.apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/app.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
       # Before the emulator, so that a failing test does not lose a long build.
@@ -158,5 +159,5 @@ jobs:
       - name: Package the probe app
         run: |
           cp channel.ts files.ts storage.ts probe/
-          nsh package probe --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk"
+          (cd probe && nsh package . --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk")
           unzip -lv "$(find "$RUNNER_TEMP/apk" -name '*.apk')" | grep -E 'lib/|files$'

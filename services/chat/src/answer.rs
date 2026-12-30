@@ -1,12 +1,13 @@
 //! Large answers on their way. Each is counted until it is sent, because its
 //! reader says how long that takes.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::{
     body::{Body, HttpBody},
     extract::{Request, State},
+    http::{HeaderValue, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -15,8 +16,8 @@ use hyper::body::Frame;
 use tokio::time::Instant;
 
 use crate::App;
+use crate::allowances::{Allowance, Rooms};
 use crate::error::{Error, ErrorKind, Result};
-use crate::people::{Budget, Person, Room};
 
 /// What the answers of an instance may hold.
 pub const ANSWER_BYTES: usize = 1024 * 1024 * 1024;
@@ -24,15 +25,43 @@ pub const ANSWER_BYTES: usize = 1024 * 1024 * 1024;
 const SMALL: usize = 64 * 1024;
 /// It is sealed and sent in pieces of this size, so that only one is held twice.
 const PIECE: usize = 64 * 1024;
+const EVENTS: HeaderValue = HeaderValue::from_static("text/event-stream");
 const SEND_TIME: Duration = Duration::from_secs(5 * 60);
 
-/// Filled in by whoever finds out who asks.
+/// Filled in by whoever finds out who asks, and how much.
 #[derive(Clone, Default)]
-pub struct Asker(Arc<OnceLock<Arc<Person>>>);
+pub struct Asker(Arc<Mutex<Asked>>);
+
+#[derive(Default)]
+struct Asked {
+    allowance: Option<Arc<Allowance>>,
+    rooms: Option<Rooms>,
+}
 
 impl Asker {
-    pub fn is(&self, person: &Arc<Person>) {
-        let _ = self.0.set(person.clone());
+    fn asked(&self) -> MutexGuard<'_, Asked> {
+        self.0.lock().expect("the asker's lock is never poisoned")
+    }
+
+    pub fn is(&self, allowance: &Arc<Allowance>) {
+        self.asked().allowance = Some(allowance.clone());
+    }
+
+    /// Takes the room for a large answer. Asked before one is read from the
+    /// database, so that what cannot be sent is not read.
+    pub fn make_room(&self, app: &App, bytes: usize) -> Result<()> {
+        let mut asked = self.asked();
+        // Every request that reads something large comes from somebody known.
+        let allowance = asked.allowance.clone().ok_or(ErrorKind::Service)?;
+        let take = |bytes| Rooms::take(&allowance.answer_bytes, &app.answers, bytes);
+        match &mut asked.rooms {
+            Some(rooms) => match rooms.missing(bytes) {
+                0 => rooms.shrink(bytes),
+                missing => rooms.grow(take(missing)?),
+            },
+            none => *none = Some(take(bytes)?),
+        }
+        Ok(())
     }
 }
 
@@ -40,33 +69,26 @@ pub async fn count(State(app): State<App>, mut request: Request, next: Next) -> 
     let asker = Asker::default();
     request.extensions_mut().insert(asker.clone());
     let response = next.run(request).await;
-    // A stream of events has no size, and is counted as a follower.
-    let size = response.body().size_hint().exact().unwrap_or(0) as usize;
-    let (true, Some(person)) = (size > SMALL, asker.0.get()) else {
+    // It has no size, and is counted as a follower.
+    if response.headers().get(header::CONTENT_TYPE) == Some(&EVENTS) {
         return response;
-    };
-    match rooms(person.clone(), &app.answers, size) {
-        Ok(rooms) => response.map(|body| slowly(body, rooms)),
+    }
+    let size = response.body().size_hint().exact().unwrap_or(u64::MAX);
+    if size <= SMALL as u64 {
+        return response;
+    }
+    match asker.make_room(&app, size as usize) {
+        Ok(()) => response.map(|body| slowly(body, asker)),
         Err(error) => error.into_response(),
     }
 }
 
-type Rooms = (Room, Room, Arc<Person>);
-
-fn rooms(person: Arc<Person>, answers: &Budget, size: usize) -> Result<Rooms> {
-    let full = |kind| Error::from(kind).retry_after(5);
-    let own = person.answer_bytes.take(size);
-    let own = own.ok_or_else(|| full(ErrorKind::RateLimit))?;
-    let shared = answers.take(size).ok_or_else(|| full(ErrorKind::Service))?;
-    Ok((own, shared, person))
-}
-
 /// Passes a body on in pieces and gives its room back at the end, which comes
 /// early if the reader is too slow.
-fn slowly(mut body: Body, rooms: Rooms) -> Body {
+fn slowly(mut body: Body, asker: Asker) -> Body {
     let until = Instant::now() + SEND_TIME;
     Body::from_stream(async_stream::stream! {
-        let _rooms = rooms;
+        let _asker = asker;
         while let Some(frame) = body.frame().await {
             let mut data = match frame.map(Frame::into_data) {
                 Ok(Ok(data)) => data,
@@ -90,39 +112,39 @@ fn slowly(mut body: Body, rooms: Rooms) -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Timing;
+    use sqlx::PgPool;
 
     const MIB: usize = 1024 * 1024;
 
-    #[tokio::test(start_paused = true)]
-    async fn an_answer_is_counted_until_it_is_sent() {
-        let answers = Budget::new(200 * MIB);
-        let (alice, bob) = (Arc::<Person>::default(), Arc::<Person>::default());
-        let send = |person: &Arc<Person>| {
-            let rooms = rooms(person.clone(), &answers, 40 * MIB).map_err(|error| error.kind)?;
-            Ok(slowly(Body::from(vec![7; MIB]), rooms))
+    #[sqlx::test(migrations = false)]
+    async fn an_answer_is_counted_until_it_is_sent(pool: PgPool) {
+        let app = App::idle(pool, Timing::default());
+        let (alice, bob) = (Arc::<Allowance>::default(), Arc::<Allowance>::default());
+        let send = |allowance: &Arc<Allowance>, bytes: usize| {
+            let asker = Asker::default();
+            asker.is(allowance);
+            asker.make_room(&app, 40 * MIB)?;
+            // What is known of the size before it is read need not be exact.
+            asker.make_room(&app, bytes)?;
+            Ok::<_, Error>(slowly(Body::from(vec![7; MIB]), asker))
         };
         // Alice reads nothing of what she asked for, and gets no more.
-        let mut unread: Vec<Body> = (0..3).map(|_| send(&alice).unwrap()).collect();
-        assert_eq!(send(&alice).err(), Some(ErrorKind::RateLimit));
-        let whole = send(&bob).unwrap().collect().await.unwrap().to_bytes();
+        let mut unread: Vec<Body> = (0..2).map(|_| send(&alice, 50 * MIB).unwrap()).collect();
+        let refused = send(&alice, 30 * MIB).err().unwrap();
+        assert_eq!(refused.kind, ErrorKind::RateLimit);
+        let small = send(&alice, 20 * MIB).err().unwrap();
+        assert_eq!(small.kind, ErrorKind::RateLimit);
+        let whole = send(&bob, MIB).unwrap().collect().await.unwrap().to_bytes();
         assert_eq!(whole, vec![7; MIB]);
-        let _others: Vec<Body> = (0..2).map(|_| send(&bob).unwrap()).collect();
-        assert_eq!(send(&bob).err(), Some(ErrorKind::Service));
         // One that is read too slowly ends before its end.
+        tokio::time::pause();
         let mut slow = unread.remove(0);
-        assert_eq!(
-            slow.frame()
-                .await
-                .unwrap()
-                .unwrap()
-                .into_data()
-                .unwrap()
-                .len(),
-            PIECE
-        );
+        let first = slow.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(first.len(), PIECE);
         tokio::time::advance(SEND_TIME + Duration::from_secs(1)).await;
         assert!(slow.frame().await.unwrap().is_err());
         assert!(slow.frame().await.is_none());
-        assert!(send(&alice).is_ok());
+        assert!(send(&alice, 50 * MIB).is_ok());
     }
 }

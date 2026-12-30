@@ -196,7 +196,12 @@ async fn an_erased_message_leaves_nothing_behind(pool: PgPool) {
     assert_eq!(chat.stored(&device, answered.question).await["revision"], 1);
     assert_eq!(device.get(&image).await.status, 200);
 
+    let seen = cursor(&device).await;
     assert_eq!(erase(&device, chat, &wanted).await.status, 204);
+    // A device that follows only the list of chats learns of it.
+    let news = format!("/v1/changes?after={seen}&summaries=true");
+    let news = device.get(&news).await.json().await;
+    assert_eq!(news["chats"][0]["id"], json!(chat.id));
     assert_eq!(
         chat.read(&device, answered.question).await,
         json!({ "erased": true })

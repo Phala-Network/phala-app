@@ -25,8 +25,8 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 use tower_http::cors::CorsLayer;
 
+use crate::allowances::{Budget, Room};
 use crate::error::{Error, ErrorKind};
-use crate::people::{Budget, Room};
 use crate::proof::Proof;
 use crate::routes::REQUEST_LIMIT;
 use crate::{App, routes};
@@ -265,13 +265,14 @@ impl Outside {
 }
 
 /// Whether a Binary HTTP request (RFC 9292) has no more fields than it may. They
-/// are counted without building them. What is no such request is left to its parser.
+/// are counted without building them.
 fn has_few_fields(plain: &[u8]) -> bool {
     let mut rest = Message(plain);
     let known_length = match rest.number() {
         Some(0) => true,
         Some(2) => false,
-        _ => return true,
+        // A response, or nothing that could be told.
+        _ => return false,
     };
     let mut counted = (0, 0);
     let mut walk = || {
@@ -436,6 +437,10 @@ mod tests {
             assert!(!few(FIELDS, 1, 1).0);
             assert_eq!(few(2, 0, FIELD_BYTES / 2), (false, false));
         }
-        assert!(has_few_fields(b""));
+        // Of a response the parser would build every field before it is refused.
+        for framing in [1, 3, 4] {
+            assert!(!has_few_fields(&[framing, 0]));
+        }
+        assert!(!has_few_fields(b""));
     }
 }

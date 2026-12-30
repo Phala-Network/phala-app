@@ -17,6 +17,14 @@ outputs:
 runs:
   using: composite
   steps:
+    # An uncached desktop build fills a Linux runner's disk. Remove preinstalled
+    # SDKs that no desktop job uses.
+    - name: Free disk space
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h /
     - id: channel
       name: Read desktop Rust channel
       shell: bash

@@ -1,6 +1,6 @@
 import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
-import { noticeAbove, notify } from "../ui/Notifications";
+import { noticeAbove, noticeField, notify } from "../ui/Notifications";
 import { AccountMenu } from "./Account";
 import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
@@ -89,7 +89,10 @@ export function ChatPage(props: {
 
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
-  cleanup(() => noticeAbove.set(0));
+  /** After something that took the focused button away. On a phone it would bring up the keyboard. */
+  const backToMessage = () => { if (platform.desktop) focusMessage(); };
+  noticeField.focus = backToMessage;
+  cleanup(() => { noticeAbove.set(0); noticeField.focus = undefined; });
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   cleanup(store.incoming?.(({ text, files }) => {
@@ -177,16 +180,16 @@ export function ChatPage(props: {
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<Welcome store={store} onProject={(current) => project.set({ project: current })} suggestions={props.suggestions ?? []} sample={props.sample} />}>
+          <If when={written()} else={<Welcome store={store} onProject={(current) => project.set({ project: current })} onAsk={(text) => { store.engine.send({ text }, store.model()); backToMessage(); }} suggestions={props.suggestions ?? []} sample={props.sample} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} places={places} onFind={(open) => { find = open; }} onFindEnd={() => { if (platform.desktop) focusMessage(); }} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} places={places} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); },
+              retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); },
               chooseModel: choosing.set,
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
-              resume: (reply) => store.engine.resume(reply.id),
+              resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
               quote: (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
@@ -197,7 +200,7 @@ export function ChatPage(props: {
                 announce(t("branch.done"));
                 focusMessage();
               },
-              remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) endEditing(); }),
+              remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) { endEditing(); backToMessage(); } }),
               openBilling: () => void props.accounts.openBilling(),
             }} />
             </If>
@@ -262,7 +265,7 @@ function Unread(props: { failed: boolean; onRetry: () => void }) {
   );
 }
 
-function Welcome(props: { store: ChatStore; onProject: (project: Project) => void; suggestions: readonly string[]; sample?: string }) {
+function Welcome(props: { store: ChatStore; onProject: (project: Project) => void; onAsk: (text: string) => void; suggestions: readonly string[]; sample?: string }) {
   const explaining = signal(false);
   const temporary = () => Boolean(props.store.selected().temporary);
   const project = () => props.store.project();
@@ -283,7 +286,7 @@ function Welcome(props: { store: ChatStore; onProject: (project: Project) => voi
           <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">
             <Each of={props.suggestions}>
               {(suggestion) => (
-                <PressTarget disabled={!props.store.ready()} onPress={() => props.store.engine.send({ text: suggestion() }, props.store.model())}
+                <PressTarget disabled={!props.store.ready()} onPress={() => props.onAsk(suggestion())}
                   class="min-h-(--height-button) pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-2xl border border-border bg-card px-3 py-1.5 shadow-xs hover:bg-accent disabled:opacity-50">
                   <Text class="text-sm font-medium text-foreground">{suggestion()}</Text>
                 </PressTarget>

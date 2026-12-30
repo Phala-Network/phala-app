@@ -67,7 +67,7 @@ export function ChatLayout(props: {
       }>
         <View class="min-h-0 flex-1 flex-row">
           <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 border-r border-border">{props.list()}</View>
-          <View class="min-w-0 flex-1 bg-background">
+          <View role="region" accessibilityLabel={props.title} class="min-w-0 flex-1 bg-background">
             <Bar>{props.heading()}{props.trailing()}</Bar>
             {props.chat()}
           </View>

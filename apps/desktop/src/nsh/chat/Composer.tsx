@@ -114,6 +114,8 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     },
   });
   const attachments = () => props.editing?.attachments ?? store.unsent.draft().attachments;
+  /** After something that took the focused button away. On a phone it would bring up the keyboard. */
+  const refocus = () => { if (platform.desktop) input?.focus(); };
   const remove = (id: string) => {
     problems.set([]);
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
@@ -162,7 +164,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pb-3 pt-1">
       <If when={!cramped()}>
-        <Blocker store={store} attachments={attachments()} />
+        <Blocker store={store} attachments={attachments()} onDone={refocus} />
         <Queue store={store} />
       </If>
       <View class="gap-1 rounded-3xl border border-input bg-card p-1.5 shadow-xs" classList={{ "border-dashed": Boolean(store.selected().temporary) }}>
@@ -175,7 +177,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
         <If when={!cramped() && attachments().length + reading().length}>
           <Scroll horizontal keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
-              {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => remove(item().id)}
+              {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => { remove(item().id); refocus(); }}
                 onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />}
             </Each>
             <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
@@ -215,7 +217,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
             </ActionMenu>
           </If>
           <If when={searches() && !props.editing}>
-            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => store.engine.setSearch(false)}
+            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }}
               class="h-9 min-w-9 pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-full bg-success/10 px-2.5 hover:bg-success/20">
               <Icon source={icons.globe} color={toneColor("success")} />
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
@@ -224,7 +226,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
           <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>
           <If when={store.streaming() && !props.editing?.queued}>
-            <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); }} />
+            <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); refocus(); }} />
           </If>
           <If when={!store.streaming() || written()}>
             <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
@@ -237,7 +239,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
 }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
-function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }) {
+function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onDone: () => void }) {
   const { store } = props;
   // Said until it was read once on this device, and always in the settings.
   const told = signal(true);
@@ -267,7 +269,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }
           classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning", "border-border bg-card": current().tone === "neutral" }}>
           <Icon source={current().icon} color={toneColor(current().tone)} />
           <Text class="min-w-0 flex-1 basis-48 text-sm leading-5 text-foreground">{current().text}</Text>
-          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => current().act ? current().act!() : void store.connect()} />}</If>
+          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => { if (current().act) current().act!(); else void store.connect(); props.onDone(); }} />}</If>
         </View>
       )}
     </If>

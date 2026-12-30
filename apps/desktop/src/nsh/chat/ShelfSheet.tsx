@@ -1,5 +1,5 @@
 import { Text, View, type JSX } from "nsh";
-import { Button, IconButton, icons, Muted, PressTarget, Sheet } from "../ui";
+import { Button, createRows, IconButton, icons, Muted, PressTarget, Sheet } from "../ui";
 import { binDate, deleteForGood, emptyBin, restore } from "./dialogs";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
@@ -17,7 +17,7 @@ export function BinSheet(props: ShelfProps) {
   return (
     <Shelf {...props} title={t("bin.title")} about={t("bin.about")} none={t("bin.none")} chats={store.bin()}
       detail={(chat) => t("bin.until", { date: binDate(chat) })} back={t("bin.restore")} backLabel={({ title }) => t("bin.restoreChat", { title })} onBack={({ id }) => void restore(store, id)}
-      action={(chat) => <IconButton ghost label={t("bin.deleteChat", { title: chat.title })} icon={icons.trash} onPress={() => void deleteForGood(store, chat)} />}
+      action={(chat, onLeave) => <IconButton ghost label={t("bin.deleteChat", { title: chat.title })} icon={icons.trash} onPress={() => void deleteForGood(store, chat, onLeave)} />}
       footer={<Button variant="danger" label={t("bin.empty")} disabled={!store.bin().length} onPress={() => void emptyBin(store)} />} />
   );
 }
@@ -41,9 +41,11 @@ function Shelf(props: ShelfProps & {
   back: string;
   backLabel: (chat: Conversation) => string;
   onBack: (chat: Conversation) => void;
-  action?: (chat: Conversation) => JSX.Element;
+  /** It calls `onLeave` before the chat goes. */
+  action?: (chat: Conversation, onLeave: () => void) => JSX.Element;
   footer?: JSX.Element;
 }) {
+  const rows = createRows(() => props.chats.map(({ id }) => id));
   const open = ({ id }: Conversation) => { props.onChosen(); props.store.engine.select(id); props.onClose(); };
   return (
     <Sheet open title={props.title} onClose={props.onClose} footer={props.footer}>
@@ -53,12 +55,12 @@ function Shelf(props: ShelfProps & {
           <Each of={props.chats} key={({ id }) => id}>
             {(chat) => (
               <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5">
-                <PressTarget accessibilityLabel={t("bin.read", { title: chat().title })} onPress={() => open(chat())} class="min-h-9 min-w-0 flex-1 justify-center gap-0.5 rounded-lg py-1">
+                <PressTarget ref={rows.ref(() => chat().id)} accessibilityLabel={t("bin.read", { title: chat().title })} onPress={() => open(chat())} class="min-h-9 min-w-0 flex-1 justify-center gap-0.5 rounded-lg py-1">
                   <Text class="truncate text-sm text-foreground">{chat().title}</Text>
                   <If when={props.detail}>{(detail) => <Text class="text-xs leading-4 text-muted-foreground">{detail()(chat())}</Text>}</If>
                 </PressTarget>
-                <Button size="sm" label={props.back} accessibilityLabel={props.backLabel(chat())} onPress={() => props.onBack(chat())} />
-                {props.action?.(chat())}
+                <Button size="sm" label={props.back} accessibilityLabel={props.backLabel(chat())} onPress={() => { rows.hold(chat().id); props.onBack(chat()); }} />
+                {props.action?.(chat(), () => rows.hold(chat().id))}
               </View>
             )}
           </Each>

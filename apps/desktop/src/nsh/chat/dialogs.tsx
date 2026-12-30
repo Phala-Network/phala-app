@@ -45,8 +45,10 @@ export function archiveConversations(store: ChatStore, chats: readonly Conversat
   });
 }
 
-export async function deleteForGood(store: ChatStore, { id, title }: Conversation) {
-  if (await confirmed({ title: t("delete.oneTitle"), description: t("delete.one", { title }), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) store.remove(id);
+export async function deleteForGood(store: ChatStore, { id, title }: Conversation, onLeave: () => void) {
+  if (!await confirmed({ title: t("delete.oneTitle"), description: t("delete.one", { title }), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
+  onLeave();
+  store.remove(id);
 }
 
 /** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */

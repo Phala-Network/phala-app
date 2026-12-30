@@ -16,6 +16,8 @@ const notice = signal<{ message: string; tone: NoticeTone; action?: NoticeAction
 const sheetOpen = signal(false);
 /** The height at the bottom of the chat page that a notice must not cover: the message field. */
 export const noticeAbove = signal(0);
+/** Where the focus goes from a notice that is dismissed. */
+export const noticeField: { focus?: () => void } = {};
 
 export function notify(message: string, tone: NoticeTone = "success", action?: NoticeAction) {
   notice.set(message ? { message, tone, action } : undefined);
@@ -30,6 +32,8 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
   }
   const expanded = signal(false);
   const dismiss = () => notify("");
+  /** By one of its buttons, which has the focus. */
+  const close = () => { dismiss(); if (!props.inSheet) noticeField.focus?.(); };
   const current = () => sheetOpen() === Boolean(props.inSheet) ? notice() : undefined;
   effect(() => {
     const shown = current();
@@ -50,8 +54,8 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
               <Scroll class="min-w-0 flex-1 max-h-40">
                 <Text class="text-sm text-foreground">{item().message}</Text>
               </Scroll>
-              <If when={item().action}>{(action) => <Button size="sm" label={action().label} onPress={() => { dismiss(); action().onPress(); }} />}</If>
-              <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={dismiss} />
+              <If when={item().action}>{(action) => <Button size="sm" label={action().label} onPress={() => { close(); action().onPress(); }} />}</If>
+              <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={close} />
             </Toast>
           )}
         </If>

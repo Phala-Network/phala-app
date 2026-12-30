@@ -66,7 +66,7 @@ export function MenuSeparator() {
 /** Text between items: a heading, or what the menu is about. */
 export function MenuText(props: { title: string; detail?: string }) {
   return (
-    <View class="gap-0.5 px-3 py-1.5">
+    <View role="group" class="gap-0.5 px-3 py-1.5">
       <Text class="truncate text-xs font-medium text-muted-foreground">{props.title}</Text>
       <If when={props.detail}><Text class="text-xs text-muted-foreground">{props.detail}</Text></If>
     </View>

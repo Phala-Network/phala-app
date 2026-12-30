@@ -1,4 +1,4 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, signal, Text, View, windowSize } from "nsh";
 import { Command, Dialog } from "nsh/base";
 import { Icon, IconButton, icons } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
@@ -30,7 +30,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         query={query()}
         onQueryChange={({ query: next }) => query.set(next)}
         items={results().map((result) => ({
-          id: rowId(result), label: result.conversation.title, group: query().trim() ? undefined : t("search.recent"),
+          id: rowId(result), label: [result.conversation.title, result.snippet].filter(Boolean).join(", "), group: query().trim() ? undefined : t("search.recent"),
         }))}
         placeholder={t("search.placeholder")}
         accessibilityLabel={t("list.chats")}
@@ -48,15 +48,17 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         searchSuffix={<IconButton ghost size="sm" label={t("common.close")} icon={icons.x} onPress={props.onClose} />}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border pl-4 pr-2"
         searchClass="h-12 min-w-0 flex-1 text-[15px] text-foreground placeholder:text-muted-foreground"
-        listClass="max-h-96 p-2"
+        listClass="p-2"
+        // The field and the room around the dialog stay.
+        listStyle={{ maxHeight: Math.min(384, windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
         itemClass="min-h-10 justify-center rounded-xl px-3 py-2 hover:bg-accent focus:bg-accent"
         renderItem={(entry) => {
-          const snippet = entry.id.slice(entry.id.indexOf(" ") + 1);
+          const result = results().find((current) => rowId(current) === entry.id);
           return (
             <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="truncate text-sm text-foreground">{entry.label}</Text>
-              <If when={snippet}><Text class="truncate text-xs text-muted-foreground">{snippet}</Text></If>
+              <Text class="truncate text-sm text-foreground">{result?.conversation.title}</Text>
+              <If when={result?.snippet}>{(snippet) => <Text class="truncate text-xs text-muted-foreground">{snippet()}</Text>}</If>
             </View>
           );
         }}

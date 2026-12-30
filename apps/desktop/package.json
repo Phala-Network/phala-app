@@ -43,6 +43,7 @@
     "shlex": "3.0.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "@tauri-apps/cli": "2.13.1",
     "@types/node": "26.6.12",

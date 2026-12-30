@@ -43,7 +43,7 @@ export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
   secret?: string;
   /** Another instance than the usual one. */
   instance?: string;
-  /** Never sent again by itself: it would be done, and billed, twice. */
+  /** Never sent again by itself: it would be billed twice, or the second answer has to be read in another way. */
   once?: boolean;
   /** Without one the request has a time limit. */
   signal?: AbortSignal;

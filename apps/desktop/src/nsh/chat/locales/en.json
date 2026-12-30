@@ -626,6 +626,7 @@
   "vault.error.passkeyUnfit": "This passkey cannot protect your chats. Try another one, or use a recovery code.",
   "vault.error.changed": "Your chats were changed on another device. Look again before you go on.",
   "vault.error.limit": "You have started new chats too often today. Try again tomorrow.",
+  "vault.error.deletionUnknown": "No answer came, so it is not known whether your chats were deleted. Check your connection and look again.",
   "vault.error.failed": "That did not work. Check your connection and try again.",
   "demo.vault.new": "First sign-in",
   "demo.vault.locked": "On another device",

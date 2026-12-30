@@ -1,5 +1,5 @@
 import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
 import { notify } from "../ui/Notifications";
 import { Choices } from "../ui/Choices";
 import { AccountMenu } from "./Account";
@@ -12,10 +12,11 @@ import { ConversationMenu } from "./ConversationMenu";
 import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
-import type { AssistantMessage, Conversation, UserMessage } from "./engine/types";
+import type { AssistantMessage, Conversation, Project, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
+import { MoveSheet, projectAbout, ProjectSheet } from "./Projects";
 import { ProtectionSheet } from "./Protection";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
@@ -55,6 +56,9 @@ export function ChatPage(props: {
   const choosing = signal<AssistantMessage | undefined>(undefined);
   const wishing = signal<AssistantMessage | undefined>(undefined);
   const renaming = signal<Conversation | undefined>(undefined);
+  const moving = signal<Conversation | undefined>(undefined);
+  /** The project being changed, or a new one. */
+  const project = signal<{ project?: Project } | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
   const bin = signal(false);
@@ -120,7 +124,7 @@ export function ChatPage(props: {
   });
 
   const list = () => <>
-    <ConversationList store={store} wide={wide()} onRename={rename}
+    <ConversationList store={store} wide={wide()} onRename={rename} onMove={moving.set} onProject={(chosen) => project.set({ project: chosen })}
       onSearch={() => searching.set(true)} onChosen={() => { endEditing(); navigation.openChat(); }} />
     <AccountMenu store={props.accounts} account={props.account} onSettings={() => settings.set(true)}
       onShortcuts={hasKeyboard() ? () => shortcuts.set(true) : undefined} />
@@ -129,13 +133,17 @@ export function ChatPage(props: {
   const heading = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-1.5 pl-2">
       <If when={selected().temporary}><Icon source={icons.messageCircleDashed} muted /></If>
+      <If when={written() ? store.project() : undefined}>{(current) => <>
+        <View role="image" accessibilityLabel={t("project.label", { name: current().name })}><Icon source={icons.folder} muted /></View>
+        <If when={wide()}><Text class="max-w-40 shrink-0 truncate text-sm text-muted-foreground">{current().name}</Text><Icon source={icons.chevronRight} size={12} muted /></If>
+      </>}</If>
       <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
       {isMobileApp && !wide() ? undefined : options()}
     </View>
   );
   const options = () => (
     <If when={written() && !selected().temporary && !selected().binnedUntil}>
-      <ConversationMenu store={store} conversation={selected()} onRename={rename} onFind={() => find?.()} />
+      <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onFind={() => find?.()} />
     </If>
   );
   const trailing = () => <>
@@ -144,7 +152,7 @@ export function ChatPage(props: {
     {isMobileApp && !wide() ? options() : undefined}
     <If when={selected().temporary} else={
       <If when={!written()}>
-        <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create(true)} />
+        <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create({ temporary: true })} />
       </If>
     }>
       <IconButton ghost label={t("page.leaveTemporary")} icon={icons.x} onPress={() => { endEditing(); store.engine.create(); }} />
@@ -156,7 +164,7 @@ export function ChatPage(props: {
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<Welcome store={store} suggestions={props.suggestions ?? []} sample={props.sample} />}>
+          <If when={written()} else={<Welcome store={store} onProject={(current) => project.set({ project: current })} suggestions={props.suggestions ?? []} sample={props.sample} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} places={places} onFind={(open) => { find = open; }} onFindEnd={() => { if (platform.desktop) focusMessage(); }} actions={{
               busy: store.streaming,
@@ -199,6 +207,13 @@ export function ChatPage(props: {
       <ChatLayout wide={wide()} navigation={navigation} title={title()} unread={store.unread()} list={list} chat={chat} heading={heading} trailing={trailing} />
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
+      <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
+      <If when={project()}>
+        {(shown) => (
+          <ProjectSheet store={store} project={shown().project} onClose={() => project.set(undefined)}
+            onSaved={({ id }) => { if (!shown().project) { endEditing(); store.engine.create({ project: id }); navigation.openChat(); } }} />
+        )}
+      </If>
       <If when={archive()}><ArchiveSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => archive.set(false)} /></If>
       <If when={bin()}><BinSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => bin.set(false)} /></If>
       <If when={choosing()}>
@@ -230,25 +245,32 @@ function Unread(props: { failed: boolean; onRetry: () => void }) {
   );
 }
 
-function Welcome(props: { store: ChatStore; suggestions: readonly string[]; sample?: string }) {
+function Welcome(props: { store: ChatStore; onProject: (project: Project) => void; suggestions: readonly string[]; sample?: string }) {
   const explaining = signal(false);
   const temporary = () => Boolean(props.store.selected().temporary);
+  const project = () => props.store.project();
   return (
     <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center">
       <View class="w-full items-center gap-5 px-4 py-6">
         <View class="items-center gap-2">
-          <Text role="header" class="text-center text-xl font-semibold text-foreground">{temporary() ? t("page.temporary") : t("page.welcome")}</Text>
+          <Text role="header" class="text-center text-xl font-semibold text-foreground">{temporary() ? t("page.temporary") : project()?.name ?? t("page.welcome")}</Text>
           <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary()
             ? t("page.temporaryAbout")
-            : t("page.welcomeAbout")}</Text>
-          <Button variant="link" label={t("protect.link")} onPress={() => explaining.set(true)} />
+            : project() ? projectAbout(project()!) : t("page.welcomeAbout")}</Text>
+          <If when={project()} else={<Button variant="link" label={t("protect.link")} onPress={() => explaining.set(true)} />}>
+            {(current) => <Button label={t("project.edit")} icon={icons.pencil} onPress={() => props.onProject(current())} />}
+          </If>
           <If when={explaining()}><ProtectionSheet store={props.store} sample={props.sample} onClose={() => explaining.set(false)} /></If>
         </View>
-        <If when={!temporary() && props.suggestions.length}>
+        <If when={!temporary() && !project() && props.suggestions.length}>
           <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">
             <Each of={props.suggestions}>
-              {(suggestion) => <Button label={suggestion()} disabled={!props.store.ready()}
-                onPress={() => props.store.engine.send({ text: suggestion() }, props.store.model())} />}
+              {(suggestion) => (
+                <PressTarget disabled={!props.store.ready()} onPress={() => props.store.engine.send({ text: suggestion() }, props.store.model())}
+                  class="min-h-(--height-button) pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-2xl border border-border bg-card px-3 py-1.5 shadow-xs hover:bg-accent disabled:opacity-50">
+                  <Text class="text-sm font-medium text-foreground">{suggestion()}</Text>
+                </PressTarget>
+              )}
             </Each>
           </View>
         </If>

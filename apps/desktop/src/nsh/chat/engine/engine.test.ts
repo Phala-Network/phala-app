@@ -568,7 +568,7 @@ test("a refused Continue leaves the reply as it was, ready to go on", async () =
 
 test("a crowded service is asked again after the time it names, and the count of a temporary reply comes with its end", async () => {
   const { engine, requests, last } = await ready();
-  engine.create(true);
+  engine.create({ temporary: true });
   engine.send({ text: "Hi" }, "m");
   await settle();
   const [run] = requests;
@@ -590,7 +590,7 @@ test("a crowded service is asked again after the time it names, and the count of
 
 test("a temporary reply whose text is gone is interrupted, not complete", async () => {
   const { engine, requests, last } = await ready();
-  engine.create(true);
+  engine.create({ temporary: true });
   engine.send({ text: "one" }, "m");
   await settle();
   requests[0]!.push({ type: "text", text: "Half" });
@@ -777,7 +777,7 @@ test("a temporary chat never reaches storage, gets no title, and is gone once le
   const { engine, requests, cancelled, conversation, answer } = await ready({
     storage: { ...memory, write: (record) => { written.push(record.data); return memory.write(record); } },
   });
-  engine.create(true);
+  engine.create({ temporary: true });
   engine.send({ text: "between us" }, "m");
   await settle();
   await answer("sure");
@@ -786,7 +786,7 @@ test("a temporary chat never reaches storage, gets no title, and is gone once le
   const { id } = conversation();
   engine.send({ text: "and this" }, "m");
   await settle();
-  expect(toJson(engine.state().conversations, 0)).not.toContain("between us");
+  expect(toJson(engine.state().conversations, [], 0)).not.toContain("between us");
   engine.create();
   await engine.saved();
   expect(written).toEqual([]);
@@ -926,7 +926,7 @@ test("an export holds the shown path as Markdown, and every version as JSON", as
   await settle();
   await answer("Hello again");
   expect(toMarkdown(conversation(), { modelName: () => "Model", you: "You", attached: (name) => `Attached: ${name}` })).toBe("# A short title\n\n## You\n\n> Attached: notes.txt\n\nHi\n\n## Model\n\nHello again\n");
-  const exported = JSON.parse(toJson(engine.state().conversations, 0));
+  const exported = JSON.parse(toJson(engine.state().conversations, [], 0));
   expect([exported.version, exported.conversations[0].messages.length]).toEqual([1, 3]);
 });
 

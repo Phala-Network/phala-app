@@ -7,6 +7,7 @@ interface FieldProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  maxLength?: number;
   secret?: boolean;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -22,6 +23,7 @@ export function Field(props: FieldProps) {
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
         value={props.value}
+        maxLength={props.maxLength}
         masked={props.secret}
         disabled={props.disabled}
         autoFocus={props.autoFocus}
@@ -31,5 +33,13 @@ export function Field(props: FieldProps) {
         onSubmit={() => props.onSubmit?.()}
       />
     </View>
+  );
+}
+
+/** Several lines of text. The label is for screen readers: the page shows its own. */
+export function TextArea(props: Pick<FieldProps, "label" | "value" | "onChange" | "placeholder" | "maxLength">) {
+  return (
+    <Input multiline accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} maxLength={props.maxLength} onChange={({ value }) => props.onChange(value)}
+      class="h-28 rounded-(--radius-group) border border-input bg-card px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30" />
   );
 }

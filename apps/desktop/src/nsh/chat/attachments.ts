@@ -19,10 +19,10 @@ const MIN_ROOM = 4 * 1024;
 /**
  * Bytes of text that still fit into a message for this model. English takes
  * about 4 bytes for a token and Chinese no fewer, so 2 for each token of the
- * model's length leave half of it for the chat.
+ * model's length leave half of it for the chat. The files of a `project` are sent with every message.
  */
-export const roomFor = (attachments: readonly Attachment[], model: ChatModel | undefined) =>
-  attachments.reduce((room, part) => part.type === "file" ? room - sizeOf(part.text) : room, Math.min(MAX_TEXT, (model?.contextLength ?? Infinity) * 2));
+export const roomFor = (attachments: readonly Attachment[], model: ChatModel | undefined, project = 0) =>
+  attachments.reduce((room, part) => part.type === "file" ? room - sizeOf(part.text) : room, Math.min(MAX_TEXT, (model?.contextLength ?? Infinity) * 2 - project));
 
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",

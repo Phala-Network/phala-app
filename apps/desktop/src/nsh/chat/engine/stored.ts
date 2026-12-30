@@ -4,7 +4,7 @@
 // know stay as they are.
 import type { ChatRecord } from "./storage";
 import { shellOf } from "./tree";
-import type { AssistantMessage, Conversation, Message } from "./types";
+import type { AssistantMessage, Conversation, Message, Project } from "./types";
 
 const VERSION = 1;
 
@@ -23,13 +23,27 @@ export function decode<T>(data: string): T {
 }
 
 /** What the list needs to know of a chat, so its messages and images can stay unread. */
-export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "search" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
+export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
   /** A reply is still being written. */
   unfinished?: boolean;
 };
 
-export function headOf({ title, renamed, pinned, archived, search, unread, createdAt, updatedAt, chosen }: Head): Head {
-  return { title, renamed, pinned, archived, search, unread, createdAt, updatedAt, chosen };
+export function headOf({ title, renamed, pinned, archived, project, search, unread, createdAt, updatedAt, chosen }: Head): Head {
+  return { title, renamed, pinned, archived, project, search, unread, createdAt, updatedAt, chosen };
+}
+
+/** A project takes the place of a chat, so that it has a key of its own and goes with all its files in one step. */
+export type StoredProject = Omit<Project, "id"> & { kind: "project" };
+
+export const isProject = (stored: Head | StoredProject): stored is StoredProject => "kind" in stored && stored.kind === "project";
+
+/** The changes made here since `base`, on top of what another device wrote: its files too, one by one. */
+export function mergeProject(base: StoredProject, theirs: StoredProject, ours: StoredProject): StoredProject {
+  const has = ({ files }: StoredProject, id: string) => files.some((file) => file.id === id);
+  return {
+    ...changes(base, theirs, ours),
+    files: [...theirs.files.filter(({ id }) => has(ours, id) || !has(base, id)), ...ours.files.filter(({ id }) => !has(base, id) && !has(theirs, id))],
+  };
 }
 
 export function decodeMessage(data: string): Message {

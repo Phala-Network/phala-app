@@ -835,6 +835,7 @@ dependencies = [
  "bhttp 0.9.0",
  "bytes",
  "chat-channel",
+ "ed25519-dalek 3.0.0",
  "futures-util",
  "getrandom 0.4.3",
  "hex",

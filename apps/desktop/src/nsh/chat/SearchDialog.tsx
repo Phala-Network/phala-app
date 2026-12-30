@@ -1,4 +1,4 @@
-import { cleanup, computed, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import { Command, Dialog } from "nsh/base";
 import { Icon, IconButton, icons } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
@@ -18,8 +18,12 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
   const texts = signal<ReadonlyMap<string, readonly Message[]>>(new Map());
   const closed = new AbortController();
   cleanup(() => closed.abort());
-  // What cannot be read now is not found, as without a connection.
-  props.store.engine.readTexts(closed.signal, (read) => texts.update((before) => new Map<string, readonly Message[]>([...before, ...read]))).catch(() => {});
+  const listed = computed(() => props.store.history().state === "ready");
+  effect(() => {
+    if (!listed()) return;
+    // What cannot be read now is not found, as without a connection.
+    untracked(() => props.store.engine.readTexts(closed.signal, (read) => texts.update((before) => new Map<string, readonly Message[]>([...before, ...read])))).catch(() => {});
+  });
   const results = computed(() => {
     const conversations = props.store.conversations().map((chat) => chat.body ? { ...chat, messages: texts().get(chat.id) ?? [] } : chat);
     if (query().trim()) return searchConversations(conversations, query());

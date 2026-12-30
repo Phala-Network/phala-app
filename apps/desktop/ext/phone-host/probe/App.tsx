@@ -3,7 +3,7 @@
 import { mount, Notifications, signal, Text, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Haptics } from "nsh/mobile";
-import { PhoneKey, PhoneProbe } from "phone-host";
+import { PhoneKey, PhoneLock, PhoneProbe } from "phone-host";
 import { phoneChannel } from "./channel";
 import { shareFile } from "./files";
 import { phoneStorage } from "./storage";
@@ -79,6 +79,20 @@ async function saved() {
   };
 }
 
+/** Covers the app switcher, then asks twice who holds the phone. */
+async function lock() {
+  const before = await PhoneLock.available();
+  report("setUp", { before });
+  while (!await PhoneLock.available()) await new Promise((resolve) => setTimeout(resolve, 200));
+  await PhoneLock.cover(true);
+  report("covered");
+  const passed = await PhoneLock.unlock("Unlock the probe");
+  report("again", { passed });
+  const refused = await PhoneLock.unlock("Unlock the probe");
+  await PhoneLock.cover(false);
+  return { passed, refused };
+}
+
 /** Shows a notification, which the driver opens. It says nothing of the chat. */
 async function notified() {
   const pressed = new Promise<string>((resolve) => Notifications.on("press", ({ id }) => resolve(id)));
@@ -147,6 +161,7 @@ async function run() {
     models: await api("/models").then(() => "answered", (error: { code?: string }) => error.code),
   }));
   await attempt("left", leavePage);
+  await attempt("lock", lock);
   await attempt("pressed", notified);
   await files();
 }

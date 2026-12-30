@@ -11,6 +11,7 @@ Shell module (`import { … } from "phone-host"`). It has no proxy code.
 | `records.rs` | Seals records and images as `services/chat/openapi.yaml` says | `chacha20poly1305` |
 | `files.rs` | Offers an export in the phone's share sheet | `nsh-extra` (`share`) |
 | `files.ts` | Gives the share sheet the shape the shared UI expects (`SaveFile`) | — |
+| `lock.rs` | Asks the phone who holds it, and keeps the app out of the app switcher's picture | iOS `LAContext`; Android's own screen for it, as `BiometricPrompt` needs Java |
 | `store.rs`, `storage.ts` | Keep the chats encrypted on the phone, as the shared UI's `ChatStorage` | `records.rs`; one file for each record, as the desktop's history |
 | `channel.ts` | Gives the channel the shape the shared UI expects (`SealedChannel`) | — |
 

@@ -42,10 +42,17 @@ zeroize = { version = "1", features = ["serde"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "2"
+ndk-context = "0.1"
+nsh-platform-android = "=0.10.0"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["protected"] }
+block2 = "0.6"
+nsh-platform-ios = "=0.10.0"
+objc2 = "0.6"
 objc2-foundation = "0.3"
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
+objc2-ui-kit = "0.3"
 security-framework = "3"
 
 [dev-dependencies]
@@ -62,6 +69,13 @@ required-features = ["mock-service"]
 [[test]]
 name = "channel"
 required-features = ["mock-service"]
+
+# iPhone shows this when it first asks for a face, and ends an app that has no such text.
+[package.metadata.nsh.ios.infoPlist]
+NSFaceIDUsageDescription = "Phala unlocks your chats when it sees your face."
+
+[package.metadata.nsh.ios.infoPlistStrings.zh-Hans]
+NSFaceIDUsageDescription = "Phala 通过面容识别解锁你的对话。"
 
 [lints.rust]
 unsafe_code = "deny"

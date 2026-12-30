@@ -1,12 +1,15 @@
 // Drives the probe app on a phone:
-//   node drive.mjs <android|ios> <app> <mock-service binary>
+//   node drive.mjs <android|ios> <app> <mock-service binary> <directory for pictures>
 // Kills the app, tampers with its files and reinstalls it, as a phone's life does.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { device, until } from "./device.mjs";
 
-const [platform, app, service] = process.argv.slice(2);
+const [platform, app, service, shots] = process.argv.slice(2);
+mkdirSync(shots, { recursive: true });
 const PORT = 8790;
 const phone = device(platform, "probe");
 const mock = async (path, method = "GET") => (await fetch(`http://127.0.0.1:${PORT}/mock/${path}`, { method })).text();
@@ -102,6 +105,22 @@ try {
     phone.back();
     assert.equal((await step("left")).ok, true);
     await phone.see("The first page");
+
+    await step("setUp");
+    phone.setUpLock();
+    await step("covered");
+    await sleep(3000);
+    phone.screenshot(path.join(shots, "probe-1-unlock.png"));
+    phone.appSwitcher();
+    await sleep(2000);
+    phone.screenshot(path.join(shots, "probe-2-app-switcher.png"));
+    phone.launch();
+    await sleep(2000);
+    await phone.authenticate();
+    assert.equal((await step("again")).passed, true);
+    await sleep(3000);
+    await phone.refuse();
+    assert.equal((await step("lock")).refused, false);
 
     await step("asking");
     await phone.press("Allow");

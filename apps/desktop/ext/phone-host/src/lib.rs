@@ -9,6 +9,7 @@ pub mod channel;
 mod files;
 #[cfg(target_os = "ios")]
 mod ios;
+mod lock;
 #[cfg(feature = "mock-service")]
 pub mod probe;
 pub mod records;
@@ -21,6 +22,7 @@ mod native;
 fn module(registry: &mut Registry) {
     registry
         .module::<files::PhoneFiles>()
+        .module::<lock::PhoneLock>()
         .module::<native::PhoneKey>()
         .class::<native::PhoneChats>()
         .class::<native::PhoneChannel>()

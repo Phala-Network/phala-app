@@ -41,6 +41,13 @@ function android(app) {
     launch: () => shell(`monkey -p ${app} -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1`),
     kill: () => shell(`am force-stop ${app}`),
     background: () => shell("input keyevent KEYCODE_HOME"),
+    appSwitcher: () => shell("input keyevent KEYCODE_APP_SWITCH"),
+    setUpLock: () => shell("locksettings set-pin 1234"),
+    async authenticate() {
+      shell("input text 1234");
+      shell("input keyevent KEYCODE_ENTER");
+    },
+    refuse: async () => shell("input keyevent KEYCODE_BACK"),
     /** Shows the notifications that came. */
     notifications: () => shell("cmd statusbar expand-notifications"),
     addPhoto(file) {
@@ -117,6 +124,20 @@ function ios(app) {
       try { simctl("terminate", udid, app); } catch { /* It was not running. */ }
     },
     background: () => simctl("launch", udid, "com.apple.Preferences"),
+    appSwitcher() {
+      axe("button", "home");
+      axe("button", "home");
+    },
+    setUpLock() {
+      simctl("spawn", udid, "notifyutil", "-s", "com.apple.BiometricKit.enrollmentChanged", "1");
+      simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit.enrollmentChanged");
+    },
+    authenticate: async () => simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.match"),
+    async refuse() {
+      simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.nomatch");
+      await sleep(1000);
+      await this.press("Cancel");
+    },
     /** The banner shows by itself. */
     notifications() {},
     addPhoto: (file) => simctl("addmedia", udid, file),

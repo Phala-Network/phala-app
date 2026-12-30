@@ -1,6 +1,6 @@
 import { announce, signal } from "nsh";
 import { Button, Field, Sheet } from "../ui";
-import { ask, canAsk, choice, confirmed } from "../ui/alert";
+import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
@@ -36,16 +36,16 @@ export async function deleteMessage(store: ChatStore, message: Message) {
   const following = count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
   const about = temporary ? t("erase.temporary") : t("erase.about");
-  const action = await choice({
-    title: t("erase.title"), cancel: t("common.cancel"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about,
-    actions: [
-      { label: following ? t("erase.one") : t("common.delete"), role: "destructive", id: "one" },
-      ...(following ? [{ label: t("erase.following", { count }), role: "destructive" as const, id: "following" as const }] : []),
+  const answer = await choose({
+    title: t("erase.title"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about, cancel: t("common.cancel"),
+    answers: [
+      { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
+      ...following ? [{ id: "following" as const, label: t("erase.following", { count }), destructive: true }] : [],
     ],
   });
-  if (!action) return false;
+  if (!answer) return false;
   try {
-    await store.engine.erase(message.id, action === "following");
+    await store.engine.erase(message.id, answer === "following");
     announce(t("erase.done"));
     return true;
   } catch {
@@ -70,15 +70,12 @@ export async function emptyBin(store: ChatStore) {
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
-  const action = await choice({
-    title: t("delete.allTitle"), cancel: t("common.cancel"), description: t("delete.all", { date: binDate(Date.now() + BIN) }),
-    actions: [
-      { label: t("delete.allConfirm"), id: "bin" },
-      { label: t("delete.allNow"), role: "destructive", id: "now" },
-    ],
+  const answer = await choose({
+    title: t("delete.allTitle"), description: t("delete.all", { date: binDate(Date.now() + BIN) }), cancel: t("common.cancel"),
+    answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
-  if (action === "bin") store.engine.binAll();
-  else if (action === "now") store.removeAll();
+  if (answer === "bin") store.engine.binAll();
+  else if (answer === "now") store.removeAll();
 }
 
 async function save(store: ChatStore, name: string, content: string) {

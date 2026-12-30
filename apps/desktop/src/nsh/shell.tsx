@@ -1,7 +1,7 @@
 // The window around the pages of an entry: `App.tsx` and `AppWithChat.tsx`.
 import { cleanup, colorScheme, effect, Image, keymap, mount, platform, Scroll, type JSX, signal, Text, untracked, UrlScheme, View, windowSize } from "nsh";
 import { Head } from "nsh/web";
-import { Application, currentWindow, titleBar, Window } from "nsh/desktop";
+import { Application, currentWindow, titleBar, Window, type MenuItem } from "nsh/desktop";
 import lightIcon from "./assets/app-icon-light.png";
 import darkIcon from "./assets/app-icon-dark.png";
 import { addChat, api, backendConnected, backendUnavailable, startBackend, startingBackend, initialize, isWeb, navigate, notify, page, pages, report, retryConnection, signIn, state, status, titles, type Page } from "./session";
@@ -13,6 +13,7 @@ import { PageSheets } from "./ui/Sheet";
 import { ProtectionStatus } from "./pages/protection";
 import { mainWindow } from "./main-window";
 import { DesktopMenus } from "./menus";
+import { windowMaterial } from "./ui/platform";
 import { followAgents } from "./pages/agents";
 import { cancelConfirmations } from "./confirm";
 import { Overview } from "./Overview";
@@ -107,7 +108,7 @@ function Navigation(props: { usageCache: UsageCache }) {
     navigate(next, next === "usage" ? usageSelection(props.usageCache)?.filters : undefined);
   };
   return (
-    <View style={{ width: sidebarWidth() }} class="gap-0.5 border-r border-sidebar-border bg-sidebar px-2">
+    <View style={{ width: sidebarWidth() }} class="gap-0.5 border-r border-sidebar-border px-2" classList={{ "bg-sidebar": !windowMaterial() }}>
       <View desktop={{ windowDrag: true }} class="mb-5" classList={{ "pl-1.5": !iconsOnly() }} style={{ paddingTop: titleBar().left > 0 ? titleBar().height : 12 }}>
         <Brand />
       </View>
@@ -144,8 +145,13 @@ function PageContent(props: { children: JSX.Element }) {
 
 /** Chat, as an entry adds it. It stays mounted, so a draft survives a look at another page. */
 export type ChatView = (props: { active: () => boolean }) => JSX.Element;
+export interface Chat {
+  view: ChatView;
+  /** Its menu in the menu bar of macOS. `show` brings its page to the front. */
+  menu: (show: () => void) => MenuItem;
+}
 
-function Workspace(props: { focus?: () => void; chat?: ChatView }) {
+function Workspace(props: { focus?: () => void; chat?: Chat }) {
   cleanup(startUpdates(api, checks()));
   effect(() => {
     if (backendConnected()) untracked(() => void checkForUpdates());
@@ -156,13 +162,13 @@ function Workspace(props: { focus?: () => void; chat?: ChatView }) {
   const { request, resume, registerPageSheet } = createMenuNavigation();
   effect(resume);
   if (isWeb) keymap.bind("mod+,", () => request("settings"));
-  if (props.focus) DesktopMenus(props.focus, request);
+  if (props.focus) DesktopMenus(props.focus, request, props.chat?.menu);
   return (
     <View class="flex-1 flex-row">
       <Head title={`${titles[page()]} · Phala`} />
       <Navigation usageCache={usageCache} />
       <If when={props.chat}>
-        {(chat) => <View class="min-w-0 flex-1" style={{ display: page() === "chat" ? "flex" : "none" }}>{chat()({ active: () => page() === "chat" })}</View>}
+        {(chat) => <View class="min-w-0 flex-1" style={{ display: page() === "chat" ? "flex" : "none" }}>{chat().view({ active: () => page() === "chat" })}</View>}
       </If>
       <If when={page() !== "chat"}><View class="flex-1 bg-background">
         <View desktop={{ windowDrag: true }} class="justify-center pt-2" style={{
@@ -204,7 +210,7 @@ function setupDesktopWindow() {
   return focus;
 }
 
-function App(props: { chat?: ChatView }) {
+function App(props: { chat?: Chat }) {
   const focus = isWeb ? undefined : setupDesktopWindow();
   let dispose = initialize();
   cleanup(() => dispose());
@@ -213,7 +219,7 @@ function App(props: { chat?: ChatView }) {
     dispose = retryConnection();
   };
   return (
-    <View class="flex-1 bg-background">
+    <View class="flex-1" classList={{ "bg-background": !windowMaterial() || status() !== "ready" }}>
       <If when={status() !== "ready" && !isWeb}><View desktop={{ windowDrag: true }} style={{ height: titleBar().height }} /></If>
       <If when={status() === "loading"}><View class="m-auto"><Brand /></View></If>
       <If when={status() === "failed"}><View class="m-auto"><Button label="Try again" onPress={retry} /></View></If>
@@ -225,7 +231,9 @@ function App(props: { chat?: ChatView }) {
 }
 
 /** Mounts the app. With `chat`, that is its first page. */
-export function start(chat?: ChatView) {
+export function start(chat?: Chat) {
   if (chat) addChat();
-  mount(() => <Window id="main">{() => <App chat={chat} />}</Window>);
+  // The window without Chat keeps its look.
+  windowMaterial.set(Boolean(chat) && (platform.os === "macos" || platform.os === "windows"));
+  mount(() => <Window id="main" backdrop={windowMaterial() ? "sidebar" : undefined}>{() => <App chat={chat} />}</Window>);
 }

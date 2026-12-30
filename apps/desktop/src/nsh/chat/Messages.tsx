@@ -41,14 +41,12 @@ function Action(props: { label: string; icon: IconSource; disabled?: boolean; on
   return <IconButton ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
 }
 
-function MessageMenu(props: { label: string; icon: IconSource; disabled: boolean; sections: readonly ActionSection[] }) {
+function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
   return (
-    <If when={!props.disabled} else={<Action label={props.label} icon={props.icon} disabled onPress={() => {}} />}>
-      <ActionMenu label={props.label} sections={props.sections}
-        class="size-8 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-        <Icon source={props.icon} />
-      </ActionMenu>
-    </If>
+    <ActionMenu label={props.label} sections={props.sections}
+      class="size-8 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      <Icon source={props.icon} />
+    </ActionMenu>
   );
 }
 
@@ -90,7 +88,11 @@ function More(props: { message: Message; actions: MessageActions }) {
       { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => remove(message) }] },
     ];
   };
-  return <MessageMenu label={t("message.more")} icon={icons.ellipsis} disabled={props.actions.busy()} sections={sections()} />;
+  return (
+    <If when={!props.actions.busy()} else={<Action label={t("message.more")} icon={icons.ellipsis} disabled onPress={() => {}} />}>
+      <ActionsButton label={t("message.more")} icon={icons.ellipsis} sections={sections()} />
+    </If>
+  );
 }
 
 /** Where a deleted message was, while others still follow it. */
@@ -234,24 +236,30 @@ export function Reply(props: {
 
 /** Asks for another version of a reply. The earlier ones stay. */
 function Again(props: { message: AssistantMessage; actions: MessageActions }) {
+  const { actions } = props;
+  const disabled = () => actions.busy() || !actions.ready();
   const sections = (): ActionSection[] => {
-    const { message, actions: { retry, chooseModel, sayWish } } = props;
+    const { message } = props;
     const written = Boolean(textOf(message));
     return [
       { actions: [
-        { label: t("common.tryAgain"), icon: icons.refreshCw, symbol: "arrow.clockwise", onSelect: () => retry(message) },
-        ...(written ? [
-          { label: t("again.shorter"), icon: icons.listMinus, symbol: "text.badge.minus", onSelect: () => retry(message, WISHES.shorter) },
-          { label: t("again.longer"), icon: icons.listPlus, symbol: "text.badge.plus", onSelect: () => retry(message, WISHES.longer) },
-        ] : []),
+        { label: t("common.tryAgain"), icon: icons.refreshCw, symbol: "arrow.clockwise", onSelect: () => actions.retry(message) },
+        ...written ? [
+          { label: t("again.shorter"), icon: icons.listMinus, symbol: "text.badge.minus", onSelect: () => actions.retry(message, WISHES.shorter) },
+          { label: t("again.longer"), icon: icons.listPlus, symbol: "text.badge.plus", onSelect: () => actions.retry(message, WISHES.longer) },
+        ] : [],
       ] },
       { actions: [
-        { label: t("again.model"), icon: icons.bot, symbol: "cpu", onSelect: () => chooseModel(message) },
-        ...(written ? [{ label: t("again.say"), icon: icons.pencil, symbol: "pencil", onSelect: () => sayWish(message) }] : []),
+        { label: t("again.model"), icon: icons.bot, symbol: "cpu", onSelect: () => actions.chooseModel(message) },
+        ...written ? [{ label: t("again.say"), icon: icons.pencil, symbol: "pencil", onSelect: () => actions.sayWish(message) }] : [],
       ] },
     ];
   };
-  return <MessageMenu label={t("message.regenerate")} icon={icons.refreshCw} disabled={props.actions.busy() || !props.actions.ready()} sections={sections()} />;
+  return (
+    <If when={!disabled()} else={<Action label={t("message.regenerate")} icon={icons.refreshCw} disabled onPress={() => {}} />}>
+      <ActionsButton label={t("message.regenerate")} icon={icons.refreshCw} sections={sections()} />
+    </If>
+  );
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */

@@ -3,28 +3,34 @@ import { platform } from "nsh";
 import { AlertDialog, type AlertDialogAction } from "nsh/base";
 import { askChoice } from "./Choices";
 
-/** Asks before something that cannot be undone. Return and Escape never choose it. */
-export async function confirmed({ confirm, ...question }: { title: string; description: string; confirm: string; cancel: string }): Promise<boolean> {
-  return await choice({ ...question, actions: [{ id: "confirm", label: confirm, role: "destructive" }] }) === "confirm";
+export interface Answer<Id extends string> {
+  id: Id;
+  label: string;
+  destructive?: boolean;
 }
 
-/** Asks which of several actions, or none: `undefined`. Return and Escape choose none. */
-export async function choice<Id extends string>(question: { title: string; description: string; actions: readonly (AlertDialogAction & { id: Id })[]; cancel: string }): Promise<Id | undefined> {
-  const { actions } = question;
-  if (platform.os === "web" && actions.length > 1) {
-    const chosen = await askChoice(question);
-    return actions.find(({ id }) => id === chosen)?.id;
-  }
+/** Asks for one of the answers. `undefined` when the user wants none. Return never chooses a destructive one, nor does Escape. */
+export async function choose<Id extends string>(question: { title: string; description: string; cancel: string; answers: readonly Answer<Id>[] }): Promise<Id | undefined> {
   const cancel: AlertDialogAction = { label: question.cancel, role: "cancel", id: "cancel" };
+  const answers = question.answers.map(({ id, label, destructive }): AlertDialogAction => ({ id, label, role: destructive ? "destructive" : "default" }));
+  const destructive = question.answers.some((answer) => answer.destructive);
+  if (platform.os === "web" && answers.length > 1) {
+    const chosen = await askChoice({ ...question, actions: answers });
+    return question.answers.find(({ id }) => id === chosen)?.id;
+  }
   const { action } = await AlertDialog.show({
     title: question.title, description: question.description,
     // Windows has the way out at the right. As a plain action it is the one Return presses, and Escape closes the alert.
     ...(platform.os === "windows"
-      ? { actions: [...actions, { ...cancel, role: "default" }], closeOnEscape: true }
-      : { actions: [cancel, ...actions] }),
+      ? { actions: [...answers, destructive ? { ...cancel, role: "default" } : cancel], closeOnEscape: true }
+      : { actions: [cancel, ...answers] }),
   });
-  return actions.find(({ id }) => id === action)?.id;
+  return question.answers.find(({ id }) => id === action)?.id;
 }
+
+/** Asks before something that cannot be undone. */
+export const confirmed = async ({ confirm, ...question }: { title: string; description: string; confirm: string; cancel: string }) =>
+  await choose({ ...question, answers: [{ id: "confirm", label: confirm, destructive: true }] }) === "confirm";
 
 /** Whether the platform's alert has a field, for `ask`. Windows and Linux have none. */
 export const canAsk = platform.os === "ios" || platform.os === "android" || platform.os === "macos";

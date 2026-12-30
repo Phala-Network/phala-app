@@ -1,5 +1,6 @@
 import { announce, effect, keymap, platform, signal, Storage, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
+import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
@@ -194,7 +195,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
           <If when={store.streaming() && !props.editing?.queued}>
-            <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={store.engine.stop} />
+            <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); }} />
           </If>
           <If when={!store.streaming() || written()}>
             <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />

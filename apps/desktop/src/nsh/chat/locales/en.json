@@ -175,6 +175,7 @@
   "attach.tooSlow": "Reading %{name} took too long. Save it with fewer pages, or paste its text.",
   "attach.noText": "%{name} holds no text. If it is a scan, add its pages as images.",
   "attach.oldOffice": "%{name} is in an old Office format. Save it as .docx, .pptx or .xlsx.",
+  "attach.heic": "%{name} is a HEIC photo, which cannot be sent. Save it as JPEG, then add it again.",
   "attach.noRoom": "There is no room for the text of %{name}. Remove a file, or send this message first.",
   "attach.reading": "Reading…",
   "attach.readingPage": "Page %{read} of %{of}",
@@ -357,5 +358,11 @@
   "message.from": "Reply by %{model}",
   "announce.writing": "The reply is being written.",
   "announce.done": "The reply is finished.",
-  "announce.ended": "The reply ended early."
+  "announce.ended": "The reply ended early.",
+  "menu.title": "Chat",
+  "menu.create": "New Chat",
+  "menu.search": "Search Chats…",
+  "menu.find": "Find in This Chat",
+  "menu.copyReply": "Copy Last Reply",
+  "menu.shortcuts": "Keyboard Shortcuts"
 }

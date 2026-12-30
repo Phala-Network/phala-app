@@ -203,8 +203,8 @@ export function Transcript(props: {
             // Growing text never moves the page up, so that was the reader.
             if (y < offset() - 1) following.set(false);
             offset.set(y);
-            marked.set(undefined);
             void keepPlace();
+            marked.set(undefined);
           }}
           accessibilityLabel={t("message.list")}
           testID="transcript"

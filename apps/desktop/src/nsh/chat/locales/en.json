@@ -512,6 +512,7 @@
   "vault.error.wrongCode": "This code opens none of your chats. Check it and try again.",
   "vault.error.noPasskey": "This passkey opens none of these chats. Use your recovery code.",
   "vault.error.passkeyRefused": "The passkey was not used. You can try again.",
+  "vault.error.passkeyUnfit": "This passkey cannot protect your chats. Use a recovery code instead.",
   "vault.error.changed": "Your chats were changed on another device. Look again before you go on.",
   "vault.error.limit": "You have started new chats too often today. Try again tomorrow.",
   "vault.error.failed": "That did not work. Check your connection and try again.",

@@ -19,8 +19,8 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
   const busy = signal(false);
   let sets = SETS;
   const locked = (): VaultState => sets.length ? { state: "locked", vaults: sets } : { state: "new" };
-  const open = (id: string, extra: { canAddPasskey: boolean; deletionStopped?: boolean }): VaultState =>
-    ({ state: "open", session, vaults: sets.map((set) => ({ ...set, current: set.id === id })), ...extra });
+  const open = (id: string, extra: { canAddPasskey: boolean; codeMissing?: boolean; deletionStopped?: boolean }): VaultState =>
+    ({ state: "open", session, vaults: sets.map((set) => ({ ...set, current: set.id === id })), codeMissing: false, ...extra });
   const state = signal<VaultState>(open("sample-new", { canAddPasskey: false }));
   const act = async (task: () => VaultTrouble | void) => {
     batch(() => { busy.set(true); error.set(undefined); });
@@ -28,9 +28,16 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     batch(() => { busy.set(false); error.set(task() ?? undefined); });
   };
   const make = () => state.set({ state: "saveCode", code: CODE });
-  const skipPasskey = () => {
+  const amend = (change: Partial<Extract<VaultState, { state: "open" }>>) => {
     const current = state();
-    if (current.state === "open") state.set({ ...current, canAddPasskey: false });
+    if (current.state === "open") state.set({ ...current, ...change });
+  };
+  const skipPasskey = () => amend({ canAddPasskey: false });
+  /** Makes another set, and opens it. */
+  const begin = (extra: Parameters<typeof open>[1]) => {
+    const id = `sample-${sets.length}`;
+    sets = [...sets, { id, createdOn: day(0), usedOn: day(0), current: false }];
+    state.set(open(id, extra));
   };
   return {
     show(next) {
@@ -43,12 +50,10 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     hasPasskey: () => state().state === "locked",
     retry: () => void state.set(locked()),
     create: make, startNew: make,
-    codeSaved: () => act(() => {
-      const id = `sample-${sets.length}`;
-      sets = [...sets, { id, createdOn: day(0), usedOn: day(0), current: false }];
-      state.set(open(id, { canAddPasskey: true }));
-    }),
-    back: () => state.set(locked()),
+    createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
+    offerCode: () => act(() => amend({ code: CODE })),
+    codeSaved: () => act(() => state().state === "open" ? amend({ code: undefined, codeMissing: false }) : begin({ canAddPasskey: true })),
+    back: () => state().state === "open" ? amend({ code: undefined }) : state.set(locked()),
     unlockWithCode: (text) => act(() => {
       if (text.trim().toUpperCase() !== CODE) return "wrongCode";
       state.set(open("sample-new", { canAddPasskey: true }));

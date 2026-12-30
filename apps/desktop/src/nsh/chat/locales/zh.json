@@ -512,6 +512,7 @@
   "vault.error.wrongCode": "这个恢复码无法打开你的任何聊天。请检查后重试。",
   "vault.error.noPasskey": "这个通行密钥无法打开这些聊天。请使用恢复码。",
   "vault.error.passkeyRefused": "没有使用通行密钥。你可以重试。",
+  "vault.error.passkeyUnfit": "这个通行密钥无法保护你的聊天。请改用恢复码。",
   "vault.error.changed": "你的聊天已在另一台设备上更改。请确认后再继续。",
   "vault.error.limit": "你今天开始新聊天的次数过多，请明天再试。",
   "vault.error.failed": "操作未成功。请检查网络连接后重试。",

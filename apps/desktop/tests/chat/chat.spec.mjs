@@ -72,7 +72,8 @@ test("a chat is there again after a reload, and on a second device with the reco
   await other.getByRole("button", { name: "New chat" }).click();
   await send(other, "Another chat");
   await expect(other.getByText("You said: Another chat")).toBeVisible();
-  await expect(page.getByRole("navigation").getByRole("button", { name: "A title from the model", exact: true })).toHaveCount(2);
+  // Its reply may count as new there.
+  await expect(page.getByRole("navigation").getByRole("button", { name: /^A title from the model(, new reply)?$/ })).toHaveCount(2);
   await second.close();
 });
 

@@ -175,7 +175,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
                   value={draft()} onChangeStart={({ value }) => draft.set(value)} onChange={({ value }) => draft.set(value)}
                   previousAccessibilityLabel={t("usage.previousMonth")} nextAccessibilityLabel={t("usage.nextMonth")}
                   class="gap-1" headerClass="flex-row items-center justify-between" bodyClass="gap-3"
-                  itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring selected:bg-primary selected:text-primary-foreground data-range-middle:rounded-none data-range-middle:bg-muted data-range-middle:text-foreground data-range-preview-middle:bg-muted data-outside:text-muted-foreground disabled:opacity-40"
+                  itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring selected:bg-brand selected:text-brand-foreground data-range-middle:rounded-none data-range-middle:bg-muted data-range-middle:text-foreground data-range-preview-middle:bg-muted data-outside:text-muted-foreground disabled:opacity-40"
                   renderItem={calendarItem}
                   disabledMatcher={{ before: "1970-01-01", after: dayKey(new Date()) }} />
               </View>

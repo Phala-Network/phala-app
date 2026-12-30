@@ -11,17 +11,18 @@ use std::{
 use block2::RcBlock;
 use objc2::{
     rc::Retained,
-    runtime::{Bool, NSObjectProtocol, ProtocolObject},
+    runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject},
     MainThreadMarker, MainThreadOnly,
 };
 use objc2_foundation::{
-    NSError, NSFileManager, NSNotification, NSNotificationCenter, NSNumber, NSString,
-    NSURLIsExcludedFromBackupKey, NSURL,
+    NSArray, NSDate, NSDictionary, NSError, NSFileManager, NSNotification, NSNotificationCenter,
+    NSNumber, NSString, NSURLIsExcludedFromBackupKey, NSURL,
 };
 use objc2_local_authentication::{LAContext, LAPolicy};
 use objc2_ui_kit::{
     UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification, UIColor,
-    UIViewController, UIWindow, UIWindowLevelAlert,
+    UIPasteboard, UIPasteboardOptionExpirationDate, UIPasteboardOptionLocalOnly, UIViewController,
+    UIWindow, UIWindowLevelAlert,
 };
 use tokio::sync::oneshot;
 
@@ -42,6 +43,33 @@ pub(crate) fn shared_folder() -> Option<PathBuf> {
     let url = NSFileManager::defaultManager()
         .containerURLForSecurityApplicationGroupIdentifier(&group)?;
     Some(PathBuf::from(url.path()?.to_string()).join("Shared"))
+}
+
+/// Not for the user's other devices, and gone after ten minutes.
+#[allow(unsafe_code)]
+pub(crate) fn copy_secret(text: &str) -> bool {
+    let text = NSString::from_str(text);
+    let text: &AnyObject = &text;
+    let item =
+        NSDictionary::from_slices(&[&*NSString::from_str("public.utf8-plain-text")], &[text]);
+    let (yes, end) = (
+        NSNumber::new_bool(true),
+        NSDate::dateWithTimeIntervalSinceNow(600.0),
+    );
+    let (yes, end): (&AnyObject, &AnyObject) = (&yes, &end);
+    // SAFETY: a type's name with its text, and what each option takes: a boolean and a date.
+    unsafe {
+        let options = NSDictionary::from_slices(
+            &[
+                UIPasteboardOptionLocalOnly,
+                UIPasteboardOptionExpirationDate,
+            ],
+            &[yes, end],
+        );
+        UIPasteboard::generalPasteboard()
+            .setItems_options(&NSArray::from_slice(&[&*item]), &options);
+    }
+    true
 }
 
 /// A face, a fingerprint or the passcode.

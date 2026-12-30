@@ -3,7 +3,7 @@
 import { ChatValues, LocalSpeech, LocalVoices, Microphone } from "chat-host";
 import { Camera } from "nsh-extra";
 import { PdfReader } from "pdf-reader";
-import { PhoneLock } from "phone-host";
+import { PhoneClipboard, PhoneLock } from "phone-host";
 import { deviceValues, openNativeDevice } from "./src/nsh/chat/device-native";
 import { pdfReader } from "./src/nsh/chat/documents/pdf-native";
 import { nativeVoices } from "./src/nsh/chat/read-aloud-native";
@@ -14,7 +14,7 @@ import type { ChatHost } from "./src/nsh/chat/store";
 import { incoming, shareFile } from "./src/phone/files";
 
 const host: ChatHost = {
-  openDevice: openNativeDevice(deviceValues(ChatValues)), incoming, saveFile: shareFile, lock: PhoneLock, speech: nativeSpeech(Microphone, LocalSpeech), voices: nativeVoices(LocalVoices),
+  openDevice: openNativeDevice(deviceValues(ChatValues)), incoming, saveFile: shareFile, copySecret: PhoneClipboard.copySecret, lock: PhoneLock, speech: nativeSpeech(Microphone, LocalSpeech), voices: nativeVoices(LocalVoices),
   readPdf: pdfReader((file, room) => PdfReader.read(file, room)),
   takePhoto: await Camera.available() ? async (options) => (await Camera.takePhoto(options))?.file : undefined,
 };

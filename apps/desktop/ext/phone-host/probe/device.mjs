@@ -148,6 +148,21 @@ function ios(app) {
   const simctl = (...args) => run("xcrun", ["simctl", ...args]);
   const { udid } = Object.values(JSON.parse(simctl("list", "devices", "booted", "-j")).devices).flat()[0];
   const axe = (...args) => run("axe", [...args, "--udid", udid]);
+  /** A touch or a key. A busy Mac's simulator refuses some: it is sent again only if AXe says that nothing was sent. */
+  const input = (...args) => {
+    for (let left = 10; ; left--) {
+      try {
+        return axe(...args, "--verbose");
+      } catch (error) {
+        if (!left || !/No input was sent/.test(error.stderr)) {
+          console.log(`  AXe's receipt: ${error.stdout}`);
+          throw error;
+        }
+        if (left === 10) console.log(`  refused at first: axe ${args.join(" ")}`);
+        run("sleep", ["1"]);
+      }
+    }
+  };
   const logs = (action, ...args) => ["simctl", "spawn", udid, "log", action, "--style", "ndjson", ...args];
   const message = (line) => line.startsWith("{") ? JSON.parse(line).eventMessage ?? "" : "";
   const started = new Date();
@@ -240,11 +255,11 @@ function ios(app) {
       [JSON.parse(axe("describe-ui"))].flat().forEach(visit);
       return nodes;
     },
-    tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
-    holdAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--hold", "1.2"),
-    drag: (x, from, to) => axe("swipe", "--start-x", String(Math.round(x)), "--start-y", String(Math.round(from)), "--end-x", String(Math.round(x)), "--end-y", String(Math.round(to)), "--duration", "0.5"),
-    type: (text) => axe("type", text),
-    back: () => axe("gesture", "swipe-from-left-edge"),
+    tapAt: (x, y) => input("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
+    holdAt: (x, y) => input("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--hold", "1.2"),
+    drag: (x, from, to) => input("swipe", "--start-x", String(Math.round(x)), "--start-y", String(Math.round(from)), "--end-x", String(Math.round(x)), "--end-y", String(Math.round(to)), "--duration", "0.5"),
+    type: (text) => input("type", text),
+    back: () => input("gesture", "swipe-from-left-edge"),
     screenshot: (file) => simctl("io", udid, "screenshot", file),
     dark: (on) => simctl("ui", udid, "appearance", on ? "dark" : "light"),
     largeText: (on) => simctl("ui", udid, "content_size", on ? "accessibility-large" : "large"),

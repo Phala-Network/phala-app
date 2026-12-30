@@ -1,10 +1,10 @@
 // Uses the module on a phone against the mock service, and writes what happened
 // to the log for drive.mjs. It has no controls: the driver starts and kills it.
-import { mount, Notifications, signal, Text, View } from "nsh";
+import { Clipboard, mount, Notifications, signal, Text, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases, ChatValues } from "chat-host";
-import { PhoneLock, PhoneProbe } from "phone-host";
+import { PhoneClipboard, PhoneLock, PhoneProbe } from "phone-host";
 import sealed from "./sealed.json" with { type: "json" };
 import { deviceValues } from "./src/nsh/chat/device-native";
 import { ChatError } from "./src/nsh/chat/engine/types";
@@ -190,6 +190,16 @@ async function run() {
   });
   await attempt("left", leavePage);
   await attempt("lock", lock);
+  await attempt("copied", async () => {
+    await PhoneClipboard.copySecret("private words copied");
+    // Android lets an app read it only once its window has the focus, which the lock's screen had.
+    let read = await Clipboard.readText();
+    for (let left = 20; left && !read; left--) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      read = await Clipboard.readText();
+    }
+    return { same: read === "private words copied" };
+  });
   await attempt("pressed", notified);
   await files();
 }

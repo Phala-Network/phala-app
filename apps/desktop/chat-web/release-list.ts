@@ -23,6 +23,8 @@ const TIME_LIMIT = 60_000;
 const ENTRY_LIMIT = 64 * 1024;
 const LIST = "list";
 const ACCEPTED = "accepted version";
+/** The library's words for an answer other than 2xx. 404 and 403 say that there is no list, any other that the host is out of order. */
+const OUT_OF_ORDER = /^Failed to fetch\b.*: (?!40[34]\b)\d{3}\b/;
 const entryAt = (hash: string) => `entry/${hash}`;
 
 const hashOf = async (bytes: BufferSource) =>
@@ -34,7 +36,9 @@ export function readReleaseList(list: ReleaseList, values: Values) {
   return navigator.locks.request("release list", () => {
     let limit: ReturnType<typeof setTimeout>;
     const late = new Promise<never>((_, reject) => { limit = setTimeout(() => reject(new DOMException("it did not arrive in time", "TimeoutError")), TIME_LIMIT); });
-    return Promise.race([read(list, values), late]).finally(() => clearTimeout(limit));
+    return Promise.race([read(list, values), late])
+      .catch((error) => { throw error instanceof Error && OUT_OF_ORDER.test(error.message) ? new TypeError(error.message) : error; })
+      .finally(() => clearTimeout(limit));
   });
 }
 

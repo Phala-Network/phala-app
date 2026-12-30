@@ -16,7 +16,7 @@ export function PressTarget(props: ButtonProps) {
 }
 
 const VARIANT: Record<ButtonVariant, string> = {
-  primary: "bg-primary hover:bg-primary-hover",
+  primary: "bg-brand hover:bg-brand-hover",
   danger: "bg-destructive/10 hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
   outline: "border-border bg-card hover:bg-accent shadow-xs",
   link: "",
@@ -24,14 +24,14 @@ const VARIANT: Record<ButtonVariant, string> = {
 };
 
 const LABEL: Record<ButtonVariant, string> = {
-  primary: "text-primary-foreground",
+  primary: "text-brand-foreground",
   danger: "text-destructive",
   outline: "text-foreground",
   link: "text-success group-hover:underline",
   ghost: "text-foreground",
 };
 
-const ICON_COLOR = { primary: "primary-foreground", danger: "destructive", outline: "foreground", link: "success", ghost: "foreground" } as const;
+const ICON_COLOR = { primary: "brand-foreground", danger: "destructive", outline: "foreground", link: "success", ghost: "foreground" } as const;
 
 // A finger needs the room of `--touch`, a pointer much less.
 const SIZE: Record<ButtonSize, string> = {
@@ -100,7 +100,7 @@ export function IconButton(props: { label: string; icon: IconSource; size?: keyo
       onPress={() => props.onPress()}
       class={`shrink-0 items-center justify-center rounded-full border border-transparent disabled:opacity-50 ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? VARIANT.primary : props.ghost ? VARIANT.ghost : `${VARIANT.outline} shadow-xs`}`}
     >
-      <Icon source={props.icon} size={props.size === "xs" ? 12 : 16} color={props.primary ? token("primary-foreground") : undefined} />
+      <Icon source={props.icon} size={props.size === "xs" ? 12 : 16} color={props.primary ? token("brand-foreground") : undefined} />
     </BaseButton>
   );
 }

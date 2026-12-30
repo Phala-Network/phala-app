@@ -118,7 +118,9 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo test --locked --workspace
+          # Apart from the chat, as they ship: together they would share its features of serde_json.
+          cargo test --locked --workspace --exclude aci-client --exclude chat-channel --exclude test-hardware
+          cargo test --locked --package aci-client --package chat-channel --package test-hardware --features aci-client/release-list
           cargo fmt --manifest-path ext/pap-host/Cargo.toml -- --check
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml

@@ -20,7 +20,7 @@
     "picker": true,
     "share": true,
     "notifications": true,
-    "openUrl": { "schemes": ["https"] }
+    "openUrl": { "schemes": ["https", "http", "mailto"] }
   },
   "fileTypes": [{
     "name": "Text, images and documents",

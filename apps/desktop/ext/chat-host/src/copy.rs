@@ -25,7 +25,7 @@ pub fn copies() -> Option<PathBuf> {
 pub(crate) fn place() -> Option<PathBuf> {
     let dir = data_dir();
     // An app that nsh tests without a window has none. Each is a device of its own.
-    #[cfg(feature = "test-root")]
+    #[cfg(feature = "test-folder")]
     let dir = dir.or_else(|| Some(std::env::temp_dir().join(Uuid::new_v4().to_string())));
     dir
 }

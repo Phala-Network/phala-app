@@ -47,7 +47,7 @@ export function archiveConversations(store: ChatStore, chats: readonly Conversat
 }
 
 export async function deleteForGood(store: ChatStore, { id, title }: Conversation, onLeave: () => void) {
-  if (!await confirmed({ title: t("delete.oneTitle"), description: t("delete.one", { title }), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
+  if (!await confirmed({ title: t("delete.oneTitle"), description: `${t("delete.one", { title })} ${t("delete.how")}`, confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
   onLeave();
   store.remove(id);
 }
@@ -58,7 +58,7 @@ export async function deleteMessage(store: ChatStore, message: Message) {
   const { length: count } = withFollowing(messages, message.id).filter(({ erased }) => !erased);
   const following = count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
-  const about = temporary ? t("erase.temporary") : t("erase.about");
+  const about = temporary ? t("erase.temporary") : `${t("erase.about")} ${t("delete.how")}`;
   const answer = await choose({
     title: t("erase.title"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about, cancel: t("common.cancel"),
     answers: [
@@ -88,13 +88,13 @@ export async function keepDraftsAgain(store: ChatStore) {
 }
 
 export async function emptyBin(store: ChatStore) {
-  if (await confirmed({ title: t("bin.emptyTitle"), description: t("bin.emptyAbout"), confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
+  if (await confirmed({ title: t("bin.emptyTitle"), description: `${t("bin.emptyAbout")} ${t("delete.how")}`, confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
   const answer = await choose({
-    title: t("delete.allTitle"), description: t("delete.all", { date: dayOf(Date.now() + BIN) }), cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: `${t("delete.all", { date: dayOf(Date.now() + BIN) })} ${t("delete.how")}`, cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer === "bin") store.binAll();
@@ -106,7 +106,7 @@ export async function setAutoDelete(store: ChatStore, days: number | undefined) 
   const now = Date.now();
   const soon = days ? store.conversations().filter((chat) => overdue(chat, days, now)) : [];
   if (soon.length && !await confirmed({
-    title: t("auto.confirmTitle", { count: soon.length }), description: t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }),
+    title: t("auto.confirmTitle", { count: soon.length }), description: `${t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) })} ${t("delete.how")}`,
     confirm: t("auto.confirm"), cancel: t("common.cancel"),
   })) return;
   try {

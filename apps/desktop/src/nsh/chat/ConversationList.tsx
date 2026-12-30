@@ -106,7 +106,7 @@ export function ConversationList(props: {
         <If when={history().state === "ready" && !groups().length && !store.projects().length}>
           <View class="px-3 py-2"><Muted text={t("list.empty")} /></View>
         </If>
-        <View accessibilityLabel={t("list.chats")} class="gap-3">
+        <View class="gap-3">
           <If when={store.projects().length}>
             <View class="gap-0.5">
               <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t("project.title")}</Text>
@@ -199,8 +199,8 @@ function Choice(props: { ref: (row: ViewRef) => void; title: string; chosen: boo
   return (
     <Checkbox ref={props.ref} checked={props.chosen} onChange={props.onToggle} accessibilityLabel={props.title}
       class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted checked:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-      indicatorClass="size-4 shrink-0 items-center justify-center rounded border border-muted-foreground checked:border-primary checked:bg-primary"
-      indicator={<If when={props.chosen}><Icon source={icons.check} size={12} color={token("primary-foreground")} /></If>}>
+      indicatorClass="size-4 shrink-0 items-center justify-center rounded border border-muted-foreground checked:border-brand checked:bg-brand"
+      indicator={<If when={props.chosen}><Icon source={icons.check} size={12} color={token("brand-foreground")} /></If>}>
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.title}</Text>
     </Checkbox>
   );
@@ -208,7 +208,7 @@ function Choice(props: { ref: (row: ViewRef) => void; title: string; chosen: boo
 
 /** A reply ended while another chat was open. The label beside it says so in words. */
 export function UnreadDot(props: { class?: string }) {
-  return <View class={`size-2 shrink-0 rounded-full bg-primary ${props.class ?? ""}`} style={{ pointerEvents: "none" }} />;
+  return <View class={`size-2 shrink-0 rounded-full bg-brand ${props.class ?? ""}`} style={{ pointerEvents: "none" }} />;
 }
 
 function Skeleton() {

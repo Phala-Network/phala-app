@@ -34,6 +34,7 @@ Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minu
 **Keys.**
 
 - Account key: 32 random bytes made on the device. *It never reaches the service.*
+- Access secret: HKDF-SHA256 of the account key, bound by its label to the account and key version. Every request carries it, sealed; the service stores its SHA-256 and compares in constant time. It proves that a device holds the account key and reveals nothing of it. A sign-in key alone may only sign in, list models, read the wrapped keys, set a first key and start fresh.
 - Chat key: random per chat, wrapped by the account key (AES-256-GCM). Only this key travels, sealed. A run exposes one chat, not the account.
 - Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, account, chat, record and revision.
 
@@ -52,9 +53,9 @@ The web app is `https://chat.phala.com`, for both sign-ins. The passkey domain (
 
 Web keeps a non-extractable account key in IndexedDB; desktop uses the system credential store.
 
-**Rotation** replaces the account key, every wrap and all wrapped chat keys in one transaction. It cannot protect data already copied.
+**Rotation** replaces the account key, its access secret, every wrap and all wrapped chat keys in one transaction, and needs the old access secret. Of two devices that set a first key at once, one wins; the other gets `conflict` and unlocks with the winner's wraps. It cannot protect data already copied.
 
-**Lost key.** Without device, passkey or code, chats are unrecoverable. "Start fresh" deletes them, never silently.
+**Lost key.** Without device, passkey or code, chats are unrecoverable. "Start fresh" needs only a sign-in and opens an empty account at once. The old account is hidden, not deleted: for 7 days a device with its key, passkey or code can restore it, or delete it at once. Such a device says clearly that somebody started fresh. Restoring hides the other account in the same way. More than 3 fresh starts an hour are refused, so that a leaked sign-in key cannot fill the database.
 
 ## 3. Models and accounts
 
@@ -72,7 +73,7 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 Everything visible in the database, besides ciphertext sizes:
 
 ```sql
-accounts (id, issuer, subject, seq, purged_seq, key_version, stored_bytes, created_at)
+accounts (id, issuer, subject, seq, purged_seq, key_version, access_verifier, replaced_at, stored_bytes, created_at)
 key_wraps(account_id, id, key_version, kind, wrapped, removal_verifier, created_at)
 chats    (account_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
 records  (account_id, chat_id, id, revision, seq, ciphertext, updated_at)
@@ -84,7 +85,7 @@ Titles, models, receipts and settings are ciphertext. openapi.yaml defines the c
 
 - **Sync:** writes take the next `accounts.seq` under a row lock; clients read changes after a cursor.
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
-- **Deletion** removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
+- **Deletion** needs the access secret and is immediate. It removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
 - **Limits:** record 1 MiB, image 10 MiB, account 2 GiB, wrapped keys included; 64 key wraps. Documents store extracted text only.
 
 The database is a managed Postgres near the instances, with verified TLS and 7-day recovery.
@@ -127,7 +128,8 @@ Remaining risks:
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
 - Whoever controls the gateway's key policy could admit a bad gateway release holding the same keys.
 - **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
-- **A leaked sign-in key** must expose ciphertext, metadata and deletion, not text: stored chats cannot be read without the account key held on the user's devices. Its holder can delete chats or the account and overwrite records and key wraps. *Not yet true for replies in progress:* following a run asks for the sign-in key alone, so its holder can read a reply while it is written and up to 10 min after. This must be closed before launch.
+- **A leaked sign-in key** exposes the wrapped keys, account ids and sizes, and can spend the account's credit at the gateway. It reads no chat, no list of chats and no reply in progress, and overwrites and deletes nothing, as all that needs the access secret. It can start fresh, which any unlocked device can undo for 7 days, and set the first key of an account that has none.
+- **Outdated firmware:** hardware that the vendor calls outdated is accepted, as fixes reach hosts late. A client shows the vendor's status in its expert details.
 - Hardware attacks, bugs in reviewed code, compromised devices, undetected rollback on a new device.
 
 We may say: "Messages are encrypted on your device and opened only inside verified secure hardware. Chats are stored encrypted, and we do not have your key." Not "nobody can ever read them", nor anonymity.
@@ -180,4 +182,4 @@ Public text may use a sentence only when its row says "enforced" and the release
 | Messages are opened only inside verified secure hardware | The service's proof (§2), the client's check of it, the gateway's check of the model | `an_instance_proves_the_key_it_opens_requests_with`, `a_machine_that_cannot_prove_itself_serves_nobody` | Not yet: signed release list, clients, real hardware |
 | We do not have your key | The API has no field for the account key; clients must keep it | None | Not yet: clients |
 | A new device needs your passkey or recovery code | Key wraps (§2) | `keys_rotate_as_a_whole` covers storage only | Not yet: clients |
-| A leaked sign-in key does not reveal your messages | Stored chats need the account key; following a run must need more than the sign-in key | None | Not yet: replies in progress (§7) |
+| A leaked sign-in key neither reveals nor deletes your chats | The access secret (§2) on every route but five; a fresh start hides and keeps | `a_sign_in_key_alone_reads_and_destroys_nothing`, `starting_fresh_locks_nobody_out_and_loses_nothing` | Enforced |

@@ -7,6 +7,7 @@
 #[cfg(all(feature = "stand-ins", not(debug_assertions)))]
 compile_error!("`stand-ins` skips a check of the hardware: it is for tests only");
 
+mod access;
 mod crypto;
 mod error;
 mod gateway;

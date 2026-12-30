@@ -756,13 +756,18 @@ async fn keys_rotate_as_a_whole(pool: PgPool) {
         .put(&format!("/v1/chats/{}", chat.id), &chat.created())
         .await;
     let recovery = wrap("recovery", b"secret");
-    let keys = |chat_keys: Value| json!({ "wraps": [recovery], "chat_keys": chat_keys });
+    let next = device.with_key(Some([7; 32]), 2);
+    let verifier = next.access_verifier();
+    let keys = |chat_keys: Value| json!({ "access_verifier": verifier, "wraps": [recovery], "chat_keys": chat_keys });
     let rewrapped = BASE64.encode([2; 60]);
     // A chat that is left out would be lost.
     assert_eq!(device.put("/v1/keys/2", &keys(json!({}))).await.status, 409);
     let complete = keys(json!({ chat.id.to_string(): rewrapped }));
     assert_eq!(device.put("/v1/keys/2", &complete).await.status, 204);
     assert_eq!(device.put("/v1/keys/2", &complete).await.status, 409);
+    // From here on only the new key opens the account.
+    assert_eq!(device.get("/v1/changes").await.status, 403);
+    let device = next;
     let changes = device.changes("").await;
     assert_eq!(changes["chats"][0]["wrapped_key"], rewrapped);
     assert_eq!(changes["chats"][0]["key_version"], 2);
@@ -801,6 +806,7 @@ async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     for (issuer, credential) in [("redpill", "sk-bob"), ("phala", "sk-alice")] {
         let other = Device::new(alice.instance, issuer, credential).await;
         assert_ne!(other.account, alice.account);
+        other.set_first_key().await;
         assert_eq!(other.changes("").await["records"], json!([]));
         assert_eq!(other.get(&format!("/v1/runs/{run}")).await.status, 404);
     }
@@ -820,6 +826,201 @@ async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     assert_eq!(alice.send("DELETE", "/v1/account", b"").await.status, 204);
     assert_eq!(alice.get("/v1/changes").await.status, 404);
     assert_eq!(replies(&upstream), 1);
+}
+
+/// Whoever has a sign-in key, and nothing else of its user.
+fn thief_of(device: &Device) -> Device {
+    device.with_key(None, 1)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, start) = chat.first_run("endless", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let mut follower = device.follow(run, 0).await;
+    follower.event().await.unwrap();
+    let mut temporary = start.clone();
+    temporary.as_object_mut().unwrap().remove("store");
+    let other_run = Uuid::now_v7();
+    let path = format!("/v1/runs/{other_run}");
+    assert_eq!(device.put(&path, &temporary).await.status, 201);
+
+    let new = Uuid::now_v7();
+    let id = chat.id;
+    let wrap = &device.get("/v1/keys").await.json().await["wraps"][0];
+    let wrap = wrap["id"].as_str().unwrap().to_owned();
+    let rotation = device.with_key(Some([8; 32]), 2);
+    let rotation = json!({
+        "access_verifier": rotation.access_verifier(),
+        "wraps": rotation.first_key()["wraps"],
+        "chat_keys": { id.to_string(): BASE64.encode([2; 60]) },
+    });
+    let record = json!({ "revision": 2, "ciphertext": "AAAA" });
+    let removal = json!({ "removal_secret": BASE64.encode(b"removal") });
+    let none = Value::Null;
+    let refused = [
+        ("DELETE", "/v1/account".to_owned(), &none),
+        ("POST", "/v1/account/restore".into(), &none),
+        ("PUT", "/v1/keys/2".into(), &rotation),
+        ("PUT", format!("/v1/keys/1/wraps/{new}"), &none),
+        ("DELETE", format!("/v1/keys/1/wraps/{wrap}"), &removal),
+        ("GET", "/v1/changes".into(), &none),
+        ("PUT", format!("/v1/chats/{new}"), &none),
+        ("DELETE", format!("/v1/chats/{id}"), &none),
+        ("PUT", format!("/v1/chats/{id}/records/{reply}"), &record),
+        ("PUT", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("GET", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("DELETE", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("GET", "/v1/runs".into(), &none),
+        ("PUT", format!("/v1/runs/{new}"), &temporary),
+        ("GET", format!("/v1/runs/{run}"), &none),
+        ("GET", format!("/v1/runs/{run}/events"), &none),
+        ("GET", format!("/v1/runs/{other_run}/events"), &none),
+        ("POST", format!("/v1/runs/{run}/cancel"), &none),
+        ("GET", "/v1/gateway-reports/sha256:00".into(), &none),
+    ];
+    let stored = async || -> Vec<String> {
+        let rows = "select t::text from accounts t union all select t::text from key_wraps t
+             union all select t::text from chats t union all select t::text from runs t order by 1";
+        sqlx::query_scalar(rows).fetch_all(&pool).await.unwrap()
+    };
+    // Leases and saved replies go on changing; what is there does not.
+    let before = stored().await.len();
+    let wrong = device.with_key(Some([9; 32]), 1);
+    for thief in [thief_of(&device), wrong] {
+        for (method, path, body) in &refused {
+            let body = body.to_string();
+            let answer = thief.send(method, path, body.as_bytes()).await;
+            assert_eq!(answer.status, 403, "{method} {path}");
+            let answer = answer.json().await;
+            assert_eq!(answer["error"]["kind"], "locked", "{method} {path}");
+            assert_eq!(answer.as_object().unwrap().len(), 1);
+        }
+        // What is left: who one is, the models, and the wrapped keys.
+        for path in ["/v1/session", "/v1/models", "/v1/keys"] {
+            assert_eq!(thief.get(path).await.status, 200, "{path}");
+        }
+        let first = device.first_key();
+        assert_eq!(thief.put("/v1/keys/1", &first).await.status, 409);
+    }
+    // Every operation is in one of the lists (one is there twice), or it is
+    // starting fresh, which has a test of its own.
+    let api = include_str!("../openapi.yaml");
+    let sealed = api.matches("tags: [sealed]").count();
+    assert_eq!(sealed, refused.len() - 1 + 3 + 1);
+    assert_eq!(stored().await.len(), before);
+    assert!(follower.event().await.is_some());
+    assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);
+    assert_eq!(device.get("/v1/changes").await.status, 200);
+}
+
+#[sqlx::test(migrations = false)]
+async fn one_first_key_wins_and_the_other_device_learns_it(pool: PgPool) {
+    let upstream = upstream().await;
+    let home = Instance::start(&upstream, &pool).await;
+    let laptop = Device::new(home.address, "redpill", "sk-alice").await;
+    let phone = laptop.with_key(Some([5; 32]), 1);
+    let (one, other) = (laptop.first_key(), phone.first_key());
+    let (a, b) = tokio::join!(
+        laptop.put("/v1/keys/1", &one),
+        phone.put("/v1/keys/1", &other)
+    );
+    let (won, lost, refusal) = match (a.status, b.status) {
+        (204, 409) => (laptop, phone, b),
+        (409, 204) => (phone, laptop, a),
+        statuses => panic!("{statuses:?}"),
+    };
+    assert_eq!(refusal.json().await["error"]["kind"], "conflict");
+    assert_eq!(won.get("/v1/changes").await.status, 200);
+    assert_eq!(lost.get("/v1/changes").await.status, 403);
+}
+
+#[sqlx::test(migrations = false)]
+async fn starting_fresh_locks_nobody_out_and_loses_nothing(pool: PgPool) {
+    let (_upstream, _home, laptop) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&laptop);
+    let (run, reply, start) = chat.first_run("quick", "Hello");
+    laptop.put(&format!("/v1/runs/{run}"), &start).await;
+    laptop.ended(run).await;
+    let waiting = {
+        let laptop = laptop.clone();
+        let cursor = laptop.changes("").await["cursor"].clone();
+        tokio::spawn(async move {
+            laptop
+                .get(&format!("/v1/changes?after={cursor}&wait=30"))
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // The user has a new phone and no key. A sign-in key is enough to go on.
+    let fresh = thief_of(&laptop)
+        .send("POST", "/v1/account/fresh", b"")
+        .await;
+    assert_eq!(fresh.status, 200);
+    let session = fresh.json().await;
+    assert_eq!(session["key_version"], 0);
+    assert_eq!(
+        session["replaced"][0]["account_id"],
+        laptop.account.to_string()
+    );
+    let phone = Device::new(laptop.instance, "redpill", "sk-alice").await;
+    assert_ne!(phone.account, laptop.account);
+    phone.set_first_key().await;
+    let new_chat = ChatOnDevice::new(&phone);
+    let (new_run, _, start) = new_chat.first_run("quick", "Hello again");
+    phone.put(&format!("/v1/runs/{new_run}"), &start).await;
+    assert_eq!(phone.ended(new_run).await["state"], "done");
+
+    // The laptop is told at once, and its key still opens the old chats.
+    let told = tokio::time::timeout(Duration::from_secs(5), waiting);
+    let told = told.await.expect("told").unwrap();
+    assert_eq!(told.status, 409);
+    assert_eq!(told.json().await["error"]["kind"], "replaced");
+    assert_eq!(laptop.get("/v1/runs").await.status, 409);
+    let old_keys = format!("/v1/keys?account={}", laptop.account);
+    assert_eq!(phone.get(&old_keys).await.json().await["version"], 1);
+    let restored = laptop.send("POST", "/v1/account/restore", b"").await;
+    assert_eq!(restored.status, 200);
+    let session = restored.json().await;
+    assert_eq!(session["account_id"], laptop.account.to_string());
+    assert_eq!(
+        session["replaced"][0]["account_id"],
+        phone.account.to_string()
+    );
+    assert_eq!(chat.read(&laptop, reply).await["status"], "done");
+
+    // Now the phone's account is the kept one. Its holder may give it up.
+    assert_eq!(phone.get("/v1/changes").await.status, 409);
+    assert_eq!(phone.send("DELETE", "/v1/account", b"").await.status, 204);
+    let session = laptop.get("/v1/session").await.json().await;
+    assert_eq!(session["replaced"], json!([]));
+    assert_eq!(chat.read(&laptop, reply).await["status"], "done");
+}
+
+#[sqlx::test(migrations = false)]
+async fn starting_fresh_without_end_is_refused_and_restoring_is_not(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    for expected in [200, 200, 200, 429] {
+        let fresh = thief_of(&owner)
+            .send("POST", "/v1/account/fresh", b"")
+            .await;
+        assert_eq!(fresh.status, expected);
+        // An empty account is fresh already.
+        if expected == 200 {
+            let again = thief_of(&owner)
+                .send("POST", "/v1/account/fresh", b"")
+                .await;
+            assert_eq!(again.status, 200);
+            let taken = Device::new(owner.instance, "redpill", "sk-alice").await;
+            taken.set_first_key().await;
+        }
+    }
+    let restored = owner.send("POST", "/v1/account/restore", b"").await;
+    assert_eq!(restored.status, 200);
+    assert_eq!(owner.get("/v1/changes").await.status, 200);
 }
 
 /// Starts an instance in this test's own runtime.
@@ -926,6 +1127,8 @@ async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
         *upstream.shown.lock().unwrap() = shown;
         let instance = Instance::start(&upstream, &pool).await;
         let device = Device::new(instance.address, "redpill", "sk-alice").await;
+        // The cases share an account, so only the first one sets its key.
+        device.put("/v1/keys/1", &device.first_key()).await;
         let models = device.get("/v1/models").await;
         assert_eq!(models.status, 502, "{case}");
         assert_eq!(models.json().await["error"]["kind"], "verification");
@@ -1101,6 +1304,7 @@ async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
         b"word1 word2",
         b"sk-planted-credential",
         &chat.key,
+        &device.access_secret().unwrap(),
     ];
     for secret in secrets {
         for form in [

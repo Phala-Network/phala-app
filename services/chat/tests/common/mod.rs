@@ -30,6 +30,7 @@ use chat_service::{
 };
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
+use hkdf::Hkdf;
 use rcgen::PublicKeyData;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -419,6 +420,9 @@ pub struct Device {
     issuer: &'static str,
     credential: String,
     pub account: Uuid,
+    /// The account key, on a device that is unlocked, and its version.
+    key: Option<[u8; 32]>,
+    version: i32,
 }
 
 type Plain = Pin<Box<dyn AsyncRead + Send>>;
@@ -507,6 +511,8 @@ impl Device {
             issuer,
             credential: credential.into(),
             account: Uuid::nil(),
+            key: Some(Sha256::digest(credential).into()),
+            version: 1,
         }
     }
 
@@ -514,7 +520,26 @@ impl Device {
     pub async fn at(&self, instance: SocketAddr) -> Self {
         let mut other = Self::stranger(instance, self.issuer, &self.credential).await;
         other.account = self.account;
+        other.key = self.key;
+        other.version = self.version;
         other
+    }
+
+    /// The same user's device with another account key, or locked.
+    pub fn with_key(&self, key: Option<[u8; 32]>, version: i32) -> Self {
+        let mut other = self.clone();
+        (other.key, other.version) = (key, version);
+        other
+    }
+
+    /// Shows that this device holds the account key.
+    pub fn access_secret(&self) -> Option<[u8; 32]> {
+        let mut secret = [0; 32];
+        let info = format!("phala-chat access v1|{}|{}", self.account, self.version);
+        Hkdf::<Sha256>::new(None, &self.key?)
+            .expand(info.as_bytes(), &mut secret)
+            .unwrap();
+        Some(secret)
     }
 
     /// Seals a request. The second part opens the answer.
@@ -538,6 +563,9 @@ impl Device {
             ("date", &httpdate::fmt_http_date(date)),
         ] {
             message.put_header(name, value);
+        }
+        if let Some(secret) = self.access_secret() {
+            message.put_header("x-access-secret", BASE64.encode(secret));
         }
         message.write_content(body);
         let mut plain = Vec::new();
@@ -607,11 +635,19 @@ impl Device {
 
     /// Sets a first account key, whose wraps only need the right form here.
     pub async fn set_first_key(&self) {
-        let wrap = wrap("recovery", b"removal");
-        let set = self
-            .put("/v1/keys/1", &json!({ "wraps": [wrap], "chat_keys": {} }))
-            .await;
-        assert_eq!(set.status, 204);
+        assert_eq!(self.put("/v1/keys/1", &self.first_key()).await.status, 204);
+    }
+
+    pub fn first_key(&self) -> Value {
+        json!({
+            "access_verifier": self.access_verifier(),
+            "wraps": [wrap("recovery", b"removal")],
+            "chat_keys": {},
+        })
+    }
+
+    pub fn access_verifier(&self) -> String {
+        hex::encode(Sha256::digest(self.access_secret().unwrap()))
     }
 
     pub async fn follow(&self, run: Uuid, after: u64) -> Answer {

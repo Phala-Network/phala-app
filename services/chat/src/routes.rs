@@ -27,6 +27,7 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::access::AccessSecret;
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
@@ -34,7 +35,8 @@ use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::runs::{self, ChatKeyIn, Started, end_event};
 use crate::store::{
-    self, ACCOUNT_LIMIT, BLOB_LIMIT, ChangesFilter, KeyWrap, RECORD_LIMIT, RunState, Writer,
+    self, ACCOUNT_LIMIT, Account, BLOB_LIMIT, ChangesFilter, KeyWrap, RECORD_LIMIT, RunState,
+    Writer,
 };
 use crate::{App, now_ms};
 
@@ -48,6 +50,8 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/v1/session", get(session))
         .route("/v1/account", delete(delete_account))
+        .route("/v1/account/fresh", post(start_fresh))
+        .route("/v1/account/restore", post(restore_account))
         .route("/v1/models", get(models))
         .route("/v1/keys", get(keys))
         .route("/v1/keys/{version}", put(set_key))
@@ -133,10 +137,8 @@ impl Caller {
             .filter(|credential| !credential.is_empty())
     }
 
-    async fn account(&self, app: &App) -> Result<Uuid> {
-        store::find_account(&app.pool, self.issuer.name(), &self.subject)
-            .await
-            .map(|account| account.id)
+    async fn accounts(&self, app: &App) -> Result<Vec<Account>> {
+        store::accounts(&app.pool, self.issuer.name(), &self.subject).await
     }
 }
 
@@ -158,7 +160,34 @@ impl FromRequestParts<App> for Caller {
     }
 }
 
-/// A caller whose account exists. `GET /v1/session` makes it.
+/// A caller who has unlocked one of their accounts, perhaps a replaced one: the
+/// access secret says which.
+struct Holder {
+    caller: Caller,
+    account: Account,
+}
+
+impl FromRequestParts<App> for Holder {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        let caller = Caller::from_request_parts(parts, app).await?;
+        let accounts = caller.accounts(app).await?;
+        if accounts.is_empty() {
+            return Err(ErrorKind::NotFound.into());
+        }
+        let secret = AccessSecret::from_headers(&parts.headers).ok_or(ErrorKind::Locked)?;
+        let opened = accounts.into_iter().find(|account| {
+            let verifier = account.access_verifier.as_deref();
+            verifier.is_some_and(|verifier| secret.opens(verifier))
+        });
+        let account = opened.ok_or(ErrorKind::Locked)?;
+        Ok(Self { caller, account })
+    }
+}
+
+/// A caller who has unlocked the current account. What a sign-in key alone may
+/// do takes a `Caller` instead.
 struct Member {
     caller: Caller,
     account: Uuid,
@@ -168,8 +197,11 @@ impl FromRequestParts<App> for Member {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let caller = Caller::from_request_parts(parts, app).await?;
-        let account = caller.account(app).await?;
+        let Holder { caller, account } = Holder::from_request_parts(parts, app).await?;
+        if account.kept_until.is_some() {
+            return Err(ErrorKind::Replaced.into());
+        }
+        let account = account.id;
         Ok(Self { caller, account })
     }
 }
@@ -253,8 +285,18 @@ fn check_wrap(wrap: &KeyWrap) -> Result<()> {
 }
 
 async fn session(State(app): State<App>, caller: Caller) -> Result<Response> {
-    let account = store::open_account(&app.pool, caller.issuer.name(), &caller.subject).await?;
-    let mut body = json!(account);
+    store::open_account(&app.pool, caller.issuer.name(), &caller.subject).await?;
+    session_of(&app, &caller).await
+}
+
+async fn session_of(app: &App, caller: &Caller) -> Result<Response> {
+    let mut accounts = caller.accounts(app).await?;
+    let replaced = accounts.split_off(accounts.len().min(1));
+    let account = accounts
+        .pop()
+        .filter(|account| account.kept_until.is_none());
+    let mut body = json!(account.ok_or(ErrorKind::NotFound)?);
+    body["replaced"] = json!(replaced);
     body["issuer"] = caller.issuer.name().into();
     body["limits"] = json!({
         "account_bytes": ACCOUNT_LIMIT,
@@ -265,10 +307,23 @@ async fn session(State(app): State<App>, caller: Caller) -> Result<Response> {
     Ok(Json(body).into_response())
 }
 
-async fn delete_account(State(app): State<App>, member: Member) -> Result<StatusCode> {
-    store::delete_account(&app.pool, member.account).await?;
-    runs::drop_deleted(&app, &app.registry.held_by(member.account)).await?;
+async fn delete_account(State(app): State<App>, holder: Holder) -> Result<StatusCode> {
+    let account = holder.account.id;
+    store::delete_account(&app.pool, account).await?;
+    runs::drop_deleted(&app, &app.registry.held_by(account)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_fresh(State(app): State<App>, caller: Caller) -> Result<Response> {
+    store::start_fresh(&app.pool, caller.issuer.name(), &caller.subject).await?;
+    session_of(&app, &caller).await
+}
+
+async fn restore_account(State(app): State<App>, holder: Holder) -> Result<Response> {
+    let Holder { caller, account } = holder;
+    let issuer = caller.issuer.name();
+    store::restore_account(&app.pool, issuer, &caller.subject, account.id).await?;
+    session_of(&app, &caller).await
 }
 
 async fn models(caller: Caller) -> Result<Response> {
@@ -276,18 +331,35 @@ async fn models(caller: Caller) -> Result<Response> {
     Ok(([(header::CONTENT_TYPE, "application/json")], models).into_response())
 }
 
-async fn gateway_report(caller: Caller, Params(digest): Params<String>) -> Result<Response> {
-    let report = caller.issuer.gateway.report(&digest);
+async fn gateway_report(member: Member, Params(digest): Params<String>) -> Result<Response> {
+    let report = member.caller.issuer.gateway.report(&digest);
     Ok(Json(report.ok_or(ErrorKind::NotFound)?).into_response())
 }
 
-async fn keys(State(app): State<App>, member: Member) -> Result<Response> {
-    let (version, wraps) = store::keys(&app.pool, member.account).await?;
+#[derive(Deserialize)]
+struct KeysQuery {
+    account: Option<Uuid>,
+}
+
+/// To unlock, so before there is an access secret.
+async fn keys(
+    State(app): State<App>,
+    caller: Caller,
+    Asked(query): Asked<KeysQuery>,
+) -> Result<Response> {
+    let account = caller.accounts(&app).await?.into_iter().find(|account| {
+        let current = account.kept_until.is_none();
+        query.account.map_or(current, |asked| account.id == asked)
+    });
+    let account = account.ok_or(ErrorKind::NotFound)?.id;
+    let (version, wraps) = store::keys(&app.pool, account).await?;
     Ok(Json(json!({ "version": version, "wraps": wraps })).into_response())
 }
 
 #[derive(Deserialize)]
 struct SetKey {
+    #[serde(with = "hex::serde")]
+    access_verifier: [u8; 32],
     wraps: Vec<KeyWrap>,
     chat_keys: HashMap<Uuid, WrappedKey>,
 }
@@ -298,15 +370,28 @@ struct WrappedKey(#[serde(deserialize_with = "wrapped_key")] Vec<u8>);
 
 async fn set_key(
     State(app): State<App>,
-    member: Member,
+    caller: Caller,
     Params(version): Params<i32>,
+    headers: HeaderMap,
     Body(body): Body<SetKey>,
 ) -> Result<StatusCode> {
     let chat_keys = body.chat_keys.into_iter();
     let chat_keys = chat_keys.map(|(chat, key)| (chat, key.0)).collect();
     body.wraps.iter().try_for_each(check_wrap)?;
-    let mut writer = Writer::begin(&app.pool, member.account).await?;
-    writer.set_key(version, &body.wraps, &chat_keys).await?;
+    let secret = AccessSecret::from_headers(&headers);
+    let current = caller.accounts(&app).await?.into_iter().next();
+    let current = current.filter(|account| account.kept_until.is_none());
+    let account = current.ok_or(ErrorKind::NotFound)?.id;
+    let mut writer = Writer::begin(&app.pool, account).await?;
+    writer
+        .set_key(
+            version,
+            secret.as_ref(),
+            body.access_verifier,
+            &body.wraps,
+            &chat_keys,
+        )
+        .await?;
     writer.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -624,7 +709,7 @@ mod tests {
         let account = store::open_account(&pool, "redpill", "alice").await;
         let account = account.unwrap().id;
         let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
-        sqlx::query("update accounts set key_version = 1")
+        sqlx::query("update accounts set key_version = 1, access_verifier = '\\x00'")
             .execute(&pool)
             .await
             .unwrap();

@@ -1,6 +1,7 @@
 // Uses the module on a phone against the mock service, and writes what happened
 // to the log for drive.mjs. It has no controls: the driver starts and kills it.
 import { mount, Notifications, signal, Text, View } from "nsh";
+import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Haptics } from "nsh/mobile";
 import { PhoneKey, PhonePdf, PhoneProbe } from "phone-host";
 import { phoneChannel } from "./channel";
@@ -9,6 +10,7 @@ import { phoneStorage } from "./storage";
 
 const SERVICE = "http://127.0.0.1:8790";
 const last = signal("starting");
+const nav = createNavStack<"first" | "second">(["first"]);
 
 function report(step: string, result: Record<string, unknown> = {}) {
   console.log(`probe ${JSON.stringify({ step, ...result })}`);
@@ -103,6 +105,14 @@ async function notified() {
   return { id: await pressed };
 }
 
+/** Opens a page, which the driver leaves as the phone's user does. */
+async function leavePage() {
+  nav.push("second");
+  report("page");
+  while (nav.routes().length > 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  return {};
+}
+
 /** Reads PDFs, then offers two exports, which the driver closes and shares. */
 async function files() {
   await attempt("pdf", async () => {
@@ -156,9 +166,14 @@ async function run() {
     state: await PhoneKey.clear(),
     models: await api("/models").then(() => "answered", (error: { code?: string }) => error.code),
   }));
+  await attempt("left", leavePage);
   await attempt("pressed", notified);
   await files();
 }
 
-mount(() => <View class="flex-1 items-center justify-center bg-background"><Text>{last()}</Text></View>);
+mount(() => <NavStack state={nav} style={{ flex: 1 }}>
+  {(route) => <NavPage title={`The ${route} page`}>
+    <View class="flex-1 items-center justify-center bg-background"><Text>{last()}</Text></View>
+  </NavPage>}
+</NavStack>);
 run().then(() => report("done"), (error) => report("done", failure(error)));

@@ -63,7 +63,7 @@ jobs:
         run: |
           for target in aarch64-linux-android aarch64-apple-ios; do
             cargo tree --locked -e normal --prefix none --target "$target" > tree.txt
-            ! grep -E '^(private-ai-proxy|pap-|desktop-core|ed25519-dalek|aci-)' tree.txt
+            if grep -E '^(private-ai-proxy|pap-|desktop-core|ed25519-dalek|aci-)' tree.txt; then exit 1; fi
           done
 
   android:

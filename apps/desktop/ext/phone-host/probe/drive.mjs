@@ -71,6 +71,8 @@ try {
     assert.deepEqual([again.before, again.fingerprint], ["ready", key.fingerprint]);
     assert.equal((await step("saved")).before, "private words 1");
     assert.deepEqual(phone.readable("private words"), [], "a file has readable chats");
+    // Android backs up nothing of the app (allowBackup in nsh.json).
+    if (platform === "ios") assert.ok(phone.excluded("chats"), "backups have the chats");
     assert.equal((await step("models")).models, 3);
     assert.equal((await step("following")).resumed, false);
     await event((found) => found.step === "event" && found.cursor >= 10);
@@ -93,6 +95,13 @@ try {
     assert.ok(long.length > 400_000);
     const signedOut = await step("signOut");
     assert.deepEqual([signedOut.state, signedOut.models], ["absent", "refused"]);
+
+    await step("page");
+    await phone.see("The second page");
+    await sleep(1000);
+    phone.back();
+    assert.equal((await step("left")).ok, true);
+    await phone.see("The first page");
 
     await step("asking");
     await phone.press("Allow");

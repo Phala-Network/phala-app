@@ -121,8 +121,8 @@ function ios(app) {
         .map((entry) => path.join(entry.parentPath, entry.name)) : [];
     },
     readable: (text) => run("sh", ["-c", 'grep -rl "$1" "$2" || true', "sh", text, simctl("get_app_container", udid, app, "data").trim()]).split("\n").filter(Boolean),
-    /** Whether backups leave out this folder of the app. */
-    excluded: (folder) => run("sh", ["-c", 'xattr "$1"', "sh", path.join(simctl("get_app_container", udid, app, "data").trim(), folder)]).includes("com_apple_backup_excludeItem"),
+    /** Whether backups leave out the folder of this name. */
+    excluded: (name) => run("sh", ["-c", 'find "$2/Library" -type d -name "$1" -exec xattr {} +', "sh", name, simctl("get_app_container", udid, app, "data").trim()]).includes("com_apple_backup_excludeItem"),
     nodes() {
       const nodes = [];
       const visit = (node) => {
@@ -135,6 +135,7 @@ function ios(app) {
     },
     tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
     type: (text) => axe("type", text),
+    back: () => axe("gesture", "swipe-from-left-edge"),
     screenshot: (file) => simctl("io", udid, "screenshot", file),
     dark: (on) => simctl("ui", udid, "appearance", on ? "dark" : "light"),
     largeText: (on) => simctl("ui", udid, "content_size", on ? "accessibility-large" : "large"),

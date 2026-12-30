@@ -30,4 +30,9 @@ ignore = [
     # reader is a process of its own, with limits on time and memory.
     # https://github.com/harfbuzz/ttf-parser/issues/217
     "RUSTSEC-2026-0192",
+
+    # chat-host -> nsh-platform-android -> nsh-base -> syntect still depends on
+    # bincode in its latest release. This advisory reports maintenance status.
+    # Only Android compiles it, for data that is part of the program.
+    "RUSTSEC-2025-0141",
 ]

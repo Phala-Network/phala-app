@@ -17,13 +17,13 @@ permissions:
 
 concurrency:
   group: chat-pictures-${{ github.ref }}
-  # It builds for most of an hour: a push waits for it instead of starting it over.
+  # It builds for about an hour: a push waits for it instead of starting it over.
   cancel-in-progress: false
 
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,10 @@ jobs:
       - uses: ./.github/actions/desktop-node
       - name: Take pictures
         shell: pwsh
-        run: apps/desktop/scripts/picture-windows.ps1 "$env:RUNNER_TEMP/pictures"
+        # NSH compiles all that an app depends on for speed. A picture needs none, and compiling takes most of the job.
+        run: |
+          Add-Content "$env:CARGO_HOME/config.toml" "`n[profile.dev.package.`"*`"]`nopt-level = 0`ndebug = false"
+          apps/desktop/scripts/picture-windows.ps1 "$env:RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

@@ -1,6 +1,7 @@
 // Questions in the platform's own alert.
 import { platform } from "nsh";
 import { AlertDialog, type AlertDialogAction } from "nsh/base";
+import { askChoice } from "./Choices";
 
 export interface Answer<Id extends string> {
   id: Id;
@@ -13,6 +14,10 @@ export async function choose<Id extends string>(question: { title: string; descr
   const cancel: AlertDialogAction = { label: question.cancel, role: "cancel", id: "cancel" };
   const answers = question.answers.map(({ id, label, destructive }): AlertDialogAction => ({ id, label, role: destructive ? "destructive" : "default" }));
   const destructive = question.answers.some((answer) => answer.destructive);
+  if (platform.os === "web" && answers.length > 1) {
+    const chosen = await askChoice({ ...question, actions: answers });
+    return question.answers.find(({ id }) => id === chosen)?.id;
+  }
   const { action } = await AlertDialog.show({
     title: question.title, description: question.description,
     // Windows has the way out at the right. As a plain action it is the one Return presses, and Escape closes the alert.

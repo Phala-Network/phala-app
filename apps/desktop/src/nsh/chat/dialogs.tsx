@@ -32,14 +32,15 @@ export async function deleteForGood(store: ChatStore, { id, title }: Conversatio
 /** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */
 export async function deleteMessage(store: ChatStore, message: Message) {
   const { messages, temporary } = store.selected();
-  const following = withFollowing(messages, message.id).some(({ id, erased }) => id !== message.id && !erased);
+  const { length: count } = withFollowing(messages, message.id).filter(({ erased }) => !erased);
+  const following = count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
   const about = temporary ? t("erase.temporary") : t("erase.about");
   const answer = await choose({
     title: t("erase.title"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about, cancel: t("common.cancel"),
     answers: [
       { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
-      ...following ? [{ id: "following" as const, label: t("erase.following"), destructive: true }] : [],
+      ...following ? [{ id: "following" as const, label: t("erase.following", { count }), destructive: true }] : [],
     ],
   });
   if (!answer) return false;

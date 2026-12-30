@@ -1,15 +1,17 @@
-import { announce, Clipboard, signal, Text, View } from "nsh";
-import { Haptics } from "nsh/mobile";
+import { type ClipboardItem, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
-import { type ActionSection, ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
+import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
+import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
-import { Caret, type CodeFolds, Markdown } from "./Markdown";
+import { asDocument, type Found } from "./find";
+import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import type { SaveFile } from "./save-file";
 
 export interface MessageActions {
@@ -50,17 +52,17 @@ function ActionsButton(props: { label: string; icon: IconSource; sections: reado
 
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
 const copied = signal("");
-async function copy(id: string, text: string) {
-  await Clipboard.writeText(text);
-  announce(t("common.copied"));
-  Haptics.notification("success");
+async function copy(id: string, item: ClipboardItem) {
+  if (!await copyItem(item)) return;
   copied.set(id);
   setTimeout(() => { if (copied() === id) copied.set(""); }, 1600);
 }
 
-/** A reply without its Markdown marks. */
-const plainText = (message: AssistantMessage) => TextView.plainText(TextView.parse(textOf(message)));
-export const copyReply = (message: AssistantMessage) => copy(message.id, plainText(message));
+/** Apps that take formatting get it, others the text without its Markdown marks. */
+export function copyReply(message: AssistantMessage) {
+  const document = TextView.parse(textOf(message));
+  return copy(message.id, { text: TextView.plainText(document), html: toHtml(document) });
+}
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
@@ -79,7 +81,10 @@ function More(props: { message: Message; actions: MessageActions }) {
   const sections = (): ActionSection[] => {
     const { message, actions: { branch, remove } } = props;
     return [
-      ...branch && message.role === "assistant" && textOf(message) ? [{ actions: [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) }] }] : [],
+      ...(message.role === "assistant" && textOf(message) ? [{ actions: [
+        { label: t("message.copyMarkdown"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copy(message.id, { text: textOf(message) }) },
+        ...(branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) }] : []),
+      ] }] : []),
       { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => remove(message) }] },
     ];
   };
@@ -100,7 +105,7 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
   );
 }
 
-export function SentMessage(props: { message: UserMessage; version: Version; actions: MessageActions }) {
+export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; actions: MessageActions }) {
   const text = () => textOf(props.message);
   return (
     <View class="items-end gap-1 py-2">
@@ -114,8 +119,13 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
           <Each of={passagesOf(text())}>
             {(passage, index) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
+                <If when={!props.found(index())} else={
+                  <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
+                    class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-[15px] leading-6 text-foreground"} />
+                }>
                 <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
                   class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-[15px] leading-6 text-foreground": !passage().quote }}>{passage().text}</Text>
+                </If>
               </View>
             )}
           </Each>
@@ -125,7 +135,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
-            onPress={() => void copy(props.message.id, text())} />
+            onPress={() => void copy(props.message.id, { text: text() })} />
         </If>
         <Action label={t("message.edit")} icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.edit(props.message)} />
         <More message={props.message} actions={props.actions} />
@@ -151,6 +161,8 @@ export function Reply(props: {
   reasoningOpen: (index: number) => boolean;
   onToggleReasoning: (index: number) => void;
   folds?: CodeFolds;
+  /** What was found in the part at this place. */
+  found: (index: number) => Found | undefined;
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
@@ -173,7 +185,7 @@ export function Reply(props: {
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} />}
+        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} folds={props.folds} saveFile={props.saveFile} found={props.found(index())} />}
       </Each>
       <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -251,11 +263,11 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds }) {
+function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   return (
-    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} />}</If>}>
+    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
       {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

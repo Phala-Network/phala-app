@@ -46,7 +46,8 @@ const desktopItems = (sections: Sections): DesktopItem[] => sections.flatMap(({ 
 
 function Items(props: { sections: Sections }) {
   return (
-    <Each of={props.sections}>
+    // By place, as the sections are made anew with whatever they depend on, such as a reply being written.
+    <Each of={props.sections} key="index">
       {(section, index) => <>
         <If when={index()}><MenuSeparator /></If>
         <If when={section().title}>{(title) => <MenuText title={title()} detail={section().detail} />}</If>

@@ -4,6 +4,8 @@ import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { DeletedMessage, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
+import { type Found, findMatches, lineIn } from "./find";
+import { FindBar, type FindField } from "./FindBar";
 import type { SaveFile } from "./save-file";
 import { QUOTE_KEYS } from "./shortcuts";
 
@@ -38,6 +40,10 @@ export function Transcript(props: {
   saveFile?: SaveFile;
   places: Places;
   actions: MessageActions;
+  /** Hands out what opens the search in this chat. */
+  onFind: (find: () => void) => void;
+  /** The search was closed. */
+  onFindEnd: () => void;
 }) {
   let list: ListRef | undefined;
   const { places, conversation: { id: conversationId } } = props;
@@ -100,6 +106,11 @@ export function Transcript(props: {
     if (status === "streaming") written.add(id);
     return written.has(id) ? undefined : {
       isOpen: (code: string) => openCode().has(`${id} ${code}`),
+      found: (code: string) => {
+        const here = match();
+        const message = here?.messageId === id && props.messages.find((each) => each.id === id);
+        return message ? lineIn(code, here!, message) : undefined;
+      },
       toggle: (code: string) => openCode.update((open) => {
         const next = new Set(open);
         if (!next.delete(`${id} ${code}`)) next.add(`${id} ${code}`);
@@ -107,6 +118,45 @@ export function Transcript(props: {
       }),
     };
   };
+
+  const query = signal<string>("");
+  const finding = signal(false);
+  const matches = computed(() => finding() ? findMatches(props.messages, query()) : []);
+  const at = signal(0);
+  const match = () => matches()[at()];
+  let findField: FindField | undefined;
+  props.onFind(() => {
+    if (finding()) findField?.focus();
+    else finding.set(true);
+  });
+  const goTo = (place: number) => {
+    at.set(place);
+    const id = match()?.messageId;
+    if (!id) return;
+    following.set(false);
+    // The text itself brings the match into view once its row is there.
+    list?.scrollToIndex({ index: props.messages.findIndex((message) => message.id === id), viewOffset: PADDING, animated: false });
+  };
+  const find = async (text: string) => {
+    query.set(text);
+    // As a browser does, from what is in view.
+    const top = (await list?.measureScrollPosition())?.index ?? 0;
+    if (query() !== text) return;
+    const seen = new Set(props.messages.slice(top).map(({ id }) => id));
+    goTo(Math.max(0, matches().findIndex(({ messageId }) => seen.has(messageId))));
+  };
+  const foundIn = computed(() => {
+    const found = new Map<string, Found>();
+    matches().forEach(({ messageId, place, range }, index) => {
+      const key = `${messageId} ${place}`;
+      const here: Found = found.get(key) ?? { ranges: [] };
+      if (index === at()) here.current = here.ranges.length;
+      here.ranges.push(range);
+      found.set(key, here);
+    });
+    return found;
+  });
+
   const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
   /** What the user marked, wherever in the messages. */
@@ -128,6 +178,11 @@ export function Transcript(props: {
 
   return (
     <View class="min-h-0 flex-1">
+      <If when={finding()}>
+        <FindBar query={query()} onChange={(text) => void find(text)} index={matches().length ? at() + 1 : 0} count={matches().length}
+          onStep={(step) => { const { length } = matches(); if (length) goTo((at() + step + length) % length); }}
+          onField={(field) => { findField = field; }} onClose={() => { finding.set(false); query.set(""); props.onFindEnd(); }} />
+      </If>
       <View selectable class="min-h-0 flex-1" selectionMenu={[{ label: t("message.quote"), onSelect: quote }]} onSelectionChange={(event) => {
         const text = event.text.trim();
         selection.set(text);
@@ -180,10 +235,11 @@ export function Transcript(props: {
                         reasoning.update((open) => ({ ...open, [key]: !open[key] }));
                       }}
                       folds={foldsOf(message() as AssistantMessage)}
+                      found={(index) => foundIn().get(`${message().id} ${index}`)}
                       actions={props.actions}
                     />
                   }>
-                    <SentMessage message={message() as UserMessage} version={version(message())} actions={props.actions} />
+                    <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} actions={props.actions} />
                   </If>
                 </If>
               </View>

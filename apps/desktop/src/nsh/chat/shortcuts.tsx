@@ -6,6 +6,8 @@ import { t, type TextKey } from "./i18n";
 
 export interface Commands {
   search: () => void;
+  /** Finds text in the open chat. */
+  find: () => void;
   create: () => void;
   copyReply: () => void;
   focusMessage: () => void;
@@ -18,11 +20,11 @@ export interface Commands {
 export const QUOTE_KEYS = "mod+shift+9";
 
 const KEYS = {
-  search: "mod+k", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
+  search: "mod+k", find: "mod+f", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
 } as const satisfies Record<keyof Commands, string>;
 
 /** In the order of the menu. */
-const IN_MENU = ["create", "search", "copyReply", "shortcuts"] as const satisfies readonly (keyof Commands)[];
+const IN_MENU = ["create", "search", "find", "copyReply", "shortcuts"] as const satisfies readonly (keyof Commands)[];
 /** The commands of the chat page there is, and whether the menu bar offers them. It then has their keys, too. */
 const commandsNow = signal<Commands | undefined>(undefined);
 const menuShown = signal(false);
@@ -35,8 +37,8 @@ export function chatMenu(show: () => void): MenuItem {
     label: t(`menu.${name}`), shortcut: KEYS[name], disabled: !commands,
     onSelect: () => { show(); requestAnimationFrame(() => commands?.[name]()); },
   });
-  const [create, search, ...others] = IN_MENU;
-  return { label: t("menu.title"), submenu: [item(create), item(search), { type: "separator" }, ...others.map(item)] };
+  const [create, search, find, ...others] = IN_MENU;
+  return { label: t("menu.title"), submenu: [item(create), item(search), item(find), { type: "separator" }, ...others.map(item)] };
 }
 
 /** Binds them while `active` says so: a page that is hidden must not take keys from the one shown. */
@@ -64,6 +66,7 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },
   { keys: KEYS.search, text: "list.search" },
+  { keys: KEYS.find, text: "find.title" },
   { keys: KEYS.settings, text: "common.settings" },
   { keys: KEYS.shortcuts, text: "keys.title" },
 ];

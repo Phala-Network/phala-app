@@ -122,7 +122,7 @@ mod tests {
         let before = state("en-US").await;
         println!("before: {before:?}");
         if before == State::Unavailable {
-            // As on a virtual Mac, which has none of the hardware for it.
+            // As on the virtual Macs of the workflows.
             assert!(prepare("en-US").await.is_err());
             return println!("this Mac writes nothing down");
         }

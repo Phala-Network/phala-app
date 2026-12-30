@@ -6,6 +6,7 @@ import { readOffice } from "./documents/office";
 import { toBase64 } from "./engine/sealed";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
+import { isHeic, withoutMetadata } from "./image-metadata";
 
 export const MAX_ATTACHMENTS = 8;
 const MAX_IMAGE = 10 * 1024 * 1024;
@@ -85,7 +86,12 @@ async function read(source: Source, { readPdf, ...options }: ReadOptions): Promi
   // Less than a page or two fits beside what the message already holds.
   if (!imageType && options.room < MIN_ROOM) return t("attach.noRoom", { name });
   const bytes = await source.read();
-  if (imageType) return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${imageType};base64,${toBase64(bytes)}` } satisfies ImagePart;
+  if (isHeic(bytes)) return t("attach.heic", { name });
+  if (imageType) {
+    const picture = withoutMetadata(bytes);
+    if (!picture) return t("attach.unreadName", { name });
+    return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${picture.type};base64,${toBase64(picture.bytes)}` } satisfies ImagePart;
+  }
 
   let document: DocumentText;
   if (pdf) {

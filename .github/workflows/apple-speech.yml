@@ -1,4 +1,4 @@
-# Speech to text by the Mac itself. An iPhone simulator has no such speech.
+# Speech to text and text to speech by the Mac itself. An iPhone simulator writes nothing down.
 name: Apple speech
 
 on:
@@ -23,6 +23,8 @@ jobs:
     defaults: { run: { working-directory: apps/desktop } }
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # As the app. For older systems Swift's own libraries would have to come along.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

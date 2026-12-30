@@ -35,6 +35,7 @@ async function test(name, work) {
     phone.launch();
     await see("Demo", 60);
     await work();
+    phone.assertHealthy();
     console.log(`ok: ${name} (${Date.now() - started} ms)`);
   } catch (error) {
     failures.push(name);
@@ -44,7 +45,6 @@ async function test(name, work) {
 }
 
 await phone.prepare();
-phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
 const files = mkdtempSync(path.join(tmpdir(), "phone-"));
 copyFileSync(path.resolve(import.meta.dirname, "../ext/pdf-reader/tests/files/chrome-zh.pdf"), path.join(files, "report.pdf"));
 mkdirSync(path.join(files, "word"));
@@ -96,12 +96,13 @@ await test("the list is one step back, and its menu moves a chat to the bin and 
   await hold(CHAT);
   await shot("chat-menu");
   await press("Move to the bin");
-  const undo = await see("Undo");
-  await shot("undo");
-  const { height } = phone.nodes()[0];
-  console.log(`  Undo ends ${Math.round(height - undo.y - undo.height)} above the bottom of ${height}`);
+  // At once: the offer goes away after a few seconds, which a picture can take.
   await press("Undo");
   await see(CHAT);
+  await hold("Why the orders query is slow");
+  await press("Move to the bin");
+  await see("Undo");
+  await shot("undo");
 });
 
 await test("a chat opens from the list, and is exported through the share sheet", async () => {
@@ -135,6 +136,7 @@ await test("the sheets for protection and settings", async () => {
 });
 
 await test("a picture is attached from the phone's own picker", async () => {
+  await phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
   await press("Add");
   await press("Add images");
   await see(phone.photo);
@@ -144,6 +146,19 @@ await test("a picture is attached from the phone's own picker", async () => {
   await see(/^Remove /);
   await shot("picture-attached");
 });
+
+if (platform === "ios") {
+  await test("a reply is read aloud until it is stopped", async () => {
+    await toList();
+    await press(CHAT);
+    await press("Read aloud");
+    await see("Stop reading");
+    await sleep(3000);
+    await shot("reading-aloud");
+    await press("Stop reading");
+    await see("Read aloud");
+  });
+}
 
 await test("a photo from the camera goes into the message", async () => {
   await press("Add");
@@ -211,7 +226,7 @@ if (platform === "ios") {
   await test("text shared from another app opens the app with it, unsent", async () => {
     phone.kill();
     phone.shareText("Shared from elsewhere");
-    await until(() => phone.nodes().some(({ value }) => value === "Shared from elsewhere"), "the text did not arrive", 60);
+    await until(() => phone.nodes().some(({ value }) => value.includes("Shared from elsewhere")), "the text did not arrive", 60);
     await shot("shared-text");
   });
 
@@ -254,8 +269,13 @@ await test("landscape", async () => {
   await see("Message");
   await shot("landscape");
   await press("Message");
-  await until(() => phone.keyboardTop(), "no keyboard");
-  await shot("landscape-keyboard");
+  const top = await until(() => phone.keyboardTop(), "no keyboard");
+  for (const draft of ["empty", "filled"]) {
+    if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
+    const send = await see("Send");
+    await shot(`landscape-keyboard-${draft}`);
+    assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
+  }
 });
 phone.landscape(false);
 

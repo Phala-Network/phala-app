@@ -9,6 +9,7 @@ import type { ReleaseList, Releases } from "./chat/service/channel";
 import { nativePlatform, nativeReleases } from "./chat/service/platform-native";
 import { chatMenu } from "./chat/shortcuts";
 import { nativeSignIn } from "./chat/sign-in-native";
+import { nativeVoices } from "./chat/read-aloud-native";
 import { nativeSpeech } from "./chat/speech-native";
 import { api, appearance, report, saveAppearance } from "./session";
 import { start } from "./shell";
@@ -24,7 +25,7 @@ export async function startWithService({ address, releases }: { address: string;
     return {
       address, platform, device: nativeVaultDevice(values, host),
       accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
-      host: { askWindow, saveFile, readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), openDevice: openNativeDevice(values) },
+      host: { askWindow, saveFile, readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices), openDevice: openNativeDevice(values) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, view: (props) => (

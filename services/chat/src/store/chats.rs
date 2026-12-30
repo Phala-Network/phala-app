@@ -6,7 +6,7 @@ use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Writer, cost, take_time};
+use super::{Writer, cost};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -74,12 +74,14 @@ fn as_base64_option<S: Serializer>(
     as_base64(bytes.as_deref().unwrap_or_default(), serializer)
 }
 
-/// One page of what changed after a cursor.
+/// One page of what changed after a cursor. `room` is told about how large the
+/// answer is before it is read, and may refuse it.
 pub async fn changes(
     pool: &PgPool,
     vault: Uuid,
     after: i64,
     filter: ChangesFilter,
+    room: impl FnOnce(usize) -> Result<()>,
 ) -> Result<Changes> {
     // Read first: every change up to `seq` is visible to the queries below, and
     // a later one gets a higher number.
@@ -98,6 +100,7 @@ pub async fn changes(
          union all
          select seq, octet_length(ciphertext)::bigint from records
            where vault_id = $1 and seq > $2 and ($3::uuid is null or chat_id = $3) and (not $4 or id = chat_id)
+             and exists (select from chats where vault_id = $1 and id = chat_id and deleted_at is null)
          order by seq limit $5",
     )
     .bind(vault)
@@ -108,15 +111,14 @@ pub async fn changes(
     .fetch_all(pool)
     .await?;
     let mut bytes = 0;
-    let taken = index
-        .iter()
-        .take(CHANGES_PAGE)
-        .enumerate()
-        .take_while(|(at, (_, size))| {
-            bytes += size;
-            *at == 0 || bytes <= CHANGES_BYTES
-        })
-        .count();
+    let mut taken = 0;
+    for (_, size) in index.iter().take(CHANGES_PAGE) {
+        if taken > 0 && bytes + size > CHANGES_BYTES {
+            break;
+        }
+        bytes += size;
+        taken += 1;
+    }
     let Some(&(last, _)) = index[..taken].last() else {
         return Ok(Changes {
             cursor: seq.max(after),
@@ -125,6 +127,8 @@ pub async fn changes(
             records: Vec::new(),
         });
     };
+    // In base64, and with what else is said of each.
+    room(bytes as usize / 3 * 4 + taken * 512)?;
     let more = taken < index.len();
     let chats = sqlx::query_as(
         "select id, seq, deleted_at is not null as deleted, wrapped_key, key_version, created_at, updated_at
@@ -141,6 +145,7 @@ pub async fn changes(
         "select id, chat_id, revision, seq, ciphertext, updated_at
          from records where vault_id = $1 and seq > $2 and seq <= $3
            and ($4::uuid is null or chat_id = $4) and (not $5 or id = chat_id)
+           and exists (select from chats where vault_id = $1 and id = chat_id and deleted_at is null)
          order by seq",
     )
     .bind(vault)
@@ -158,31 +163,58 @@ pub async fn changes(
     })
 }
 
-pub async fn read_blob(pool: &PgPool, vault: Uuid, chat: Uuid, id: Uuid) -> Result<Vec<u8>> {
-    sqlx::query_scalar(
-        "select ciphertext from blobs where vault_id = $1 and chat_id = $2 and id = $3",
-    )
+/// `room` is told how large the blob is before it is read, and may refuse it.
+pub async fn read_blob(
+    pool: &PgPool,
+    vault: Uuid,
+    chat: Uuid,
+    id: Uuid,
+    room: impl FnOnce(usize) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let from =
+        "from blobs join chats on chats.vault_id = blobs.vault_id and chats.id = blobs.chat_id
+         where blobs.vault_id = $1 and blobs.chat_id = $2 and blobs.id = $3 and deleted_at is null";
+    let size: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select octet_length(ciphertext) {from}"
+    )))
     .bind(vault)
     .bind(chat)
     .bind(id)
     .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| ErrorKind::NotFound.into())
+    .await?;
+    room(size.ok_or(ErrorKind::NotFound)? as usize)?;
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select ciphertext {from}")))
+        .bind(vault)
+        .bind(chat)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ErrorKind::NotFound.into())
 }
 
 /// Removes old markers of deleted chats. Clients that were away for longer read
 /// everything again.
 pub(super) async fn purge_chats(pool: &PgPool) -> Result<()> {
-    sqlx::query(
-        "with gone as (
-           delete from chats where deleted_at < now() - interval '90 days' returning vault_id, seq
-         ), last as (
-           select vault_id, max(seq) as seq from gone group by vault_id
-         )
-         update vaults set purged_seq = greatest(purged_seq, last.seq) from last where vaults.id = last.vault_id",
-    )
-    .execute(pool)
+    const OLD: &str = "deleted_at < now() - interval '90 days'";
+    let vaults: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select distinct vault_id from chats where {OLD}"
+    )))
+    .fetch_all(pool)
     .await?;
+    for vault in vaults {
+        // One that is busy or gone is left for the next time.
+        let Ok(mut writer) = Writer::begin(pool, vault).await else {
+            continue;
+        };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "with gone as (delete from chats where vault_id = $1 and {OLD} returning seq)
+             update vaults set purged_seq = greatest(purged_seq, (select max(seq) from gone)) where id = $1"
+        )))
+        .bind(vault)
+        .execute(&mut *writer.tx)
+        .await?;
+        writer.commit().await?;
+    }
     Ok(())
 }
 
@@ -240,47 +272,30 @@ impl Writer {
         }
     }
 
-    /// Deletes a chat and all it holds, and leaves an id-only marker.
+    /// Deletes a chat: its key goes at once, an id-only marker stays, and what it
+    /// held is gone for everybody. `remove_deleted` then removes that.
     pub async fn delete_chat(&mut self, id: Uuid) -> Result<()> {
         // Repeating it changes nothing.
-        if self.require_chat(id).await.is_err() {
+        let freed: Option<i32> = sqlx::query_scalar(
+            "select octet_length(wrapped_key) from chats where vault_id = $1 and id = $2 and deleted_at is null",
+        )
+        .bind(self.vault)
+        .bind(id)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        let Some(freed) = freed else {
             return Ok(());
-        }
-        take_time(&mut self.tx).await?;
+        };
+        self.store_bytes(-i64::from(freed))?;
         sqlx::query("update runs set state = 'stopped', ended_at = now() where vault_id = $1 and chat_id = $2 and state = 'running'")
             .bind(self.vault)
             .bind(id)
             .execute(&mut *self.tx)
             .await?;
-        for (delete, measure) in [
-            (
-                "delete from records where vault_id = $1 and chat_id = $2",
-                "select coalesce(sum(greatest(octet_length(ciphertext), 4096)), 0)::bigint from records where vault_id = $1 and chat_id = $2",
-            ),
-            (
-                "delete from blobs where vault_id = $1 and chat_id = $2",
-                "select coalesce(sum(greatest(octet_length(ciphertext), 4096)), 0)::bigint from blobs where vault_id = $1 and chat_id = $2",
-            ),
-            (
-                "update chats set wrapped_key = null, deleted_at = now() where vault_id = $1 and id = $2",
-                "select octet_length(wrapped_key)::bigint from chats where vault_id = $1 and id = $2",
-            ),
-        ] {
-            let freed: i64 = sqlx::query_scalar(measure)
-                .bind(self.vault)
-                .bind(id)
-                .fetch_one(&mut *self.tx)
-                .await?;
-            self.store_bytes(-freed)?;
-            sqlx::query(delete)
-                .bind(self.vault)
-                .bind(id)
-                .execute(&mut *self.tx)
-                .await?;
-        }
         let seq = self.next_seq();
         sqlx::query(
-            "update chats set seq = $3, updated_at = now() where vault_id = $1 and id = $2",
+            "update chats set wrapped_key = null, deleted_at = now(), seq = $3, updated_at = now()
+             where vault_id = $1 and id = $2",
         )
         .bind(self.vault)
         .bind(id)

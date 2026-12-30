@@ -732,63 +732,47 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
     assert_eq!(chat.open(&sealed).unwrap()["value"]["truncated"], true);
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_person_has_so_many_runs_in_all_their_vaults(pool: PgPool) {
-    let (_upstream, _home, first) = setup(&pool).await;
-    let second = first.with_other_vault([5; 32]);
-    second.make_vault().await;
-    let bob = Device::new(&first.instance, "redpill", "sk-bob").await;
-    bob.make_vault().await;
-    let start = |device: &Device, model: &str| {
-        let device = device.clone();
-        let content = json!([{ "role": "user", "content": "Hello" }]);
-        let start = json!({ "model": model, "messages": content });
-        async move {
-            let run = Uuid::now_v7();
-            let answer = device.put(&format!("/v1/runs/{run}"), &start).await;
-            (
-                run,
-                answer.status,
-                answer.json().await["error"]["kind"].clone(),
-            )
-        }
-    };
-    let mut runs = Vec::new();
-    for device in [&first, &first, &second, &second] {
-        let (run, status, _) = start(device, "endless").await;
-        assert_eq!(status, 201);
-        runs.push((device, run));
-    }
-    for device in [&first, &second] {
-        let (_, status, kind) = start(device, "endless").await;
-        assert_eq!((status, kind), (409, json!("busy")));
-    }
-    assert_eq!(start(&bob, "quick").await.1, 201);
-    // Who hears that a run is over may start the next.
-    let (device, run) = runs[3];
-    let path = format!("/v1/runs/{run}/cancel");
-    assert_eq!(device.send("POST", &path, b"").await.status, 200);
-    assert_eq!(start(&first, "quick").await.1, 201);
+/// Starts a run without a chat. Its id, and the status and kind of the answer.
+async fn start(device: &Device, model: &str) -> (Uuid, u16, Value) {
+    let content = json!([{ "role": "user", "content": "Hello" }]);
+    let run = Uuid::now_v7();
+    let start = json!({ "model": model, "messages": content });
+    let answer = device.put(&format!("/v1/runs/{run}"), &start).await;
+    let status = answer.status;
+    (run, status, answer.json().await["error"]["kind"].clone())
+}
 
-    // Six were started. Ids that were stopped before their start count too.
-    let stop = async |device: &Device| {
-        let path = format!("/v1/runs/{}/cancel", Uuid::now_v7());
-        device.send("POST", &path, b"").await.status
-    };
-    for number in 5..20 {
-        let device = if number % 2 == 0 { &first } else { &second };
-        assert_eq!(stop(device).await, 200, "{number}");
-    }
-    assert_eq!((stop(&first).await, stop(&second).await), (429, 429));
-    assert_eq!(stop(&bob).await, 200);
+/// Stops a run that never was.
+async fn stop_unknown(device: &Device) -> u16 {
+    let path = format!("/v1/runs/{}/cancel", Uuid::now_v7());
+    device.send("POST", &path, b"").await.status
 }
 
 #[sqlx::test(migrations = false)]
-async fn who_keeps_a_vault_busy_keeps_nobody_else_waiting(pool: PgPool) {
-    let (_upstream, _home, alice) = setup(&pool).await;
-    let [bob, carol] =
-        ["sk-bob", "sk-carol"].map(|key| Device::new(&alice.instance, "redpill", key));
-    let (bob, carol) = tokio::join!(bob, carol);
+async fn a_vault_has_so_many_runs(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let mut runs = Vec::new();
+    for _ in 0..4 {
+        let (run, status, _) = start(&device, "endless").await;
+        assert_eq!(status, 201);
+        runs.push(run);
+    }
+    let (_, status, kind) = start(&device, "endless").await;
+    assert_eq!((status, kind), (409, json!("busy")));
+    // Who hears that a run is over may start the next.
+    let path = format!("/v1/runs/{}/cancel", runs[3]);
+    assert_eq!(device.send("POST", &path, b"").await.status, 200);
+    assert_eq!(start(&device, "quick").await.1, 201);
+    // Five were started. Ids that were stopped before their start count too.
+    for number in 5..20 {
+        assert_eq!(stop_unknown(&device).await, 200, "{number}");
+    }
+    assert_eq!(stop_unknown(&device).await, 429);
+}
+
+#[sqlx::test(migrations = false)]
+async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
+    let (_upstream, _home, bob) = setup(&pool).await;
     let begin = async |device: &Device, model: &str| {
         let chat = ChatOnDevice::new(device);
         let (run, reply, start) = chat.first_run(model, "Hello");
@@ -796,31 +780,35 @@ async fn who_keeps_a_vault_busy_keeps_nobody_else_waiting(pool: PgPool) {
         assert_eq!(started.status, 201);
         (chat, run, reply)
     };
-    for device in [&bob, &carol] {
-        device.make_vault().await;
+    // More vaults than there are connections to save replies, and with three
+    // requests for each, more than there are for requests.
+    let mut others = Vec::new();
+    for number in 0..9 {
+        let credential = format!("sk-other-{number}");
+        let other = Device::new(&bob.instance, "redpill", &credential).await;
+        other.make_vault().await;
+        begin(&other, "endless").await;
+        others.push(other);
     }
-    // As many as there are connections to save them.
-    for device in [&alice, &carol].repeat(4) {
-        begin(device, "endless").await;
-    }
-    // As long changes would: both vaults are locked, and so are their runs.
+    // As long changes would: the vaults are locked, and so are their runs.
     let mut busy = pool.begin().await.unwrap();
-    for locked in ["vaults where id = any($1)", "runs where vault_id = any($1)"] {
+    for locked in ["vaults where id <> $1", "runs where vault_id <> $1"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "select from {locked} for update"
         )))
-        .bind([alice.vault, carol.vault])
+        .bind(bob.vault)
         .execute(&mut *busy)
         .await
         .unwrap();
     }
-    let waiting: Vec<_> = (0..40)
-        .map(|_| {
-            let alice = alice.clone();
+    let waiting: Vec<_> = others
+        .iter()
+        .flat_map(|other| vec![other.clone(); 5])
+        .map(|other| {
             tokio::spawn(async move {
-                let chat = ChatOnDevice::new(&alice);
+                let chat = ChatOnDevice::new(&other);
                 let path = format!("/v1/chats/{}", chat.id);
-                let answer = alice.put(&path, &chat.created()).await;
+                let answer = other.put(&path, &chat.created()).await;
                 (answer.status, answer.json().await)
             })
         })
@@ -844,44 +832,82 @@ async fn who_keeps_a_vault_busy_keeps_nobody_else_waiting(pool: PgPool) {
     }
     assert_eq!(bob.ended(his).await["state"], "done");
     assert_eq!(text_of(&chat.read(&bob, reply).await), words(100));
-    // Hers are told to come back, before the vault is free.
+    // Theirs are told to come back, before the vaults are free.
     for waited in waiting {
         let (status, answer) = waited.await.unwrap();
         assert!([429, 503].contains(&status), "{status}");
         assert_eq!(answer["error"]["retry_after"], 5);
     }
     busy.rollback().await.unwrap();
-    assert_eq!(alice.get("/v1/vault").await.status, 200);
+    assert_eq!(others[0].get("/v1/vault").await.status, 200);
 }
 
 #[sqlx::test(migrations = false)]
 async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
     let (_upstream, _home, owner) = setup(&pool).await;
-    let thief = thief_of(&owner);
-    // Everything the key may do waits for this row or for a turn.
+    let image = vec![7; 10 * 1024 * 1024];
+    let store_image = async |device: &Device| {
+        let chat = ChatOnDevice::new(device);
+        let path = format!("/v1/chats/{}", chat.id);
+        assert_eq!(device.put(&path, &chat.created()).await.status, 204);
+        let blob = format!("{path}/blobs/{}", Uuid::now_v7());
+        assert_eq!(device.send("PUT", &blob, &image).await.status, 204);
+        blob
+    };
+    let owned = store_image(&owner).await;
+    // Whoever has the key may make a vault, and then shows a secret like anybody.
+    let thief = owner.with_other_vault([3; 32]);
+    thief.make_vault().await;
+    let own = store_image(&thief).await;
+    for _ in 0..4 {
+        assert_eq!(start(&thief, "endless").await.1, 201);
+    }
+    assert_eq!(start(&thief, "endless").await.2, "busy");
+    while stop_unknown(&thief).await == 200 {}
+    let mut unread = Vec::new();
+    loop {
+        let answer = thief.get(&own).await;
+        if answer.status != 200 {
+            break;
+        }
+        unread.push(answer);
+    }
+    // Everything else waits for one of these rows, or for a turn.
     let mut busy = pool.begin().await.unwrap();
-    sqlx::query("select from people for update")
+    for locked in ["people where $1::uuid is not null", "vaults where id = $1"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "select from {locked} for update"
+        )))
+        .bind(thief.vault)
         .execute(&mut *busy)
         .await
         .unwrap();
-    let waiting: Vec<_> = (0..40)
-        .map(|_| {
-            let thief = thief.with_other_vault([3; 32]);
-            let vault = thief.new_vault(&json!([]));
+    }
+    let waiting: Vec<_> = (0..80)
+        .map(|number| {
+            let only_key = thief_of(&owner).with_other_vault([4; 32]);
+            let thief = thief.clone();
             tokio::spawn(async move {
-                let path = format!("/v1/vaults/{}", thief.vault);
-                thief.put(&path, &vault).await.status
+                let answer = if number % 2 == 0 {
+                    only_key.try_vault().await
+                } else {
+                    let chat = ChatOnDevice::new(&thief);
+                    let path = format!("/v1/chats/{}", chat.id);
+                    thief.put(&path, &chat.created()).await
+                };
+                answer.status
             })
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
     let asked = Instant::now();
-    let chat = ChatOnDevice::new(&owner);
-    let path = format!("/v1/chats/{}", chat.id);
-    assert_eq!(owner.put(&path, &chat.created()).await.status, 204);
-    assert!(asked.elapsed() < Duration::from_secs(1));
+    assert_eq!(owner.get("/v1/vault").await.status, 200);
+    assert_eq!(start(&owner, "quick").await.1, 201);
+    assert_eq!(stop_unknown(&owner).await, 200);
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    assert!(owner.get(&owned).await.bytes().await == image);
     for waited in waiting {
-        assert!([429, 503].contains(&waited.await.unwrap()));
+        assert!([409, 429, 503].contains(&waited.await.unwrap()));
     }
 }
 
@@ -933,6 +959,115 @@ async fn a_message_that_is_nested_too_deep_starts_nothing(pool: PgPool) {
     // The id is still good, and once known it is answered whatever comes with it.
     assert_eq!(device.put(&path, &start).await.status, 201);
     assert_eq!(device.put(&path, &json!("nonsense")).await.status, 200);
+}
+
+/// Every copy of a value that has one member more, in one of its objects.
+fn with_one_more(value: &Value) -> Vec<Value> {
+    let mut copies = Vec::new();
+    match value {
+        Value::Object(members) => {
+            let mut more = members.clone();
+            more.insert("later".into(), true.into());
+            copies.push(more.into());
+            for (name, member) in members {
+                for changed in with_one_more(member) {
+                    let mut copy = members.clone();
+                    copy.insert(name.clone(), changed);
+                    copies.push(copy.into());
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (at, item) in items.iter().enumerate() {
+                for changed in with_one_more(item) {
+                    let mut copy = items.clone();
+                    copy[at] = changed;
+                    copies.push(copy.into());
+                }
+            }
+        }
+        _ => {}
+    }
+    copies
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_the_service_does_not_know_is_refused(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, record, mut start) = chat.first_run("quick", "Hello");
+    // What a message holds is the gateway's.
+    let messages = start.as_object_mut().unwrap().remove("messages").unwrap();
+    let next = device.with_key(Some([8; 32]), 2);
+    let other = device.with_other_vault([6; 32]);
+    let rotation = json!({
+        "access_verifier": next.access_verifier(),
+        "wraps": [wrap("recovery", b"removal")],
+        "chat_keys": {},
+    });
+    let wrapped = wrap("passkey", b"removal");
+    let wrap_path = format!("/v1/keys/1/wraps/{}", wrapped["id"].as_str().unwrap());
+    let chat_path = format!("/v1/chats/{}", chat.id);
+    let requests = [
+        ("PUT", format!("/v1/runs/{run}"), start),
+        (
+            "PUT",
+            format!("/v1/vaults/{}", other.vault),
+            other.new_vault(&json!([device.vault])),
+        ),
+        ("PUT", "/v1/keys/2".into(), rotation),
+        ("PUT", wrap_path.clone(), wrapped),
+        (
+            "DELETE",
+            wrap_path,
+            json!({ "removal_secret": BASE64.encode(b"removal") }),
+        ),
+        ("PUT", chat_path.clone(), chat.created()),
+        (
+            "PUT",
+            format!("{chat_path}/records/{record}"),
+            json!({ "revision": 1, "ciphertext": "AAAA" }),
+        ),
+    ];
+    for (method, path, body) in &requests {
+        let is_run = path.contains("/runs/");
+        for mut more in with_one_more(body) {
+            // The ids of chats are the names here.
+            if more["chat_keys"]["later"] == true {
+                continue;
+            }
+            if is_run {
+                more["messages"] = messages.clone();
+            }
+            let refused = device.send(method, path, more.to_string().as_bytes()).await;
+            assert_eq!(refused.status, 400, "{method} {path} {more}");
+        }
+    }
+    for path in [
+        "/v1/vaults",
+        "/v1/changes",
+        &format!("/v1/runs/{run}/events"),
+    ] {
+        assert_eq!(
+            device.get(&format!("{path}?later=1")).await.status,
+            400,
+            "{path}"
+        );
+    }
+    assert_eq!(replies(&upstream), 0);
+    // Without it each is taken, but for the ones that follow a new key.
+    for (method, path, mut body) in requests
+        .into_iter()
+        .filter(|request| request.1 != "/v1/keys/2")
+    {
+        if path.contains("/runs/") {
+            body["messages"] = messages.clone();
+        }
+        let taken = device
+            .send(method, &path, body.to_string().as_bytes())
+            .await;
+        assert!([201, 204, 409].contains(&taken.status), "{method} {path}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

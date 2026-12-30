@@ -11,11 +11,11 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::access::Owner;
+use crate::allowances::Allowance;
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::{Job, ReplyStore, supervise};
-use crate::people::Person;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{Prepared, StoreIn, prepare, reserve_base};
@@ -45,7 +45,7 @@ pub async fn start(
     app: App,
     issuer: Arc<Issuer>,
     credential: Zeroizing<String>,
-    person: Arc<Person>,
+    allowance: Arc<Allowance>,
     owner: Owner,
     (vault, id): RunKey,
     body: Bytes,
@@ -55,12 +55,12 @@ pub async fn start(
         return Ok(Started::Before(run));
     }
     check_id(id)?;
-    let place = person.run()?;
+    let place = allowance.run()?;
     // Before anything is built from what the client sent.
     let mut room = app
         .registry
-        .room(&person, REQUEST_COPIES * body.len() + RUN_BYTES)?;
-    let prepared = prepare(&body, &app.registry, &person, &mut room);
+        .room(&allowance, REQUEST_COPIES * body.len() + RUN_BYTES)?;
+    let prepared = prepare(&body, &app.registry, &allowance, &mut room);
     if let Ok(mut body) = body.try_into_mut() {
         body.zeroize();
     }
@@ -116,7 +116,7 @@ pub async fn start(
     );
     match continued {
         Some(content) => {
-            reserve_base(&app.registry, &person, &mut room, &content)?;
+            reserve_base(&app.registry, &allowance, &mut room, &content)?;
             log.continue_record(&content)
                 .map_err(|_| ErrorKind::InvalidRequest)?;
         }
@@ -132,7 +132,7 @@ pub async fn start(
     }
     writer.commit().await?;
 
-    let active = Arc::new(ActiveRun::new(owner, person, log, room));
+    let active = Arc::new(ActiveRun::new(owner, allowance, log, room));
     app.registry.insert((vault, id), active.clone());
     let job = Job {
         app: app.clone(),

@@ -45,7 +45,7 @@ pub struct Job {
     pub title_prompt: Option<Zeroizing<String>>,
     pub store: Option<ReplyStore>,
     pub active: Arc<ActiveRun>,
-    /// Counts it among the runs of its person.
+    /// Counts it among the runs of its vault.
     pub place: OwnedSemaphorePermit,
 }
 
@@ -266,7 +266,6 @@ impl Job {
         let Some(store) = &mut self.store else {
             return Ok(true);
         };
-        let _turn = self.active.person.saving.lock().await;
         let content = Zeroizing::new(self.active.log.borrow().record());
         let mut writer = Writer::begin(&self.app.database.runs, self.vault).await?;
         let running = writer
@@ -322,7 +321,6 @@ impl Job {
         error: Option<&ReplyError>,
         content: &[u8],
     ) -> Result<Result<Option<i64>, RunState>> {
-        let _turn = self.active.person.saving.lock().await;
         let mut writer = match Writer::begin(&self.app.database.runs, self.vault).await {
             Ok(writer) => writer,
             // The vault is gone, and the run with it.
@@ -378,7 +376,7 @@ mod tests {
     use super::*;
     use crate::Timing;
     use crate::access::Owner;
-    use crate::people::Person;
+    use crate::allowances::Allowance;
     use crate::reply::ReplyLog;
     use crate::store::NewRun;
     use sqlx::PgPool;
@@ -403,12 +401,12 @@ mod tests {
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();
         let log = ReplyLog::new(key.1, 0, "model".into(), None);
-        let person = Arc::<Person>::default();
+        let allowance = Arc::<Allowance>::default();
         let active = Arc::new(ActiveRun::new(
             Owner::alice(),
-            person.clone(),
+            allowance.clone(),
             log,
-            app.registry.room(&person, 1).unwrap(),
+            app.registry.room(&allowance, 1).unwrap(),
         ));
         app.registry.insert(key, active.clone());
 

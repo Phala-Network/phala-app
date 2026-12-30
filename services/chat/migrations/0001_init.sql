@@ -18,9 +18,12 @@ create table vaults (
   -- The last day, in UTC, on which its access secret was shown.
   used_on date not null default (now() at time zone 'utc')::date,
   -- Set by a user who has lost the key. Any use clears it.
-  deletion_asked_on date
+  deletion_asked_on date,
+  -- From then on it is gone for everybody. Its rows go bit by bit, this one last.
+  deleted_at timestamptz
 );
-create unique index vaults_opened on vaults (issuer, subject, access_verifier);
+create unique index vaults_opened on vaults (issuer, subject, access_verifier) where deleted_at is null;
+create index vaults_deleted on vaults (deleted_at) where deleted_at is not null;
 
 -- What limits making vaults. Apart from them, so that deleting one resets nothing.
 create table people (

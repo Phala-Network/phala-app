@@ -3,7 +3,7 @@ import { activePath, attachmentsOf, textOf } from "./tree";
 import type { ChatModel, Conversation, Message } from "./types";
 
 export interface ConversationGroup {
-  title: string;
+  id: "pinned" | "today" | "yesterday" | "week" | "older";
   conversations: Conversation[];
 }
 
@@ -15,8 +15,8 @@ export function groupConversations(conversations: readonly Conversation[], now: 
   // Noon of the day before is safe from daylight saving changes.
   const yesterday = new Date(midnight - DAY / 2).setHours(0, 0, 0, 0);
   const week = new Date(midnight - 6.5 * DAY).setHours(0, 0, 0, 0);
-  const groups: ConversationGroup[] = ["Pinned", "Today", "Yesterday", "Previous 7 days", "Older"]
-    .map((title) => ({ title, conversations: [] }));
+  const groups: ConversationGroup[] = (["pinned", "today", "yesterday", "week", "older"] as const)
+    .map((id) => ({ id, conversations: [] }));
   for (const conversation of [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)) {
     const at = conversation.updatedAt;
     const group = conversation.pinned ? 0 : at >= midnight ? 1 : at >= yesterday ? 2 : at >= week ? 3 : 4;
@@ -75,11 +75,18 @@ export function nearlyFull(path: readonly Message[], model: ChatModel | undefine
   return usage.inputTokens + usage.outputTokens > model.contextLength - reserve;
 }
 
+export interface ExportWords {
+  modelName: (id: string) => string;
+  /** The heading of the user's messages. */
+  you: string;
+  attached: (name: string) => string;
+}
+
 /** One conversation as it is shown, for reading elsewhere. */
-export function toMarkdown(conversation: Conversation, modelName: (id: string) => string = (id) => id): string {
+export function toMarkdown(conversation: Conversation, { modelName, you, attached }: ExportWords): string {
   const sections = activePath(conversation).map((message) => {
-    const files = attachmentsOf(message).map(({ name }) => `> Attached: ${name}`).join("\n");
-    const heading = message.role === "user" ? "You" : modelName(message.model);
+    const files = attachmentsOf(message).map(({ name }) => `> ${attached(name)}`).join("\n");
+    const heading = message.role === "user" ? you : modelName(message.model);
     return [`## ${heading}`, files, textOf(message)].filter(Boolean).join("\n\n");
   });
   return `${[`# ${conversation.title}`, ...sections].join("\n\n")}\n`;

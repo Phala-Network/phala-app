@@ -3,6 +3,7 @@ import { Button, Icon, icons, Muted, PressTarget, type IconSource } from "../ui"
 import { ConversationMenu } from "./ConversationMenu";
 import { groupConversations } from "./engine/history";
 import type { Conversation } from "./engine/types";
+import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
 export function ConversationList(props: {
@@ -19,25 +20,25 @@ export function ConversationList(props: {
   return (
     <View class="min-h-0 flex-1">
       <View class="gap-0.5 px-2 pb-2 pt-3">
-        <Entry label="New chat" icon={icons.squarePen} onPress={() => { store.engine.create(); props.onChosen?.(); }} />
-        <Entry label="Search chats" icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
+        <Entry label={t("page.newChat")} icon={icons.squarePen} onPress={() => { store.engine.create(); props.onChosen?.(); }} />
+        <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
       </View>
       <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3">
         <If when={history().state === "loading"}><Skeleton /></If>
         <If when={history().state === "failed"}>
           <View class="items-start gap-2 px-3 py-2">
-            <Muted text="Your saved chats could not be read." />
-            <Button size="xs" label="Try again" icon={icons.rotateCw} onPress={() => void store.engine.load()} />
+            <Muted text={t("list.failed")} />
+            <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.engine.load()} />
           </View>
         </If>
         <If when={history().state === "ready" && !groups().length}>
-          <View class="px-3 py-2"><Muted text="Your chats will appear here." /></View>
+          <View class="px-3 py-2"><Muted text={t("list.empty")} /></View>
         </If>
-        <View accessibilityLabel="Chats" class="gap-3">
-          <Each of={groups()} key={({ title }) => title}>
+        <View accessibilityLabel={t("list.chats")} class="gap-3">
+          <Each of={groups()} key={({ id }) => id}>
             {(group) => (
               <View class="gap-0.5">
-                <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{group().title}</Text>
+                <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t(`list.${group().id}`)}</Text>
                 <Each of={group().conversations} key={({ id }) => id}>
                   {(conversation) => <Row store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onChosen={props.onChosen} />}
                 </Each>
@@ -46,11 +47,11 @@ export function ConversationList(props: {
           </Each>
         </View>
         <If when={history().unreadable}>
-          {(count) => <View class="px-3 pt-3"><Muted text={`${count() === 1 ? "1 chat was" : `${count()} chats were`} saved by another version of this app and cannot be shown.`} /></View>}
+          {(count) => <View class="px-3 pt-3"><Muted text={count() === 1 ? t("list.unreadableOne") : t("list.unreadable", { count: count() })} /></View>}
         </If>
       </Scroll>
       <If when={history().unsaved}>
-        <View role="alert" class="px-5 py-2"><Text class="text-sm text-destructive">The last change could not be saved on this device.</Text></View>
+        <View role="alert" class="px-5 py-2"><Text class="text-sm text-destructive">{t("list.unsaved")}</Text></View>
       </If>
     </View>
   );
@@ -71,7 +72,7 @@ function Row(props: { store: ChatStore; conversation: Conversation; wide: boolea
   const selected = () => props.store.selected().id === props.conversation.id;
   return (
     <View class="group h-(--height-nav) pointer-coarse:h-11 flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
-      <PressTarget accessibilityLabel={props.conversation.unread ? `${props.conversation.title}, new reply` : props.conversation.title} accessibilityState={{ selected: selected() }}
+      <PressTarget accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
         class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
@@ -90,7 +91,7 @@ export function UnreadDot(props: { class?: string }) {
 
 function Skeleton() {
   return (
-    <View role="status" accessibilityLabel="Loading your chats" class="animate-pulse gap-4 px-3 py-3 motion-reduce:animate-none">
+    <View role="status" accessibilityLabel={t("list.loading")} class="animate-pulse gap-4 px-3 py-3 motion-reduce:animate-none">
       <Each of={["w-24", "w-40", "w-32", "w-44", "w-28"]}>{(width) => <View class={`h-3.5 rounded-full bg-muted ${width()}`} />}</Each>
     </View>
   );

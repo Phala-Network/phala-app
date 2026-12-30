@@ -4,6 +4,7 @@ import { IconButton } from "./Button";
 import { toneColor } from "./Display";
 import { Icon } from "./Icon";
 import { icons } from "./icons";
+import { labels } from "./labels";
 
 const marks = { success: icons.check, danger: icons.triangleAlert, neutral: icons.info };
 type NoticeTone = keyof typeof marks;
@@ -41,7 +42,7 @@ export function Notifications(props: { inSheet?: boolean }) {
               <Scroll class="min-w-0 flex-1 max-h-40">
                 <Text class="text-sm text-foreground">{item().message}</Text>
               </Scroll>
-              <IconButton ghost size="sm" icon={icons.x} label="Dismiss" onPress={dismiss} />
+              <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={dismiss} />
             </Toast>
           )}
         </If>

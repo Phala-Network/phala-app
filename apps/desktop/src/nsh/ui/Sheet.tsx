@@ -2,6 +2,7 @@ import { cleanup, context, Scroll, Text, View, type JSX } from "nsh";
 import { Dialog } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { icons } from "./icons";
+import { labels } from "./labels";
 import { Notifications } from "./Notifications";
 
 /** A workspace can defer menu commands while a page owns a sheet. */
@@ -33,7 +34,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
           <Text role="header" class="min-w-0 flex-1 text-base font-semibold text-foreground">{props.title}</Text>
-          <IconButton ghost size="sm" label="Close" icon={icons.x} onPress={props.onClose} />
+          <IconButton ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} />
         </View>
         <If when={props.description}>
           <Text class="text-sm text-muted-foreground">{props.description}</Text>
@@ -58,7 +59,7 @@ export function SheetContent(props: { children?: JSX.Element; footer: JSX.Elemen
 
 export function Sheet(props: FrameProps & { footer?: JSX.Element }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
-    <SheetContent footer={props.footer ?? <Button label="Done" onPress={props.onClose} />}>
+    <SheetContent footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

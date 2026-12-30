@@ -1,4 +1,4 @@
-import { keyboardFrame, keymap, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { announce, effect, keyboardFrame, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Sheet as Drawer } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons } from "../ui";
@@ -8,10 +8,14 @@ import { Composer, receive } from "./Composer";
 import { ConversationList, UnreadDot } from "./ConversationList";
 import { ConversationMenu } from "./ConversationMenu";
 import { RenameSheet } from "./dialogs";
-import { EncryptionLock } from "./Encryption";
+import { ChannelLock } from "./Encryption";
 import type { Conversation, UserMessage } from "./engine/types";
+import { t } from "./i18n";
+import { ProtectionSheet } from "./Protection";
+import { copyReply } from "./Messages";
 import { SearchDialog } from "./SearchDialog";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
+import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { Transcript } from "./Transcript";
 
@@ -40,24 +44,50 @@ export function ChatPage(props: {
   const renaming = signal<Conversation | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
+  const shortcuts = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
   const written = () => store.messages().length > 0 || Boolean(selected().body);
-  const title = () => selected().temporary ? "Temporary chat" : selected().title || "New chat";
+  const title = () => selected().temporary ? t("page.temporary") : selected().title || t("page.newChat");
 
-  keymap.bind("mod+k", () => { if (props.active?.() === false) return; drawer.set(false); searching.set(true); });
+  let focusMessage = () => {};
+  const create = () => { editing.set(undefined); drawer.set(false); store.engine.create(); focusMessage(); };
+  bindShortcuts({
+    create, focusMessage: () => focusMessage(),
+    search: () => { drawer.set(false); searching.set(true); },
+    copyReply: () => {
+      const reply = store.messages().findLast((message) => message.role === "assistant");
+      if (reply?.role === "assistant" && reply.status !== "streaming") void copyReply(reply);
+    },
+    shortcuts: () => shortcuts.set(true),
+    // Beside other pages, the app's own settings have this key.
+    settings: props.active ? undefined : () => settings.set(true),
+  }, () => props.active?.() !== false);
+
+  // The end of a reply is silent for who does not see it.
+  let before = { id: "", streaming: false };
+  effect(() => {
+    const now = { id: selected().id, streaming: store.streaming() };
+    if (now.id === before.id && now.streaming !== before.streaming) {
+      const reply = untracked(() => store.messages().at(-1));
+      const status = reply?.role === "assistant" ? reply.status : undefined;
+      announce(t(now.streaming ? "announce.writing" : status === "done" ? "announce.done" : status === "stopped" ? "message.stopped" : "announce.ended"));
+    }
+    before = now;
+  });
 
   const sidebar = (onChosen?: () => void) => <>
     <ConversationList store={store} wide={wide()} onRename={(conversation) => { onChosen?.(); renaming.set(conversation); }}
       onSearch={() => { onChosen?.(); searching.set(true); }} onChosen={() => { editing.set(undefined); onChosen?.(); }} />
-    <AccountMenu store={props.accounts} account={props.account} onSettings={() => { onChosen?.(); settings.set(true); }} />
+    <AccountMenu store={props.accounts} account={props.account} onSettings={() => { onChosen?.(); settings.set(true); }}
+      onShortcuts={hasKeyboard() ? () => { onChosen?.(); shortcuts.set(true); } : undefined} />
   </>;
 
   return (
     <View class="flex-1 bg-background pt-[env(safe-area-inset-top)]">
       <View class="min-h-0 flex-1 flex-row">
         <If when={wide()}>
-          <View role="navigation" accessibilityLabel="Conversations" class="w-64 border-r border-border">{sidebar()}</View>
+          <View role="navigation" accessibilityLabel={t("page.conversations")} class="w-64 border-r border-border">{sidebar()}</View>
         </If>
         <View class="min-w-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
           onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
@@ -65,32 +95,32 @@ export function ChatPage(props: {
           <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-2" style={{ paddingRight: titleBar().right + 8 }}>
             <If when={!wide()}>
               <View>
-                <IconButton ghost label={store.unread() ? "Conversations, new reply" : "Conversations"} icon={icons.panelLeft} onPress={() => drawer.set(true)} />
+                <IconButton ghost label={store.unread() ? t("page.conversationsUnread") : t("page.conversations")} icon={icons.panelLeft} onPress={() => drawer.set(true)} />
                 <If when={store.unread()}><UnreadDot class="absolute right-1 top-1" /></If>
               </View>
             </If>
             <View class="min-w-0 flex-1 flex-row items-center gap-1.5 pl-2">
               <If when={selected().temporary}><Icon source={icons.messageCircleDashed} muted /></If>
-              <Text role="header" class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
+              <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
               <If when={written() && !selected().temporary}>
                 <ConversationMenu store={store} conversation={selected()} onRename={renaming.set} />
               </If>
             </View>
             {props.corner}
-            <EncryptionLock compact={!wide()} scope="conversation" verification={store.channel()} sample={props.sample} />
+            <ChannelLock compact={!wide()} store={store} sample={props.sample} />
             <If when={selected().temporary} else={
               <If when={!written()}>
-                <IconButton ghost label="Start a temporary chat" icon={icons.messageCircleDashed} onPress={() => store.engine.create(true)} />
+                <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create(true)} />
               </If>
             }>
-              <IconButton ghost label="Leave the temporary chat" icon={icons.x} onPress={() => { editing.set(undefined); store.engine.create(); }} />
+              <IconButton ghost label={t("page.leaveTemporary")} icon={icons.x} onPress={() => { editing.set(undefined); store.engine.create(); }} />
             </If>
           </View>
           <Each of={[selected().id]}>
             {() => (
-              <If when={written()} else={<Welcome store={store} suggestions={props.suggestions ?? []} />}>
+              <If when={written()} else={<Welcome store={store} suggestions={props.suggestions ?? []} sample={props.sample} />}>
                 <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-                <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} actions={{
+                <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} actions={{
                   busy: store.streaming,
                   ready: store.ready,
                   edit: editing.set,
@@ -105,22 +135,23 @@ export function ChatPage(props: {
           </Each>
           {/* A draft belongs to its conversation, or to the message being edited. */}
           <Each of={[editing()?.id ?? selected().id]}>
-            {() => <Composer store={store} editing={editing()} onEditEnd={() => editing.set(undefined)} />}
+            {() => <Composer store={store} editing={editing()} onEditEnd={() => editing.set(undefined)} onFocusable={(focus) => { focusMessage = focus; }} />}
           </Each>
           <If when={dropping()}>
             <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
               <Icon source={icons.paperclip} size={24} />
-              <Text class="text-sm font-medium text-foreground">Drop images, text or code files here</Text>
+              <Text class="text-sm font-medium text-foreground">{t("page.drop")}</Text>
             </View>
           </If>
         </View>
       </View>
-      <Drawer side="left" open={drawer() && !wide()} onOpenChange={({ open }) => drawer.set(open)} accessibilityLabel="Conversations"
+      <Drawer side="left" open={drawer() && !wide()} onOpenChange={({ open }) => drawer.set(open)} accessibilityLabel={t("page.conversations")}
         backdropClass="bg-neutral-950/40" popupClass="h-full w-72 border-r border-border bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         {sidebar(() => drawer.set(false))}
       </Drawer>
       <If when={searching()}><SearchDialog store={store} onClose={() => { editing.set(undefined); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
+      <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onClose={() => settings.set(false)} />
       </If>
@@ -133,23 +164,26 @@ function Unread(props: { failed: boolean; onRetry: () => void }) {
   return (
     <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
       <If when={props.failed}>
-        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">This chat could not be read. It may be damaged, or saved by another version of this app.</Text>
-        <Button label="Try again" icon={icons.rotateCw} onPress={props.onRetry} />
+        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t("page.unread")}</Text>
+        <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>
   );
 }
 
-function Welcome(props: { store: ChatStore; suggestions: readonly string[] }) {
+function Welcome(props: { store: ChatStore; suggestions: readonly string[]; sample?: string }) {
+  const explaining = signal(false);
   const temporary = () => Boolean(props.store.selected().temporary);
   return (
     <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center">
       <View class="w-full items-center gap-5 px-4 py-6">
         <View class="items-center gap-2">
-          <Text role="header" class="text-center text-xl font-semibold text-foreground">{temporary() ? "Temporary chat" : "What can I help with?"}</Text>
+          <Text role="header" class="text-center text-xl font-semibold text-foreground">{temporary() ? t("page.temporary") : t("page.welcome")}</Text>
           <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary()
-            ? "This chat is never saved. It is gone as soon as you leave it."
-            : "Your messages are encrypted on this device before they are sent."}</Text>
+            ? t("page.temporaryAbout")
+            : t("page.welcomeAbout")}</Text>
+          <Button variant="link" label={t("protect.link")} onPress={() => explaining.set(true)} />
+          <If when={explaining()}><ProtectionSheet store={props.store} sample={props.sample} onClose={() => explaining.set(false)} /></If>
         </View>
         <If when={!temporary() && props.suggestions.length}>
           <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">

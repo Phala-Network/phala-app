@@ -1,6 +1,7 @@
 // The signed-in account, as the chat needs it. The host app owns the sign-in.
 import { cleanup, signal } from "nsh";
 import type { ServiceProvider } from "../../shared/contracts";
+import { t, type TextKey } from "./i18n";
 
 export type AccountProvider = Exclude<ServiceProvider, "custom">;
 
@@ -34,11 +35,11 @@ export function createAccountStore(service: AccountService) {
   const loading = signal(true);
   /** The provider whose sign-in page is open in the browser. */
   const waiting = signal<AccountProvider | undefined>(undefined);
-  const error = signal("");
+  const error = signal<TextKey | undefined>(undefined);
   let attempt: AbortController | undefined;
   cleanup(() => attempt?.abort());
 
-  void service.restore().then((restored) => account.set(restored), () => error.set("Your account could not be read. Sign in again."))
+  void service.restore().then((restored) => account.set(restored), () => error.set("signIn.unread"))
     .finally(() => loading.set(false));
 
   const cancel = () => {
@@ -52,7 +53,7 @@ export function createAccountStore(service: AccountService) {
     async signIn(provider: AccountProvider): Promise<boolean> {
       attempt?.abort();
       const { signal } = (attempt = new AbortController());
-      error.set("");
+      error.set(undefined);
       waiting.set(provider);
       try {
         const next = await service.signIn(provider, signal);
@@ -63,7 +64,7 @@ export function createAccountStore(service: AccountService) {
       } catch {
         if (!signal.aborted) {
           waiting.set(undefined);
-          error.set("The sign-in did not finish. Try again.");
+          error.set("signIn.failed");
         }
         return false;
       }
@@ -84,8 +85,8 @@ export function createAccountStore(service: AccountService) {
 
 /** What is left, in the words of the app's account page. */
 export function allowance(account: Account): string {
-  if (account.plan) return `${account.plan.name} · Weekly usage · ${account.plan.usedPercent}% used`;
-  return account.balanceUsd === undefined ? "" : `Balance · $${account.balanceUsd.toFixed(2)}`;
+  if (account.plan) return t("account.plan", { plan: account.plan.name, percent: account.plan.usedPercent });
+  return account.balanceUsd === undefined ? "" : t("account.balance", { amount: `$${account.balanceUsd.toFixed(2)}` });
 }
 
 export const workspaceName = (account: Account) =>

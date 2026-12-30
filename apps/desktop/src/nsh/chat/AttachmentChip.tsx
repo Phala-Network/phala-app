@@ -2,6 +2,7 @@ import { Image, Text, View } from "nsh";
 import { Icon, IconButton, icons } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment } from "./engine/types";
+import { t } from "./i18n";
 
 /** A picture or a file, in the composer (with `onRemove`) or above a sent message. */
 export function AttachmentChip(props: { attachment: Attachment; onRemove?: () => void }) {
@@ -12,7 +13,7 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
       <View>
         <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
         <If when={props.onRemove}>{(remove) => (
-          <View class="absolute right-1 top-1"><IconButton size="xs" label={`Remove ${props.attachment.name}`} icon={icons.x} onPress={() => remove()()} /></View>
+          <View class="absolute right-1 top-1"><IconButton size="xs" label={t("attach.remove", { name: props.attachment.name })} icon={icons.x} onPress={() => remove()()} /></View>
         )}</If>
       </View>
     }>
@@ -23,7 +24,7 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
             <Text class="truncate text-sm font-medium text-foreground">{item().name}</Text>
             <Text class="text-xs text-muted-foreground">{formatBytes(item().size)}</Text>
           </View>
-          <If when={props.onRemove}>{(remove) => <IconButton ghost size="xs" label={`Remove ${item().name}`} icon={icons.x} onPress={() => remove()()} />}</If>
+          <If when={props.onRemove}>{(remove) => <IconButton ghost size="xs" label={t("attach.remove", { name: item().name })} icon={icons.x} onPress={() => remove()()} />}</If>
         </View>
       )}
     </If>

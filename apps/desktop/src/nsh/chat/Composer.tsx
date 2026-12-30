@@ -1,4 +1,4 @@
-import { platform, signal, Text, View, type InputRef } from "nsh";
+import { effect, keymap, platform, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import type { Tone } from "../../shared/contracts";
 import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSource } from "../ui";
@@ -6,6 +6,7 @@ import { AttachmentChip } from "./AttachmentChip";
 import { attach, type Added, MAX_ATTACHMENTS, pickFiles, pickImages, sourceOf, sourceOfUri } from "./attachments";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { UserMessage } from "./engine/types";
+import { t } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
 import type { ChatStore } from "./store";
 
@@ -29,7 +30,7 @@ export async function addAttachments(store: ChatStore, load: (limit: number) => 
     problems.set(added.problems);
     write((draft) => ({ ...draft, attachments: [...draft.attachments, ...added.attachments].slice(0, MAX_ATTACHMENTS) }));
   } catch {
-    problems.set(["The file could not be read."]);
+    problems.set([t("attach.unread")]);
   }
 }
 
@@ -37,12 +38,20 @@ export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttac
   attach([...files.map(sourceOf), ...await Promise.all(uris.map(sourceOfUri))], limit));
 
 /** Writes a new message, or another version of `editing`. */
-export function Composer(props: { store: ChatStore; editing?: UserMessage; onEditEnd: () => void }) {
+export function Composer(props: { store: ChatStore; editing?: UserMessage; onEditEnd: () => void; /** Hands out how to put the caret in the field. */ onFocusable?: (focus: () => void) => void }) {
   const { store } = props;
   problems.set([]);
   const edited = signal(props.editing ? textOf(props.editing) : "");
   const height = signal(LINE);
   let input: InputRef | undefined;
+
+  const focused = signal(false);
+  // Only from the field: with a dialog or a menu open, Escape closes that.
+  effect(() => {
+    const run = !focused() ? undefined : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined;
+    if (run) keymap.bind("escape", run, { when: "always" });
+  });
+  props.onFocusable?.(() => input?.focus());
 
   const text = () => props.editing ? edited() : store.draft().text;
   const setText = (value: string) => {
@@ -78,8 +87,8 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
       <View class="gap-1 rounded-3xl border border-input bg-card p-1.5 shadow-xs" classList={{ "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
-            <Text class="min-w-0 flex-1 text-xs text-muted-foreground">Editing a message. The earlier version stays.</Text>
-            <IconButton ghost size="sm" label="Cancel editing" icon={icons.x} onPress={props.onEditEnd} />
+            <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("composer.editing")}</Text>
+            <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
         <If when={attachments().length}>
@@ -93,13 +102,15 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
           ref={input}
           multiline
           autoFocus={platform.desktop || Boolean(props.editing)}
-          accessibilityLabel="Message"
-          placeholder="Message"
+          accessibilityLabel={t("composer.message")}
+          placeholder={t("composer.message")}
           value={text()}
           onChange={({ value }) => setText(value)}
           // Return sends where there is a keyboard, Shift+Return adds a line. Phones keep Return for lines.
           submitBehavior={platform.desktop ? "submit" : "newline"}
           onSubmit={send}
+          onFocus={() => focused.set(true)}
+          onBlur={() => focused.set(false)}
           // Reported, not inserted: a file copied in a file manager also has its name on the clipboard.
           pasteBehavior="report"
           onPaste={({ text: pasted, files, uris }) => {
@@ -111,23 +122,23 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
           class="px-3 py-2 text-[15px] leading-6 text-foreground placeholder:text-muted-foreground"
           style={{ height: height() + 16 }}
         />
-        <Each of={wrongModel() ? [...problems(), "This model reads text only. Choose another model or remove the image."] : problems()}>
+        <Each of={wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
         </Each>
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
             <Menu placement="top" trigger={
-              <View role="button" focusable accessibilityLabel="Attach" class="size-9 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+              <View role="button" focusable accessibilityLabel={t("composer.attach")} class="size-9 pointer-coarse:size-11 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
                 <Icon source={icons.plus} />
               </View>
             }>
-              <MenuItem label="Add images" icon={icons.image} disabled={full()} onSelect={() => void addAttachments(store, pickImages)} />
-              <MenuItem label="Add files" icon={icons.paperclip} disabled={full()} onSelect={() => void addAttachments(store, pickFiles)} />
+              <MenuItem label={t("composer.images")} icon={icons.image} disabled={full()} onSelect={() => void addAttachments(store, pickImages)} />
+              <MenuItem label={t("composer.files")} icon={icons.paperclip} disabled={full()} onSelect={() => void addAttachments(store, pickFiles)} />
             </Menu>
           </If>
           <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
-          <If when={store.streaming()} else={<IconButton primary label="Send" icon={icons.arrowUp} disabled={!canSend()} onPress={send} />}>
-            <IconButton label={store.stopping() ? "Stopping the reply" : "Stop the reply"} icon={icons.circleStop} disabled={store.stopping()} onPress={store.engine.stop} />
+          <If when={store.streaming()} else={<IconButton primary label={t("composer.send")} icon={icons.arrowUp} disabled={!canSend()} onPress={send} />}>
+            <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={store.engine.stop} />
           </If>
         </View>
       </View>
@@ -140,14 +151,14 @@ function Blocker(props: { store: ChatStore }) {
   const { store } = props;
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string } | undefined => {
     const { state } = store.channel();
-    if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: "You are offline. You can still read your chats." };
-    if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: "Verification failed. Sending is blocked until the check passes.", retry: "Check again" };
-    if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: "The service could not be reached.", retry: "Try again" };
+    if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
+    if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t("composer.failed"), retry: t("composer.checkAgain") };
+    if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };
     if (state === "verified" && store.models().length && !store.selectedModel()) {
-      return { tone: "warning", icon: icons.triangleAlert, text: "This chat's model is not available any more. Choose another model to go on." };
+      return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone") };
     }
     if (state === "verified" && store.nearlyFull()) {
-      return { tone: "warning", icon: icons.triangleAlert, text: "This chat is close to the length this model reads. For a new topic, start a new chat." };
+      return { tone: "warning", icon: icons.triangleAlert, text: t("composer.nearlyFull") };
     }
     return undefined;
   };

@@ -1,6 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Command, Popover } from "nsh/base";
 import { Icon, icons, ModelMark } from "../ui";
+import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
 export function ModelPicker(props: { store: ChatStore }) {
@@ -8,7 +9,7 @@ export function ModelPicker(props: { store: ChatStore }) {
   const open = signal(false);
   const label = () => {
     const id = store.model();
-    if (!store.models().length) return store.channel().state === "verifying" ? "Loading models…" : "No models";
+    if (!store.models().length) return store.channel().state === "verifying" ? t("models.loading") : t("models.none");
     return store.selectedModel()?.name ?? id.slice(id.indexOf("/") + 1);
   };
   const byId = (id: string) => store.models().find((model) => model.id === id);
@@ -19,7 +20,7 @@ export function ModelPicker(props: { store: ChatStore }) {
       placement="top" align="start" offset={6} margin={8}
       popupClass="w-90 max-w-full overflow-hidden rounded-(--radius-group) border border-border bg-popover shadow-lg"
       trigger={
-        <View role="button" focusable accessibilityLabel={`Model: ${label()}`}
+        <View role="button" focusable accessibilityLabel={t("models.label", { name: label() })}
           class="h-(--height-input) pointer-coarse:h-11 max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
           <If when={store.model()}>{(id) => <ModelMark id={id()} />}</If>
           <Text class="min-w-0 shrink truncate text-sm text-foreground">{label()}</Text>
@@ -30,9 +31,9 @@ export function ModelPicker(props: { store: ChatStore }) {
       <Command
         autoFocus
         items={store.models().map(({ id, name, description }) => ({ id, label: name, keywords: [id, description ?? ""], checked: id === store.model() }))}
-        placeholder="Search models"
-        accessibilityLabel="Models"
-        searchAccessibilityLabel="Search models"
+        placeholder={t("models.search")}
+        accessibilityLabel={t("models.title")}
+        searchAccessibilityLabel={t("models.search")}
         onCancel={() => open.set(false)}
         onSelect={({ id }) => { store.chooseModel(id); open.set(false); }}
         searchPrefix={<Icon source={icons.search} muted />}
@@ -49,7 +50,7 @@ export function ModelPicker(props: { store: ChatStore }) {
                 <View class="flex-row items-center gap-2">
                   <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{entry.label}</Text>
                   <If when={model?.acceptsImages}>
-                    <View class="flex-row items-center gap-1"><Icon source={icons.image} size={12} muted /><Text class="text-xs text-muted-foreground">Images</Text></View>
+                    <View class="flex-row items-center gap-1"><Icon source={icons.image} size={12} muted /><Text class="text-xs text-muted-foreground">{t("models.images")}</Text></View>
                   </If>
                 </View>
                 <If when={model?.description}>{(text) => <Text class="text-xs leading-4 text-muted-foreground" style={{ numberOfLines: 2 }}>{text()}</Text>}</If>
@@ -58,7 +59,7 @@ export function ModelPicker(props: { store: ChatStore }) {
             </View>
           );
         }}
-        empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">No models match your search.</Text>}
+        empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">{t("models.noMatch")}</Text>}
       />
     </Popover>
   );

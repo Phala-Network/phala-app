@@ -133,6 +133,31 @@ export interface Verification {
   detail?: string;
 }
 
+/** What this device checks before it sends anything, in this order. */
+export const CHANNEL_CHECKS = ["hardware", "release", "key"] as const;
+export type ChannelCheckId =
+  /** The report is signed by a genuine processor, for a protected machine. */
+  | "hardware"
+  /** The software in the report is on the signed list of releases. */
+  | "release"
+  /** The key messages are encrypted to is the one in the report. */
+  | "key";
+
+/** What this device itself found out about the service. Nothing here is taken on the service's word. */
+export interface ChannelProof {
+  /** When the last of these checks ended. */
+  at: number;
+  checks: readonly { id: ChannelCheckId; passed: boolean; /** For experts. */ detail?: string }[];
+  /** Hashes and names from the report, for experts. */
+  facts: readonly { name: string; value: string }[];
+  /** All that was checked, as it was received: anyone can check it again. */
+  evidence: Readonly<Record<string, unknown>>;
+}
+
+export interface Channel extends Verification {
+  proof?: ChannelProof;
+}
+
 interface MessageBase {
   id: string;
   /** The message this one follows; `null` for the first. Messages with one parent are versions of each other. */
@@ -214,7 +239,7 @@ export interface ChatState {
   conversations: readonly Conversation[];
   selectedId: string;
   /** The channel every message of this session is encrypted to. */
-  channel: Verification;
+  channel: Channel;
   settings: ChatSettings;
   /** Replies whose stream is lost for now. Their runs go on at the service. */
   reconnecting: readonly string[];
@@ -297,8 +322,11 @@ export interface RunEvent {
  * content or report analytics.
  */
 export interface ChatTransport {
-  /** Proves the secure hardware before anything is encrypted to it. Throws when it cannot. */
-  verify(signal: AbortSignal): Promise<void>;
+  /**
+   * Makes the checks before anything is encrypted to the service, and reports
+   * after each one. Throws when one fails or could not be made.
+   */
+  verify(signal: AbortSignal, report: (proof: ChannelProof) => void): Promise<void>;
   listModels(signal: AbortSignal): Promise<ChatModel[]>;
   /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
   start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;

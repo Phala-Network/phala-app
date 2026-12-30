@@ -2,6 +2,7 @@
   "name": "Phala Chat Pilot",
   "id": "org.dstack.phala-chat-pilot",
   "version": "0.0.1",
+  "locales": ["zh"],
   "entry": "App.tsx",
   "theme": "src/nsh/theme.json",
   "window": {

@@ -1,11 +1,13 @@
-import { Clipboard, signal, Text, View } from "nsh";
+import { announce, Clipboard, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
-import { EncryptionLock } from "./Encryption";
+import { ReplyLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
+import { errorText, t } from "./i18n";
 import { Caret, Markdown } from "./Markdown";
+import type { SaveFile } from "./save-file";
 
 export interface MessageActions {
   busy: () => boolean;
@@ -31,17 +33,22 @@ function Action(props: { label: string; icon: IconSource; disabled?: boolean; on
 const copied = signal("");
 async function copy(id: string, text: string) {
   await Clipboard.writeText(text);
+  announce(t("common.copied"));
   copied.set(id);
   setTimeout(() => { if (copied() === id) copied.set(""); }, 1600);
 }
 
+/** A reply without its Markdown marks. */
+const plainText = (message: AssistantMessage) => TextView.plainText(TextView.parse(textOf(message)));
+export const copyReply = (message: AssistantMessage) => copy(message.id, plainText(message));
+
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
     <If when={props.version.count > 1}>
-      <View class="flex-row items-center" accessibilityLabel={`Version ${props.version.index} of ${props.version.count}`}>
-        <Action label="Earlier version" icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, -1)} />
+      <View class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
+        <Action label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, -1)} />
         <Text class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.version.index}/${props.version.count}`}</Text>
-        <Action label="Later version" icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, 1)} />
+        <Action label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => props.actions.switchVersion(props.message, 1)} />
       </View>
     </If>
   );
@@ -58,16 +65,16 @@ export function SentMessage(props: { message: UserMessage; version: Version; act
       </If>
       <If when={text()}>
         <View class="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5">
-          <Text class="select-text text-[15px] leading-6 text-foreground">{text()}</Text>
+          <Text accessibilityLabel={t("message.sent", { text: text() })} class="select-text text-[15px] leading-6 text-foreground">{text()}</Text>
         </View>
       </If>
       <View class="-mr-2 flex-row items-center">
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
-          <Action label={copied() === props.message.id ? "Copied" : "Copy message"} icon={copied() === props.message.id ? icons.check : icons.copy}
+          <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
             onPress={() => void copy(props.message.id, text())} />
         </If>
-        <Action label="Edit message" icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.edit(props.message)} />
+        <Action label={t("message.edit")} icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.edit(props.message)} />
       </View>
     </View>
   );
@@ -82,6 +89,7 @@ export function Reply(props: {
   reconnecting: boolean;
   modelName: string;
   temporary: boolean;
+  saveFile?: SaveFile;
   sample?: string;
   /** Whether the reasoning at this place among the parts is open. */
   reasoningOpen: (index: number) => boolean;
@@ -95,46 +103,45 @@ export function Reply(props: {
   /** The part being written now. */
   const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
   /** Why the reply ends early, when it can go on from there. */
-  const early = () => props.message.truncated ? "The reply reached the model's length limit."
+  const early = () => props.message.truncated ? t("message.truncated")
     : props.message.status === "interrupted" ? props.temporary
-      ? "This reply is lost. The service keeps the reply of a temporary chat only for a few minutes, and this device was not connected."
-      : "The service lost this reply before it was finished." : undefined;
-  const plain = () => TextView.plainText(TextView.parse(text()));
+      ? t("message.temporaryLost")
+      : t("message.interrupted") : undefined;
   return (
     <View class="gap-2 py-2">
       <View class="min-h-8 flex-row flex-wrap items-center gap-1">
-        <Text class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
+        <Text role="header" accessibilityLevel={3} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
         <If when={props.message.verification}>
-          {(verification) => <EncryptionLock scope="reply" verification={verification()} sample={props.sample} />}
+          {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
         {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} />}
       </Each>
       <If when={streaming() && !stopping() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
-      <If when={streaming() && props.reconnecting}><Note text="Reconnecting. The reply continues in the meantime." /></If>
-      <If when={stopping()}><Note text="Stopping this reply." /></If>
+      <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
+      <If when={stopping()}><Note text={t("message.stopping")} /></If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
           <If when={props.last}>
-            <Button size="xs" label={text() ? "Continue" : "Try again"} disabled={props.actions.busy() || !props.actions.ready()}
+            <Button size="xs" label={text() ? t("message.continue") : t("common.tryAgain")} disabled={props.actions.busy() || !props.actions.ready()}
               onPress={() => (text() ? props.actions.resume : props.actions.retry)(props.message)} />
           </If>
         </View>
       </If>
-      <If when={props.message.finishReason === "content_filter"}><Note text="The model's filter ended this reply." /></If>
-      <If when={props.message.status === "stopped"}><Note text="You stopped this reply." /></If>
+      <If when={props.message.finishReason === "content_filter"}><Note text={t("message.filtered")} /></If>
+      <If when={props.message.status === "stopped"}><Note text={t("message.stopped")} /></If>
       <If when={props.message.error}>
         {(error) => (
           <View role="alert" class="flex-row items-start gap-2 rounded-(--radius-group) border border-destructive/30 bg-destructive/10 px-3 py-2.5">
             <View class="pt-0.5"><Icon source={error().kind === "verification" ? icons.shieldX : icons.triangleAlert} color={toneColor("danger")} /></View>
             <View class="min-w-0 flex-1 gap-2">
-              <Text class="text-sm leading-5 text-foreground">{error().message}</Text>
+              <Text class="text-sm leading-5 text-foreground">{errorText(error().kind)}</Text>
               <If when={error().kind !== "verification"}>
                 <View class="flex-row gap-2">
-                  <If when={error().kind === "quota"}><Button size="xs" label="Billing" icon={icons.creditCard} onPress={props.actions.openBilling} /></If>
-                  <Button size="xs" label="Try again" icon={icons.rotateCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
+                  <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={props.actions.openBilling} /></If>
+                  <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
                 </View>
               </If>
             </View>
@@ -145,11 +152,11 @@ export function Reply(props: {
         <View class="-ml-2 flex-row items-center">
           <Versions message={props.message} version={props.version} actions={props.actions} />
           <If when={text()}>
-            <Action label={copied() === props.message.id ? "Copied" : "Copy reply"} icon={copied() === props.message.id ? icons.check : icons.copy}
-              onPress={() => void copy(props.message.id, plain())} />
+            <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
+              onPress={() => void copyReply(props.message)} />
           </If>
           <If when={!props.message.error}>
-            <Action label="Regenerate" icon={icons.refreshCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
+            <Action label={t("message.regenerate")} icon={icons.refreshCw} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.retry(props.message)} />
           </If>
         </View>
       </If>
@@ -175,7 +182,7 @@ function Note(props: { text: string }) {
 function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
-    return props.active ? "Thinking…" : `Thought for ${Math.max(1, Math.round(ms / 1000))} s`;
+    return props.active ? t("message.thinking") : t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) });
   };
   return (
     <View class="gap-2">

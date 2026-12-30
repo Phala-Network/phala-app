@@ -5,6 +5,7 @@ import { Button, icons, Section, Segmented, Select, Sheet } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
 import { deleteAll, exportAll } from "./dialogs";
+import { chooseLanguage, language, LANGUAGES, t } from "./i18n";
 import type { ChatStore } from "./store";
 
 export type Appearance = "system" | "light" | "dark";
@@ -30,52 +31,57 @@ export function SettingsSheet(props: {
   const saved = signal(false);
   const empty = () => !store.conversations().length;
   return (
-    <Sheet open title="Settings" onClose={props.onClose}>
+    <Sheet open title={t("common.settings")} onClose={props.onClose}>
       <View class="gap-6">
-        <Section title="Account">
+        <Section title={t("settings.account")}>
           <Row title={props.account.name} description={[SERVICE_PROVIDERS[props.account.provider].label, props.account.email].filter(Boolean).join(" · ")}
             mark={<AccountAvatar account={props.account} />}>
-            <Button label="Sign out" onPress={() => { props.onClose(); void props.accounts.signOut(); }} />
+            <Button label={t("common.signOut")} onPress={() => { props.onClose(); void props.accounts.signOut(); }} />
           </Row>
-          <Row title="Workspace">
+          <Row title={t("account.workspace")}>
             <View class="max-w-48 items-end">
-              <Select compact label="Workspace" value={props.account.workspaceId}
+              <Select compact label={t("account.workspace")} value={props.account.workspaceId}
                 options={props.account.workspaces.map(({ id, name }) => ({ value: id, label: name }))}
                 onChange={(id) => void props.accounts.useWorkspace(id)} />
             </View>
           </Row>
-          <Row title="Plan and credit" description={allowance(props.account)} last>
-            <Button label="Billing" onPress={() => void props.accounts.openBilling()} />
+          <Row title={t("settings.plan")} description={allowance(props.account)} last>
+            <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
           </Row>
         </Section>
-        <Section plain title="Custom instructions">
+        <Section plain title={t("settings.instructions")}>
           <View class="gap-2">
-            <Text class="px-0.5 text-sm text-muted-foreground">What every reply should know about you, or how it should be written. Sent encrypted with each message.</Text>
-            <Input multiline accessibilityLabel="Custom instructions" placeholder="For example: I am a teacher. Keep answers short, and use metric units."
+            <Text class="px-0.5 text-sm text-muted-foreground">{t("settings.instructionsAbout")}</Text>
+            <Input multiline accessibilityLabel={t("settings.instructions")} placeholder={t("settings.instructionsExample")}
               value={instructions()} maxLength={MAX_INSTRUCTIONS} onChange={({ value }) => { instructions.set(value); saved.set(false); }}
               class="h-28 rounded-(--radius-group) border border-input bg-card px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30" />
             <View class="flex-row justify-end">
-              <Button variant="primary" label={saved() ? "Saved" : "Save"} disabled={!changed()} onPress={() => { store.engine.setInstructions(instructions()); saved.set(true); }} />
+              <Button variant="primary" label={saved() ? t("common.saved") : t("common.save")} disabled={!changed()} onPress={() => { store.engine.setInstructions(instructions()); saved.set(true); }} />
             </View>
           </View>
         </Section>
-        <Section title="Appearance">
-          <Row title="Theme" last>
-            <Segmented iconOnly label="Theme" value={props.appearance.value()} onChange={props.appearance.set} options={[
-              { value: "system", label: "System", icon: icons.monitor },
-              { value: "light", label: "Light", icon: icons.sun },
-              { value: "dark", label: "Dark", icon: icons.moon },
+        <Section title={t("settings.general")}>
+          <Row title={t("settings.language")}>
+            <View class="max-w-48 items-end">
+              <Select compact label={t("settings.language")} value={language()} options={LANGUAGES.map(({ value, name }) => ({ value, label: name ?? t("settings.system") }))} onChange={chooseLanguage} />
+            </View>
+          </Row>
+          <Row title={t("settings.theme")} last>
+            <Segmented iconOnly label={t("settings.theme")} value={props.appearance.value()} onChange={props.appearance.set} options={[
+              { value: "system", label: t("settings.system"), icon: icons.monitor },
+              { value: "light", label: t("settings.light"), icon: icons.sun },
+              { value: "dark", label: t("settings.dark"), icon: icons.moon },
             ]} />
           </Row>
         </Section>
-        <Section title="Data">
+        <Section title={t("settings.data")}>
           <If when={store.saveFile}>
-            <Row title="Export all chats" description="Saves every chat as one JSON file. The file is not encrypted.">
-              <Button label="Export" icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
+            <Row title={t("settings.exportAll")} description={t("settings.exportAllAbout")}>
+              <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
             </Row>
           </If>
-          <Row title="Delete all chats" description="Removes every chat of this account from this device." last>
-            <Button variant="danger" label="Delete All" disabled={empty()} onPress={() => void deleteAll(store)} />
+          <Row title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
+            <Button variant="danger" label={t("delete.allConfirm")} disabled={empty()} onPress={() => void deleteAll(store)} />
           </Row>
         </Section>
       </View>

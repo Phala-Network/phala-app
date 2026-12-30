@@ -1,10 +1,11 @@
 // Development and preview builds of the desktop app: Chat first, for now with
 // sample replies, then the pages of `App.tsx`. Releases never use this entry.
+import { restoreLanguage } from "./chat/i18n";
 import { ChatDemo, readChoices } from "./chat/pilot/Demo";
 import { api, appearance, report, saveAppearance } from "./session";
 import { start } from "./shell";
 
-const { model } = await readChoices();
+const [{ model }] = await Promise.all([readChoices(), restoreLanguage()]);
 start((props) => (
   <ChatDemo model={model} active={props.active} saveFile={api.saveFile} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
 ));

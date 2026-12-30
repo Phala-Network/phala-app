@@ -5,7 +5,7 @@ import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, note
 import type { ChatStorage, KeyValues } from "./storage";
 import { activePath, append, attachmentsOf, choose, reveal, textOf, versionsOf } from "./tree";
 import {
-  ChatError, type AssistantMessage, type Attachment, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
+  CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
   type MessagePart, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
 } from "./types";
 
@@ -158,21 +158,30 @@ export function createChatEngine(options: EngineOptions) {
   const verify = async () => {
     check?.abort();
     const { signal } = (check = new AbortController());
+    let proof: ChannelProof | undefined;
     publish({ ...state, channel: { state: "verifying" } });
     try {
-      await transport.verify(signal);
+      await transport.verify(signal, (found) => {
+        if (!signal.aborted) publish({ ...state, channel: { state: "verifying", proof: (proof = found) } });
+      });
       if (signal.aborted) return;
-      publish({ ...state, channel: { state: "verified" } });
+      // A transport that forgets a check must not open the channel.
+      const { checks } = proof ?? { checks: [] };
+      if (!CHANNEL_CHECKS.every((id) => checks.some((made) => made.id === id)) || checks.some(({ passed }) => !passed)) {
+        throw new ChatError("verification", "Not every check was made.");
+      }
+      publish({ ...state, channel: { state: "verified", proof } });
       reconnect();
       for (const { id } of state.conversations) prove(id);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof ChatError && error.kind === "network") {
-        publish({ ...state, channel: { state: "unreachable", detail: error.message } });
-      } else fail(error instanceof ChatError ? error.message : "The secure hardware could not be verified.");
+        publish({ ...state, channel: { state: "unreachable", detail: error.message, proof } });
+      } else fail(error instanceof ChatError ? error.message : "The secure hardware could not be verified.", proof);
     }
   };
-  const fail = (detail: string) => publish({ ...state, channel: { state: "failed", detail } });
+  /** Without a proof, what was checked earlier counts no more. */
+  const fail = (detail: string, proof?: ChannelProof) => publish({ ...state, channel: { state: "failed", detail, proof } });
 
   const setReconnecting = (replyId: string, value: boolean) => {
     if (state.reconnecting.includes(replyId) === value) return;

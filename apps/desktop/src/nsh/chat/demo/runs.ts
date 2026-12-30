@@ -180,7 +180,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       await finish(id);
     },
 
-    async check({ valid }, signal) {
+    async check({ valid }, _model, signal) {
       await wait(pace * 20, signal);
       return valid ? { state: "verified" } : { state: "failed", detail: t("demo.badReceipt") };
     },

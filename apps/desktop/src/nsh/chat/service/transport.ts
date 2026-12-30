@@ -5,6 +5,7 @@ import { chatModels, contextOf } from "../engine/wire";
 import { fromUtf8, readAll } from "./bytes";
 import type { GatewayReport, SealedReply, ServicePlatform } from "./channel";
 import type { VaultChats } from "./chats";
+import { lacking } from "./receipts";
 import { type Ask, refusedWith, type Service, type VaultService } from "./service";
 
 interface WireRun {
@@ -76,7 +77,9 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       }
     },
     cancel: async (id) => void await askRun(id, { method: "POST" }, "/cancel"),
-    async check(receipt: Receipt) {
+    async check(receipt: Receipt, model) {
+      const missing = lacking(receipt, model);
+      if (missing) return { state: "failed", detail: missing };
       const digest = receipt.workload_keyset_digest;
       if (typeof digest !== "string") return { state: "failed", detail: "The receipt names no gateway." };
       const detail = await platform.refuteReceipt(receipt, await reportOf(digest));

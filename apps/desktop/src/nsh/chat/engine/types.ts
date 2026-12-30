@@ -471,6 +471,6 @@ export interface ChatTransport {
   follow(runId: string, after: number, signal: AbortSignal): AsyncIterable<RunEvent | "alive">;
   /** Stops the run and resolves once its reply is stored. One that is over stays as it is, and one not started never starts. */
   cancel(runId: string): Promise<void>;
-  /** Checks a receipt's signature and the hardware it names. Throws when there was no answer to check. */
-  check(receipt: Receipt, signal: AbortSignal): Promise<Verification>;
+  /** Checks that a gateway on verified hardware signed the receipt, and that it says this model ran on verified hardware. Throws when there was no answer to check. */
+  check(receipt: Receipt, model: string, signal: AbortSignal): Promise<Verification>;
 }

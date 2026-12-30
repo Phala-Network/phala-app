@@ -72,7 +72,7 @@ export interface ReleaseList {
 export interface ServicePlatform {
   openChannel(origin: string): SealedChannel;
   cipher: RecordCipher;
-  /** Why the receipt proves nothing: its signature, or the hardware and release behind the key. Nothing when it does. */
+  /** Why nobody can go by what the receipt says: its signature, or the hardware and release behind the key. Nothing when one can. */
   refuteReceipt(receipt: Receipt, gateway: GatewayReport): Promise<string | undefined>;
 }
 

@@ -170,7 +170,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const dictation = createDictation({
     speech: options.host?.speech,
     language: () => t("language.tag"),
-    offered: () => open() && Boolean(features().transcription),
+    model: () => open() ? features().transcription?.model : undefined,
     transcribe: options.transport.transcribe,
     check: options.transport.check,
   });

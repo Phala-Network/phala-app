@@ -290,12 +290,13 @@ export function createChatEngine(options: EngineOptions) {
     const { messages = [], compactions = [] } = find(id) ?? {};
     for (const message of [...messages, ...compactions]) if (message.role === "assistant") void proveReply(id, message);
   };
-  const proveReply = async (id: string, { id: replyId, run, responses, verification, ...reply }: AssistantMessage) => {
-    const receipts = receiptsToCheck({ ...reply, id: replyId, run, responses, verification });
+  const proveReply = async (id: string, reply: AssistantMessage) => {
+    const { id: replyId, model, run, responses } = reply;
+    const receipts = receiptsToCheck(reply);
     if (!receipts.length || checking.has(run.id)) return;
     checking.add(run.id);
     if (receipts.length === responses.length) updateReply(id, replyId, (current) => ({ ...current, verification: { state: "verifying" } }));
-    const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, lifetime.signal)).catch((error): Verification =>
+    const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, model, lifetime.signal)).catch((error): Verification =>
       ({ state: "unreachable", detail: error instanceof ChatError ? error.message : undefined }))));
     checking.delete(run.id);
     if (lifetime.signal.aborted || replyOf(id, replyId)?.run.id !== run.id) return;

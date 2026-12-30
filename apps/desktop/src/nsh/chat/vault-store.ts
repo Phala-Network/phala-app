@@ -3,7 +3,7 @@
 // "vault" and "account key" are for code only.
 import { batch, cleanup, signal } from "nsh";
 import type { ChatStorage, KeyValues } from "./engine/storage";
-import { ChatError, type ChatTransport } from "./engine/types";
+import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
 import type { ServicePlatform } from "./service/channel";
 import { vaultChats } from "./service/chats";
@@ -50,7 +50,7 @@ export type VaultState =
   | { state: "checking" }
   | { state: "unreachable" }
   /** The service could not be verified. Nothing was sent. */
-  | { state: "failed"; detail: string }
+  | { state: "failed"; detail: string; /** The check that failed, if it was one of them. */ check?: ChannelCheckId }
   /** The service answered for another set of chats than the one unlocked. There is no way on. */
   | { state: "tampered" }
   | { state: "new" }

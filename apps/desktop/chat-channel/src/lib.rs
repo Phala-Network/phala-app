@@ -3,6 +3,7 @@
 
 mod attest;
 mod channel;
+mod receipt;
 
 pub use aci_client::aci::verifier::{GatewayRelease, GatewayReleaseError};
 pub use attest::{Check, Proof, Verifier};

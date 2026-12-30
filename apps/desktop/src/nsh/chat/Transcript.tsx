@@ -1,5 +1,6 @@
 import { type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
 import { Button, IconButton, icons } from "../ui";
+import { compactionBelow } from "./engine/compaction";
 import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
@@ -8,6 +9,7 @@ import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import type { SaveFile } from "./save-file";
 import { QUOTE_KEYS } from "./shortcuts";
+import { Summary } from "./Summary";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
@@ -233,6 +235,7 @@ export function Transcript(props: {
                       message={message() as AssistantMessage}
                       version={version(message())}
                       asked={!props.messages.find(({ id }) => id === message().parentId)?.erased}
+                      makingRoom={Boolean(props.conversation.compactions?.some(({ status }) => status === "streaming"))}
                       last={props.messages.at(-1)?.id === message().id}
                       reconnecting={props.reconnecting.includes(message().id)}
                       modelName={modelName((message() as AssistantMessage).model)}
@@ -251,6 +254,12 @@ export function Transcript(props: {
                   }>
                     <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} actions={props.actions} />
                   </If>
+                </If>
+                <If when={compactionBelow(props.conversation, message().id)}>
+                  {(compaction) => (
+                    <Summary compaction={compaction()} modelName={modelName(compaction().model)} sample={props.sample} saveFile={props.saveFile}
+                      open={Boolean(openParts()[compaction().id])} onToggle={() => openParts.update((open) => ({ ...open, [compaction().id]: !open[compaction().id] }))} />
+                  )}
                 </If>
               </View>
             );

@@ -45,9 +45,10 @@ export interface SealedTurn {
   chat_id: string;
   chat_key: string;
   new_chat?: WrappedKey;
+  read_to?: number;
   reply: { record_id: string; parent_id: string; created_at: number; base_revision: number; append: boolean };
   records: { id: string; revision: number; ciphertext: string }[];
-  delete_at: string | null;
+  delete_at?: string | null;
 }
 
 export interface VaultChats extends ChatStorage {
@@ -216,6 +217,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         return open(chat, id, (await kept(chat, id))!);
       }));
     },
+    readTo: async (chat) => Number(await copy.getItem(cursorAt(chat))),
     async record(chat, id) {
       await sync(chat);
       const record = await kept(chat, id);
@@ -259,13 +261,13 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       await copy.setItem(blobAt(chat, id), toBase64(sealed));
     },
-    async erase(chat, { messages, images, compactions }) {
+    async erase(chat, { readTo, messages, images, compactions }) {
       const key = await keyFor(chat);
       const shells = await Promise.all(messages.map(async (message) => ({ id: message.id, ...await seal(key, message) })));
       try {
         await send({
           method: "POST", path: `/v1/chats/${chat}/erase`,
-          body: { read_to: Number(await copy.getItem(cursorAt(chat))), messages: shells, blobs: images, compactions },
+          body: { read_to: readTo, messages: shells, blobs: images, compactions },
         });
       } catch (error) {
         return refused(chat, error);
@@ -300,19 +302,19 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await forget(chat);
     },
 
-    async sealTurn({ chat, reply, records, deleteAt }, append) {
+    async sealTurn({ chat, reply, records, deleteAt, readTo }, append) {
       const key = await knownKey(chat) ?? await makeKey(chat);
       return {
-        chat_id: chat, chat_key: toBase64(key), new_chat: made.get(chat),
+        chat_id: chat, chat_key: toBase64(key), new_chat: made.get(chat), read_to: readTo,
         reply: { record_id: reply.id, parent_id: reply.parentId, created_at: reply.createdAt, base_revision: reply.baseRevision, append },
         records: await Promise.all(records.map(async (record) => ({ id: record.id, ...await seal(key, record) }))),
-        delete_at: dateOf(deleteAt),
+        delete_at: deleteAt === undefined ? undefined : dateOf(deleteAt),
       };
     },
     async keepTurn({ chat_id: chat, new_chat, records, delete_at }) {
       const about = new_chat ?? await keptChat(chat);
       // Else another device deleted it meanwhile.
-      if (about) await keepChat({ ...about, id: chat, delete_at });
+      if (about) await keepChat({ ...about, id: chat, ...(delete_at !== undefined && { delete_at }) });
       made.delete(chat);
       for (const record of records) await keep(chat, record);
     },

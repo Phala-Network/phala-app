@@ -1,14 +1,13 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
 import { Scroll, signal, Text, View, type JSX } from "nsh";
-import { Button, Field, Icon, icons, type IconSource, Section, Value } from "../ui";
-import { choose } from "../ui/alert";
+import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
 import { notify } from "../ui/Notifications";
 import type { AccountStore } from "./account-store";
 import { copyItem } from "./clipboard";
 import { t } from "./i18n";
 import { downloadFile, type SaveFile } from "./save-file";
 import type { VaultState, VaultStore } from "./vault-store";
-import { ChatSetRow, VaultError } from "./VaultSettings";
+import { ChatSets, lastDay, madeOn, VaultError } from "./VaultSettings";
 
 type Shown<State extends VaultState["state"]> = Extract<VaultState, { state: State }>;
 
@@ -36,9 +35,9 @@ export function VaultPage(props: { vault: VaultStore; accounts: AccountStore; sa
           </If>
           <If when={is("failed")}>
             {(state) => (
-              <Step icon={icons.shieldX} title={t("reply.failed.title")} text={t("vault.failedText")}>
+              <Step icon={icons.shieldX} title={t("reply.failed.title")} text={t(`vault.failed.${state().check ?? "other"}`)}>
                 {retry(t("composer.checkAgain"))}
-                <Value mono text={state().detail} />
+                <Disclosure label={t("vault.details")}><Value mono text={state().detail} /></Disclosure>
               </Step>
             )}
           </If>
@@ -114,30 +113,33 @@ function SaveCode(props: { vault: VaultStore; code: string; saveFile?: SaveFile 
 function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
   const { vault } = props;
   const code = signal("");
+  /** The user has neither the code nor the passkey. */
+  const lost = signal(false);
   const unlock = () => { if (code().trim()) void vault.unlockWithCode(code()); };
-  const startNew = async () => {
-    const answer = await choose({
-      title: t("vault.startNewTitle"), description: t("vault.startNewAbout"), cancel: t("common.cancel"),
-      answers: [{ id: "start", label: t("vault.startNew") }],
-    });
-    if (answer) vault.startNew();
-  };
   return (
-    <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : "vault.lockedCode")}>
-      <If when={vault.hasPasskey()}>
-        <Button wide size="md" variant="primary" label={t("vault.usePasskey")} disabled={vault.busy()} onPress={() => void vault.unlockWithPasskey()} />
-      </If>
-      <Field label={t("vault.codeLabel")} value={code()} onChange={code.set} onSubmit={unlock} disabled={vault.busy()} />
-      <Button wide size="md" variant={vault.hasPasskey() ? "outline" : "primary"} label={t("vault.unlock")} loading={vault.busy() && Boolean(code())} disabled={!code().trim() || vault.busy()} onPress={unlock} />
-      <VaultError vault={vault} />
-      <View class="pt-3">
-        <Section title={t("vault.saved")}>
+    <If when={!lost()} else={
+      <Step icon={icons.lock} title={t("vault.lost")} text={t("vault.lostText")}>
+        <Button wide size="md" variant="primary" label={t("vault.startNew")} disabled={vault.busy()} onPress={vault.startNew} />
+        <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={() => lost.set(false)} />
+        {/* The others are about the way in, and were said there. */}
+        <If when={vault.error() === "failed"}><VaultError vault={vault} /></If>
+        <View class="pt-3"><ChatSets vault={vault} sets={props.state.vaults} /></View>
+      </Step>
+    }>
+      <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : "vault.lockedCode")}>
+        <If when={vault.hasPasskey()}>
+          <Button wide size="md" variant="primary" label={t("vault.usePasskey")} disabled={vault.busy()} onPress={() => void vault.unlockWithPasskey()} />
+        </If>
+        <Field label={t("vault.codeLabel")} value={code()} onChange={code.set} onSubmit={unlock} disabled={vault.busy()} />
+        <Button wide size="md" variant={vault.hasPasskey() ? "outline" : "primary"} label={t("vault.unlock")} loading={vault.busy() && Boolean(code())} disabled={!code().trim() || vault.busy()} onPress={unlock} />
+        <VaultError vault={vault} />
+        <Button wide size="md" variant="ghost" label={t("vault.cannot")} disabled={vault.busy()} onPress={() => lost.set(true)} />
+        <View class="gap-1">
           <Each of={props.state.vaults} key={({ id }) => id}>
-            {(set, index) => <ChatSetRow vault={vault} set={set()} last={index() === props.state.vaults.length - 1} />}
+            {(set) => <Text class="text-center text-xs leading-4 text-muted-foreground">{`${madeOn(set())} · ${lastDay(set())}`}</Text>}
           </Each>
-        </Section>
-      </View>
-      <Button wide size="md" variant="ghost" label={t("vault.startNew")} disabled={vault.busy()} onPress={() => void startNew()} />
-    </Step>
+        </View>
+      </Step>
+    </If>
   );
 }

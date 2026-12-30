@@ -13,28 +13,41 @@ export const WISHES = {
 const rewrite = (wish: string) => `Write your last answer again, with this change: ${wish}\n\nKeep the language of that answer unless the change asks for another one. Give only the new answer, and do not comment on the change.`;
 
 /** The whole context of a turn, instructions first. */
-export const contextOf = ({ messages, instructions, resume, wish }: Pick<Turn, "messages" | "instructions" | "resume" | "wish">) => [
+export const contextOf = ({ messages, summary, instructions, resume, wish }: Pick<Turn, "messages" | "summary" | "instructions" | "resume" | "wish">) => [
   ...(instructions ? [{ role: "system" as const, content: instructions }] : []),
-  ...messages.flatMap(wireMessage),
+  ...withSummary(messages, summary),
   ...(resume ? [{ role: "user" as const, content: RESUME }] : []),
   ...(wish ? [{ role: "user" as const, content: rewrite(wish) }] : []),
 ];
 
+/** The question after what was summarised begins with the summary. If it was deleted, the summary stands alone. */
+function withSummary(messages: readonly Message[], summary: string | undefined) {
+  const about = summary && `Summary of the earlier conversation:\n\n${summary}`;
+  if (!about) return messages.flatMap((message) => wireMessage(message));
+  const [first, ...rest] = messages.filter(({ erased }) => !erased);
+  return [
+    ...(first?.role === "user" ? wireMessage(first, `${about}\n\nThe conversation goes on with this message:\n\n`)
+      : [{ role: "user" as const, content: about }, ...(first ? wireMessage(first) : [])]),
+    ...rest.flatMap((message) => wireMessage(message)),
+  ];
+}
+
 type WirePart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
 /** A failed or empty reply is not part of what the model said, and neither is its reasoning. */
-function wireMessage(message: Message): { role: Message["role"]; content: string | WirePart[] }[] {
+function wireMessage(message: Message, before = ""): { role: Message["role"]; content: string | WirePart[] }[] {
   if (message.erased) return [];
-  const text = textOf(message);
+  const text = before + textOf(message);
   if (message.role === "assistant") return text ? [{ role: "assistant", content: text }] : [];
   const attachments = attachmentsOf(message);
   if (!attachments.length) return [{ role: "user", content: text }];
   return [{
     role: "user",
     content: [
-      ...attachments.map((part): WirePart => part.type === "image"
-        ? { type: "image_url", image_url: { url: part.dataUrl } }
-        : { type: "text", text: `File: ${part.name}${leftOut(part)}\n\n${part.text}` }),
+      // By its name an image can still be spoken of once a summary has taken its place.
+      ...attachments.flatMap((part): WirePart[] => part.type === "image"
+        ? [{ type: "text", text: `Image: ${part.name}` }, { type: "image_url", image_url: { url: part.dataUrl } }]
+        : [{ type: "text", text: `File: ${part.name}${leftOut(part)}\n\n${part.text}` }]),
       ...(text ? [{ type: "text" as const, text }] : []),
     ],
   }];

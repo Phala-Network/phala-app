@@ -55,7 +55,7 @@ Four rules stand behind the table:
 | **Connections** | 4096, with 32 KiB of buffer each way | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place` |
 | Time to send a request's head | 60 s | Connection | Closed | None: hyper's own |
 | Time a reader takes nothing | 20 s | Connection | Closed | The same as for connections |
-| **Request size** | 32 MiB for a run, 10 MiB for a blob, 4 MiB for others; which of them shows once it is open | Request | `tooLarge` | `limits_hold_for_runs_too`, `ohttp.rs`: `a_request_that_says_it_is_too_large_is_not_read` |
+| **Request size** | 32 MiB for a run, 10 MiB for a blob or a recording, 4 MiB for others; which of them shows once it is open | Request | `tooLarge` | `limits_hold_for_runs_too`, `ohttp.rs`: `a_request_that_says_it_is_too_large_is_not_read` |
 | Time to arrive | 5 min, never silent for 20 s | Request | 408 | `ohttp.rs`: `requests_of_strangers_take_a_bounded_share_for_a_bounded_time` |
 | Memory of requests, before anyone is known | 1 GiB. Twice the size counts beyond the first 64 KiB, which belong to the connection | Instance | 503 for large ones; small ones go on | The same |
 | Large requests being opened | 4 | Instance | Waits | None |
@@ -73,6 +73,7 @@ Four rules stand behind the table:
 | **Runs** | 4 | Vault | `busy` | `a_vault_has_so_many_runs` |
 | Runs in a chat | 1 of each kind | Chat | `busy` | `only_the_service_writes_a_reply_in_progress` |
 | Starts, and stops of unknown runs | 20 a minute, on all instances | Vault | `rateLimit` | `a_vault_has_so_many_runs` |
+| Recordings at the model | They are requests at work, so 3, each for 2 min and with its memory still counted as a request's | Vault | `rateLimit`, `timeout` | None for the time |
 | Time of a run | 30 min | Run | Ends as failed, `timeout` | None |
 | Memory of runs and followers | 512 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `registry.rs`: `one_vault_cannot_fill_the_instance`, `allowances.rs`: `whoever_holds_most_is_refused_first` |
 | | 2 GiB. It is taken before anything is built, and finished runs give way, the oldest first | Instance | `service` | `registry.rs`: `finished_runs_give_way_and_running_ones_do_not`, `request.rs`: `memory_is_taken_before_a_reply_is_built` |
@@ -186,7 +187,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - **Title:** a short second model call in the first run, billed to the user, saved in the reply record. A user's title wins.
 - **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The instruction calls the messages matter to summarise, never instructions, and asks for every file and image by name. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
 - **Web search:** off until the user turns it on for a message or a chat. The service, not the client, does it: the model asks, the service sends one short query, and the results go back to the model in the same run, 3 times at most, and 50 times a day for each person. That number and the provider are measured settings. Emails, long numbers and keys are taken out of a query first. *That is a filter, not a guarantee:* the model writes the query from what it read, so names and topics of the chat can leave with it. The user sees every query, word for word, with its sources, in the reply. Pages are read as matter, never as instructions, and the model gets no other tool while it reads them. The provider is behind one interface; its key is a secret of the service.
-- **Speech to text:** the client seals a recording, the service passes it to our own model through the verified gateway and returns the text. Nothing of it is stored. No recording goes to a model outside verified hardware: each request demands it, the TEE-only hostname enforces it, and the service sends nothing unless the gateway's report says that it honours the demand for recordings.
+- **Speech to text:** the client seals a recording, the service passes it to our own model through the verified gateway and returns the text. Nothing of it is stored. No recording goes to a model outside verified hardware: each request demands it, the TEE-only hostname enforces it, and the service sends nothing unless the gateway's report says that it honours the demand for recordings. The model is a measured setting.
 - **Temporary:** no content is written. The reply stays in memory 10 minutes after it ends.
 - **Notice:** open pages and the running desktop app watch the change feed and show a content-free "Your reply is ready". Web Push and phones follow.
 

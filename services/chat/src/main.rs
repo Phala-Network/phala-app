@@ -30,6 +30,8 @@ struct Settings {
     guest: String,
     source: SourceProvenance,
     issuers: Vec<IssuerSettings>,
+    /// Without one the service turns no speech into text.
+    transcription_model: Option<String>,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// A throwaway machine: its database may be beside it, without TLS and a
@@ -136,6 +138,7 @@ async fn serve() -> Result<(), Failure> {
                 })
             })
             .collect::<Result<_, Failure>>()?,
+        transcription_model: settings.transcription_model,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,

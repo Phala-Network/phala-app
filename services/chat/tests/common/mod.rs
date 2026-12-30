@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{Path, Query, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -53,7 +53,17 @@ pub struct Calls {
     pub abandoned: usize,
     /// Requests to the gateway other than for its report.
     pub heard: usize,
+    pub recordings: Vec<Recording>,
     receipts: HashMap<String, Value>,
+}
+
+/// A form of `/v1/audio/transcriptions`, as a parser of forms reads it.
+#[derive(Debug, PartialEq)]
+pub struct Recording {
+    pub fields: Vec<(String, String)>,
+    pub file_name: String,
+    pub media_type: String,
+    pub content: Bytes,
 }
 
 /// What the gateway shows for itself.
@@ -65,6 +75,8 @@ pub struct Shown {
     pub not_after: u64,
     /// Answers with this nonce, whatever is asked.
     pub nonce: Option<String>,
+    /// The paths whose header it obeys.
+    pub obeys_header_at: Vec<&'static str>,
 }
 
 impl Shown {
@@ -75,13 +87,18 @@ impl Shown {
             names: 0,
             not_after: u64::MAX >> 11,
             nonce: None,
+            obeys_header_at: vec!["/v1/audio/transcriptions"],
         }
     }
 
     fn report(&self, nonce: &str) -> Value {
         let nonce = self.nonce.as_deref().unwrap_or(nonce);
-        self.machine
-            .report(nonce, &KEYS[self.names].1, self.not_after)
+        let mut report = self
+            .machine
+            .report(nonce, &KEYS[self.names].1, self.not_after);
+        report["service_capabilities"]["supported_multipart_constraint_endpoints"] =
+            json!(self.obeys_header_at);
+        report
     }
 }
 
@@ -159,6 +176,7 @@ pub async fn upstream() -> Upstream {
     tokio::spawn(async move { axum::serve(issuers, router).await });
     let router = Router::new()
         .route("/v1/chat/completions", post(completions))
+        .route("/v1/audio/transcriptions", post(transcriptions))
         .route("/v1/aci/receipts/{id}", get(receipt))
         .route(
             "/v1/models",
@@ -166,7 +184,7 @@ pub async fn upstream() -> Upstream {
         )
         .layer(middleware::from_fn_with_state(upstream.clone(), hear))
         .route("/v1/aci/attestation", get(attestation))
-        .layer(axum::extract::DefaultBodyLimit::disable())
+        .layer(DefaultBodyLimit::disable())
         .with_state(upstream.clone());
     let port = Port(gateway, upstream.shown.clone());
     tokio::spawn(async move { axum::serve(port, router).await });
@@ -234,6 +252,57 @@ impl Drop for Watch {
     }
 }
 
+impl Upstream {
+    fn issue_receipt(&self, id: String, sent: impl AsRef<[u8]>, received: impl AsRef<[u8]>) {
+        let nonce = "00".repeat(32);
+        let keyset = self.shown.lock().unwrap().report(&nonce)["workload_keyset_digest"].clone();
+        let named = |hash: &[u8]| format!("sha256:{}", hex::encode(hash));
+        let receipt = json!({
+            "workload_keyset_digest": keyset,
+            "receipt_id": id,
+            "event_log": [
+                { "type": "request.received", "body_hash": named(sent.as_ref()) },
+                { "type": "response.returned", "body_hash": named(received.as_ref()) },
+            ],
+        });
+        self.calls.lock().unwrap().receipts.insert(id, receipt);
+    }
+}
+
+async fn transcriptions(
+    State(upstream): State<Upstream>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    assert_eq!(headers["x-aci-provider"], r#"{"aci_verified":true}"#);
+    let mut request = Request::new(Body::from(body.clone()));
+    *request.headers_mut() = headers;
+    DefaultBodyLimit::disable().apply(&mut request);
+    let mut form = Multipart::from_request(request, &()).await.unwrap();
+    let mut fields = Vec::new();
+    while let Some(field) = form.next_field().await.unwrap() {
+        let name = field.name().unwrap().to_owned();
+        if name != "file" {
+            fields.push((name, field.text().await.unwrap()));
+            continue;
+        }
+        let recording = Recording {
+            fields: std::mem::take(&mut fields),
+            file_name: field.file_name().unwrap().to_owned(),
+            media_type: field.content_type().unwrap().to_owned(),
+            content: field.bytes().await.unwrap(),
+        };
+        upstream.calls.lock().unwrap().recordings.push(recording);
+    }
+    assert!(fields.is_empty(), "the file comes last");
+    let answer =
+        json!({ "text": "A planted sentence.", "usage": { "type": "duration", "seconds": 3 } });
+    let answer = answer.to_string();
+    let id = Uuid::new_v4().to_string();
+    upstream.issue_receipt(id.clone(), Sha256::digest(&body), Sha256::digest(&answer));
+    ([("x-receipt-id", id)], answer).into_response()
+}
+
 async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(request["provider"]["aci_verified"], true);
@@ -287,15 +356,7 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
             yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
         }
         hash.update("data: [DONE]\n\n");
-        let keyset = upstream.shown.lock().unwrap().report(&"00".repeat(32))["workload_keyset_digest"].clone();
-        upstream.calls.lock().unwrap().receipts.insert(receipt_id.clone(), json!({
-            "workload_keyset_digest": keyset,
-            "receipt_id": receipt_id,
-            "event_log": [
-                { "type": "request.received", "body_hash": format!("sha256:{}", hex::encode(Sha256::digest(&body))) },
-                { "type": "response.returned", "body_hash": format!("sha256:{}", hex::encode(hash.finalize())) },
-            ],
-        }));
+        upstream.issue_receipt(receipt_id, Sha256::digest(&body), hash.finalize());
         watch.1 = true;
         yield Bytes::from_static(b"data: [DONE]\n\n");
     };
@@ -368,6 +429,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
                 gateway: gateway.parse().unwrap(),
             },
         ],
+        transcription_model: Some("speech".into()),
         origins: Vec::new(),
         timing,
     }
@@ -576,6 +638,11 @@ impl Device {
         body: &[u8],
         date: SystemTime,
     ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+        self.seal_message(&self.message(method, path, body, date))
+            .await
+    }
+
+    fn message(&self, method: &str, path: &str, body: &[u8], date: SystemTime) -> bhttp::Message {
         let mut message = bhttp::Message::request(
             method.into(),
             b"https".to_vec(),
@@ -594,7 +661,16 @@ impl Device {
             message.put_header("x-access-secret", BASE64.encode(secret));
         }
         message.write_content(body);
-        self.seal_message(&message).await
+        message
+    }
+
+    /// Has this recording transcribed.
+    pub async fn transcribe(&self, query: &str, media_type: &str, recording: &[u8]) -> Answer {
+        let path = format!("/v1/transcriptions{query}");
+        let mut message = self.message("POST", &path, recording, SystemTime::now());
+        message.put_header("content-type", media_type);
+        let (sealed, request) = self.seal_message(&message).await;
+        Self::open(self.post(sealed).await, &request).await
     }
 
     pub async fn seal_message(

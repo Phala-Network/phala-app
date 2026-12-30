@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
-use futures_util::{Stream, StreamExt};
-use reqwest::{Client, ClientBuilder, Response, StatusCode};
+use futures_util::{Stream, StreamExt, stream};
+use reqwest::{Body, Client, ClientBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::error::ErrorKind;
 use crate::link::{Link, ProvenReport};
+use crate::transcription::Form;
 
 /// Silence after which a reply counts as lost. Reasoning models think long.
 const SILENCE: Duration = Duration::from_secs(300);
@@ -153,11 +154,7 @@ impl Gateway {
     pub async fn reply(&self, credential: &str, body: Zeroizing<Vec<u8>>) -> Result<Reply> {
         let sent = Sha256::digest(&body[..]).into();
         let response = self.post(credential, body).await?;
-        let receipt_id = response
-            .headers()
-            .get("x-receipt-id")
-            .and_then(|id| id.to_str().ok())
-            .map(str::to_owned);
+        let receipt_id = receipt_id(&response);
         let received = Arc::new(Mutex::new(Sha256::new()));
         let hash = received.clone();
         let mut limit = FrameLimit::default();
@@ -209,6 +206,31 @@ impl Gateway {
             .into_iter()
             .find_map(|choice| choice.message.content)
             .ok_or(ErrorKind::Service)
+    }
+
+    /// Has a recording transcribed, and returns the answer unread.
+    pub async fn transcribe(&self, credential: &str, form: &Form) -> Result<(Bytes, Exchange)> {
+        let request = |http: &Client, url| {
+            let pieces = form.pieces.clone().map(Ok::<_, io::Error>);
+            http.post(url)
+                .bearer_auth(credential)
+                .header("content-type", &form.content_type)
+                // A form has no member for it.
+                .header("x-aci-provider", r#"{"aci_verified":true}"#)
+                .body(Body::wrap_stream(stream::iter(pieces)))
+        };
+        let path = ["audio", "transcriptions"];
+        let response = accepted(self.link.send_with_header(&path, request).await?).await?;
+        let receipt_id = receipt_id(&response);
+        let answer = read(response, ANSWER_LIMIT).await?;
+        let mut sent = Sha256::new();
+        form.pieces.iter().for_each(|piece| sent.update(piece));
+        let exchange = Exchange {
+            sent: sent.finalize().into(),
+            received: Sha256::digest(&answer).into(),
+            receipt_id,
+        };
+        Ok((answer, exchange))
     }
 
     async fn post(&self, credential: &str, body: Zeroizing<Vec<u8>>) -> Result<Response> {
@@ -304,6 +326,11 @@ pub fn reply_request(
     let mut body = Zeroizing::new(Vec::with_capacity(length));
     serde_json::to_writer(&mut *body, &request).map_err(|_| ErrorKind::InvalidRequest)?;
     Ok(body)
+}
+
+fn receipt_id(response: &Response) -> Option<String> {
+    let id = response.headers().get("x-receipt-id")?.to_str().ok()?;
+    Some(id.to_owned())
 }
 
 /// Whether a receipt names the bodies sent and received.
@@ -444,6 +471,7 @@ fn failure(status: Option<StatusCode>, error: &Value) -> ErrorKind {
     } else {
         match status {
             Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => ErrorKind::Unauthorized,
+            Some(StatusCode::REQUEST_TIMEOUT) => ErrorKind::Timeout,
             Some(StatusCode::PAYLOAD_TOO_LARGE) => ErrorKind::TooLarge,
             Some(status) if status.is_client_error() => ErrorKind::InvalidRequest,
             _ => ErrorKind::Service,

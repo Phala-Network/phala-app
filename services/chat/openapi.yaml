@@ -353,7 +353,8 @@ paths:
         has the recording and may send it again.
 
         `tooLarge`: more than 10 MiB. `invalidRequest`: another media type, or no
-        content. `timeout`: no answer within 2 minutes.
+        content. `timeout`: no answer within 2 minutes. `notFound`: `GET /v1/features`
+        has no `transcription`.
       parameters:
         - name: language
           in: query

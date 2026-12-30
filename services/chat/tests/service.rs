@@ -1424,6 +1424,8 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("GET", format!("/v1/runs/{other_run}/events"), &none),
         ("POST", format!("/v1/runs/{run}/cancel"), &none),
         ("GET", "/v1/gateway-reports/sha256:00".into(), &none),
+        ("GET", "/v1/features".into(), &none),
+        ("POST", "/v1/transcriptions".into(), &none),
     ];
     let stored = async || -> Vec<String> {
         let rows = "select t::text from vaults t union all select t::text from key_wraps t
@@ -1455,12 +1457,72 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     // has a test of its own.
     let api = include_str!("../openapi.yaml");
     let sealed = api.matches("tags: [sealed]").count();
-    // Two are not built yet: features and transcriptions.
-    assert_eq!(sealed, refused.len() - 1 + 3 + 1 + 2);
+    assert_eq!(sealed, refused.len() - 1 + 3 + 1);
     assert_eq!(stored().await.len(), before);
     assert!(follower.event().await.is_some());
     assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);
     assert_eq!(device.get("/v1/changes").await.status, 200);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_recording_comes_back_as_text(pool: PgPool) {
+    let (upstream, home, device) = setup(&pool).await;
+    let features = device.get("/v1/features").await.json().await;
+    let transcription = &features["transcription"];
+    assert_eq!(transcription["model"], "speech");
+    // It may hold anything, also what looks like the end of a form.
+    let mut recording = b"\r\n--\r\n\0".repeat(2 << 20);
+    recording.truncate(transcription["maxBytes"].as_u64().unwrap() as usize);
+    let answer = device
+        .transcribe("?language=de", "Audio/WebM;codecs=opus", &recording)
+        .await;
+    assert_eq!(answer.status, 200);
+    let answer = answer.json().await;
+    assert_eq!(answer["text"], "A planted sentence.");
+    assert_eq!(answer["seconds"], 3);
+    // The client finds the report behind the receipt.
+    let keyset = answer["receipt"]["workload_keyset_digest"].as_str();
+    let report = format!("/v1/gateway-reports/{}", keyset.unwrap());
+    assert_eq!(device.get(&report).await.status, 200);
+    let field = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let heard = common::Recording {
+        fields: vec![field("model", "speech"), field("language", "de")],
+        file_name: "recording.webm".into(),
+        media_type: "audio/webm".into(),
+        content: recording.clone().into(),
+    };
+    assert_eq!(
+        std::mem::take(&mut upstream.calls.lock().unwrap().recordings),
+        [heard]
+    );
+
+    recording.push(0);
+    for (query, media_type, recording, kind) in [
+        ("", "audio/webm", &recording[..], "tooLarge"),
+        ("", "audio/webm", b"", "invalidRequest"),
+        ("", "video/webm", b"1", "invalidRequest"),
+        ("?language=de-CH", "audio/webm", b"1", "invalidRequest"),
+        ("?prompt=x", "audio/webm", b"1", "invalidRequest"),
+    ] {
+        let refused = device.transcribe(query, media_type, recording).await;
+        assert_eq!(refused.json().await["error"]["kind"], kind);
+    }
+    let without = |config: &mut Config| config.transcription_model = None;
+    let without = Instance::start_with(&upstream, &pool, without).await;
+    let elsewhere = device.at(without.address).await;
+    assert_eq!(elsewhere.get("/v1/features").await.json().await, json!({}));
+    let refused = elsewhere.transcribe("", "audio/webm", b"1").await;
+    assert_eq!(refused.status, 404);
+
+    // A gateway that does not say that it obeys the demand gets no recording.
+    upstream.shown.lock().unwrap().obeys_header_at.clear();
+    drop(home);
+    let home = Instance::start(&upstream, &pool).await;
+    let device = device.at(home.address).await;
+    let refused = device.transcribe("", "audio/webm", b"1").await;
+    assert_eq!(refused.json().await["error"]["kind"], "verification");
+    assert_eq!(device.get("/v1/models").await.status, 200);
+    assert!(upstream.calls.lock().unwrap().recordings.is_empty());
 }
 
 #[sqlx::test(migrations = false)]

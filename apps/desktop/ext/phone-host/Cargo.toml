@@ -43,6 +43,15 @@ objc2-local-authentication = { version = "0.3", default-features = false, featur
 objc2-ui-kit = "0.3"
 security-framework = "3"
 
+# Not built from here. NSH asks for any 0.10 of these, and a newer one beside
+# its other crates does not fit. This holds them at one version in the workspace
+# that `nsh` generates, which has no lock of ours.
+[target.'cfg(any())'.dependencies]
+nsh-dev = "=0.10.0"
+nsh-i18n = "=0.10.0"
+nsh-macros = "=0.10.0"
+nsh-package = "=0.10.0"
+
 [dev-dependencies]
 aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
 async-stream = "0.3"

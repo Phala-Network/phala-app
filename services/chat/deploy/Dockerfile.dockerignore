@@ -1,0 +1,12 @@
+*
+!apps/desktop/Cargo.toml
+!apps/desktop/*/Cargo.toml
+!apps/desktop/*/src
+!apps/desktop/cli
+!apps/desktop/aci-client
+!services/chat
+**/node_modules
+**/target
+**/tests
+**/fixtures
+!services/chat/migrations

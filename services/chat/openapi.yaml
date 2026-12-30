@@ -13,19 +13,38 @@ info:
     checks that the report lists the sealing key. Each instance has its own key.
 
     Compatibility: changes are additive. Clients ignore members, events and
-    message parts they do not know.
+    message parts they do not know. The service refuses a request with a member or
+    a query parameter it does not know: `invalidRequest`. So a new client that meets
+    an older instance never has something else done than it meant. Members of
+    `messages` are the gateway's, and pass unread.
 
     Ciphertext is base64 of `version (1 byte) || nonce (24) || XChaCha20-Poly1305
     output`. Its associated data is the JCS form (RFC 8785) of
     `{"v":1,"account":…,"chat":…,"record":…,"revision":…}`; a blob uses `"blob"`
     in place of `record` and `revision`.
+
+    A user's chats are in a **vault**, under an account key that only the user's
+    devices have. A user may have several vaults side by side, and none ever
+    takes the place of another. In the sealed formats, `account` is the vault's
+    id.
+
+    A sign-in key says whose vaults these are. It opens none alone: every other
+    sealed operation also needs the access secret, which only a device with the
+    account key can make, and which says which vault is meant. The exceptions are
+    marked with `account` alone. Without the secret of one of the user's vaults
+    the answer is `locked`.
+
+    A vault has three requests at work at a time, and so have all requests of a
+    person that show no secret. More of them wait, and get `rateLimit` after 10
+    seconds. A request that waits for changes, or follows a
+    run, does not count. An answer with `retry_after` may be asked again.
 servers:
   - url: https://{instance}
     description: One instance. `GET /v1/instances` lists them.
     variables:
       instance: {default: chat-1.example.com}
 security:
-  - account: []
+  - {account: [], access: []}
 tags:
   - {name: outer, description: Reachable without a seal. Carries nothing private.}
   - {name: sealed, description: Served only inside the sealed channel.}
@@ -68,6 +87,7 @@ paths:
       tags: [outer]
       security: []
       summary: The ACI attestation report for a nonce
+      description: Served outside and inside the sealed channel. A client asks inside, before it trusts the key.
       parameters:
         - {name: nonce, in: query, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
       responses:
@@ -101,34 +121,163 @@ paths:
                         accepting: {type: boolean, description: False while it drains before an update.}
         default: {$ref: "#/components/responses/Error"}
 
-  /v1/session:
+  /v1/vaults:
     get:
-      operationId: session
+      operationId: vaults
       tags: [sealed]
-      summary: The account, its key state and limits
-      description: Creates the account on first use.
+      security: [{account: []}]
+      summary: The user's vaults, to unlock one
+      description: |
+        In the order of their ids; the client sorts them. It tries the user's passkey or recovery code on
+        the wraps. A key that opens one is right only if the service then accepts
+        its access secret for that vault: whoever has the sign-in key can make
+        vaults, and can copy into them wraps they have read here.
+
+        A vault that nothing of the user's opens is shown as one that cannot be
+        opened, with both dates and a way to delete it, so that a user sees one
+        they did not make. The client never uses it, and never makes a new one by
+        itself because of it. It keeps to the vault it used before.
+      parameters:
+        - {name: after, in: query, schema: {$ref: "#/components/schemas/Id"}, description: The last vault of the page before.}
       responses:
         "200":
-          description: The session.
+          description: Up to 10 vaults. The client asks again while `more` is true.
           content:
             application/json:
               schema:
                 type: object
-                required: [account_id, issuer, key_version, stored_bytes, limits]
+                required: [vaults, more]
                 properties:
-                  account_id: {$ref: "#/components/schemas/Id"}
-                  issuer: {type: string, enum: [phala, redpill]}
-                  key_version: {type: integer, minimum: 0, description: 0 before the account has a key.}
-                  stored_bytes: {type: integer, description: "Ciphertext and wrapped keys, so not 0 in an account that has a key."}
+                  more: {type: boolean}
+                  vaults:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, created_on, used_on, key_version, wraps]
+                      properties:
+                        id: {$ref: "#/components/schemas/Id"}
+                        created_on: {type: string, format: date, description: "In UTC, as all dates here."}
+                        used_on: {type: string, format: date, description: The last day on which its access secret was shown.}
+                        key_version: {type: integer, minimum: 1}
+                        wraps: {type: array, items: {$ref: "#/components/schemas/KeyWrap"}}
+                        deletes_on:
+                          type: string
+                          format: date
+                          description: >-
+                            Somebody asked to delete it without its key. Then it
+                            goes, unless it is used before. A device that has the
+                            key uses it at once, and tells the user: if they did
+                            not ask, somebody else has their sign-in.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/vaults/{vault}:
+    parameters: [{$ref: "#/components/parameters/Vault"}]
+    put:
+      operationId: createVault
+      tags: [sealed]
+      security: [{account: []}]
+      summary: Make a vault with its first key
+      description: |
+        The client makes the id, a random UUIDv4, and the account key, and wraps
+        that key with a passkey or recovery code that the user has just used. It
+        never makes one for a key that came from the service. Its key version is
+        1. Repeating the request changes nothing.
+
+        `conflict` when the user has a vault that `seen` does not name, for
+        example because another device has just made one, or when the id is taken.
+        The client reads the vaults again and offers to unlock.
+
+        `rateLimit` for more than 3 within 23 hours. This limits only new vaults:
+        no other operation has a limit that somebody with the sign-in key alone
+        could use up.
+
+        A vault without a chat that nobody used after the day it was made is
+        removed a day later. So the client makes it when it is first needed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_verifier, wraps, seen]
+              properties:
+                access_verifier: {type: string, pattern: "^[0-9a-f]{64}$", description: "SHA-256 of the access secret for this id and key version 1."}
+                wraps:
+                  type: array
+                  minItems: 1
+                  description: At least one is a recovery wrap.
+                  items: {$ref: "#/components/schemas/KeyWrap"}
+                seen:
+                  type: array
+                  description: Every vault that the client was shown.
+                  items: {$ref: "#/components/schemas/Id"}
+      responses:
+        "204": {description: Made.}
+        "409": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/vaults/{vault}/deletion:
+    parameters: [{$ref: "#/components/parameters/Vault"}]
+    post:
+      operationId: askDeletion
+      tags: [sealed]
+      security: [{account: []}]
+      summary: Ask to delete a vault whose key is lost
+      description: >-
+        It is deleted after 90 days in which nobody uses it. Any request with its
+        access secret cancels that. Asking again changes nothing. A device that
+        has the key deletes the vault at once instead, with `DELETE /v1/vault`.
+      responses:
+        "200":
+          description: Asked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deletes_on]
+                properties:
+                  deletes_on: {type: string, format: date}
+        "404": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/vault:
+    get:
+      operationId: vault
+      tags: [sealed]
+      summary: The vault whose access secret is shown
+      description: >-
+        A client asks this when it unlocks. If the id is not that of the vault it
+        made the secret for, it stops: the database has been tampered with.
+      responses:
+        "200":
+          description: The vault and the limits.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, key_version, stored_bytes, limits]
+                properties:
+                  id: {$ref: "#/components/schemas/Id"}
+                  key_version: {type: integer, minimum: 1}
+                  stored_bytes: {type: integer, description: Ciphertext and wrapped keys.}
                   limits:
                     type: object
+                    required: [vault_bytes, record_bytes, blob_bytes, request_bytes]
+                    properties:
+                      vault_bytes:
+                        type: integer
+                        description: >-
+                          What this vault may hold: 2 GiB, or 64 MiB while the
+                          user has 4 larger ones. It never shrinks, whatever
+                          other vaults are made or hold.
+                      record_bytes: {type: integer}
+                      blob_bytes: {type: integer}
+                      request_bytes: {type: integer}
                     additionalProperties: {type: integer}
         default: {$ref: "#/components/responses/Error"}
-  /v1/account:
     delete:
-      operationId: deleteAccount
+      operationId: deleteVault
       tags: [sealed]
-      summary: Cancel all runs and delete all stored data
+      summary: Cancel all its runs and delete everything in it
+      description: For the vault whose access secret is shown, in the same way as `deleteChat`.
       responses:
         "204": {description: Gone from the live database. Backups expire on their own schedule.}
         default: {$ref: "#/components/responses/Error"}
@@ -136,6 +285,7 @@ paths:
     get:
       operationId: models
       tags: [sealed]
+      security: [{account: []}]
       summary: The models this account can use
       description: The gateway's catalog from its TEE-only hostname.
       responses:
@@ -144,33 +294,16 @@ paths:
           content: {application/json: {schema: {type: object}}}
         default: {$ref: "#/components/responses/Error"}
 
-  /v1/keys:
-    get:
-      operationId: keys
-      tags: [sealed]
-      summary: The wrapped copies of the current account key
-      responses:
-        "200":
-          description: The wraps.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [version, wraps]
-                properties:
-                  version: {type: integer, minimum: 0}
-                  wraps: {type: array, items: {$ref: "#/components/schemas/KeyWrap"}}
-        default: {$ref: "#/components/responses/Error"}
   /v1/keys/{version}:
     parameters:
-      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 2}}
     put:
-      operationId: setKey
+      operationId: rotateKey
       tags: [sealed]
-      summary: Set the first account key, or rotate to the next
+      summary: Replace the vault's account key by the next
       description: >-
-        `version` must be one more than the current version. A rotation
-        carries the new wrapped key of every chat and applies as a whole. It is
+        `version` must be one more than the current version. The access secret is
+        that of the key it replaces. The request carries the new wrapped key of every chat and applies as a whole. It is
         refused with `conflict` when a chat is missing.
       requestBody:
         required: true
@@ -178,8 +311,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [wraps, chat_keys]
+              required: [access_verifier, wraps, chat_keys]
               properties:
+                access_verifier: {type: string, pattern: "^[0-9a-f]{64}$", description: SHA-256 of the access secret of the new key and version.}
                 wraps:
                   type: array
                   minItems: 1
@@ -201,7 +335,7 @@ paths:
       operationId: addWrap
       tags: [sealed]
       summary: Add a passkey, or a new recovery code
-      description: An existing wrap is never replaced. An account has at most 64; one more is `tooLarge`.
+      description: An existing wrap is never replaced. A vault has at most 64; one more is `tooLarge`.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/KeyWrap"}}}
@@ -263,7 +397,7 @@ paths:
       summary: Create a chat with its wrapped key
       description: >-
         Repeating it with the same key changes nothing. The settings live in the
-        chat whose id is the account id.
+        chat whose id is the vault id.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/ChatKey"}}}
@@ -275,6 +409,10 @@ paths:
       operationId: deleteChat
       tags: [sealed]
       summary: Cancel the chat's run and delete its key, records and blobs
+      description: >-
+        From the first moment nobody can read any of it. The answer comes when all is
+        removed, which takes half a minute for each GB. Whoever does not wait may
+        leave, or ask again: the service finishes it within an hour.
       responses:
         "204": {description: Deleted. An id-only marker tells other devices.}
         default: {$ref: "#/components/responses/Error"}
@@ -340,7 +478,7 @@ paths:
     get:
       operationId: activeRuns
       tags: [sealed]
-      summary: The account's active runs on every instance
+      summary: The vault's active runs on every instance
       description: What a returning client reads to follow replies in progress.
       responses:
         "200":
@@ -367,8 +505,10 @@ paths:
 
         Refused before the model is called: `notFound` when `store` names a chat that
         is deleted or was never made; `storageFull` when less than 1 MiB is free for
-        the reply; `tooLarge` when the reply it continues leaves less than 64 KiB of
-        its record, or `parts` is over 1 MiB; `invalidRequest` when a message is no
+        the reply; `busy` when a reply is being written in this chat, or the vault
+        has 4 runs on this instance; `rateLimit` for more than 20 starts
+        in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
+        its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
         object with a `role`, or JSON is nested more than 64 levels deep.
 
         A reply that fills its record ends with `finish` and `truncated`.
@@ -405,6 +545,10 @@ paths:
       tags: [sealed]
       summary: Follow a run from a cursor
       description: |
+        Only for who started the run: the same user with the same access secret.
+        To others it is `notFound`, and so it is after the account key was
+        replaced; the reply still arrives with the changes.
+
         Closing the stream does not affect the run. A comment line is sent after
         every 15 seconds of silence.
 
@@ -416,7 +560,7 @@ paths:
         A stream may end without `end`, for example when its reader is far behind.
         The client then follows again after its cursor.
 
-        The events stay for up to 10 minutes after `end`, less when the account has
+        The events stay for up to 10 minutes after `end`, less when the vault has
         many finished runs or the instance needs the memory. Deleting the chat
         removes them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
         instance, a run that is over is answered with `end` alone, numbered
@@ -428,7 +572,7 @@ paths:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
       responses:
         "429":
-          description: The run has 16 followers already.
+          description: The run has 16 followers already, or this vault uses all the memory it may.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: The instance has no memory free. `retry_after` says when to ask again.
@@ -451,7 +595,8 @@ paths:
       tags: [sealed]
       summary: Stop a run and keep what arrived
       description: >-
-        Asked of the run's own instance. A run that is over is returned as it is.
+        Asked of the run's own instance, by who started it, as for its events.
+        A run that is over is returned as it is.
         An unknown id is recorded as `stopped` for as long as any run is kept
         (48 hours; a start needs an id under 24 hours old), so a start that
         arrives later calls no model and costs nothing.
@@ -488,8 +633,21 @@ components:
       scheme: bearer
       description: >-
         The inference key issued by Phala or RedPill sign-in, always inside the
-        seal. `X-Issuer` names the issuer. The key is never stored.
+        seal. `X-Issuer` names the issuer. The key is never stored. `forbidden`
+        means that the key was made by hand, or that its issuer names no stable
+        user id.
+    access:
+      type: apiKey
+      in: header
+      name: X-Access-Secret
+      description: >-
+        Base64 of HKDF-SHA256 with the account key as input key, no salt, the
+        info `phala-chat access v1|{vault id}|{key_version}` and 32 bytes of
+        output. It shows that the device holds the account key, and does not
+        reveal it. The service stores its SHA-256 only. `fixtures/access.json`
+        has a sample. Never log or store it.
   parameters:
+    Vault: {name: vault, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
     Chat: {name: chat, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
     Run:
       name: run
@@ -512,7 +670,24 @@ components:
         kind: {type: string, enum: [passkey, recovery]}
         wrapped:
           type: string
-          description: The passkey kit's wrapped-key record, or the recovery wrap. It holds no secret.
+          description: |
+            It holds no secret. For `passkey`, JSON with
+
+            - `version`: 1
+            - `profile`: `version` 1, `relyingPartyId`, and `prfSalt` and
+              `hkdfInfo` in unpadded base64url
+            - `credentialId`: unpadded base64url
+            - `kekIvHex`: 12 bytes, in lowercase hex as the next one
+            - `wrappedKeyHex`: 48 bytes
+
+            The wrapping key is HKDF-SHA256 of the passkey's 32-byte PRF output,
+            no salt, info `hkdfInfo`, 32 bytes. `wrappedKeyHex` is the account
+            key under it in AES-256-GCM, with the nonce `kekIvHex` and no
+            associated data. The removal secret is HKDF-SHA256 of the same
+            output, with the 12 nonce bytes as salt, info
+            `tinfoil-passkey-kit-removal-v1` and 32 bytes.
+
+            The format for `recovery` is not fixed yet.
         removal_verifier: {type: string, description: SHA-256 of the secret that removes this wrap.}
     ChatKey:
       type: object
@@ -591,6 +766,7 @@ components:
                     to its parts and responses. Otherwise the run replaces them.
             records:
               type: array
+              maxItems: 32
               description: Records the client sealed, such as the user's message.
               items:
                 allOf:
@@ -687,7 +863,7 @@ components:
         | --- | --- | --- |
         | a chat | the same id | `StoredSummary` |
         | a chat | any other | `StoredUserMessage` or `StoredReply`, by `role`; `value.id` is the record id |
-        | the account id | the account id | `StoredSettings` |
+        | the vault id | the vault id | `StoredSettings` |
 
         Members and parts are only ever added. Whoever rewrites a record keeps every
         member and part it does not know, unchanged and in its place. A form that an
@@ -811,6 +987,7 @@ components:
       enum:
         - unauthorized
         - forbidden
+        - locked
         - notFound
         - invalidRequest
         - conflict

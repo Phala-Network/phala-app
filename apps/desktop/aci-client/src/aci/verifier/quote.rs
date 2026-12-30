@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn up_to_date_and_software_hardening_needed_show_status_without_warning() {
         let collateral = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/dstack/tdx-lite-v1-attest-collateral.json"
+            "../../../../../../tests/fixtures/dstack/tdx-lite-v1-attest-collateral.json"
         ))
         .unwrap();
         let report =

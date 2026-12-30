@@ -3,6 +3,32 @@
 version = 4
 
 [[package]]
+name = "aci-client"
+version = "0.17.0"
+dependencies = [
+ "aci-protocol",
+ "aci-verify",
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "dcap-qvl",
+ "ed25519-dalek 3.0.0",
+ "hex",
+ "k256 0.14.0",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sha3 0.12.0",
+ "thiserror 2.0.24",
+ "tokio",
+ "url",
+ "webpki-roots",
+ "x509-parser",
+]
+
+[[package]]
 name = "aci-protocol"
 version = "0.1.0"
 source = "git+https://github.com/Dstack-TEE/private-ai-gateway?rev=401472efcf1a779a29a129383a9fd3eee6c750c2#401472efcf1a779a29a129383a9fd3eee6c750c2"
@@ -1960,6 +1986,9 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "hickory-net"
@@ -3483,9 +3512,8 @@ dependencies = [
 name = "private-ai-proxy"
 version = "0.17.0"
 dependencies = [
- "aci-protocol",
+ "aci-client",
  "aci-verify",
- "anyhow",
  "async-stream",
  "axum",
  "backon",
@@ -3494,12 +3522,10 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
- "dcap-qvl",
  "ed25519-dalek 3.0.0",
  "futures-util",
  "hex",
  "http-body-util",
- "k256 0.14.0",
  "open",
  "private-ai-proxy-agent-bridge",
  "private-ai-proxy-core",
@@ -3514,7 +3540,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "sha3 0.12.0",
  "snapbox",
  "tempfile",
  "thiserror 2.0.24",
@@ -3524,11 +3549,9 @@ dependencies = [
  "tracing-appender",
  "url",
  "uuid",
- "webpki-roots",
  "windows-registry 0.101.0",
  "windows-result 0.101.0",
  "windows-sys 0.101.0",
- "x509-parser",
 ]
 
 [[package]]

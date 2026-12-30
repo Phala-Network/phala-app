@@ -6,8 +6,9 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 ## 1. Runs
 
-- `PUT /v1/runs/{id}` starts a run. The id is a client-made UUIDv7. One transaction inserts it (unique per account) with the sealed user message, before the model is called.
+- `PUT /v1/runs/{id}` starts a run. The id is a client-made UUIDv7. One transaction inserts it (unique per vault) with the sealed user message, before the model is called.
 - Repeating an id returns the existing run, on either instance, whatever else the request holds. Ids older than 24 h are refused; rows are purged after 48 h. Model requests are never resent, so a run is billed at most once.
+- Only who started a run can follow or cancel it in memory: the same issuer, user id and access secret, as that request proved them (§7).
 - `GET …/events?after=<cursor>` follows from an in-memory log. Disconnecting changes nothing. Deleting the chat wipes the log on every instance and ends its followers.
 - `POST …/cancel` keeps the partial text; tokens already produced are billed. An unknown id is recorded as stopped, so a late start never runs.
 - A run names the reply revision it builds on. Continuing a reply appends to it. While a run is active, only the service writes that reply.
@@ -21,7 +22,61 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
-Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Memory is taken before anything is built from a request, and the reply a run continues may hold 16 MiB of it. Bodies from the gateway and issuers have limits too.
+### Limits
+
+Everything a request can take, and what stops it. Tests without a file are in `tests/service.rs`, the others in the named file of `src`.
+
+*Vault* means all requests that show the same access secret, by its hash, on one instance. A wrong secret counts for itself. Requests that show none are one group for each person, `(issuer, user id)`. So whoever stole a sign-in key uses up nothing of its owner's, not even with a vault of their own. *Instance* is one process.
+
+The cost: a person may take more the more vaults they have, and can make 3 a day, like somebody with several accounts. The service cannot tell a thief from the owner, so it must not count them together. What holds in any case are the totals of an instance. For memory, nobody may hold more than would be left for all others: as an instance fills up, whoever holds most is refused first. Connections to the database have no such rule; requests wait for them in the order they came.
+
+Four rules stand behind the table:
+
+1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others.
+2. Every byte is counted from its arrival until it is released: up to 64 KiB of a request or an answer as part of its connection, more in a budget. Not counted are the copies made while an answer is written out, at most one for each connection to the database.
+3. What is not expected is refused.
+4. A limit counts for what the request itself proves, never for what the database says of it. Only the 20 starts a minute are counted in the database, which can refuse service anyway (§7).
+
+| Resource | Limit | For | At the limit | Test |
+| --- | --- | --- | --- | --- |
+| **Connections** | 4096, with 32 KiB of buffer each way | Instance | New ones wait | `server.rs`: `who_reads_nothing_is_dropped_and_makes_place` |
+| Time to send a request's head | 60 s | Connection | Closed | None: hyper's own |
+| Time a reader takes nothing | 20 s | Connection | Closed | The same as for connections |
+| **Request size** | 32 MiB for a run, 10 MiB for a blob, 4 MiB for others; which of them shows once it is open | Request | `tooLarge` | `limits_hold_for_runs_too`, `ohttp.rs`: `a_request_that_says_it_is_too_large_is_not_read` |
+| Time to arrive | 5 min, never silent for 20 s | Request | 408 | `ohttp.rs`: `requests_of_strangers_take_a_bounded_share_for_a_bounded_time` |
+| Memory of requests, before anyone is known | 1 GiB. Twice the size counts beyond the first 64 KiB, which belong to the connection | Instance | 503 for large ones; small ones go on | The same |
+| Large requests being opened | 4 | Instance | Waits | None |
+| Fields of a request, before they are read | 100, and 64 KiB. What is not framed as a request is refused | Request | `invalidRequest` | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed`, `ohttp.rs`: `a_request_has_few_fields_before_and_after_its_content` |
+| Shape of a request | 10,000 messages, 32 records, JSON 64 levels deep | Request | `tooLarge`, `invalidRequest` | `limits_hold_for_runs_too`, `request.rs`: `a_list_is_checked_before_it_is_built` |
+| Memory of requests seen, against repeats | About 100 bytes for 10 min each; no number is set. 1000 requests a second make 60 MB | Instance | | None |
+| Hardware quotes | 4 at once | Instance | Waits 10 s, then `service` | None |
+| Questions to an issuer | 64 at once, 10 s each | Instance and issuer | Waits 10 s, then `service` | None |
+| **Requests at work** | 3, and so 3 connections to the database, to find the vault included | Vault | Waits 10 s, then `rateLimit` | `who_keeps_vaults_busy_keeps_nobody_else_waiting`, `who_stole_a_sign_in_key_keeps_its_owner_from_nothing` |
+| Connections to the database | 20 for requests, 8 to save replies, 3 for leases and news, 1 for upkeep | Instance | Waits 5 s, then `service` | `who_keeps_vaults_busy_keeps_nobody_else_waiting` |
+| Wait for a vault that is being changed | 5 s, without a connection to the database | Vault | `service` | The same |
+| Time for another lock, for a transaction | 5 s, 30 s | Transaction | `service` | `store.rs`: `requests_are_hurried_and_upkeep_is_not` |
+| Content removed at a time after a deletion | 1000 rows or 16 MiB, then a pause | Vault | Goes on until all is gone | `store/vaults.rs`: `a_large_deletion_leaves_the_vault_usable_and_may_break_off` |
+| **Runs** | 4 | Vault | `busy` | `a_vault_has_so_many_runs` |
+| Runs in a chat | 1 | Chat | `busy` | `only_the_service_writes_a_reply_in_progress` |
+| Starts, and stops of unknown runs | 20 a minute, on all instances | Vault | `rateLimit` | `a_vault_has_so_many_runs` |
+| Time of a run | 30 min | Run | Ends as failed, `timeout` | None |
+| Memory of runs and followers | 512 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `registry.rs`: `one_vault_cannot_fill_the_instance`, `allowances.rs`: `whoever_holds_most_is_refused_first` |
+| | 2 GiB. It is taken before anything is built, and finished runs give way, the oldest first | Instance | `service` | `registry.rs`: `finished_runs_give_way_and_running_ones_do_not`, `request.rs`: `memory_is_taken_before_a_reply_is_built` |
+| Memory of finished runs | 16 MiB, for 10 min | Vault | The oldest go | `registry.rs`: `a_vault_keeps_its_newest_finished_runs` |
+| Reply that a run continues | 16 MiB in memory, 64 KiB free in its record | Run | `tooLarge` | `request.rs`: `memory_is_taken_before_a_reply_is_built` |
+| Followers | 16 | Run | `rateLimit` | `registry.rs`: `a_run_has_a_limited_number_of_followers` |
+| Bodies from gateway and issuer | 1 MiB, or less | Response | The call fails | `an_event_without_an_end_is_not_collected` |
+| **Answers being sent**, beyond 64 KiB. What is large in the database is counted before it is read | 128 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `answers_that_nobody_reads_are_counted` |
+| | 1 GiB, each for 5 min | Instance | `service` | `answer.rs`: `an_answer_is_counted_until_it_is_sent` |
+| Page of changes, of vaults | 8 MiB or 500 changes; 10 vaults | Request | `more` | For vaults, `store/vaults.rs`: `a_small_vault_grows_when_a_large_one_is_gone` |
+| Wait for changes | 50 s, without a turn or a connection to the database | Request | An empty page | `two_devices_converge` |
+| **Disk**: a vault | 2 GiB or 64 MiB (§2). A record or blob counts at least 4 KiB. A run needs 1 MiB free | Vault | `storageFull` | `limits_hold_for_runs_too`, `vaults_leave_each_other_alone` |
+| Chats, with the markers of deleted ones | 20,000 | Vault | `storageFull` | `store/chats.rs`: `a_vault_holds_so_many_chats` |
+| Key wraps | 64 of 8 KiB | Vault | `tooLarge` | None |
+| New vaults | 3 in 23 hours, on all instances | Person | `rateLimit` | `vaults_leave_each_other_alone` |
+| Rows of runs | Kept for 48 h, so 57,600 at most | Vault | | None |
+
+Together an instance takes at most about 6 GiB of memory (§6). What these limits do not cover is one stranger with many connections. They can keep others waiting for a connection, for the room of large requests, for one of the 4 hardware quotes, which a new device needs, and for one of the 64 questions to an issuer, without which nobody signs in whose last answer is older than 5 minutes. Limits per network address belong in front of the service, which sees no addresses it could trust.
 
 ## 2. Encryption
 
@@ -29,15 +84,18 @@ Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minu
 
 **One deliberate difference: each instance creates its sealing key in memory at boot, never from KMS.** KMS gives the gateway's keys to every release its policy later admits, which could open recorded traffic. Ours die with the instance. So each instance has its own address, which also routes follow and cancel.
 
+**Proof.** An instance serves nobody before its machine has given it a quote. For a client's nonce it returns an ACI report whose quote binds the sealing key. The report lists no TLS key, as nothing private is served outside the seal, and no receipt key, as receipts are the gateway's.
+
 **Keys.**
 
 - Account key: 32 random bytes made on the device. *It never reaches the service.*
-- Chat key: random per chat, wrapped by the account key (AES-256-GCM). Only this key travels, sealed. A run exposes one chat, not the account.
-- Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, account, chat, record and revision.
+- Access secret: HKDF-SHA256 of the account key, bound by its label to the vault and key version. Every request carries it, sealed; the service stores its SHA-256. It proves that a device holds the account key and reveals nothing of it. A sign-in key alone may only list models, list the vaults, make another one, and ask for a deletion that any use cancels.
+- Chat key: random per chat, wrapped by the account key (AES-256-GCM). Only this key travels, sealed. A run exposes one chat, not the vault.
+- Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, vault (`account`), chat, record and revision.
 
 The service holds chat key, credential and text in memory until the reply and receipt are saved, then zeroizes its buffers; library copies may linger. No swap or core dumps.
 
-**Unlock.** `@tinfoilsh/passkey-kit` wraps the account key with WebAuthn PRF. The recovery code is 128 random bits, through HKDF-SHA256 to AES-256-GCM; setup requires saving it.
+**Unlock.** A passkey wraps the account key: HKDF-SHA256 of its WebAuthn PRF output gives an AES-256-GCM key. openapi.yaml (`KeyWrap`) has the exact record. The recovery code is 128 random bits, through HKDF-SHA256 to AES-256-GCM; setup requires saving it.
 
 | Client | New device |
 | --- | --- |
@@ -50,16 +108,34 @@ The web app is `https://chat.phala.com`, for both sign-ins. The passkey domain (
 
 Web keeps a non-extractable account key in IndexedDB; desktop uses the system credential store.
 
-**Rotation** replaces the account key, every wrap and all wrapped chat keys in one transaction. It cannot protect data already copied.
+**Rotation** replaces the account key, its access secret, every wrap and all wrapped chat keys in one transaction, and needs the old access secret. Of two devices that make a first vault at once, one wins: a request to make one names the vaults the device has seen, and gets `conflict` if there is another. Runs started before a rotation can no longer be followed or cancelled; their replies are saved as usual. A rotation cannot protect data already copied.
 
-**Lost key.** Without device, passkey or code, chats are unrecoverable. "Start fresh" deletes them, never silently.
+**Vaults.** An account key and all it opens are a vault. A person, `(issuer, user id)`, may have several side by side; the access secret of a request says which one it means. No vault hides, replaces or limits another. "Start fresh", after a lost key, just makes one more.
+
+- *Before unlocking*, a signed-in device gets a list of the person's vaults: id, day made, day last used, key version, wrapped keys and a date of deletion if one was asked for. It tries the user's passkey or recovery code on them.
+- *Nobody can slip in a vault of theirs.* A device uses a vault only if the user's own passkey or code opens a wrap and the service then accepts the access secret made from that key for that very id. A wrap copied into a vault of somebody else fails the second test. A device makes a vault only with a key it has just made itself, never because the service offers one, and asks the user first if there are vaults it cannot open.
+- *Only for its operator* is there a way to mislead a device: who controls the database can let the owner's secret lead to another row. The service then names another vault id than the one the secret was made for, so the device stops. Nothing leaks even if it does not look: what the owner's keys sealed opens for nobody else, and the service refuses records that were sealed for another vault. A device keeps to the vault it used before and never changes to another by itself.
+- *The client shows every vault* of the person, with both dates and a way to delete it, so that an owner sees one they did not make. It then says to sign out all other sign-ins.
+- *Deleting* with the access secret takes effect at once (§4). Without it, for a user who lost the key, a vault goes after 90 days in which nobody used it; any use cancels that.
+- *Limits* bind only the making of vaults, so that nobody can use up what an existing one needs:
+
+| Limit | Why |
+| --- | --- |
+| 3 new vaults per person in 23 hours; deleting one does not reset it | Once a stolen sign-in is revoked, its owner can make a vault within 24 hours |
+| 2 GiB for each of a person's first 4 vaults, 64 MiB for each further one, never less later | One vault's content takes nothing from another. A small one grows when a large one is gone |
+| A vault without chats that nobody used after the day it was made goes a day later | Leaves no litter |
+
+Worst case: somebody who holds a sign-in key for `d` days makes a person hold 8 GiB + about 200 MiB × `d`. There is no fixed limit in total, because it would be a lock-out: full vaults of a thief would forbid the owner a new one, and the service cannot tell the two apart.
 
 ## 3. Models and accounts
 
-- The gateway connection is TLS pinned to its attested key, using our Rust client plus the release list (§6). Requests send `aci_verified: true`; models come from TEE-only hostnames, for both brands.
+- Before anything is sent, the gateway must show a fresh report that passes five checks: quote signed by the hardware vendor, nonce and keyset bound, not expired, one listed release matched as a whole (§6), which must list the gateway's host, and the TLS key of this very connection attested. Otherwise nothing is sent. The key is pinned, and the check repeats every 10 min and whenever the key changes. Hardware whose firmware the vendor calls outdated is accepted with a warning in the log.
+- Key custody needs no check of its own: the release names the KMS that gave the gateway its keys.
+- Requests send `aci_verified: true`; models come from TEE-only hostnames, for both brands.
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
-- An account is `(issuer, user id)`. The two brands are not merged. Only sign-in keys work, as pasted keys may be shared.
-- An issuer must return a stable user id and the client that issued the key.
+- A person is `(issuer, user id)`. The two brands are not merged. The id must be stable: without one the sign-in is refused, and a user name is never used instead.
+- Chats belong to the person, in every workspace; a run is billed to the workspace of the key.
+- Phala keys without a `client_id` are refused, as keys made by hand may be shared. That guards against mistakes and is no security boundary: a client chooses its own `client_id`.
 - Gateway receipts live one hour in one replica's memory, so the service fetches each at once and checks body hashes. The client checks signature, keyset and verified upstream, but cannot tell that a receipt belongs to this text (§7).
 
 ## 4. Storage
@@ -67,22 +143,24 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 Everything visible in the database, besides ciphertext sizes:
 
 ```sql
-accounts (id, issuer, subject, seq, purged_seq, key_version, stored_bytes, created_at)
-key_wraps(account_id, id, key_version, kind, wrapped, removal_verifier, created_at)
-chats    (account_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
-records  (account_id, chat_id, id, revision, seq, ciphertext, updated_at)
-blobs    (account_id, chat_id, id, ciphertext, created_at)
-runs     (account_id, id, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
+people   (issuer, subject, vaults_made)
+vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, created_at, used_on, deletion_asked_on, deleted_at)
+key_wraps(vault_id, id, kind, wrapped, removal_verifier, created_at)
+chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
+records  (vault_id, chat_id, id, revision, seq, ciphertext, updated_at)
+blobs    (vault_id, chat_id, id, ciphertext, created_at)
+runs     (vault_id, id, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 ```
 
 Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record.
 
-- **Sync:** writes take the next `accounts.seq` under a row lock; clients read changes after a cursor.
+- **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor.
+- **No vault waits for another.** A transaction locks one vault, and whoever waits for it holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
-- **Deletion** removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
-- **Limits:** record 1 MiB, image 10 MiB, account 2 GiB, wrapped keys included; 64 key wraps. Documents store extracted text only.
+- **Deletion** needs the access secret. One transaction removes the keys, stops the runs and hides all content from everybody; for a chat an id-only marker stays for 90 days. The same request then removes the content bit by bit, about half a minute for each GB, while the vault can be used. If that breaks off, the hourly upkeep finishes it. It counts as stored until it is gone. Backups expire after 7 days.
+- **Limits** are in §1. Wrapped keys count as part of a vault. Documents store extracted text only.
 
-The database is a managed Postgres near the instances, with verified TLS and 7-day recovery.
+The database is a managed Postgres, version 17 or later, near the instances, with 7-day recovery and 32 connections for each instance. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
 
 ## 5. Behaviour
 
@@ -94,16 +172,16 @@ The database is a managed Postgres near the instances, with verified TLS and 7-d
 ## 6. Deployment and release list
 
 - One static Rust binary in a digest-pinned image, built in CI with provenance and independently rebuilt to the same digest.
-- Two dstack instances, updated one at a time after draining. KMS protects only the disk, which the service never writes.
+- Two dstack instances with at least 8 GiB of memory each, updated one at a time after draining. KMS protects only the disk, which the service never writes.
 - Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are database and metrics credentials.
 - The compose has no pre-launch script and no SSH access, and runs on the production OS.
-- Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only.
+- Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins.
 
-**Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `tough` (Rust) and `tuf-browser` (web). Entries reuse the gateway's `measurements.json` fields: compose hash, OS image, boot registers, VM shape.
+**Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `tough` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other. The service refuses to start if it is given anything but gateway entries for its gateways.
 
 - It covers chat *and gateway* releases. The service enforces the gateway entries.
 - Clients refresh daily and refuse unlisted releases or an expired list.
-- Gateway releases, Rapid included, must be listed before rollout or chat stops.
+- Gateway releases, Rapid included, must be listed before rollout or chat stops. So must a new TLS key. During a rollout both releases answer, so both stay listed.
 
 Two of three people sign with hardware keys, never the release author alone. CI signs only the daily timestamp. We review `tuf-browser` ourselves before launch.
 
@@ -117,11 +195,23 @@ Two of three people sign with hardware keys, never the release author alone. CI 
 | Gateway and model hardware | Text of the current request |
 | Gateway control plane | Key hash, model, token counts, price, prompt-cache key |
 
+**The database may refuse access, never grant it.** Text and keys in memory are given out only for what the request itself proves: a credential its issuer confirms, the access secret, or a chat key that opens the record. A database row may lead to a refusal, a deletion or ciphertext, and to nothing else. By place:
+
+| In memory | Given out for |
+| --- | --- |
+| A run, running or finished, temporary or not: follow, cancel | Issuer, user id and access secret of the request that started it |
+| The stored reply that a run continues | The chat key in the request, for this vault, chat, record and revision; it goes only into the requester's own run |
+| Saved replies | Sealed with the chat key before they leave memory |
+| Who a credential belongs to (cache) | The same credential; the issuer's answer |
+
 Remaining risks:
 
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
 - Whoever controls the gateway's key policy could admit a bad gateway release holding the same keys.
 - **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
+- **A leaked sign-in key** shows how many vaults a person has, and of each its id, the days it was made and last used, its key version, its wrapped keys with their kinds, and the day of a pending deletion. It can spend the account's credit at the gateway, and once that is used up nobody gets new replies. Alone, it can neither read, change, hide nor delete an existing vault, nor stop its use. What it can do until it is revoked: make vaults, and so keep the person from making a *new* one, for up to a day longer; and leave them with only 64 MiB for it until the others are gone.
+- **A vault unused for 90 days** can be deleted by whoever has the sign-in key: they ask, and nobody uses it. The service cannot tell a lost key from a long absence. Any device that comes back in time cancels it, and tells the user that somebody asked.
+- **Outdated firmware:** hardware that the vendor calls outdated is accepted, as fixes reach hosts late. A client shows the vendor's status in its expert details.
 - Hardware attacks, bugs in reviewed code, compromised devices, undetected rollback on a new device.
 
 We may say: "Messages are encrypted on your device and opened only inside verified secure hardware. Chats are stored encrypted, and we do not have your key." Not "nobody can ever read them", nor anonymity.
@@ -147,13 +237,32 @@ Web and desktop with text, images and everything above; not Web Push, compaction
 | 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |
 | 5. Release list | Expired, rolled-back and under-signed lists are refused |
 | 6. Client unlock, real transport | Real passkeys on the §2 matrix; recovery on every client |
-| 7. Production | Update during an active reply loses nothing; log scan finds no planted text; image rebuild matches |
+| 7. Production | Graceful stop: on SIGTERM an instance says `accepting: false`, starts no run and lets the others finish; an update during an active reply loses nothing; log scan finds no planted text; image rebuild matches |
 
 Needed from outside:
 
 - DNS for `chat.phala.com`. It is one configuration value; changing it later invalidates every passkey.
 - OAuth client, redirect address and allowed origin at RedPill and Phala.
-- A stable user id from each issuer (§3).
-- npm release of the verifier with `/ohttp`; OS-image check in both verifiers.
+- A stable user id from Phala (§3).
+- npm release of the verifier with `/ohttp` and the release check of §6.
 - Database, two instances, signers with hardware keys.
 - Privacy and terms text.
+
+### What we may say
+
+Public text may use a sentence only when its row says "enforced" and the release that enforces it runs in production. Tests are in `tests/service.rs` unless named otherwise.
+
+| Claim | What enforces it | Test that proves it | State |
+| --- | --- | --- | --- |
+| Your reply finishes after you close the page | Runs belong to the instance, not the connection | `the_client_leaves_and_the_reply_is_there_on_return` | Enforced |
+| Chats are stored encrypted | Records are sealed with the chat key; the database gets only §4 | `no_content_reaches_the_logs_or_the_database`, `moved_or_edited_ciphertext_fails` | Enforced |
+| Who controls the database cannot read your chats | Records are sealed; what is in memory is given out only for what the request proves (§7) | `who_controls_the_database_reads_no_run_in_memory`, `no_content_reaches_the_logs_or_the_database` | Enforced |
+| Temporary chats are never saved | A run without `store` writes only its run row | `no_content_reaches_the_logs_or_the_database` | Enforced |
+| We do not store your sign-in key | It is held in memory, and cached only as a hash | `no_content_reaches_the_logs_or_the_database` | Enforced |
+| Deleting a chat removes its content, from backups after 7 days | One transaction removes the key, stops runs and hides the content, which is then removed; backup expiry is a database setting | `a_large_deletion_leaves_the_vault_usable_and_may_break_off`, `nothing_of_a_deleted_chat_can_be_followed`, `deleting_a_chat_stops_its_run_on_another_instance` | Not yet: backups |
+| The gateway is checked before anything is sent | §3, five checks, nothing sent otherwise | `nothing_is_sent_to_a_gateway_that_does_not_prove_itself`, `a_quote_that_no_hardware_signed_is_refused`, `a_gateway_with_a_new_key_proves_itself_again` | Not yet: signed release list, real hardware |
+| Messages are encrypted on your device | The service takes only sealed requests; clients must seal | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed` | Not yet: clients |
+| Messages are opened only inside verified secure hardware | The service's proof (§2), the client's check of it, the gateway's check of the model | `an_instance_proves_the_key_it_opens_requests_with`, `a_machine_that_cannot_prove_itself_serves_nobody` | Not yet: signed release list, clients, real hardware |
+| We do not have your key | The API has no field for the account key; clients must keep it | None | Not yet: clients |
+| A new device needs your passkey or recovery code | Key wraps (§2) | `keys_rotate_as_a_whole` covers storage only | Not yet: clients |
+| A leaked sign-in key can neither read, change nor hide your chats, nor delete them while you use them | The access secret (§2) on every route but four; vaults do not affect each other | `a_sign_in_key_alone_reads_and_destroys_nothing`, `vaults_leave_each_other_alone`, `a_vault_is_deleted_without_its_key_only_if_nobody_uses_it` | Enforced |

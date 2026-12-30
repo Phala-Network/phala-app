@@ -25,10 +25,9 @@ name = "private-ai-proxy-service"
 path = "service.rs"
 
 [dependencies]
-aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+aci-client = { path = "../aci-client" }
 aci-verify = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
 agent-bridge = { package = "private-ai-proxy-agent-bridge", path = "../agent-bridge" }
-anyhow = "1"
 async-stream = "0.3"
 axum = "0.8"
 backon = { version = "1", default-features = false, features = ["std", "tokio-sleep"] }
@@ -37,7 +36,6 @@ bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
-dcap-qvl = { version = "0.7.0", default-features = false, features = ["std", "report", "rustcrypto"] }
 desktop-core = { package = "private-ai-proxy-core", path = "../core", features = ["server"] }
 desktop-runtime = { package = "private-ai-proxy-runtime", path = "../runtime" }
 ed25519-dalek = "3"
@@ -59,8 +57,6 @@ tracing = "0.1"
 tracing-appender = "0.2"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-webpki-roots = "1"
-x509-parser = "0.18"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
@@ -72,10 +68,8 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System
 
 [dev-dependencies]
 desktop-core = { package = "private-ai-proxy-core", path = "../core", features = ["test-ephemeral-ports"] }
-k256 = { version = "0.14", features = ["ecdsa"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs"] }
 regex = "1"
-sha3 = "0.12"
 snapbox = { version = "1", features = ["cmd", "regex"] }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }

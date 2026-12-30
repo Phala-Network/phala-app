@@ -90,5 +90,6 @@ export function sampleConversations(): Conversation[] {
     conversation("privacy", "Who can read my messages?", [0]),
     conversation("chinese", "用中文解释端到端加密", [1]),
     conversation("math", "The quadratic formula", [2, 4]),
+    conversation("long", "200 messages", Array.from({ length: 100 }, (_, turn) => [0, 1, 2, 4][turn % 4]!)),
   ];
 }

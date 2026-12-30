@@ -1,0 +1,7 @@
+{
+  "name": "Composing probe",
+  "id": "org.dstack.phala-chat-ime",
+  "version": "0.0.1",
+  "entry": "App.tsx",
+  "capabilities": { "windows": { "kinds": ["normal"], "max": 1 } }
+}

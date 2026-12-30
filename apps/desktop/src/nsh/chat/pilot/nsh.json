@@ -18,6 +18,12 @@
   "capabilities": {
     "clipboard": true,
     "picker": true,
+    "windows": {
+      "kinds": [
+        "normal"
+      ],
+      "max": 1
+    },
     "openUrl": {
       "schemes": [
         "https",

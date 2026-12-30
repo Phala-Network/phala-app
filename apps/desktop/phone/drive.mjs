@@ -133,6 +133,16 @@ await test("what a reply made opens over the chat", async () => {
     phone.back();
     await until(() => !find("Source"), "the preview stays open");
   }
+  // Its page is in the reply above.
+  const { width, height } = phone.nodes()[0];
+  for (let turn = 0; turn < 6 && !find("Open Tip calculator"); turn++) {
+    phone.drag(width / 2, height * 0.35, height * 0.75);
+    await sleep(1000);
+  }
+  await press("Open Tip calculator");
+  await see("This page has scripts. They stay off here, so parts of it may not work.");
+  await sleep(3000);
+  await shot("preview-page");
 });
 
 await test("the sheets for protection and settings", async () => {

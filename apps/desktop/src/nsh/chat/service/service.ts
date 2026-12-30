@@ -28,7 +28,7 @@ class ServiceError extends ChatError {
 
 export const refusedWith = (error: unknown, code: string): error is ServiceError => error instanceof ServiceError && error.code === code;
 
-/** Once more when no answer came, as from a connection that hangs. Every request names what it writes, so one that arrived after all changes nothing. */
+/** Once more when no answer came, as from a connection that hangs. Only for what does nothing more when it arrives twice: reading, and writing that names what it writes. */
 const twice = <T>(attempt: () => Promise<T>, signal?: AbortSignal): Promise<T> => attempt().catch((error) => {
   if (!(error instanceof Unanswered) || signal?.aborted) throw error;
   return attempt();
@@ -43,6 +43,8 @@ export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
   secret?: string;
   /** Another instance than the usual one. */
   instance?: string;
+  /** Never sent again by itself: it would be done, and billed, twice. */
+  once?: boolean;
   /** Without one the request has a time limit. */
   signal?: AbortSignal;
 }
@@ -82,7 +84,7 @@ export function createService(platform: ServicePlatform, address: string) {
   };
 
   /** The caller reads the answer to its end: a connection with the rest of one takes no other request. */
-  const open = (ask: Ask): Promise<SealedReply> => twice(() => sendOnce(ask), ask.signal);
+  const open = (ask: Ask): Promise<SealedReply> => ask.once ? sendOnce(ask) : twice(() => sendOnce(ask), ask.signal);
   const sendOnce = async ({ method, path, body, type, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
     const origin = other ?? await instance();
     const bytes = body instanceof Uint8Array;

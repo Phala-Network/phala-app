@@ -38,10 +38,14 @@ test("a request without an answer goes out once more, a write too", async () => 
   expect(ended()).toBe(true);
 });
 
-test("it goes out no third time, and not again once an answer began or the caller left", async () => {
+test("it goes out no third time, and not again when that would cost twice, an answer began or the caller left", async () => {
   const silent = answering(new Unanswered(), new Unanswered());
   await expect(silent.service.send({ method: "PUT", path: "/one", instance })).rejects.toThrow("could not be reached");
   expect(silent.sent.length).toBe(2);
+
+  const costly = answering(new Unanswered());
+  await expect(costly.service.send({ method: "POST", path: "/one", once: true, instance })).rejects.toThrow("could not be reached");
+  expect(costly.sent.length).toBe(1);
 
   const cut = answering(new ChatError("interrupted", "cut"));
   await expect(cut.service.send({ method: "PUT", path: "/one", instance })).rejects.toThrow("cut");

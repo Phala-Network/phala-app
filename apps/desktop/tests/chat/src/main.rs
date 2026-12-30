@@ -6,6 +6,7 @@
 
 mod gateway;
 mod guest;
+mod operator;
 mod sign_in;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -14,7 +15,7 @@ use chat_service::{
     Timing,
 };
 use serde_json::json;
-use sqlx::postgres::PgConnectOptions;
+use sqlx::{PgPool, postgres::PgConnectOptions};
 use test_hardware::{Machine, Vendor};
 use tokio::net::{TcpListener, UnixListener};
 
@@ -38,6 +39,7 @@ async fn main() {
         .unwrap();
     let (gateway, gateway_release) = gateway::serve(&vendor).await;
     let issuers = sign_in::serve().await;
+    let operator = operator::serve(PgPool::connect_lazy_with(database.clone())).await;
 
     let machine = Machine::running(&vendor, "chat");
     let service_release = machine.measurements(None);
@@ -94,6 +96,7 @@ async fn main() {
             },
         },
         "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },
+        "operator": format!("http://{operator}/draining"),
     });
     std::fs::write(settings, written.to_string()).unwrap();
     println!("ready");

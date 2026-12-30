@@ -11,7 +11,7 @@ const reply = (page, state) => page.getByRole("button", { name: `${state}. About
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
 const outside = (url) => url.hostname === "127.0.0.1";
-const { address } = JSON.parse(await readFile(".nsh/run/service.json", "utf8"));
+const { service: { address, releases }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 test.beforeEach(({ context }) => {
   errors.length = 0;
@@ -162,6 +162,22 @@ test("a reply goes on while the page is closed, and another device follows it on
   await expect(reply(back, "Encrypted")).toHaveCount(2);
 });
 
+test("a new question goes to the other instance while one is drained for an update", async ({ page, request }) => {
+  await setUp(page, newUser());
+  const sealed = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().includes("ohttp"));
+  await send(page, "Hello");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const { origin } = new URL((await sealed).url());
+  expect((await request.put(operator, { data: origin })).ok()).toBe(true);
+  try {
+    await expect.poll(async () => (await (await request.get(`${origin}/v1/instances`)).json()).instances.find(({ url }) => url === origin).accepting, { timeout: 20_000 }).toBe(false);
+    await send(page, "Again");
+    await expect(reply(page, "Encrypted")).toHaveCount(2);
+  } finally {
+    await request.delete(operator, { data: origin });
+  }
+});
+
 test("a lost connection does not stop the reply, Stop does", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Slow");
@@ -230,6 +246,35 @@ test("chats start with a passkey alone, and the code saved afterwards opens them
   await unlock(other, code);
   await other.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(other.getByText("You said: No code first")).toBeVisible();
+});
+
+test("a new recovery code takes the place of the old one", async ({ page, browser }) => {
+  const user = newUser();
+  const old = await setUp(page, user);
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("button", { name: "Make a new code" }).click();
+  const code = await recoveryCode(page);
+  expect(code).not.toBe(old);
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  // The earlier passkeys are gone too, so there is an offer to add one.
+  await declinePasskey(page);
+  await expect(page.getByText("You said: Before")).toBeVisible();
+  await send(page, "After");
+  await expect(reply(page, "Encrypted")).toHaveCount(2);
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await other.getByRole("textbox", { name: "Recovery code" }).fill(old);
+  await other.getByRole("button", { name: "Unlock" }).click();
+  await expect(other.getByText("This code opens none of your chats.")).toBeVisible();
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText("You said: Before")).toBeVisible();
+  await expect(other.getByText("You said: After")).toBeVisible();
 });
 
 test("a project's file reaches the model, and is there again after a reload", async ({ page }) => {
@@ -372,7 +417,6 @@ test("a long chat is summarised, and the next question carries the summary", asy
 });
 
 test("nothing is sent to a service that is not the released one", async ({ page }) => {
-  const { releases } = JSON.parse(await readFile(".nsh/run/service.json", "utf8"));
   const expected = releases.service[0].app.compose_hash;
   await page.route("**/*.js", async (route) => {
     const response = await route.fetch();

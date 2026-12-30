@@ -1,5 +1,5 @@
 // The signed-out page, and the account at the foot of the conversations.
-import { signal, Text, View, type JSX } from "nsh";
+import { fontScale, type JSX, signal, Text, View } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
@@ -60,7 +60,9 @@ export function SignInSheet(props: { account: AccountStore; title: string; descr
 }
 
 export function AccountAvatar(props: { account: Account }) {
-  return <Avatar name={props.account.name} accessibilityLabel="" class="size-8 shrink-0 rounded-full"
+  // Grows with the initials.
+  const size = () => 32 * Math.min(2, fontScale());
+  return <Avatar name={props.account.name} accessibilityLabel="" class="shrink-0 rounded-full" style={{ width: size(), height: size() }}
     fallbackClass="items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground" />;
 }
 
@@ -80,7 +82,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
   return (
     <View class="border-t border-border p-2">
       <ActionMenu placement="top" label={t("account.label", { name: props.account.name })} sections={sections()}
-        class="h-12 flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        class="min-h-12 flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
         <AccountAvatar account={props.account} />
         <View class="min-w-0 flex-1">
           <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>

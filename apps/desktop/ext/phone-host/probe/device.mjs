@@ -32,6 +32,8 @@ function android(app) {
       // has just started may refuse it.
       await until(() => { try { return adb("root") || "done"; } catch { return undefined; } }, "adb has no root");
       adb("wait-for-device");
+      // On a slow machine the system reports its own apps, over the one that is tested.
+      shell("settings put global hide_error_dialogs 1");
       // The shared storage comes later than the rest of the system.
       await until(() => { try { return shell("mkdir -p /sdcard/Download /sdcard/Pictures && echo ready"); } catch { return undefined; } }, "no shared storage");
       for (const port of ports) adb("reverse", `tcp:${port}`, `tcp:${port}`);
@@ -53,10 +55,11 @@ function android(app) {
     },
     async refuse() {
       // The first may close only the keyboard.
-      while (/Confirm/.test(focus())) {
+      await until(async () => {
+        if (focus().includes(app)) return true;
         shell("input keyevent KEYCODE_BACK");
         await sleep(1000);
-      }
+      }, () => `the lock's screen stays: ${focus()}`);
     },
     /** Shows the notifications that came. */
     notifications: () => shell("cmd statusbar expand-notifications"),

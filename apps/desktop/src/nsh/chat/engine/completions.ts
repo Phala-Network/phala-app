@@ -68,7 +68,7 @@ export function completionsClient(options: CompletionsOptions): CompletionsClien
       if (!response.body) throw new ChatError("service", "The service sent an empty reply.");
       if (options.verifyReply) yield { type: "verification", verification: { state: "verifying" } };
       let finished = false;
-      let truncated = false;
+      let cut: "length" | "filter" | undefined;
       try {
         for await (const data of sseData(response.body)) {
           if (data === "[DONE]") {
@@ -78,7 +78,8 @@ export function completionsClient(options: CompletionsOptions): CompletionsClien
           const chunk = parseChunk(data);
           if (chunk.finishReason) {
             finished = true;
-            truncated = chunk.finishReason === "length";
+            if (chunk.finishReason === "error") throw new ChatError("service", "The model could not finish the reply. Try again.");
+            cut = chunk.finishReason === "length" ? "length" : chunk.finishReason === "content_filter" ? "filter" : undefined;
           }
           yield* chunk.events;
         }
@@ -86,7 +87,7 @@ export function completionsClient(options: CompletionsOptions): CompletionsClien
         throw asChatError(error, signal, options.channelError) ?? new ChatError("interrupted", "The connection was lost before the reply finished.");
       }
       if (!finished) throw new ChatError("interrupted", "The connection was lost before the reply finished.");
-      yield { type: "finish", truncated };
+      yield { type: "finish", cut };
       if (options.verifyReply) yield { type: "verification", verification: await options.verifyReply(response, signal) };
     },
   };

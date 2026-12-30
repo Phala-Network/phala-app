@@ -6,6 +6,9 @@ import type { ChatStore } from "./store";
 
 const RECENT = 20;
 
+/** A row is drawn once per id, so another match in the same chat needs another one. */
+const rowId = ({ conversation, snippet }: SearchResult) => `${conversation.id} ${snippet ?? ""}`;
+
 /** Finds a chat by its title or by what was said in it. */
 export function SearchDialog(props: { store: ChatStore; onClose: () => void }) {
   const query = signal("");
@@ -25,16 +28,18 @@ export function SearchDialog(props: { store: ChatStore; onClose: () => void }) {
         filterable={false}
         query={query()}
         onQueryChange={({ query: next }) => query.set(next)}
-        items={results().map(({ conversation, snippet }) => ({
-          // The row is drawn once per id, so another match in the same chat needs another one.
-          id: `${conversation.id} ${snippet ?? ""}`, label: conversation.title, group: query().trim() ? undefined : "Recent",
+        items={results().map((result) => ({
+          id: rowId(result), label: result.conversation.title, group: query().trim() ? undefined : "Recent",
         }))}
         placeholder="Search titles and messages"
         accessibilityLabel="Chats"
         searchAccessibilityLabel="Search chats"
         onCancel={props.onClose}
         onSelect={({ id }) => {
-          props.store.engine.select(id.split(" ", 1)[0]!);
+          const result = results().find((current) => rowId(current) === id);
+          if (!result) return;
+          props.store.engine.select(result.conversation.id);
+          if (result.messageId) props.store.engine.reveal(result.conversation.id, result.messageId);
           props.onClose();
         }}
         searchPrefix={<Icon source={icons.search} muted />}

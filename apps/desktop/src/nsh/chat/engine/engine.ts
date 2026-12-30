@@ -3,7 +3,7 @@ import { uuidv7 } from "./ids";
 import { createRecords } from "./records";
 import { applyEvent, changeReply, cutTitle, endReply, type ReceivedEvent, withProof } from "./reply";
 import type { ChatStorage } from "./storage";
-import { activePath, append, attachmentsOf, choose, textOf, versionsOf } from "./tree";
+import { activePath, append, attachmentsOf, choose, reveal, textOf, versionsOf } from "./tree";
 import {
   ChatError, type AssistantMessage, type Attachment, type ChatState, type ChatTransport, type Conversation,
   type MessagePart, type ReplyStatus, type RunEvent, type RunProgress, type Turn, type UserMessage,
@@ -21,6 +21,8 @@ export interface EngineOptions {
   schedule?: (apply: () => void) => void;
   /** The pause before a lost stream is opened again, after this many attempts in a row. */
   retryDelay?: (attempts: number) => number;
+  /** How long the service may say nothing at all before its stream counts as lost. */
+  silence?: number;
   now?: () => number;
   newId?: () => string;
 }
@@ -45,6 +47,8 @@ interface Follower {
   wake: () => void;
 }
 
+/** The service writes at least every 15 seconds: this is three times in a row that nothing came. */
+const SILENCE = 45_000;
 /** A long reply is saved this often while it arrives, in milliseconds. */
 const SAVE_EVERY = 3000;
 export type ChatEngine = ReturnType<typeof createChatEngine>;
@@ -57,6 +61,11 @@ export function createChatEngine(options: EngineOptions) {
     id: newId(), title: "", temporary, createdAt: now(), updatedAt: now(), messages: [], chosen: {},
   });
   const retryDelay = options.retryDelay ?? ((attempts: number) => Math.min(10_000, 1000 * 2 ** attempts));
+  /** Fails like a lost connection when no answer comes. A connection can die without a word, as after sleep. */
+  const answered = <T>(task: Promise<T>) => new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new ChatError("network", "The service did not answer.")), options.silence ?? SILENCE);
+    task.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
   /** By reply. */
   const followers = new Map<string, Follower>();
   const cancelling = new Set<string>();
@@ -224,21 +233,28 @@ export function createChatEngine(options: EngineOptions) {
         await pause(run);
         continue;
       }
+      // Closes this attempt's connection, whichever way it ends.
+      const attempt = new AbortController();
+      const abandon = () => attempt.abort();
+      signal.addEventListener("abort", abandon);
       try {
         if (start && unconfirmed) {
           start = false;
-          await transport.start(unconfirmed, signal);
+          await answered(transport.start(unconfirmed, attempt.signal));
           unconfirmed = undefined;
         }
-        for await (const item of transport.follow(progress.id, run.cursor, signal)) {
+        const events = transport.follow(progress.id, run.cursor, attempt.signal)[Symbol.asyncIterator]();
+        for (;;) {
+          const { done, value: item } = await answered(events.next());
           if (signal.aborted) return;
+          if (done) break;
           unconfirmed = undefined;
           attempts = 0;
           setReconnecting(replyId, false);
+          if (item === "alive") continue;
           receive(run, item);
           if (item.event.type === "end") return settle(run);
         }
-        if (signal.aborted) return;
       } catch (error) {
         if (signal.aborted) return;
         const { kind, message } = error instanceof ChatError ? error : new ChatError("service", "The service could not answer. Try again.");
@@ -250,6 +266,9 @@ export function createChatEngine(options: EngineOptions) {
         if (kind === "runNotFound" && unconfirmed) start = true;
         else if (kind === "runNotFound") return giveUp("interrupted");
         else if (kind !== "network" && kind !== "interrupted" && (kind !== "verification" || unconfirmed)) return giveUp("error", { kind, message });
+      } finally {
+        signal.removeEventListener("abort", abandon);
+        abandon();
       }
       setReconnecting(replyId, true);
       if (open()) await pause(run, retryDelay(attempts++));
@@ -267,7 +286,7 @@ export function createChatEngine(options: EngineOptions) {
     cancelling.add(runId);
     for (let attempts = 0; !lifetime.signal.aborted; attempts += 1) {
       try {
-        await transport.cancel(runId);
+        await answered(transport.cancel(runId));
       } catch (error) {
         if (error instanceof ChatError && (error.kind === "network" || error.kind === "interrupted")) {
           await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts)));
@@ -445,11 +464,11 @@ export function createChatEngine(options: EngineOptions) {
     resume(replyId: string) {
       const id = state.selectedId;
       const reply = replyOf(id, replyId);
-      if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
+      if (!reply || !(reply.cut === "length" || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
       if (previous) close(previous);
       const next = newRun();
-      updateReply(id, replyId, (current) => withProof({ ...current, status: "streaming", truncated: undefined, run: next }, { state: "verifying" }));
+      updateReply(id, replyId, (current) => withProof({ ...current, status: "streaming", cut: undefined, run: next }, { state: "verifying" }));
       run(id, replyId, reply.model, true);
     },
 
@@ -475,6 +494,13 @@ export function createChatEngine(options: EngineOptions) {
       const target = versions[versions.indexOf(message) + step];
       if (!target) return;
       change(id, (current) => choose(current, target));
+      save(id);
+    },
+
+    /** Shows a message wherever it is among the versions. */
+    reveal(id: string, messageId: string) {
+      if (!messageOf(id, messageId) || streaming(id)) return;
+      change(id, (conversation) => reveal(conversation, messageId));
       save(id);
     },
 

@@ -13,10 +13,13 @@ export function activePath(conversation: Conversation): Message[] {
     else children.set(key(message.parentId), [message]);
   }
   const path: Message[] = [];
+  // Damaged data may lead back to a message already on the path.
+  const seen = new Set<string>();
   let parent = "";
   for (;;) {
     const siblings = children.get(parent);
-    if (!siblings) return path;
+    if (!siblings || seen.has(parent)) return path;
+    seen.add(parent);
     const next = siblings.find(({ id }) => id === conversation.chosen[parent]) ?? siblings.at(-1)!;
     path.push(next);
     parent = next.id;
@@ -36,6 +39,18 @@ export function append(conversation: Conversation, message: Message): Conversati
 /** Shows this version, with the path chosen earlier below it. */
 export function choose(conversation: Conversation, message: Message): Conversation {
   return { ...conversation, chosen: { ...conversation.chosen, [key(message.parentId)]: message.id } };
+}
+
+/** Chooses the versions that lead to a message. */
+export function reveal(conversation: Conversation, messageId: string): Conversation {
+  const byId = new Map(conversation.messages.map((message) => [message.id, message]));
+  const chosen = { ...conversation.chosen };
+  const seen = new Set<string>();
+  for (let message = byId.get(messageId); message && !seen.has(message.id); message = byId.get(key(message.parentId))) {
+    seen.add(message.id);
+    chosen[key(message.parentId)] = message.id;
+  }
+  return { ...conversation, chosen };
 }
 
 /** The message's text, without its reasoning and attachments. */

@@ -122,8 +122,8 @@ export interface AssistantMessage extends MessageBase {
   role: "assistant";
   model: string;
   status: ReplyStatus;
-  /** The model reached its output limit, so the text ends early. */
-  truncated?: boolean;
+  /** Why the text ends early: at the model's output limit, or by a content filter. */
+  cut?: "length" | "filter";
   error?: { kind: ChatErrorKind; message: string };
   /** One for each run that wrote a part of this reply, oldest first. */
   proofs: readonly Proof[];
@@ -200,7 +200,7 @@ export type ReplyEvent =
   | { type: "verification"; verification: Verification }
   | { type: "title"; title: string }
   /** The model finished or stopped. A receipt or a title may still follow. */
-  | { type: "finish"; truncated: boolean }
+  | { type: "finish"; cut?: "length" | "filter" }
   /** The last event of every run. `stopped` by the user, here or on another screen. */
   | { type: "end"; state: "done" | "stopped" | "interrupted" }
   | { type: "end"; state: "failed"; error: { kind: ChatErrorKind; message: string } };
@@ -232,8 +232,9 @@ export interface ChatTransport {
   /**
    * The run's events after this cursor, then new ones as they happen, up to its
    * `end`. When the service holds only the stored reply, a snapshot and an `end`.
+   * `alive` passes on that the service wrote to say it is still there.
    */
-  follow(runId: string, after: number, signal: AbortSignal): AsyncIterable<RunEvent>;
+  follow(runId: string, after: number, signal: AbortSignal): AsyncIterable<RunEvent | "alive">;
   /** Stops the run. One that is over stays as it is. */
   cancel(runId: string): Promise<void>;
 }

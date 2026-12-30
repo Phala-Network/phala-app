@@ -7,7 +7,7 @@ import { displayMath } from "./markdown";
 import { verificationOf } from "./reply";
 import { type ChatStorage, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
-import { activePath, textOf, versionsOf } from "./tree";
+import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { ChatError, type AssistantMessage, type ChatTransport, type Conversation, type ReplyEvent, type RunEvent, type Turn } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -79,11 +79,11 @@ function scripted(verify: () => Promise<void> = async () => {}) {
   return { transport, requests: runs, cancelled, failures };
 }
 
-async function ready(options: { verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof scripted> } = {}) {
+async function ready(options: { silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof scripted> } = {}) {
   const service = options.service ?? scripted(options.verify);
   const { transport, requests, cancelled, failures } = service;
   const storage = options.storage ?? memoryStorage();
-  const engine = createChatEngine({ transport, storage, onChange: () => {}, retryDelay: () => 1 });
+  const engine = createChatEngine({ transport, storage, onChange: () => {}, retryDelay: () => 1, silence: options.silence });
   await Promise.all([engine.verify(), engine.load()]);
   const conversation = () => engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!;
   const messages = () => activePath(conversation());
@@ -92,7 +92,7 @@ async function ready(options: { verify?: () => Promise<void>; storage?: ChatStor
     last: () => messages().at(-1) as AssistantMessage,
     texts: () => messages().map(textOf),
     answer: async (text: string, truncated = false) => {
-      requests.at(-1)!.push({ type: "text", text }, { type: "finish", truncated });
+      requests.at(-1)!.push({ type: "text", text }, { type: "finish", cut: truncated ? "length" : undefined });
       if (requests.at(-1)!.turn.title) requests.at(-1)!.push({ type: "title", title: '"A short title."' });
       requests.at(-1)!.end();
       await settle();
@@ -130,7 +130,7 @@ test("a proof lost during a reply blocks the next message, and the reply goes on
   engine.create();
   expect(engine.send({ text: "two" }, "m")).toBe(false);
   requests[0]!.push({ type: "text", text: "late" });
-  requests[0]!.push({ type: "finish", truncated: false });
+  requests[0]!.push({ type: "finish" });
   requests[0]!.end();
   engine.select(engine.state().conversations.find(({ messages: { length } }) => length)!.id);
   expect(textOf(last())).toBe("");
@@ -161,7 +161,7 @@ test("a lost stream is not a stop: the reply goes on where it was", async () => 
   expect(last().status).toBe("streaming");
   await settle();
   await settle();
-  requests[0]!.push({ type: "finish", truncated: false });
+  requests[0]!.push({ type: "finish" });
   requests[0]!.end();
   await settle();
   expect([textOf(last()), last().status, requests.length, cancelled]).toEqual(["Once upon", "done", 1, []]);
@@ -230,7 +230,7 @@ test("an event that comes twice counts once", async () => {
   // The service repeats itself after the stream was lost.
   run.read = async function* () { yield* run.events; };
   run.lose();
-  run.push({ type: "text", text: "c" }, { type: "finish", truncated: false }, { type: "end", state: "done" });
+  run.push({ type: "text", text: "c" }, { type: "finish" }, { type: "end", state: "done" });
   await settle();
   await settle();
   expect([textOf(last()), last().status, last().run.state]).toEqual(["abc", "done", "over"]);
@@ -244,6 +244,33 @@ test("a start whose answer is lost is looked up, never run twice", async () => {
   await settle();
   await answer("Here.");
   expect([textOf(last()), last().status, requests.length]).toEqual(["Here.", "done", 1]);
+});
+
+test("a connection that dies without a word is opened again; one that only waits is not", async () => {
+  const service = scripted();
+  const { follow } = service.transport;
+  let opened = 0;
+  let closed = 0;
+  service.transport.follow = (id, after, signal) => {
+    signal.addEventListener("abort", () => { closed += 1; });
+    opened += 1;
+    if (opened > 1) return follow(id, after, signal);
+    return (async function* () {
+      for (let beat = 0; beat < 6; beat += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        yield "alive" as const;
+      }
+      await new Promise(() => {});
+    })();
+  };
+  const { engine, requests, last } = await ready({ service, silence: 40 });
+  engine.send({ text: "one" }, "m");
+  requests[0]!.push({ type: "text", text: "Here." }, { type: "finish" });
+  requests[0]!.end();
+  await new Promise((resolve) => setTimeout(resolve, 55));
+  expect([opened, closed]).toEqual([1, 0]);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect([opened, textOf(last()), last().status, requests.length]).toEqual([2, "Here.", "done", 1]);
 });
 
 test("a run the service no longer knows is interrupted, not stopped, and can go on", async () => {
@@ -299,7 +326,7 @@ test("the sample service goes on by the clock, for every tab", async () => {
   now = 100_000;
   const events = async (service: ChatTransport, after: number) => {
     const seen: RunEvent[] = [];
-    for await (const item of service.follow("r", after, signal)) seen.push(item);
+    for await (const item of service.follow("r", after, signal)) if (item !== "alive") seen.push(item);
     return seen;
   };
   const back = await events(tab(), 0);
@@ -396,18 +423,18 @@ test("a reply cut off at the length limit goes on in the same message", async ()
   const { engine, requests, last, texts, answer } = await ready();
   engine.send({ text: "one" }, "m");
   await answer("Once upon", true);
-  expect(last().truncated).toBe(true);
+  expect(last().cut).toBe("length");
   engine.resume(last().id);
   expect([requests[1]!.turn.resume, requests[1]!.sent]).toEqual([true, ["one", "Once upon"]]);
   await answer(" a time.");
   expect(texts()).toEqual(["one", "Once upon a time."]);
-  expect(last().truncated).toBe(undefined);
+  expect(last().cut).toBe(undefined);
 });
 
 test("a reply written by several runs is only as proven as its weakest one", async () => {
   const { engine, requests, last } = await ready();
   const finish = async (state: "verified" | "failed", truncated: boolean) => {
-    requests.at(-1)!.push({ type: "text", text: "x" }, { type: "finish", truncated }, { type: "verification", verification: { state } });
+    requests.at(-1)!.push({ type: "text", text: "x" }, { type: "finish", cut: truncated ? "length" : undefined }, { type: "verification", verification: { state } });
     requests.at(-1)!.end();
     await settle();
   };
@@ -557,6 +584,13 @@ test("a formula alone on its line becomes a display formula, but not in code or 
   expect(displayMath(code)).toBe(code);
 });
 
+test("messages that follow themselves do not hang the page", () => {
+  const { messages, ...rest } = chat("a", "Loop", 1, ["one", "two"]);
+  const damaged = { ...rest, messages: [...messages, { ...messages[0]!, parentId: "a1" }] };
+  expect(activePath(damaged).length <= 4).toBe(true);
+  expect(reveal(damaged, "a1").id).toBe("a");
+});
+
 test("search reads titles and messages, in any script", () => {
   const chats = [
     chat("a", "Dinner", 1, ["How long do I boil eggs?", "Seven minutes."]),
@@ -567,6 +601,10 @@ test("search reads titles and messages, in any script", () => {
   expect(ids("minutes seven")).toEqual(["a"]);
   expect(searchConversations(chats, "设备")[0]!.snippet).toContain("你的设备上");
   expect(ids("")).toEqual([]);
+  const versions = { ...chats[0]!, messages: [...chats[0]!.messages, { ...chats[0]!.messages[1]!, id: "a2", parts: [{ type: "text", text: "Nine." }] }] } as Conversation;
+  const hidden = searchConversations([versions], "seven")[0]!;
+  expect(textOf(activePath(versions).at(-1)!)).toBe("Nine.");
+  expect(textOf(activePath(reveal(versions, hidden.messageId!)).at(-1)!)).toBe("Seven minutes.");
   expect(ids("lunch")).toEqual([]);
 });
 
@@ -636,14 +674,16 @@ test("a stream is read whatever its chunks and line ends", async () => {
     'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n',
   ));
   expect(events).toEqual([
-    { type: "reasoning", text: "想" }, { type: "text", text: "你好" }, { type: "finish", truncated: true },
+    { type: "reasoning", text: "想" }, { type: "text", text: "你好" }, { type: "finish", cut: "length" },
   ]);
 });
 
-test("used-up credit is told apart from a rate limit", async () => {
+test("used-up credit, a rate limit and a filtered or failed reply are told apart", async () => {
   expect(httpError(402, "").kind).toBe("quota");
   expect(httpError(429, '{"error":{"code":"insufficient_quota","message":"x"}}').kind).toBe("quota");
   expect(httpError(404, '{"error":{"code":"model_not_found","message":"x"}}').kind).toBe("modelUnavailable");
   expect(httpError(429, '{"error":{"code":"rate_limit_exceeded","message":"x"}}').kind).toBe("rateLimit");
+  expect(await read(streamed('data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}\n\n'))).toEqual([{ type: "finish", cut: "filter" }]);
+  await expect(read(streamed('data: {"choices":[{"delta":{},"finish_reason":"error"}]}\n\n'))).rejects.toMatchObject({ kind: "service" });
   await expect(read(streamed('data: {"error":{"code":"insufficient_quota","message":"x"}}\n\n'))).rejects.toMatchObject({ kind: "quota" });
 });

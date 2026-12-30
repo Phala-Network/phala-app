@@ -23,7 +23,7 @@ interface SampleRun {
   title?: string;
   reasoning: string;
   text: string;
-  truncated: boolean;
+  cut?: "length";
   verified: boolean;
 }
 
@@ -103,17 +103,17 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 function record(turn: Turn, state: DemoState, pace: number, startedAt: number): SampleRun {
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const sample = sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
-  const truncated = state === "cutOff" && !turn.resume;
+  const cut = state === "cutOff" && !turn.resume ? "length" : undefined;
   return {
-    startedAt, pace, truncated, verified: state !== "unverified",
+    startedAt, pace, cut, verified: state !== "unverified",
     title: turn.title ? sample.title : undefined,
     reasoning: turn.resume ? "" : sample.reasoning ?? "",
-    text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
+    text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, cut ? Math.min(420, sample.text.length - 40) : undefined),
   };
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ pace, title, reasoning, text, truncated, verified }: SampleRun): TimedEvent[] {
+function timeline({ pace, title, reasoning, text, cut, verified }: SampleRun): TimedEvent[] {
   const events: TimedEvent[] = [];
   let at = 0;
   const add = (event: ReplyEvent, steps: number) => {
@@ -123,7 +123,7 @@ function timeline({ pace, title, reasoning, text, truncated, verified }: SampleR
   at += pace * 10;
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
-  add({ type: "finish", truncated }, 0);
+  add({ type: "finish", cut }, 0);
   if (title) add({ type: "title", title }, 10);
   add({ type: "verification", verification: verified ? { state: "verified" }
     : { state: "failed", detail: "Sample failure: the signed receipt does not match this reply." } }, 10);

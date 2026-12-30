@@ -43,7 +43,7 @@ function addEvent(reply: AssistantMessage, { cursor, at, event }: ReceivedEvent)
     case "verification":
       return withProof(next, event.verification);
     case "finish":
-      return { ...next, status: "done", truncated: event.truncated || undefined };
+      return { ...next, status: "done", cut: event.cut };
     case "end":
       return endReply({ ...next, error: event.state === "failed" ? event.error : undefined }, event.state === "failed" ? "error" : event.state);
     case "title":

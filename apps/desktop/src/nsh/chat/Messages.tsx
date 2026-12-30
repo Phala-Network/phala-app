@@ -91,7 +91,7 @@ export function Reply(props: {
   const text = () => textOf(props.message);
   const reasoning = () => props.message.parts.find((part): part is ReasoningPart => part.type === "reasoning");
   /** Why the reply ends early, when it can go on from there. */
-  const early = () => props.message.truncated ? "The reply reached the model's length limit."
+  const early = () => props.message.cut === "length" ? "The reply reached the model's length limit."
     : props.message.status === "interrupted" ? "The service lost this reply before it was finished." : undefined;
   const plain = () => TextView.plainText(TextView.parse(text()));
   return (
@@ -118,6 +118,7 @@ export function Reply(props: {
           </If>
         </View>
       </If>
+      <If when={props.message.cut === "filter"}><Note text="A content filter ended this reply early." /></If>
       <If when={props.message.status === "stopped"}><Note text="You stopped this reply." /></If>
       <If when={props.message.error}>
         {(error) => (

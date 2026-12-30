@@ -29,11 +29,13 @@ export interface SearchResult {
   conversation: Conversation;
   /** The text around the match, when a message matched and not only the title. */
   snippet?: string;
+  /** The message that matched. */
+  messageId?: string;
 }
 
 const LEAD = 30;
 
-/** Every word of the query must appear, in the title or in one message of the path shown. Newest first. */
+/** Every word of the query must appear, in the title or in one message. Newest first; in a chat, a match on the path shown goes before other versions. */
 export function searchConversations(conversations: readonly Conversation[], query: string): SearchResult[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -42,9 +44,9 @@ export function searchConversations(conversations: readonly Conversation[], quer
     return words.every((word) => lower.includes(word));
   };
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).flatMap((conversation): SearchResult[] => {
-    for (const message of activePath(conversation)) {
+    for (const message of [...activePath(conversation), ...conversation.messages]) {
       const text = textOf(message);
-      if (matches(text)) return [{ conversation, snippet: snippet(text, words[0]!) }];
+      if (matches(text)) return [{ conversation, snippet: snippet(text, words[0]!), messageId: message.id }];
     }
     return matches(conversation.title) ? [{ conversation }] : [];
   });

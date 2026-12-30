@@ -859,10 +859,12 @@ version = "0.17.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
+ "getrandom 0.4.3",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "uuid",
+ "wasm-bindgen",
  "zeroize",
 ]
 

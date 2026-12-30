@@ -3,6 +3,9 @@
 //! XChaCha20-Poly1305 output`, with the place of the content as associated data.
 //! There, `account` is the id of the vault.
 
+#[cfg(target_arch = "wasm32")]
+mod web;
+
 use chacha20poly1305::{
     aead::{Aead, Generate, Payload},
     KeyInit, XChaCha20Poly1305, XNonce,

@@ -9,61 +9,42 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::access::Owner;
+use crate::allowances::{Allowance, Budget, Full, Rooms};
 use crate::error::{Error, ErrorKind, Result};
-use crate::people::{Budget, Person, Room};
 use crate::reply::ReplyLog;
 
 /// What runs and their followers may hold on this instance.
 const INSTANCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
-/// What one person's finished runs may hold. The oldest go first.
+/// What one allowance keeps for finished runs. The oldest go first.
 const FINISHED_BYTES: usize = 16 * 1024 * 1024;
 const FOLLOWERS: usize = 16;
 
 pub type RunKey = (Uuid, Uuid);
-
-/// Memory of a run: a person's part, and as much of the instance's.
-pub struct RunRoom {
-    own: Room,
-    shared: Room,
-}
-
-impl RunRoom {
-    pub fn grow(&mut self, more: RunRoom) {
-        self.own.grow(more.own);
-        self.shared.grow(more.shared);
-    }
-
-    /// Keeps this much and gives the rest back.
-    pub fn shrink(&mut self, bytes: usize) {
-        self.own.shrink(bytes);
-        self.shared.shrink(bytes);
-    }
-}
 
 /// A run this instance holds, until some time after its end.
 pub struct ActiveRun {
     /// Who started it. The database says where a run belongs, and may be made to
     /// say anything, so nobody else gets to see or stop it.
     owner: Owner,
-    pub person: Arc<Person>,
+    pub allowance: Arc<Allowance>,
     pub log: watch::Sender<ReplyLog>,
     /// Asks the run to end.
     pub stop: CancellationToken,
-    room: Mutex<RunRoom>,
+    room: Mutex<Rooms>,
     followers: Arc<Semaphore>,
 }
 
 /// Held by whoever follows a run.
 pub struct Follower {
     _place: OwnedSemaphorePermit,
-    _room: RunRoom,
+    _room: Rooms,
 }
 
 impl ActiveRun {
-    pub fn new(owner: Owner, person: Arc<Person>, log: ReplyLog, room: RunRoom) -> Self {
+    pub fn new(owner: Owner, allowance: Arc<Allowance>, log: ReplyLog, room: Rooms) -> Self {
         Self {
             owner,
-            person,
+            allowance,
             log: watch::Sender::new(log),
             stop: CancellationToken::new(),
             room: Mutex::new(room),
@@ -80,7 +61,7 @@ impl ActiveRun {
 
 /// What the registry itself knows of a run, so that it never asks the log.
 struct Held {
-    person: Arc<Person>,
+    allowance: Arc<Allowance>,
     /// Whoever follows a run keeps its log alive, so a deletion has to find it
     /// for as long.
     run: Weak<ActiveRun>,
@@ -132,7 +113,7 @@ impl Registry {
 
     pub fn insert(&self, key: RunKey, run: Arc<ActiveRun>) {
         let held = Held {
-            person: run.person.clone(),
+            allowance: run.allowance.clone(),
             run: Arc::downgrade(&run),
             kept: Some(run),
             finished: None,
@@ -169,22 +150,21 @@ impl Registry {
         open.map(|(key, _)| *key).collect()
     }
 
-    /// Takes a share of the memory, and of what this person may have of it.
-    /// Finished runs give way, the oldest first.
-    pub fn room(&self, person: &Person, bytes: usize) -> Result<RunRoom> {
-        let full = |kind| Error::from(kind).retry_after(5);
-        let own = person.run_bytes.take(bytes);
-        let own = own.ok_or_else(|| full(ErrorKind::RateLimit))?;
+    /// Takes memory for a run or a follower. Finished runs give way, the oldest
+    /// first.
+    pub fn room(&self, allowance: &Allowance, bytes: usize) -> Result<Rooms> {
         loop {
-            if let Some(shared) = self.memory.take(bytes) {
-                return Ok(RunRoom { own, shared });
-            }
+            let full = match Rooms::take(&allowance.run_bytes, &self.memory, bytes) {
+                Ok(rooms) => return Ok(rooms),
+                Err(Full::Own) => return Err(Full::Own.into()),
+                Err(full) => full,
+            };
             let mut runs = self.runs();
             let oldest = runs
                 .values_mut()
                 .filter(|held| held.kept.is_some() && held.finished.is_some())
                 .min_by_key(|held| held.finished);
-            oldest.ok_or_else(|| full(ErrorKind::Service))?.kept = None;
+            oldest.ok_or(full)?.kept = None;
         }
     }
 
@@ -196,14 +176,14 @@ impl Registry {
             .map_err(|_| Error::from(ErrorKind::RateLimit).retry_after(5))?;
         // It is sent a copy of the reply so far.
         let weight = run.log.borrow().weight();
-        let room = self.room(&run.person, weight)?;
+        let room = self.room(&run.allowance, weight)?;
         Ok(Follower {
             _place: place,
             _room: room,
         })
     }
 
-    /// The run is over. Its log stays for a while, if its person has room.
+    /// The run is over. Its log stays for a while, if its allowance has room.
     pub fn finish(&self, key: RunKey, run: &ActiveRun) {
         let weight = run.log.borrow().weight();
         run.shrink(weight);
@@ -213,7 +193,7 @@ impl Registry {
         }
         let mut finished: Vec<_> = runs
             .iter_mut()
-            .filter(|(_, held)| Arc::ptr_eq(&held.person, &run.person) && held.kept.is_some())
+            .filter(|(_, held)| Arc::ptr_eq(&held.allowance, &run.allowance) && held.kept.is_some())
             .filter_map(|(_, held)| Some((held.finished?, held)))
             .collect();
         finished.sort_unstable_by_key(|(finished, _)| *finished);
@@ -235,7 +215,7 @@ mod tests {
 
     fn hold(
         registry: &Registry,
-        person: &Arc<Person>,
+        allowance: &Arc<Allowance>,
         text: usize,
     ) -> Result<(RunKey, Arc<ActiveRun>)> {
         let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
@@ -245,9 +225,9 @@ mod tests {
         let key = (Uuid::new_v4(), Uuid::new_v4());
         let run = Arc::new(ActiveRun::new(
             Owner::alice(),
-            person.clone(),
+            allowance.clone(),
             log,
-            registry.room(person, text + MIB)?,
+            registry.room(allowance, text + MIB)?,
         ));
         registry.insert(key, run.clone());
         Ok((key, run))
@@ -255,33 +235,30 @@ mod tests {
 
     #[test]
     fn finished_runs_give_way_and_running_ones_do_not() {
-        let registry = Registry::with_memory(8 * MIB);
-        let person = Arc::<Person>::default();
-        let (first, run) = hold(&registry, &person, MIB).unwrap();
+        let registry = Registry::with_memory(12 * MIB);
+        let hold = || hold(&registry, &Arc::default(), MIB);
+        let (first, run) = hold().unwrap();
         registry.finish(first, &run);
         drop(run);
-        let running: Vec<_> = (0..3)
-            .map(|_| hold(&registry, &person, MIB).unwrap().0)
-            .collect();
-        assert!(registry.get(first).is_some());
-        let (last, _) = hold(&registry, &person, MIB).unwrap();
-        assert!(registry.get(first).is_none(), "the finished run gave way");
-        let refused = hold(&registry, &person, MIB).err().unwrap();
-        assert_eq!(refused.kind, ErrorKind::Service);
+        let mut running = Vec::new();
+        while registry.get(first).is_some() {
+            running.push(hold().unwrap().0);
+        }
+        assert_eq!(running.len(), 5, "then the finished run gave way");
+        assert_eq!(hold().err().unwrap().kind, ErrorKind::Service);
         assert!(running.iter().all(|key| registry.get(*key).is_some()));
         // What ends gives its memory back.
-        registry.remove(last);
-        assert!(hold(&registry, &person, MIB).is_ok());
+        registry.remove(running[0]);
+        assert!(hold().is_ok());
     }
 
     #[test]
-    fn a_person_keeps_their_newest_finished_runs() {
+    fn a_vault_keeps_its_newest_finished_runs() {
         let registry = Registry::default();
-        let (person, other) = (Arc::<Person>::default(), Arc::<Person>::default());
+        let (allowance, other) = (Arc::<Allowance>::default(), Arc::<Allowance>::default());
         let mut keys = Vec::new();
-        // Each is in another vault.
-        for person in [&other].into_iter().chain([&person; 20]) {
-            let (key, run) = hold(&registry, person, MIB).unwrap();
+        for allowance in [&other].into_iter().chain([&allowance; 20]) {
+            let (key, run) = hold(&registry, allowance, MIB).unwrap();
             registry.finish(key, &run);
             keys.push(key);
         }
@@ -289,16 +266,16 @@ mod tests {
             .iter()
             .map(|key| registry.get(*key).is_some())
             .collect();
-        assert!(kept[0], "another person's");
+        assert!(kept[0], "another vault's");
         let count = kept[1..].iter().filter(|kept| **kept).count();
         assert!((10..=16).contains(&count), "{count}");
         assert!(!kept[1] && kept[20]);
     }
 
     #[test]
-    fn one_person_cannot_fill_the_instance() {
+    fn one_vault_cannot_fill_the_instance() {
         let registry = Registry::with_memory(INSTANCE_BYTES);
-        let (thief, other) = (Person::default(), Person::default());
+        let (thief, other) = (Allowance::default(), Allowance::default());
         let mut taken = Vec::new();
         let refused = loop {
             match registry.room(&thief, 64 * MIB) {
@@ -337,11 +314,11 @@ mod tests {
 
     #[test]
     fn the_registry_and_a_log_never_wait_for_each_other() {
-        let registry = Arc::new(Registry::with_memory(4 * MIB));
-        let person = Arc::<Person>::default();
-        let (_, written) = hold(&registry, &person, MIB).unwrap();
-        let (other, run) = hold(&registry, &person, MIB).unwrap();
-        // Memory is full, so who asks to follow needs the registry. While that is
+        let registry = Arc::new(Registry::with_memory(8 * MIB));
+        let allowance = Arc::<Allowance>::default();
+        let (_, written) = hold(&registry, &allowance, MIB).unwrap();
+        let (other, run) = hold(&registry, &allowance, MIB).unwrap();
+        // Memory is as good as full, so who asks to follow needs the registry. While that is
         // busy, the log is written.
         let runs = registry.runs();
         let (follower, followed) = (registry.clone(), written.clone());

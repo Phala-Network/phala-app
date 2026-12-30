@@ -1,7 +1,7 @@
 //! One instance. `phala-chat-service <settings.json>`: the file is part of the
 //! measured compose, so that whoever checks the machine checks it too. From the
-//! environment, which its operator can change unseen, comes only
-//! `DATABASE_URL`.
+//! environment, which its operator can change unseen, come only the secrets
+//! `DATABASE_URL` and `SEARCH_KEY`, the key of the search provider.
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseList, ReleaseSource,
-    SourceProvenance, Timing,
+    Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, QuoteCheck, ReleaseList, ReleaseSource,
+    SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -29,7 +29,12 @@ struct Settings {
     /// The socket of dstack's guest agent.
     guest: String,
     source: SourceProvenance,
-    issuers: Vec<IssuerSettings>,
+    /// The API root of the gateway.
+    gateway: String,
+    /// Without one the service turns no speech into text.
+    transcription_model: Option<String>,
+    /// Without it no run may search the web.
+    search: Option<SearchSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// A throwaway machine: its database may be beside it, without TLS and a
@@ -56,17 +61,9 @@ enum Accepted {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct IssuerSettings {
-    kind: Kind,
-    identity: String,
-    gateway: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Kind {
-    Phala,
-    Redpill,
+struct SearchSettings {
+    /// How often a person may search in a day.
+    per_day: i32,
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -88,6 +85,7 @@ async fn main() -> ExitCode {
 }
 
 async fn serve() -> Result<(), Failure> {
+    chat_service::check_open_files()?;
     let path = std::env::args_os().nth(1);
     let settings = std::fs::read(path.ok_or("usage: phala-chat-service <settings.json>")?)?;
     let settings: Settings = serde_json::from_slice(&settings)?;
@@ -114,6 +112,16 @@ async fn serve() -> Result<(), Failure> {
             return Err("only a test machine names gateway releases itself".into());
         }
     };
+    let search = match settings.search {
+        Some(SearchSettings { per_day }) => Some(SearchConfig {
+            address: PROVIDER_ADDRESS.parse()?,
+            key: std::env::var("SEARCH_KEY")
+                .map_err(|_| "SEARCH_KEY is not set")?
+                .into(),
+            per_day,
+        }),
+        None => None,
+    };
     let origins = settings.origins.iter();
     let config = Config {
         instance: settings.instance,
@@ -122,27 +130,19 @@ async fn serve() -> Result<(), Failure> {
         source: settings.source,
         releases,
         quotes: QuoteCheck::Vendor,
-        issuers: settings
-            .issuers
+        gateway: settings.gateway.parse()?,
+        issuers: ISSUERS
             .into_iter()
-            .map(|issuer| {
-                Ok(IssuerConfig {
-                    kind: match issuer.kind {
-                        Kind::Phala => IssuerKind::Phala,
-                        Kind::Redpill => IssuerKind::Redpill,
-                    },
-                    identity: issuer.identity.parse()?,
-                    gateway: issuer.gateway.parse()?,
-                })
-            })
+            .map(|(kind, identity)| Ok((kind, identity.parse()?)))
             .collect::<Result<_, Failure>>()?,
+        transcription_model: settings.transcription_model,
+        search,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,
         timing: Timing::default(),
     };
-    let router = chat_service::start(config, database).await?;
+    let instance = chat_service::start(config, database).await?;
     let listener = TcpListener::bind(settings.listen).await?;
-    chat_service::serve(listener, router).await;
-    Ok(())
+    Ok(chat_service::serve(listener, instance).await?)
 }

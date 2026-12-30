@@ -4,17 +4,20 @@
 
 use std::borrow::Cow;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, value::RawValue};
+use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::allowances::{Allowance, Rooms};
+use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
-use crate::gateway::reply_request;
+use crate::gateway::ReplyRequest;
 use crate::registry::Registry;
 use crate::reply::ENTRY;
-use crate::store::RECORD_LIMIT;
+use crate::search::SEARCH_BYTES;
+use crate::store::{RECORD_LIMIT, RunKind};
 use crate::title;
 
 const MESSAGES: usize = 10_000;
@@ -30,11 +33,15 @@ const BASE_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunStart<'a> {
+    #[serde(default)]
+    kind: RunKind,
     model: String,
     #[serde(borrow)]
     messages: &'a RawValue,
     #[serde(default)]
     title: bool,
+    #[serde(default)]
+    search: bool,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
     store: Option<StoreIn>,
@@ -46,9 +53,20 @@ pub struct StoreIn {
     pub chat_id: Uuid,
     pub chat_key: SecretText,
     pub new_chat: Option<ChatKeyIn>,
+    /// Absent, the date stays as it is.
+    #[serde(default, deserialize_with = "present")]
+    pub delete_at: Option<Option<OffsetDateTime>>,
+    /// Up to here the client has read the chat's changes. A compaction has to say.
+    pub read_to: Option<i64>,
     pub reply: ReplyIn,
     #[serde(default)]
     pub records: Vec<RecordIn>,
+}
+
+fn present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<OffsetDateTime>>, D::Error> {
+    time::serde::rfc3339::option::deserialize(deserializer).map(Some)
 }
 
 /// Wiped when dropped.
@@ -91,11 +109,27 @@ pub struct RecordIn {
     pub ciphertext: Vec<u8>,
 }
 
+impl RunStart<'_> {
+    /// A compaction is always a record of its own, from a copy of the chat whose age
+    /// is known.
+    fn may_compact(&self) -> bool {
+        let stored = |store: &StoreIn| {
+            store.read_to.is_some() && store.reply.base_revision == 0 && !store.reply.append
+        };
+        !self.title
+            && !self.search
+            && self.parts.is_none()
+            && self.store.as_ref().is_none_or(stored)
+    }
+}
+
 /// What a start asks for, checked as far as that needs no database.
 pub struct Prepared {
+    pub kind: RunKind,
     pub model: String,
-    pub request: Zeroizing<Vec<u8>>,
+    pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
+    pub search: bool,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
     pub store: Option<StoreIn>,
@@ -126,6 +160,10 @@ pub fn prepare(
     {
         return Err(ErrorKind::TooLarge.into());
     }
+    let compaction = start.kind == RunKind::Compaction;
+    if compaction && !start.may_compact() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
@@ -148,10 +186,16 @@ pub fn prepare(
             return Err(ErrorKind::InvalidRequest.into());
         }
     }
+    if start.search {
+        room.grow(registry.room(allowance, SEARCH_BYTES)?);
+    }
+    let added = compaction.then(compaction::message);
     Ok(Prepared {
-        request: reply_request(&start.model, start.messages)?,
+        request: ReplyRequest::new(&start.model, start.messages, added),
+        kind: start.kind,
         model: start.model,
         title_prompt,
+        search: start.search,
         parts,
         store: start.store,
     })

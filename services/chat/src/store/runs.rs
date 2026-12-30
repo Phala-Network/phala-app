@@ -20,6 +20,17 @@ pub enum RunState {
     Interrupted,
 }
 
+/// What a run writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum RunKind {
+    #[default]
+    Reply,
+    /// A summary of earlier messages.
+    Compaction,
+}
+
 impl RunState {
     /// How the run ended, if it has.
     pub fn end(self) -> Option<EndState> {
@@ -47,6 +58,7 @@ impl From<EndState> for RunState {
 #[derive(Clone, Debug, Serialize, FromRow)]
 pub struct Run {
     pub id: Uuid,
+    pub kind: RunKind,
     pub instance: String,
     pub state: RunState,
     #[serde(with = "time::serde::timestamp::milliseconds")]
@@ -62,6 +74,7 @@ pub struct Run {
 /// A new run, or an id that must never start.
 pub struct NewRun<'a> {
     pub id: Uuid,
+    pub kind: RunKind,
     /// The chat and the reply record; none for a temporary chat.
     pub reply: Option<(Uuid, Uuid)>,
     pub instance: &'a str,
@@ -71,7 +84,7 @@ pub struct NewRun<'a> {
 
 /// A run whose instance stopped renewing its lease is over, also before the next
 /// change of its vault writes that down.
-const RUN: &str = "select id, instance, error, chat_id, record_id, created_at as started_at,
+const RUN: &str = "select id, kind, instance, error, chat_id, record_id, created_at as started_at,
     case when state = 'running' and lease_until < clock_timestamp() then 'interrupted' else state end as state
   from runs";
 
@@ -149,7 +162,21 @@ pub async fn renew_leases(
     .await?)
 }
 
-/// Which of these runs belong to a chat or a vault that was deleted.
+/// Whether an operator wants this instance to drain. If so, tells them how many
+/// runs it still has.
+pub async fn drains(pool: &PgPool, instance: &str, unfinished: Option<i32>) -> Result<bool> {
+    let marked = sqlx::query(
+        "update draining set unfinished = $2, seen_at = clock_timestamp() where instance = $1",
+    )
+    .bind(instance)
+    .bind(unfinished)
+    .execute(pool)
+    .await?;
+    Ok(marked.rows_affected() > 0)
+}
+
+/// Which of these runs belong to a chat or a vault that was deleted, or wrote a
+/// message that was erased.
 pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(Uuid, Uuid)>> {
     let (vaults, ids): (Vec<_>, Vec<_>) = runs.iter().copied().unzip();
     Ok(sqlx::query_as(
@@ -158,7 +185,7 @@ pub async fn deleted_runs(pool: &PgPool, runs: &[(Uuid, Uuid)]) -> Result<Vec<(U
          left join runs on runs.vault_id = held.vault_id and runs.id = held.id
          left join chats on chats.vault_id = runs.vault_id and chats.id = runs.chat_id
            and chats.deleted_at is null
-         where runs.id is null or (runs.chat_id is not null and chats.id is null)",
+         where runs.id is null or (runs.chat_id is not null and (chats.id is null or runs.record_id is null))",
     )
     .bind(vaults)
     .bind(ids)
@@ -205,13 +232,14 @@ impl Writer {
         .await?)
     }
 
-    /// Whether a reply is being written in this chat.
-    pub async fn is_busy(&mut self, chat: Uuid) -> Result<bool> {
+    /// Whether a run of this kind is active in this chat.
+    pub async fn is_busy(&mut self, chat: Uuid, kind: RunKind) -> Result<bool> {
         Ok(sqlx::query_scalar(
-            "select exists (select from runs where vault_id = $1 and chat_id = $2 and state = 'running')",
+            "select exists (select from runs where vault_id = $1 and chat_id = $2 and kind = $3 and state = 'running')",
         )
         .bind(self.vault)
         .bind(chat)
+        .bind(kind)
         .fetch_one(&mut *self.tx)
         .await?)
     }
@@ -220,9 +248,9 @@ impl Writer {
     pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
         let (chat, record) = run.reply.unzip();
         Ok(sqlx::query_as(
-            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at)
-             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end)
-             returning id, instance, state, created_at as started_at, error, chat_id, record_id",
+            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at, kind)
+             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end, $8)
+             returning id, kind, instance, state, created_at as started_at, error, chat_id, record_id",
         )
         .bind(self.vault)
         .bind(run.id)
@@ -231,6 +259,7 @@ impl Writer {
         .bind(run.instance)
         .bind(run.state)
         .bind(run.lease_seconds)
+        .bind(run.kind)
         .fetch_one(&mut *self.tx)
         .await?)
     }
@@ -284,6 +313,7 @@ mod tests {
         let mut writer = Writer::begin(&pool, vault).await.unwrap();
         let run = NewRun {
             id,
+            kind: RunKind::Reply,
             reply: None,
             instance: "here",
             state: RunState::Running,

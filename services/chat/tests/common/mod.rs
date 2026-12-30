@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{Path, Query, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -26,7 +26,7 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, ReleaseSource, SourceProvenance,
+    Config, GatewayRelease, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
     Timing,
 };
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -53,7 +53,19 @@ pub struct Calls {
     pub abandoned: usize,
     /// Requests to the gateway other than for its report.
     pub heard: usize,
+    pub recordings: Vec<Recording>,
+    /// What the search provider was asked.
+    pub searches: Vec<Value>,
     receipts: HashMap<String, Value>,
+}
+
+/// A form of `/v1/audio/transcriptions`, as a parser of forms reads it.
+#[derive(Debug, PartialEq)]
+pub struct Recording {
+    pub fields: Vec<(String, String)>,
+    pub file_name: String,
+    pub media_type: String,
+    pub content: Bytes,
 }
 
 /// What the gateway shows for itself.
@@ -65,6 +77,12 @@ pub struct Shown {
     pub not_after: u64,
     /// Answers with this nonce, whatever is asked.
     pub nonce: Option<String>,
+    /// The paths whose header it obeys.
+    pub obeys_header_at: Vec<&'static str>,
+    /// When it confirmed its list of model releases, in Unix seconds.
+    /// How long a report takes.
+    pub report_after: Duration,
+    pub list_verified_at: Option<u64>,
 }
 
 impl Shown {
@@ -75,13 +93,20 @@ impl Shown {
             names: 0,
             not_after: u64::MAX >> 11,
             nonce: None,
+            obeys_header_at: vec!["/v1/audio/transcriptions"],
+            list_verified_at: Some(now()),
+            report_after: Duration::ZERO,
         }
     }
 
     fn report(&self, nonce: &str) -> Value {
         let nonce = self.nonce.as_deref().unwrap_or(nonce);
-        self.machine
-            .report(nonce, &KEYS[self.names].1, self.not_after)
+        let mut report = self
+            .machine
+            .report(nonce, &KEYS[self.names].1, self.not_after);
+        report["service_capabilities"]["supported_multipart_constraint_endpoints"] =
+            json!(self.obeys_header_at);
+        report
     }
 }
 
@@ -133,7 +158,7 @@ impl axum::serve::Listener for Port {
 
 #[derive(Clone)]
 pub struct Upstream {
-    /// The issuers.
+    /// The issuers and the search provider.
     pub address: SocketAddr,
     pub gateway: SocketAddr,
     pub shown: Arc<Mutex<Shown>>,
@@ -142,7 +167,10 @@ pub struct Upstream {
 
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
-/// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text) and `poor` (no credit).
+/// `curious` (searches as often as it may, for the last message),
+/// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
+/// `poor` (no credit), `strayed` (its receipt names another model) and `untitled`
+/// (its titles have no receipt).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
     let issuers = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -155,18 +183,26 @@ pub async fn upstream() -> Upstream {
     };
     let router = Router::new()
         .route("/api/oauth/account", get(redpill_account))
-        .route("/private_ai/self", get(phala_self));
+        .route("/private_ai/self", get(phala_self))
+        .route("/search", post(web_search))
+        .with_state(upstream.clone());
     tokio::spawn(async move { axum::serve(issuers, router).await });
     let router = Router::new()
         .route("/v1/chat/completions", post(completions))
+        .route("/v1/audio/transcriptions", post(transcriptions))
         .route("/v1/aci/receipts/{id}", get(receipt))
         .route(
             "/v1/models",
-            get(async || Json(json!({ "data": [{ "id": "quick" }] }))),
+            get(async || {
+                let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
+                let ids = ["Quick", "optional", "slow", "unlisted"];
+                Json(json!({ "data": ids.map(entry) }))
+            }),
         )
         .layer(middleware::from_fn_with_state(upstream.clone(), hear))
         .route("/v1/aci/attestation", get(attestation))
-        .layer(axum::extract::DefaultBodyLimit::disable())
+        .route("/v1/accepted-releases", get(accepted_releases))
+        .layer(DefaultBodyLimit::disable())
         .with_state(upstream.clone());
     let port = Port(gateway, upstream.shown.clone());
     tokio::spawn(async move { axum::serve(port, router).await });
@@ -188,7 +224,35 @@ async fn attestation(
     headers: HeaderMap,
 ) -> Json<Value> {
     assert!(!headers.contains_key(header::AUTHORIZATION));
+    let report_after = upstream.shown.lock().unwrap().report_after;
+    tokio::time::sleep(report_after).await;
     Json(upstream.shown.lock().unwrap().report(&query["nonce"]))
+}
+
+/// The list that the gateway holds its models to. It names `optional`, but does
+/// not enforce anything for it, and says nothing of `unlisted`.
+async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
+    let scripts = [
+        "QUICK", "slow", "endless", "flood", "curious", "noisy", "broken", "poor", "untitled",
+        "strayed",
+    ];
+    let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
+    let finishing = reasons.map(|reason| format!("finish:{reason}"));
+    Json(json!({
+        "sha256": "00",
+        "sequence": 7,
+        "verified_at": upstream.shown.lock().unwrap().list_verified_at,
+        "list": {
+            "schema": "accepted-releases/v1",
+            "sequence": 7,
+            "workloads": {
+                "scripts": { "models": scripts, "enforce": true, "releases": [] },
+                "others": { "models": finishing, "enforce": true, "releases": [] },
+                "sound": { "models": ["quick", "speech"], "enforce": true, "releases": [] },
+                "loose": { "models": ["optional"], "enforce": false, "releases": [] },
+            },
+        },
+    }))
 }
 
 fn user(headers: &HeaderMap) -> Option<String> {
@@ -209,7 +273,7 @@ async fn phala_self(headers: HeaderMap) -> Response {
             Json(json!({ "user": { "id": user }, "client_id": null })).into_response()
         }
         Some(user) if user == "nameless" => {
-            Json(json!({ "user": { "username": user }, "client_id": "chat" })).into_response()
+            Json(json!({ "user": { "username": user } })).into_response()
         }
         Some(user) => Json(json!({ "user": { "id": user }, "client_id": "chat" })).into_response(),
         None => StatusCode::UNAUTHORIZED.into_response(),
@@ -234,15 +298,139 @@ impl Drop for Watch {
     }
 }
 
+impl Upstream {
+    /// Of `strayed` it says that another model answered.
+    fn issue_receipt(
+        &self,
+        id: String,
+        model: &str,
+        sent: impl AsRef<[u8]>,
+        received: impl AsRef<[u8]>,
+    ) {
+        let nonce = "00".repeat(32);
+        let keyset = self.shown.lock().unwrap().report(&nonce)["workload_keyset_digest"].clone();
+        let named = |hash: &[u8]| format!("sha256:{}", hex::encode(hash));
+        let served = if model == "strayed" { "quick" } else { model };
+        let receipt = json!({
+            "workload_keyset_digest": keyset,
+            "model": model,
+            "receipt_id": id,
+            "event_log": [
+                { "type": "request.received", "body_hash": named(sent.as_ref()) },
+                { "type": "route.selected", "target_route_id": format!("stand-in:{served}") },
+                { "type": "upstream.verified", "result": "verified", "required": true,
+                  "model_id": "script", "session_id": "00".repeat(32) },
+                { "type": "response.returned", "body_hash": named(received.as_ref()) },
+            ],
+        });
+        self.calls.lock().unwrap().receipts.insert(id, receipt);
+    }
+}
+
+async fn transcriptions(
+    State(upstream): State<Upstream>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    assert_eq!(headers["x-aci-provider"], r#"{"aci_verified":true}"#);
+    let mut request = Request::new(Body::from(body.clone()));
+    *request.headers_mut() = headers;
+    DefaultBodyLimit::disable().apply(&mut request);
+    let mut form = Multipart::from_request(request, &()).await.unwrap();
+    let mut fields = Vec::new();
+    let mut model = String::new();
+    while let Some(field) = form.next_field().await.unwrap() {
+        let name = field.name().unwrap().to_owned();
+        if name != "file" {
+            fields.push((name, field.text().await.unwrap()));
+            continue;
+        }
+        let recording = Recording {
+            fields: std::mem::take(&mut fields),
+            file_name: field.file_name().unwrap().to_owned(),
+            media_type: field.content_type().unwrap().to_owned(),
+            content: field.bytes().await.unwrap(),
+        };
+        model = recording.fields[0].1.clone();
+        upstream.calls.lock().unwrap().recordings.push(recording);
+    }
+    assert!(fields.is_empty(), "the file comes last");
+    let answer =
+        json!({ "text": "A planted sentence.", "usage": { "type": "duration", "seconds": 3 } });
+    let answer = answer.to_string();
+    let id = Uuid::new_v4().to_string();
+    upstream.issue_receipt(
+        id.clone(),
+        &model,
+        Sha256::digest(&body),
+        Sha256::digest(&answer),
+    );
+    ([("x-receipt-id", id)], answer).into_response()
+}
+
+/// The call of a model that wants to search for the last message of the user, in
+/// pieces. None if it is offered no search.
+fn search_call(request: &Value) -> Option<[Value; 3]> {
+    assert_eq!(
+        request["tools"][0]["function"]["name"].as_str()?,
+        "web_search"
+    );
+    assert_eq!(request["parallel_tool_calls"], false);
+    let messages = request["messages"].as_array()?;
+    let user = messages.iter().rfind(|message| message["role"] == "user")?;
+    let arguments = json!({ "query": user["content"] }).to_string();
+    let (first, second) = arguments.split_at(5);
+    let id = format!("call-{}", messages.len());
+    let function = json!({ "name": "web_search", "arguments": "" });
+    Some([
+        json!({ "index": 0, "id": id, "type": "function", "function": function }),
+        json!({ "index": 0, "function": { "arguments": first } }),
+        json!({ "index": 0, "function": { "arguments": second } }),
+    ])
+}
+
+/// The search provider. It is out of order for `offline` and never answers `hang`.
+async fn web_search(
+    State(upstream): State<Upstream>,
+    headers: HeaderMap,
+    Json(asked): Json<Value>,
+) -> Response {
+    assert_eq!(headers["x-api-key"], "search-key");
+    let query = asked["query"].as_str().unwrap().to_owned();
+    upstream.calls.lock().unwrap().searches.push(asked);
+    match query.as_str() {
+        "offline" => return (StatusCode::PAYMENT_REQUIRED, "PLANTED").into_response(),
+        "hang" => std::future::pending().await,
+        _ => {}
+    }
+    Json(json!({ "results": [
+        { "url": "https://example.com/tides", "title": "Tide tables", "text": "High at noon.",
+          "publishedDate": "2026-12-29T00:00:00.000Z", "author": "somebody" },
+        { "url": "javascript:alert(1)", "title": "A trap", "text": "PLANTED" },
+        { "url": "https://example.org/harbour", "title": "h".repeat(400), "text": "x".repeat(5000),
+          "publishedDate": "yesterday" },
+    ]}))
+    .into_response()
+}
+
 async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(request["provider"]["aci_verified"], true);
+    let cache_key = request["prompt_cache_key"].as_str().unwrap();
+    assert!(cache_key.len() >= 32);
+    let model = request["model"].as_str().unwrap().to_owned();
     if request["stream"] != true {
         let answer = json!({ "choices": [{ "message": { "content": "\nA planted title\n" } }] });
-        return Json(answer).into_response();
+        let answer = answer.to_string();
+        if model == "untitled" {
+            return answer.into_response();
+        }
+        let id = Uuid::new_v4().to_string();
+        let hashes = (Sha256::digest(&body), Sha256::digest(&answer));
+        upstream.issue_receipt(id.clone(), &model, hashes.0, hashes.1);
+        return ([("x-receipt-id", id)], answer).into_response();
     }
-    let model = request["model"].as_str().unwrap().to_owned();
-    upstream.calls.lock().unwrap().replies.push(request);
+    upstream.calls.lock().unwrap().replies.push(request.clone());
     if model == "poor" {
         let error = json!({ "error": { "message": "PLANTED upstream text", "code": "insufficient_quota" } });
         return (StatusCode::PAYMENT_REQUIRED, Json(error)).into_response();
@@ -265,11 +453,19 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
                 yield Bytes::from(vec![b'x'; 64 * 1024]);
             }
         }
-        let (words, pace) = match model.as_str() {
+        let mut reason = model.strip_prefix("finish:").unwrap_or("stop");
+        let (mut words, pace) = match model.as_str() {
             "slow" => (100, 20),
             "endless" => (usize::MAX, 20),
             _ => (5, 1),
         };
+        if model == "curious" && let Some(call) = search_call(&request) {
+            yield event(delta(json!({ "content": "Let me look. " })));
+            for piece in call {
+                yield event(delta(json!({ "tool_calls": [piece] })));
+            }
+            (words, reason) = (0, "tool_calls");
+        }
         for word in 0..words {
             tokio::time::sleep(Duration::from_millis(pace)).await;
             let text = if model == "noisy" {
@@ -282,20 +478,11 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         if model == "broken" {
             yield event(json!({ "error": { "message": "PLANTED upstream text", "code": "internal" } }));
         } else {
-            let reason = model.strip_prefix("finish:").unwrap_or("stop");
             yield event(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }));
             yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
         }
         hash.update("data: [DONE]\n\n");
-        let keyset = upstream.shown.lock().unwrap().report(&"00".repeat(32))["workload_keyset_digest"].clone();
-        upstream.calls.lock().unwrap().receipts.insert(receipt_id.clone(), json!({
-            "workload_keyset_digest": keyset,
-            "receipt_id": receipt_id,
-            "event_log": [
-                { "type": "request.received", "body_hash": format!("sha256:{}", hex::encode(Sha256::digest(&body))) },
-                { "type": "response.returned", "body_hash": format!("sha256:{}", hex::encode(hash.finalize())) },
-            ],
-        }));
+        upstream.issue_receipt(receipt_id, &model, Sha256::digest(&body), hash.finalize());
         watch.1 = true;
         yield Bytes::from_static(b"data: [DONE]\n\n");
     };
@@ -332,8 +519,8 @@ pub async fn serve(
     database: PgConnectOptions,
 ) -> SocketAddr {
     let address = listener.local_addr().unwrap();
-    let router = chat_service::start(config, database).await.unwrap();
-    tokio::spawn(chat_service::serve(listener, router));
+    let instance = chat_service::start(config, database).await.unwrap();
+    tokio::spawn(chat_service::serve(listener, instance));
     address
 }
 
@@ -343,7 +530,6 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             .parse()
             .unwrap()
     };
-    let gateway = format!("https://{}/v1", upstream.gateway);
     let release = |key| GatewayRelease::parse(&measurements(key)).unwrap();
     Config {
         instance: format!("http://{address}"),
@@ -356,18 +542,17 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
         },
         releases: ReleaseSource::Fixed((0..2).map(release).collect()),
         quotes: QuoteCheck::Unsigned,
+        gateway: format!("https://{}/v1", upstream.gateway).parse().unwrap(),
         issuers: vec![
-            IssuerConfig {
-                kind: IssuerKind::Redpill,
-                identity: url("/api/oauth/account"),
-                gateway: gateway.parse().unwrap(),
-            },
-            IssuerConfig {
-                kind: IssuerKind::Phala,
-                identity: url("/private_ai/self"),
-                gateway: gateway.parse().unwrap(),
-            },
+            (IssuerKind::Redpill, url("/api/oauth/account")),
+            (IssuerKind::Phala, url("/private_ai/self")),
         ],
+        transcription_model: Some("speech".into()),
+        search: Some(SearchConfig {
+            address: url("/search"),
+            key: "search-key".to_owned().into(),
+            per_day: 50,
+        }),
         origins: Vec::new(),
         timing,
     }
@@ -576,6 +761,11 @@ impl Device {
         body: &[u8],
         date: SystemTime,
     ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+        self.seal_message(&self.message(method, path, body, date))
+            .await
+    }
+
+    fn message(&self, method: &str, path: &str, body: &[u8], date: SystemTime) -> bhttp::Message {
         let mut message = bhttp::Message::request(
             method.into(),
             b"https".to_vec(),
@@ -594,7 +784,16 @@ impl Device {
             message.put_header("x-access-secret", BASE64.encode(secret));
         }
         message.write_content(body);
-        self.seal_message(&message).await
+        message
+    }
+
+    /// Has this recording transcribed.
+    pub async fn transcribe(&self, query: &str, media_type: &str, recording: &[u8]) -> Answer {
+        let path = format!("/v1/transcriptions{query}");
+        let mut message = self.message("POST", &path, recording, SystemTime::now());
+        message.put_header("content-type", media_type);
+        let (sealed, request) = self.seal_message(&message).await;
+        Self::open(self.post(sealed).await, &request).await
     }
 
     pub async fn seal_message(
@@ -664,6 +863,16 @@ impl Device {
 
     pub async fn put(&self, path: &str, body: &Value) -> Answer {
         self.send("PUT", path, body.to_string().as_bytes()).await
+    }
+
+    /// Starts a run, or asks for one that was started.
+    pub async fn put_run(&self, run: Uuid, start: &Value) -> Answer {
+        self.put(&format!("/v1/runs/{run}"), start).await
+    }
+
+    pub async fn cancel(&self, run: Uuid) -> Answer {
+        let path = format!("/v1/runs/{run}/cancel");
+        self.send("POST", &path, b"").await
     }
 
     /// Makes its vault, whose wraps only need the right form here.
@@ -896,6 +1105,12 @@ pub fn text_of(reply: &Value) -> String {
         .filter(|part| part["type"] == "text")
         .map(|part| part["text"].as_str().unwrap())
         .collect()
+}
+
+/// In Unix seconds.
+pub fn now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_secs()
 }
 
 pub fn words(count: usize) -> String {

@@ -12,9 +12,7 @@ use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 use crate::error::{ErrorKind, Result};
-use crate::gateway::{Gateway, read};
-use crate::link::{Link, QuoteCheck};
-use crate::releases::Releases;
+use crate::gateway::read;
 
 const CACHE_TIME: Duration = Duration::from_secs(300);
 const ANSWER_LIMIT: usize = 64 * 1024;
@@ -22,6 +20,18 @@ const CACHE_SIZE: u64 = 100_000;
 /// Anybody may show a credential that nobody knows.
 const ASKED_AT_ONCE: usize = 64;
 const ASK_TIME: Duration = Duration::from_secs(10);
+
+/// Every issuer, and where it says who a credential belongs to.
+pub const ISSUERS: [(IssuerKind, &str); 2] = [
+    (
+        IssuerKind::Phala,
+        "https://cloud-api.phala.com/api/v1/private_ai/self",
+    ),
+    (
+        IssuerKind::Redpill,
+        "https://service.redpill.ai/api/oauth/account",
+    ),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssuerKind {
@@ -38,18 +48,9 @@ impl IssuerKind {
     }
 }
 
-pub struct IssuerConfig {
-    pub kind: IssuerKind,
-    /// Where the issuer says who a credential belongs to.
-    pub identity: Url,
-    /// The API root of the gateway that takes this issuer's credentials, over
-    /// `https`.
-    pub gateway: Url,
-}
-
 pub struct Issuer {
-    config: IssuerConfig,
-    pub gateway: Gateway,
+    kind: IssuerKind,
+    identity: Url,
     http: reqwest::Client,
     subjects: Cache<[u8; 32], Arc<str>>,
     asking: Semaphore,
@@ -73,28 +74,21 @@ struct PhalaUser {
 }
 
 impl Issuer {
-    /// None if the gateway's address cannot be checked.
-    pub fn new(
-        config: IssuerConfig,
-        http: reqwest::Client,
-        releases: Releases,
-        quotes: QuoteCheck,
-    ) -> Option<Self> {
-        let link = Link::new(config.gateway.clone(), releases, quotes)?;
-        Some(Self {
-            gateway: Gateway::new(link),
-            config,
+    pub fn new(kind: IssuerKind, identity: Url, http: reqwest::Client) -> Self {
+        Self {
+            kind,
+            identity,
             http,
             subjects: Cache::builder()
                 .time_to_live(CACHE_TIME)
                 .max_capacity(CACHE_SIZE)
                 .build(),
             asking: Semaphore::new(ASKED_AT_ONCE),
-        })
+        }
     }
 
     pub fn name(&self) -> &'static str {
-        self.config.kind.name()
+        self.kind.name()
     }
 
     /// The stable user id behind a credential. Requests that come at once ask once.
@@ -112,7 +106,7 @@ impl Issuer {
             .map_err(|_| ErrorKind::Service)?;
         let response = self
             .http
-            .get(self.config.identity.clone())
+            .get(self.identity.clone())
             .bearer_auth(credential)
             .timeout(ASK_TIME)
             .send()
@@ -127,7 +121,8 @@ impl Issuer {
             _ => return Err(ErrorKind::Service),
         }
         let answer = read(response, ANSWER_LIMIT).await?;
-        let subject = match self.config.kind {
+        let mut made_by_hand = false;
+        let subject = match self.kind {
             IssuerKind::Redpill => {
                 let account: RedpillAccount =
                     serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
@@ -136,18 +131,19 @@ impl Issuer {
             IssuerKind::Phala => {
                 let answer: PhalaSelf =
                     serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
-                // A key made by hand may be shared, and would open its maker's
-                // chats. This guards against mistakes only: a client names itself.
-                if answer.client_id.is_none() {
-                    return Err(ErrorKind::Forbidden);
-                }
+                made_by_hand = answer.client_id.is_none();
                 answer.user.id
             }
         };
         let Some(subject) = subject.filter(|subject| !subject.is_empty()) else {
             tracing::error!(issuer = self.name(), "an answer without a stable user id");
-            return Err(ErrorKind::Forbidden);
+            return Err(ErrorKind::AccountUnsupported);
         };
+        // A key made by hand may be shared, and would open its maker's chats.
+        // This guards against mistakes only: a client names itself.
+        if made_by_hand {
+            return Err(ErrorKind::Forbidden);
+        }
         Ok(subject.into())
     }
 }

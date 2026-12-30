@@ -134,10 +134,18 @@ author_pushes() {
     "$read_entries" targets >>"$work/log" 2>&1 || fail "an entry is not understood"
 }
 
+# passes <yes or no> <what it is> <entry>: whether the check lets app_compose.json through.
+passes() {
+    local answer=no
+    jq -n --arg hash "$(sha256sum <"$work/app_compose.json" | cut -d' ' -f1)" '{app: {compose_hash: $hash}}' >"$work/$3.json"
+    if "$here/check-compose.sh" "$work/$3.json" "$work/app_compose.json" >>"$work/log" 2>&1; then answer=yes; fi
+    [ "$answer" = "$1" ] || fail "$2 passes: $answer"
+    echo "ok   $2 passes: $1"
+}
+
 # compose_is <yes or no> <what it is> [sed command]: whether the check lets a compose
 # through, after the change that the command makes to a good one.
 compose_is() {
-    local answer=no
     sed "${3:-}" <<'END' | jq -Rs '{docker_compose_file: .}' >"$work/app_compose.json"
 services:
   gateway:
@@ -159,10 +167,17 @@ configs:
         }
       }
 END
-    jq -n --arg hash "$(sha256sum <"$work/app_compose.json" | cut -d' ' -f1)" '{app: {compose_hash: $hash}}' >"$work/entry.json"
-    if "$here/check-compose.sh" "$work/entry.json" "$work/app_compose.json" >>"$work/log" 2>&1; then answer=yes; fi
-    [ "$answer" = "$1" ] || fail "$2 passes: $answer"
-    echo "ok   $2 passes: $1"
+    passes "$1" "$2" gateway-entry
+}
+
+# chat_compose_is <yes or no> <what it is> [jq command]: the same for the chat service.
+chat_compose_is() {
+    jq -n '{
+        manifest_version: "3",
+        requirements: {ephemeral_data_disk: true},
+        docker_compose_file: "services: {chat: {image: chat}}\nconfigs: {settings: {content: text}}"
+    } | '"${3:-.}" >"$work/app_compose.json"
+    passes "$1" "$2" chat-entry
 }
 
 step "What a script can tell of a gateway's compose"
@@ -171,6 +186,12 @@ compose_is no "another list of models" 's/confidential-models/other/'
 compose_is no "no list of models" 's/accepted_releases/other/'
 compose_is no "a value of the operator in a config" 's/"price": .*/"price": "${TOKEN}",/'
 compose_is no "a value of the operator in an image name" 's/image: .*/image: ${TOKEN}/'
+
+step "What it can tell of the chat service's"
+chat_compose_is yes "one that starts with an empty disk"
+chat_compose_is no "one that keeps the disk" 'del(.requirements)'
+chat_compose_is no "one that says so" '.requirements.ephemeral_data_disk = false'
+chat_compose_is no "an older manifest version" '.manifest_version = 2'
 
 step "Three holders, two of whom must sign"
 git init -q --bare --initial-branch=main "$work/origin"

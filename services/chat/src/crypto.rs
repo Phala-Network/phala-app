@@ -6,7 +6,9 @@ use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
 };
+use hkdf::Hkdf;
 use serde::Serialize;
+use sha2::Sha256;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -55,6 +57,16 @@ pub struct ChatKey(Zeroizing<[u8; 32]>);
 impl ChatKey {
     pub fn new(key: Zeroizing<[u8; 32]>) -> Self {
         Self(key)
+    }
+
+    /// What the gateway is told so that it finds the model's cache of this chat. It
+    /// says nothing of the key, nor of any id.
+    pub fn cache_key(&self) -> String {
+        let mut name = [0; 16];
+        Hkdf::<Sha256>::new(None, &self.0[..])
+            .expand(b"phala-chat prompt cache v1", &mut name)
+            .expect("16 bytes are not too many");
+        hex::encode(name)
     }
 
     pub fn seal(&self, place: RecordPlace, content: &[u8]) -> Vec<u8> {

@@ -24,9 +24,9 @@ The holders sign at least every 16 days, even if nothing changes. That is the pr
 It can add, change or sign no release: that takes two holders. It can decide which signed list is shown as the newest:
 
 - **To a client that has seen the list before:** nothing older than that, as each client keeps the highest version of targets that it accepted. The key can hold back news, such as a withdrawal, until the list the client has expires: at most 30 days after the holders signed it.
-- **To a client that has seen none** (a new device, or a service that lost its state): any earlier list that the holders signed and that has not expired. A release withdrawn in the last 30 days can so be accepted again.
+- **To a client that has seen none** (a new device, or the service after each start of its machine): any earlier list that the holders signed and that has not expired. A release withdrawn in the last 30 days can so be accepted again.
 
-The key signs snapshot and timestamp, because tuf-on-ci has one key for both. Without the key, whoever controls the network can only keep a client on what it has, for at most 3 days.
+The key signs snapshot and timestamp, because tuf-on-ci has one key for both. Without the key, whoever controls the network can only keep a client on what it has, for at most 3 days. The service has nothing after each start of its machine: whoever blocks the list then stops chat, and whoever controls the list's host can show it an earlier list as long as that one's timestamp is in date, up to 3 days.
 
 Expiry is judged by the client's clock. The host cannot set the clock of the service back, as long as its compose keeps `secure_time` on (SPEC §6).
 
@@ -37,7 +37,7 @@ Two rules follow for the holders:
 - **What two have signed counts as published.** A thief can show it even if it was never merged. So holders do not drop such a signing event. They merge it and correct it with the next one.
 - **No version number is used twice.** tuf-on-ci counts from what is on `main`, so the event after a dropped one gets the same number for other entries, and clients cannot tell which is newer. If it did happen, nothing is signed until the dropped version has expired, or the next events raise the number above it at once.
 
-A client whose file `accepted-version` is damaged reads no list: it no longer knows what it accepted. Nobody repairs the file by hand. The service gets a new, empty disk and is then a client that has seen no list, as above. So first compare the version of targets that is published with the one another instance or a holder has.
+A client whose file `accepted-version` is damaged reads no list: it no longer knows what it accepted. Nobody repairs the file by hand. The machine of the service is started again, which empties its disk, and the service is then a client that has seen no list, as above. So first compare the version of targets that is published with the one another instance or a holder has.
 
 ## Setting it up
 
@@ -103,6 +103,8 @@ If the hash differs, something else changed too: compare the two files with `jq 
 - `pre_launch_script` and `init_script` are empty or the same as before, nothing gives a shell, and `local_key_provider_enabled` is false.
 
 `check-compose.sh targets/gateway-<name>.json composes/gateway-<name>.json` tests the hash, the first rule and the third. The others need a reader.
+
+**An update of the chat service must not inherit anything from an earlier one.** The disk of a machine outlives an update, and the hash covers only what the compose says now. So a holder signs a release of this service only if its `app_compose.json` has `requirements.ephemeral_data_disk` set to `true` and `manifest_version` `"3"`, without which an older dstack would ignore the first. The same script refuses a `chat-<name>.json` that lacks either.
 
 **Whose keys it gets.** `app_id` decides which keys the KMS gives a machine, and so who else can have them. It is the address of a contract, whose owner decides which compose hashes get those keys. Anybody can register a contract, and a hostile one answers every question below as a holder hopes. So the holders treat an `app_id` like the key of a new holder: before the first entry that has it, each hears it from the owner of the app, in person or on video and not through the author, and writes it down. The same goes for the owner's address and for the KMS's contract. A new one of the three starts this again.
 

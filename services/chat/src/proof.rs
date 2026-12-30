@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::guest::{Guest, GuestError};
-use crate::now_ms;
+use crate::now;
 
 const HOUR: u64 = 60 * 60;
 /// How long a client may rely on one report, at least.
@@ -43,7 +43,7 @@ impl Proof {
 
     /// The same for an hour, so that its digest is too.
     fn keyset(&self) -> WorkloadKeyset {
-        let hour = now_ms().unsigned_abs() / 1000 / HOUR;
+        let hour = now() / HOUR;
         WorkloadKeyset {
             subject: None,
             not_after: (hour + 1 + KEYSET_HOURS) * HOUR,

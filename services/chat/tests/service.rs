@@ -477,6 +477,8 @@ async fn deleting_a_chat_stops_its_run_on_another_instance(pool: PgPool) {
     let chat = ChatOnDevice::new(&device);
     let (run, _, start) = chat.first_run("endless", "Hello");
     device.put(&format!("/v1/runs/{run}"), &start).await;
+    // The model is being called.
+    device.follow(run, 0).await.event().await.unwrap();
     let deleted = other
         .send("DELETE", &format!("/v1/chats/{}", chat.id), b"")
         .await;
@@ -538,6 +540,8 @@ async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("endless", "Hello");
     device.put(&format!("/v1/runs/{run}"), &start).await;
+    // The model is being called.
+    device.follow(run, 0).await.event().await.unwrap();
     // As after a pause of the whole machine. A device may write from now on.
     let revision: i64 = sqlx::query_scalar(
         "with expired as (update runs set lease_until = now() - interval '1 second')

@@ -5,6 +5,7 @@ on:
   pull_request:
     paths: &paths
       - .github/workflows/phone-host.yml
+      - apps/desktop/ext/pdf-text/**
       - apps/desktop/ext/phone-host/**
       - services/chat/fixtures/sealed.json
   push:
@@ -37,16 +38,24 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/ext/phone-host/target
-          key: phone-host-test-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          key: phone-host-test-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/ext/pdf-text/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features mock-service -- -D warnings
       - run: cargo test --locked --features mock-service
+      - name: PDF text
+        working-directory: apps/desktop/ext/pdf-text
+        env:
+          CARGO_TARGET_DIR: ../phone-host/target/pdf-text
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with: { version: v0.10.0 }
       - name: Type check
         run: |
           # NSH takes only files inside an app's directory.
-          cp channel.ts probe/
+          cp channel.ts files.ts probe/
           nsh check probe
       - name: No proxy crate, and no mock without its feature
         run: |
@@ -81,7 +90,7 @@ jobs:
         run: cargo build --locked --example mock-service --features mock-service
       - name: Package the probe app
         run: |
-          cp channel.ts probe/
+          cp channel.ts files.ts probe/
           rm -f ~/.android/debug.keystore
           nsh package probe --target android --abi x86_64 --out "$RUNNER_TEMP/apk"
           cp "$(find "$RUNNER_TEMP/apk" -name '*.apk')" "$RUNNER_TEMP/probe.apk"
@@ -101,3 +110,29 @@ jobs:
           profile: pixel_6
           working-directory: apps/desktop/ext/phone-host
           script: node probe/drive.mjs "$RUNNER_TEMP/probe.apk" target/debug/examples/mock-service
+
+  # What real phones run. The emulator above has the machine's own processor type.
+  android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.nsh/builds
+          key: phone-host-arm64-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock') }}
+          restore-keys: phone-host-arm64-
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.10.0, components: android }
+      - name: Android SDK and Rust target
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" < <(yes) > /dev/null
+          rustup target add aarch64-linux-android
+      - name: Package the probe app
+        run: |
+          cp channel.ts files.ts probe/
+          nsh package probe --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk"
+          unzip -lv "$(find "$RUNNER_TEMP/apk" -name '*.apk')" | grep -E 'lib/|files$'

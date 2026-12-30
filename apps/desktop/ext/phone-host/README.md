@@ -9,6 +9,8 @@ Shell module (`import { … } from "phone-host"`). It has no proxy code.
 | `channel.rs` | Seals each request to a verified service and opens the answer as it streams | `ohttp`, `bhttp`; behaves as private-ai-gateway's TypeScript client |
 | `attest.rs` | The seam for the shared attestation verifier | — |
 | `records.rs` | Seals records and images as `services/chat/openapi.yaml` says | `chacha20poly1305` |
+| `files.rs` | Offers an export in the phone's share sheet; reads the text of a PDF | `nsh-extra` (`share`), `../pdf-text` |
+| `files.ts` | Gives the share sheet the shape the shared UI expects (`SaveFile`) | — |
 | `channel.ts` | Gives the channel the shape the shared UI expects (`SealedChannel`) | — |
 
 Rules:
@@ -21,6 +23,11 @@ Rules:
   every service is refused. The shared verifier is not linked yet.
 - A request that may have run is not sent again. A lost answer is `incomplete`,
   and the UI follows the run from where it was.
+- An export is written to the app's private cache and deleted when the sheet
+  closes. Android does not say when the chosen app has read the file, so there it
+  is deleted at the next start. Errors and logs never name it.
+
+An app that uses the module needs `"share": true` if it declares capabilities.
 
 The `mock-service` feature adds a stand-in service with test hardware. It must
 never be in an app for users.

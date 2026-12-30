@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 
 pub mod attest;
 pub mod channel;
+mod files;
 #[cfg(feature = "mock-service")]
 pub mod probe;
 pub mod records;
@@ -16,6 +17,7 @@ mod native;
 #[native_module("phone-host")]
 fn module(registry: &mut Registry) {
     registry
+        .module::<files::PhoneFiles>()
         .module::<native::PhoneKey>()
         .class::<native::PhoneChannel>()
         .class::<native::PhoneRequest>();

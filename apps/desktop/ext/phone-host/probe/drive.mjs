@@ -44,6 +44,17 @@ function launch() {
   steps = [];
   shell(`monkey -p ${APP} -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1`);
 }
+/** The exports kept on the phone, as paths under their folder. */
+const exports = () => shell(`cd /data/data/${APP}/cache && find . -path '*/exports/*' -type f`).split("\n").filter(Boolean);
+const screen = () => shell("uiautomator dump /data/local/tmp/screen.xml > /dev/null && cat /data/local/tmp/screen.xml");
+/** Waits until the phone shows its share sheet for this export of the probe. */
+async function shareSheet(name) {
+  await until((found) => found.step === "sharing" && found.file === name);
+  for (const end = Date.now() + 20_000; Date.now() < end; await sleep(300)) {
+    if (/mCurrentFocus=.*(Chooser|Resolver)/.test(shell("dumpsys window | grep mCurrentFocus"))) return sleep(1500);
+  }
+  throw new Error(`no share sheet: ${shell("dumpsys window | grep mCurrentFocus")}`);
+}
 const kill = () => shell(`am force-stop ${APP}`);
 
 async function test(name, work) {
@@ -103,7 +114,38 @@ try {
     const long = await step("long");
     assert.deepEqual([long.ok, long.state, long.whole], [true, "done", true]);
     assert.ok(long.length > 400_000);
-    await step("done");
+
+    assert.deepEqual([(await step("pdf")).right, (await step("notPdf")).error], [true, "unreadable"]);
+    assert.equal((await step("badName")).ok, false);
+
+    await shareSheet("closed");
+    const [offered, ...others] = exports();
+    assert.deepEqual(others, []);
+    assert.match(offered, /\/private 计划\.md$/);
+    shell("input keyevent KEYCODE_BACK");
+    assert.equal((await step("closed")).ok, true);
+    assert.deepEqual(exports(), []);
+
+    await shareSheet("shared");
+    const apps = [...screen().matchAll(/<node [^>]*resource-id="[^"]*:id\/text1"[^>]*>/g)].map(([node]) => ({
+      name: /text="([^"]*)"/.exec(node)[1], bounds: /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number),
+    }));
+    console.log(`  offered to: ${apps.map(({ name }) => name).join(", ")}`);
+    assert.ok(apps.length > 0, screen());
+    const [left, top, right, bottom] = apps[0].bounds;
+    shell(`input tap ${(left + right) / 2 | 0} ${(top + bottom) / 2 | 0}`);
+    assert.equal((await step("shared")).ok, true);
+    // The chosen app may not have read it yet.
+    assert.equal(exports().length, 1);
+  });
+
+  await test("the next start deletes a shared export, and the log never had it", async () => {
+    launch();
+    await step("key");
+    for (const end = Date.now() + 10_000; exports().length && Date.now() < end;) await sleep(100);
+    assert.deepEqual(exports(), []);
+    const all = execFileSync("adb", ["logcat", "-d", "-b", "all"], { encoding: "utf8", maxBuffer: 1 << 28 });
+    assert.deepEqual(all.split("\n").filter((line) => /private (words|计划)/.test(line)), []);
   });
 
   const file = shell(`ls ${PREFS}`).split(/\s+/).find((name) => name.includes("phala-chat"));

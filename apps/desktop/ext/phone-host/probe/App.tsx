@@ -1,8 +1,9 @@
 // Uses the module on a phone against the mock service, and writes what happened
 // to the log for drive.mjs. It has no controls: the driver starts and kills it.
 import { mount, signal, Text, View } from "nsh";
-import { PhoneKey, PhoneProbe } from "phone-host";
+import { PhoneFiles, PhoneKey, PhoneProbe } from "phone-host";
 import { phoneChannel } from "./channel";
+import { shareFile } from "./files";
 
 const SERVICE = "http://127.0.0.1:8790";
 const last = signal("starting");
@@ -60,6 +61,32 @@ async function follow(id: string, onEvent?: (cursor: number) => void, signal?: A
   return { state, length: text.length, whole: text.startsWith("第0句") && !text.includes("\uFFFD") };
 }
 
+/** A PDF of one page. Its table of objects is missing, as in a damaged file that readers still open. */
+const pdf = (text: string) => {
+  const page = `BT /F1 12 Tf 50 700 Td (${text}) Tj ET`;
+  return new TextEncoder().encode([
+    "%PDF-1.7",
+    "1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj",
+    "2 0 obj <</Type/Pages/Count 1/Kids[3 0 R]>> endobj",
+    "3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>> endobj",
+    `4 0 obj <</Length ${page.length}>> stream\n${page}\nendstream endobj`,
+    "5 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj",
+    "trailer <</Size 6/Root 1 0 R>>",
+    "%%EOF",
+  ].join("\n"));
+};
+
+/** Reads PDFs, then offers two exports, which the driver closes and shares. */
+async function files() {
+  await attempt("pdf", async () => ({ right: await PhoneFiles.pdfText(pdf("private words")) === "private words" }));
+  await attempt("notPdf", async () => { await PhoneFiles.pdfText(new TextEncoder().encode("private words")); return {}; });
+  await attempt("badName", async () => { await shareFile("../private.md", "private words"); return {}; });
+  for (const step of ["closed", "shared"]) {
+    report("sharing", { file: step });
+    await attempt(step, async () => { await shareFile("private 计划.md", "# private words"); return {}; });
+  }
+}
+
 async function run() {
   const before = await PhoneKey.state();
   const after = before === "absent" ? await PhoneKey.create() : before;
@@ -94,6 +121,7 @@ async function run() {
     const reply = await follow(await startRun("mock/long"));
     return { ...reply, ms: Date.now() - started };
   });
+  await files();
 }
 
 mount(() => <View class="flex-1 items-center justify-center bg-background"><Text>{last()}</Text></View>);

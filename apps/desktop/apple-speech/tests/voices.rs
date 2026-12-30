@@ -10,10 +10,13 @@ fn main() {
         fn CFRunLoopRun();
     }
     std::thread::spawn(|| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build();
-        let passed = std::panic::catch_unwind(|| runtime.unwrap().block_on(reads_aloud()));
+        let passed = std::panic::catch_unwind(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap()
+                .block_on(reads_aloud())
+        });
         std::process::exit(i32::from(passed.is_err()));
     });
     // SAFETY: this is the main thread. The process ends with the test.

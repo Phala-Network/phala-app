@@ -4,13 +4,21 @@
 mod common;
 
 use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use aci_client::aci::types::AttestationReport;
+use aci_client::aci::verifier::{
+    AppraisalInputs, ChannelEvidence, CheckId, CustodyEvidence, QuoteSource, appraise_report,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use common::*;
+use chat_service::{QuoteCheck, StartError};
+use common::{machine::Machine, *};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgListener};
+use tokio::net::TcpListener;
 use uuid::Uuid;
 
 /// One instance and a signed-in device with a key.
@@ -805,6 +813,171 @@ async fn accounts_are_apart_and_need_a_sign_in_key(pool: PgPool) {
     assert_eq!(alice.send("DELETE", "/v1/account", b"").await.status, 204);
     assert_eq!(alice.get("/v1/changes").await.status, 404);
     assert_eq!(replies(&upstream), 1);
+}
+
+/// Starts an instance in this test's own runtime.
+async fn serve_here(upstream: &Upstream, pool: &PgPool) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    serve(listener, upstream, pool.clone(), quick_timing()).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_instance_proves_the_key_it_opens_requests_with(pool: PgPool) {
+    let upstream = upstream().await;
+    let address = serve_here(&upstream, &pool).await;
+    let http = reqwest::Client::new();
+    let ask = async |nonce: &str| {
+        let url = format!("http://{address}/v1/aci/attestation?nonce={nonce}");
+        http.get(url).send().await.unwrap()
+    };
+    let nonce = "ab".repeat(32);
+    let report: AttestationReport = ask(&nonce).await.json().await.unwrap();
+    let check = async |nonce: &str, program: &str| {
+        let accepted = [hex::encode(Sha256::digest(program))];
+        let appraisal = appraise_report(AppraisalInputs {
+            report: &report,
+            nonce: Some(nonce),
+            now_secs: SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs(),
+            expiry_waived: false,
+            quote: QuoteSource::Offline { reason: "test" },
+            accepted_composes: &accepted,
+            accepted_releases: None,
+            custody: CustodyEvidence::NotConfigured { reason: "test" },
+            channel: ChannelEvidence::Unobservable { reason: "test" },
+            explain: false,
+        });
+        let appraisal = appraisal.await.unwrap();
+        let passed = |id| appraisal.results.iter().any(|r| r.id == id && r.passed());
+        let all = [CheckId::Binding, CheckId::Expiry, CheckId::Provenance];
+        (all.map(passed), appraisal.identity)
+    };
+    let (passed, identity) = check(&nonce, "chat").await;
+    assert_eq!(passed, [true; 3]);
+    let proven = &identity.unwrap().keyset.e2ee_public_keys;
+    let keys = http.get(format!("http://{address}/.well-known/ohttp-gateway"));
+    let keys = keys.send().await.unwrap().bytes().await.unwrap();
+    assert_eq!(proven.len(), 1);
+    assert_eq!(proven[0].public_key_hex, hex::encode(&keys[2..]));
+    // Neither another question nor another program.
+    assert!(!check(&"cd".repeat(32), "chat").await.0[0]);
+    assert!(!check(&nonce, "other").await.0[2]);
+    assert_eq!(ask("short").await.status(), 400);
+    let instances = http.get(format!("http://{address}/v1/instances"));
+    let instances: Value = instances.send().await.unwrap().json().await.unwrap();
+    assert_eq!(instances["instances"][0]["accepting"], true);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_machine_that_cannot_prove_itself_serves_nobody(pool: PgPool) {
+    let upstream = upstream().await;
+    let mut config = config(upstream.address, &upstream, quick_timing());
+    config.guest = "/nowhere.sock".into();
+    let refused = chat_service::start(config, pool).await;
+    assert!(matches!(refused, Err(StartError::Guest(_))));
+}
+
+#[sqlx::test(migrations = false)]
+async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
+    let upstream = upstream().await;
+    let good = || Shown::new(Machine::running("gateway"));
+    let cases = [
+        ("another program", Shown::new(Machine::running("other"))),
+        (
+            "a TLS key of no release",
+            Shown {
+                key: 2,
+                names: 2,
+                ..good()
+            },
+        ),
+        ("somebody else with its report", Shown { key: 2, ..good() }),
+        (
+            "an old report",
+            Shown {
+                nonce: Some("ab".repeat(32)),
+                ..good()
+            },
+        ),
+        (
+            "an expired one",
+            Shown {
+                not_after: 1,
+                ..good()
+            },
+        ),
+        (
+            "another OS",
+            Shown::new(Machine::running("gateway").with_other_boot()),
+        ),
+        (
+            "an edited log",
+            Shown::new(Machine::running("gateway").with_edited_log()),
+        ),
+    ];
+    for (case, shown) in cases {
+        *upstream.shown.lock().unwrap() = shown;
+        let instance = Instance::start(&upstream, &pool).await;
+        let device = Device::new(instance.address, "redpill", "sk-alice").await;
+        let models = device.get("/v1/models").await;
+        assert_eq!(models.status, 502, "{case}");
+        assert_eq!(models.json().await["error"]["kind"], "verification");
+        let start =
+            json!({ "model": "quick", "messages": [{ "role": "user", "content": "Hello" }] });
+        let run = Uuid::now_v7();
+        device.put(&format!("/v1/runs/{run}"), &start).await;
+        let ended = device.ended(run).await;
+        assert_eq!(ended["error"], "verification", "{case}");
+        assert_eq!(upstream.calls.lock().unwrap().heard, 0, "{case}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_quote_that_no_hardware_signed_is_refused(pool: PgPool) {
+    let upstream = upstream().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut config = config(address, &upstream, quick_timing());
+    config.quotes = QuoteCheck::Vendor;
+    let router = chat_service::start(config, pool).await.unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let device = Device::new(address, "redpill", "sk-alice").await;
+    let models = device.get("/v1/models").await;
+    assert_eq!(models.json().await["error"]["kind"], "verification");
+    assert_eq!(upstream.calls.lock().unwrap().heard, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_gateway_with_a_new_key_proves_itself_again(pool: PgPool) {
+    let upstream = upstream().await;
+    let address = serve_here(&upstream, &pool).await;
+    let device = Device::new(address, "redpill", "sk-alice").await;
+    assert_eq!(device.get("/v1/models").await.status, 200);
+    *upstream.shown.lock().unwrap() = Shown {
+        key: 1,
+        names: 1,
+        ..Shown::new(Machine::running("gateway"))
+    };
+    assert_eq!(device.get("/v1/models").await.status, 200);
+    // Somebody in between has another key, and can only pass its reports on.
+    upstream.shown.lock().unwrap().key = 2;
+    assert_eq!(device.get("/v1/models").await.status, 502);
+    assert_eq!(upstream.calls.lock().unwrap().heard, 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_report_behind_a_receipt_can_be_read(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    device.put(&format!("/v1/runs/{run}"), &start).await;
+    let events = device.follow(run, 0).await.events().await;
+    let receipt = events.iter().find(|e| e["event"]["type"] == "receipt");
+    let digest = receipt.unwrap()["event"]["receipt"]["workload_keyset_digest"].clone();
+    let path = format!("/v1/gateway-reports/{}", digest.as_str().unwrap());
+    let kept = device.get(&path).await.json().await;
+    assert_eq!(kept["report"]["workload_keyset_digest"], digest);
+    assert_eq!(kept["nonce"].as_str().unwrap().len(), 64);
+    let unknown = device.get("/v1/gateway-reports/sha256:00").await;
+    assert_eq!(unknown.status, 404);
 }
 
 #[sqlx::test(migrations = false)]

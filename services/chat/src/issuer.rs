@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use aci_client::aci::verifier::GatewayRelease;
 use moka::future::Cache;
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
@@ -11,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Gateway, read};
+use crate::link::{Link, QuoteCheck};
 
 const CACHE_TIME: Duration = Duration::from_secs(300);
 const ANSWER_LIMIT: usize = 64 * 1024;
@@ -35,7 +37,8 @@ pub struct IssuerConfig {
     pub kind: IssuerKind,
     /// Where the issuer says who a credential belongs to.
     pub identity: Url,
-    /// The API root of the gateway that takes this issuer's credentials.
+    /// The API root of the gateway that takes this issuer's credentials, over
+    /// `https`.
     pub gateway: Url,
     /// Phala's sign-in clients whose keys are accepted. RedPill's endpoint
     /// answers for keys from a sign-in only.
@@ -66,16 +69,23 @@ struct PhalaUser {
 }
 
 impl Issuer {
-    pub fn new(config: IssuerConfig, http: reqwest::Client) -> Self {
-        Self {
-            gateway: Gateway::new(http.clone(), config.gateway.clone()),
+    /// None if the gateway's address cannot be checked.
+    pub fn new(
+        config: IssuerConfig,
+        http: reqwest::Client,
+        releases: Arc<[GatewayRelease]>,
+        quotes: QuoteCheck,
+    ) -> Option<Self> {
+        let link = Link::new(config.gateway.clone(), releases, quotes)?;
+        Some(Self {
+            gateway: Gateway::new(link),
             config,
             http,
             subjects: Cache::builder()
                 .time_to_live(CACHE_TIME)
                 .max_capacity(CACHE_SIZE)
                 .build(),
-        }
+        })
     }
 
     pub fn name(&self) -> &'static str {

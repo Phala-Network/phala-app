@@ -10,19 +10,21 @@ use aci_ohttp::{
     open_chunked, replay_id, sealed_chunks,
 };
 use axum::{
-    Router,
+    Json, Router,
     body::{Body, Bytes},
-    extract::State,
+    extract::{Query, State, rejection::QueryRejection},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use http_body_util::{BodyExt, LengthLimitError, Limited};
+use serde::Deserialize;
 use serde_json::json;
 use tower::ServiceExt as _;
 use tower_http::cors::CorsLayer;
 
 use crate::error::{Error, ErrorKind};
+use crate::proof::Proof;
 use crate::routes::REQUEST_LIMIT;
 
 /// Adds the chunks' framing, the encapsulated key and the inner header section.
@@ -33,18 +35,30 @@ const DATE_WINDOW: u64 = 300;
 struct Outside {
     key: OhttpGatewayKey,
     replays: Mutex<OhttpReplayRecord>,
+    proof: Proof,
+    instances: Vec<String>,
     /// Serves what was opened. Nothing else reaches it.
     api: Router,
 }
 
-pub fn router(key: OhttpGatewayKey, api: Router, origins: Vec<HeaderValue>) -> Router {
+pub fn router(
+    key: OhttpGatewayKey,
+    proof: Proof,
+    instances: Vec<String>,
+    api: Router,
+    origins: Vec<HeaderValue>,
+) -> Router {
     let outside = Outside {
         key,
         replays: Mutex::default(),
+        proof,
+        instances,
         api,
     };
     Router::new()
         .route(OHTTP_GATEWAY_PATH, get(key_list).post(sealed_request))
+        .route("/v1/aci/attestation", get(attestation))
+        .route("/v1/instances", get(instance_list))
         .with_state(Arc::new(outside))
         .layer(
             CorsLayer::new()
@@ -57,6 +71,34 @@ pub fn router(key: OhttpGatewayKey, api: Router, origins: Vec<HeaderValue>) -> R
 
 async fn key_list(State(outside): State<Arc<Outside>>) -> Response {
     ([(header::CONTENT_TYPE, KEYS)], outside.key.key_list()).into_response()
+}
+
+#[derive(Deserialize)]
+struct AttestationQuery {
+    nonce: String,
+}
+
+/// The proof that the key in the list is held by this machine.
+async fn attestation(
+    State(outside): State<Arc<Outside>>,
+    query: Result<Query<AttestationQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(AttestationQuery { nonce })) = query else {
+        return Error::from(ErrorKind::InvalidRequest).into_response();
+    };
+    match outside.proof.report(&nonce).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => error.into_response(),
+    }
+}
+
+async fn instance_list(State(outside): State<Arc<Outside>>) -> Response {
+    let instances: Vec<_> = outside
+        .instances
+        .iter()
+        .map(|url| json!({ "url": url, "accepting": true }))
+        .collect();
+    Json(json!({ "instances": instances })).into_response()
 }
 
 async fn sealed_request(

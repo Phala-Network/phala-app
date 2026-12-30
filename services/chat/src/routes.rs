@@ -64,6 +64,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/runs/{run}", put(start_run).get(run))
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
+        .route("/v1/gateway-reports/{digest}", get(gateway_report))
         .fallback(async || Error::from(ErrorKind::NotFound))
         .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
         .layer(middleware::from_fn(log))
@@ -263,6 +264,11 @@ async fn delete_account(State(app): State<App>, member: Member) -> Result<Status
 async fn models(caller: Caller) -> Result<Response> {
     let models = caller.issuer.gateway.models(&caller.credential).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], models).into_response())
+}
+
+async fn gateway_report(caller: Caller, Params(digest): Params<String>) -> Result<Response> {
+    let report = caller.issuer.gateway.report(&digest);
+    Ok(Json(report.ok_or(ErrorKind::NotFound)?).into_response())
 }
 
 async fn keys(State(app): State<App>, member: Member) -> Result<Response> {

@@ -2,18 +2,21 @@
 //! instances of the service, and a client that seals every request.
 #![allow(dead_code, reason = "each user needs a part of it")]
 
+pub mod machine;
+
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode, header},
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -22,15 +25,21 @@ use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
 };
-use chat_service::{Config, IssuerConfig, IssuerKind, Timing};
+use chat_service::{
+    Config, GatewayRelease, IssuerConfig, IssuerKind, QuoteCheck, SourceProvenance, Timing,
+};
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
+use rcgen::PublicKeyData;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::{TlsAcceptor, rustls::ServerConfig, server::TlsStream};
 use uuid::Uuid;
+
+use machine::Machine;
 
 // --- The gateway and the issuers ---
 
@@ -40,12 +49,86 @@ pub struct Calls {
     pub replies: Vec<Value>,
     /// Streams whose reader went away before their end.
     pub abandoned: usize,
+    /// Requests to the gateway other than for its report.
+    pub heard: usize,
     receipts: HashMap<String, Value>,
+}
+
+/// What the gateway shows for itself.
+pub struct Shown {
+    pub machine: Machine,
+    /// Which of the keys it uses, and which its reports name.
+    pub key: usize,
+    pub names: usize,
+    pub not_after: u64,
+    /// Answers with this nonce, whatever is asked.
+    pub nonce: Option<String>,
+}
+
+impl Shown {
+    pub fn new(machine: Machine) -> Self {
+        Self {
+            machine,
+            key: 0,
+            names: 0,
+            not_after: u64::MAX >> 11,
+            nonce: None,
+        }
+    }
+
+    fn report(&self, nonce: &str) -> Value {
+        let nonce = self.nonce.as_deref().unwrap_or(nonce);
+        self.machine
+            .report(nonce, &KEYS[self.names].1, self.not_after)
+    }
+}
+
+/// TLS keys. The last one is in no accepted release.
+static KEYS: LazyLock<[(TlsAcceptor, String); 3]> = LazyLock::new(|| [(); 3].map(|()| tls_key()));
+
+/// A TLS key, and the hash of its public half.
+fn tls_key() -> (TlsAcceptor, String) {
+    let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let hash = Sha256::digest(made.signing_key.subject_public_key_info());
+    let key = made.signing_key.serialize_der().try_into().unwrap();
+    let provider = aci_client::aci::tls::crypto_provider().unwrap();
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    (Arc::new(config).into(), hex::encode(hash))
+}
+
+/// The gateway's port: TLS with the key it has at the time.
+struct Port(TcpListener, Arc<Mutex<Shown>>);
+
+impl axum::serve::Listener for Port {
+    type Io = TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let (stream, address) = self.0.accept().await.unwrap();
+            let tls = KEYS[self.1.lock().unwrap().key].0.clone();
+            if let Ok(stream) = tls.accept(stream).await {
+                return (stream, address);
+            }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
 }
 
 #[derive(Clone)]
 pub struct Upstream {
+    /// The issuers.
     pub address: SocketAddr,
+    pub gateway: SocketAddr,
+    pub shown: Arc<Mutex<Shown>>,
     pub calls: Arc<Mutex<Calls>>,
 }
 
@@ -54,24 +137,50 @@ pub struct Upstream {
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text) and `poor` (no credit).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuers = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream = Upstream {
-        address: listener.local_addr().unwrap(),
+        address: issuers.local_addr().unwrap(),
+        gateway: gateway.local_addr().unwrap(),
+        shown: Arc::new(Mutex::new(Shown::new(Machine::running("gateway")))),
         calls: Arc::default(),
     };
-    let app = Router::new()
+    let router = Router::new()
+        .route("/api/oauth/account", get(redpill_account))
+        .route("/private_ai/self", get(phala_self));
+    tokio::spawn(async move { axum::serve(issuers, router).await });
+    let router = Router::new()
+        .route("/v1/chat/completions", post(completions))
+        .route("/v1/aci/receipts/{id}", get(receipt))
         .route(
             "/v1/models",
             get(async || Json(json!({ "data": [{ "id": "quick" }] }))),
         )
-        .route("/v1/chat/completions", post(completions))
-        .route("/v1/aci/receipts/{id}", get(receipt))
-        .route("/api/oauth/account", get(redpill_account))
-        .route("/private_ai/self", get(phala_self))
+        .layer(middleware::from_fn_with_state(upstream.clone(), hear))
+        .route("/v1/aci/attestation", get(attestation))
         .layer(axum::extract::DefaultBodyLimit::disable())
         .with_state(upstream.clone());
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let port = Port(gateway, upstream.shown.clone());
+    tokio::spawn(async move { axum::serve(port, router).await });
     upstream
+}
+
+/// Counts, and closes the connection after the answer.
+async fn hear(State(upstream): State<Upstream>, request: Request, next: Next) -> Response {
+    upstream.calls.lock().unwrap().heard += 1;
+    let mut response = next.run(request).await;
+    let close = HeaderValue::from_static("close");
+    response.headers_mut().insert(header::CONNECTION, close);
+    response
+}
+
+async fn attestation(
+    State(upstream): State<Upstream>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Json<Value> {
+    assert!(!headers.contains_key(header::AUTHORIZATION));
+    Json(upstream.shown.lock().unwrap().report(&query["nonce"]))
 }
 
 fn user(headers: &HeaderMap) -> Option<String> {
@@ -165,7 +274,9 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
             yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
         }
         hash.update("data: [DONE]\n\n");
+        let keyset = upstream.shown.lock().unwrap().report(&"00".repeat(32))["workload_keyset_digest"].clone();
         upstream.calls.lock().unwrap().receipts.insert(receipt_id.clone(), json!({
+            "workload_keyset_digest": keyset,
             "receipt_id": receipt_id,
             "event_log": [
                 { "type": "request.received", "body_hash": format!("sha256:{}", hex::encode(Sha256::digest(&body))) },
@@ -204,33 +315,51 @@ pub async fn serve(
     timing: Timing,
 ) -> SocketAddr {
     let address = listener.local_addr().unwrap();
+    let router = chat_service::start(config(address, upstream, timing), pool).await;
+    let router = router.unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    address
+}
+
+pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Config {
     let url = |path: &str| {
         format!("http://{}{path}", upstream.address)
             .parse()
             .unwrap()
     };
-    let config = Config {
+    let gateway = format!("https://{}/v1", upstream.gateway);
+    let release = |key: &(TlsAcceptor, String)| {
+        let measured = Machine::running("gateway").measurements(&key.1);
+        GatewayRelease::parse(measured.to_string().as_bytes()).unwrap()
+    };
+    Config {
         instance: format!("http://{address}"),
+        instances: vec![format!("http://{address}")],
+        guest: Machine::running("chat").guest(),
+        source: SourceProvenance {
+            repo_url: Some("https://example.com/chat".into()),
+            repo_commit: Some("00".into()),
+            ..SourceProvenance::default()
+        },
+        releases: KEYS[..2].iter().map(release).collect(),
+        quotes: QuoteCheck::Unsigned,
         issuers: vec![
             IssuerConfig {
                 kind: IssuerKind::Redpill,
                 identity: url("/api/oauth/account"),
-                gateway: url("/v1"),
+                gateway: gateway.parse().unwrap(),
                 clients: Vec::new(),
             },
             IssuerConfig {
                 kind: IssuerKind::Phala,
                 identity: url("/private_ai/self"),
-                gateway: url("/v1"),
+                gateway: gateway.parse().unwrap(),
                 clients: vec!["chat".into()],
             },
         ],
         origins: Vec::new(),
         timing,
-    };
-    let router = chat_service::start(config, pool).await.unwrap();
-    tokio::spawn(async move { axum::serve(listener, router).await });
-    address
+    }
 }
 
 /// An instance with threads and database connections of its own. Dropping it

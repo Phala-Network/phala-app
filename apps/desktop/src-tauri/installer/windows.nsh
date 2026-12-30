@@ -2,6 +2,9 @@
 ; the uninstall entry, the install directory and the startup entry of existing
 ; installations, so changing it would install a second copy.
 !define PAP_DISPLAY_NAME "Phala"
+; DATA_IDENTIFIER in core/src/brand.rs: the app data folder, which kept the
+; app's identifier from before BUNDLEID changed.
+!define PAP_DATA_IDENTIFIER "org.dstack.private-ai-proxy"
 
 Var PapStartupLockHandle
 Var PapStartupLockOverlapped
@@ -129,7 +132,7 @@ Var PapResumeMarker
         ${If} $PapLockPath == ""
           !insertmacro PAP_FAIL "APPDATA is not set, so the background service lock cannot be located."
         ${EndIf}
-        StrCpy $PapLockPath "$PapLockPath\${BUNDLEID}"
+        StrCpy $PapLockPath "$PapLockPath\${PAP_DATA_IDENTIFIER}"
       ${Else}
         StrCpy $PapLockPath "$PapLockPath\.private-ai-proxy"
       ${EndIf}
@@ -447,4 +450,11 @@ FunctionEnd
     !insertmacro PAP_DELETE_SHORTCUT "$DESKTOP"
   ${EndIf}
   !insertmacro PAP_RELEASE_LOCKS
+  ; Tauri deletes only the folders named after BUNDLEID.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    SetShellVarContext current
+    RmDir /r "$APPDATA\${PAP_DATA_IDENTIFIER}"
+    RmDir /r "$LOCALAPPDATA\${PAP_DATA_IDENTIFIER}"
+  ${EndIf}
 !macroend

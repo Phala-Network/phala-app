@@ -380,7 +380,7 @@ fn helper_env(token_path: &Path) -> Result<Value, String> {
         fs::canonicalize(dir).map_err(|_| "Cannot resolve the native OpenClaw token directory")?;
     let dir = canonical.as_path();
     let parent = dir.parent().ok_or("Invalid OpenClaw app data directory")?;
-    if dir.file_name().is_none_or(|s| s != APP_IDENTIFIER) {
+    if dir.file_name().is_none_or(|s| s != DATA_IDENTIFIER) {
         return Err(
             "The OpenClaw token directory does not match the native app data layout".into(),
         );
@@ -617,7 +617,7 @@ mod tests {
         } else {
             root.into()
         };
-        base.join(APP_IDENTIFIER).join("agent-tokens/openclaw")
+        base.join(DATA_IDENTIFIER).join("agent-tokens/openclaw")
     }
 
     fn projection(root: &Path, options: &ConnectOptions) -> Vec<Field> {
@@ -676,7 +676,7 @@ mod tests {
             json!(fs::canonicalize(temp.path()).unwrap().to_str().unwrap())
         );
         assert!(helper_env(&temp.path().join("wrong/agent-tokens/openclaw")).is_err());
-        assert!(helper_env(&temp.path().join(APP_IDENTIFIER).join("agent-tokens/pi")).is_err());
+        assert!(helper_env(&temp.path().join(DATA_IDENTIFIER).join("agent-tokens/pi")).is_err());
     }
 
     #[test]

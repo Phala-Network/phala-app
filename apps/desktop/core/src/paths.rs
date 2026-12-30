@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::brand::APP_IDENTIFIER;
+use crate::brand::DATA_IDENTIFIER;
 
 /// Test-only override for the home directory (and the app data directory).
 pub const HOME_OVERRIDE_ENV: &str = "PRIVATE_AI_PROXY_HOME";
@@ -83,7 +83,7 @@ fn app_data_dir_in(platform: Platform, env: Env) -> Result<PathBuf, String> {
                 Ok,
             )?,
     };
-    Ok(base.join(APP_IDENTIFIER))
+    Ok(base.join(DATA_IDENTIFIER))
 }
 
 /// The service's log files (`service.<date>.log`, one per day, a week kept),

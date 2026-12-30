@@ -182,7 +182,8 @@ function setupDesktopWindow() {
   const focus = () => void mainWindow.focus(win).catch(report);
   cleanup(Application.on("reopen", focus));
   cleanup(UrlScheme.on("open", ({ url }) => {
-    if (url === "org.dstack.private-ai-proxy://oauth/return") focus();
+    // Links from before the app's identifier changed still open it.
+    if (["com.phala.app", "org.dstack.private-ai-proxy"].some((scheme) => url === `${scheme}://oauth/return`)) focus();
   }));
   cleanup(win.on("closePress", () => {
     if (status() === "ready") void api.closeWindow?.().catch(report);

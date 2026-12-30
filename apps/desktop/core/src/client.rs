@@ -1115,7 +1115,7 @@ async fn open_at(endpoint: &Path, timeout: Duration) -> io::Result<Connection> {
             .filter(|version| {
                 status == StatusCode::OK
                     && version.api_version == protocol::API_VERSION
-                    && version.product == crate::brand::APP_IDENTIFIER
+                    && version.product == crate::brand::DATA_IDENTIFIER
             })
             .ok_or_else(|| {
                 io::Error::new(
@@ -1378,7 +1378,7 @@ mod tests {
             request_headers(&mut stream).await;
             let version = serde_json::json!({
                 "apiVersion": crate::protocol::API_VERSION,
-                "product": crate::brand::APP_IDENTIFIER,
+                "product": crate::brand::DATA_IDENTIFIER,
                 "version": crate::protocol::BUILD_VERSION,
                 "instanceId": "test-instance",
                 "processId": 1,
@@ -1504,7 +1504,7 @@ mod tests {
     fn backend(version: &str, executable: &std::path::Path) -> crate::protocol::Version {
         crate::protocol::Version {
             api_version: crate::protocol::API_VERSION,
-            product: crate::brand::APP_IDENTIFIER.into(),
+            product: crate::brand::DATA_IDENTIFIER.into(),
             version: version.into(),
             instance_id: "instance".into(),
             process_id: 1,

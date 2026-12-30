@@ -15,7 +15,7 @@ use std::{
 };
 
 use crate::{
-    brand::APP_IDENTIFIER,
+    brand::DATA_IDENTIFIER,
     lock::InstanceLock,
     windows_acl::{open_process_token, SecurityDescriptor, Sid},
 };
@@ -136,7 +136,7 @@ pub(super) fn endpoint_path(data_dir: &Path) -> io::Result<PathBuf> {
     }
     let hash = endpoint_hash(&bytes);
     Ok(PathBuf::from(format!(
-        r"\\.\pipe\{APP_IDENTIFIER}-{hash:016x}-api"
+        r"\\.\pipe\{DATA_IDENTIFIER}-{hash:016x}-api"
     )))
 }
 

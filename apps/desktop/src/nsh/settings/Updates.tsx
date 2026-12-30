@@ -149,7 +149,7 @@ export function Advanced(): JSX.Element {
       </List>
     }>
       <PressTarget expanded={open()} onPress={() => open.set(!open())}
-        class="mb-2 h-9 flex-row items-center gap-1.5 self-start rounded-4xl px-2.5 hover:bg-muted">
+        class="mb-2 h-9 flex-row items-center gap-1.5 self-start rounded-(--radius-update) px-2.5 hover:bg-muted">
         <View class={open() ? "rotate-90" : ""}><Icon source={icons.chevronRight} size={15} /></View>
         <Text class="text-sm font-medium text-foreground">{t("updates.advanced")}</Text>
       </PressTarget>

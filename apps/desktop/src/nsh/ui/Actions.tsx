@@ -91,7 +91,7 @@ export function ActionArea(props: { sections: Sections; children: JSX.Element })
   }
   return (
     <ContextMenu items={systemItems(props.sections)} onSelect={({ id }) => choose(props.sections, id)} trigger={props.children}
-      popupClass="min-w-52 gap-0.5 rounded-(--radius-group) border border-border bg-popover p-1 shadow-lg" backdropClass="bg-neutral-950/40">
+      popupClass="min-w-52 gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg" backdropClass="bg-neutral-950/40">
       <Items sections={props.sections} />
     </ContextMenu>
   );

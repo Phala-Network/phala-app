@@ -48,7 +48,7 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
         {(item) => (
           <Toast transitionStatus="present" role={item().tone === "danger" ? "alert" : "status"}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
-            class="flex-row items-center gap-2 rounded-xl border border-border bg-popover py-2 pl-4 pr-2 shadow-lg">
+            class="flex-row items-center gap-2 rounded-(--radius-toast) border border-border bg-popover py-2 pl-4 pr-2 shadow-lg">
             <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
             <Scroll class="min-w-0 flex-1 max-h-40">
               <Text class="text-sm text-foreground">{item().message}</Text>

@@ -34,7 +34,7 @@ const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long"];
 function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onVault?: (state: SampleVaultState) => void; onSignOut?: () => void; onRestart?: () => void }) {
   return (
     <Menu align="end" trigger={
-      <View role="button" focusable accessibilityLabel={t("demo.label")} hitSlop={8} class="h-7 shrink-0 flex-row items-center gap-1 rounded-full bg-warning/15 px-2.5 hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring">
+      <View role="button" focusable accessibilityLabel={t("demo.label")} hitSlop={8} class="h-7 shrink-0 flex-row items-center gap-1 rounded-(--radius-control) bg-warning/15 px-2.5 hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring">
         <Icon source={icons.flaskConical} size={12} color={toneColor("warning")} />
         <Text class="text-xs font-medium text-warning">{t("demo.label")}</Text>
       </View>

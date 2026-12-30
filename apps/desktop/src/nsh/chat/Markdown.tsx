@@ -78,12 +78,13 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
       streamingCaret={props.streaming ? <Caret /> : undefined}
       codeBlockActions={[{ id: "copy", label: t("message.copyCode") }]}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
-      class="gap-3 text-[15px] leading-6 text-foreground"
+      class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{
         heading1: "text-xl leading-7",
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
+        codeBlock: "rounded-(--radius-code)",
         codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
         table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
       }}
@@ -115,6 +116,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
     <View class="gap-2">
       <TextView
         selectable
+        classes={{ codeBlock: "rounded-(--radius-code)" }}
         document={{ blocks: [{
           type: "codeBlock", ...props.block, code: long && !open() ? lines.slice(from(), from() + FOLDED).join("\n") : code,
           language: !colored() || (lines.length > COLORED && open()) ? undefined : props.block.language,
@@ -143,7 +145,7 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   };
   return (
     <View class="flex-row justify-end">
-      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
         sections={[{ actions: [
           { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },
           ...(props.saveFile ? [{ label: t("table.save"), icon: icons.download, symbol: "square.and.arrow.down", onSelect: () => void save(props.saveFile!) }]

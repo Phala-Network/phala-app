@@ -204,7 +204,7 @@ export function ChatPage(props: {
         {() => <View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}><Composer store={store} onSignIn={() => signingIn.set(true)} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
       </Each>
       <If when={dropping()}>
-        <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
+        <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
           <Icon source={icons.paperclip} size={24} />
           <Text class="text-sm font-medium text-foreground">{t("page.drop")}</Text>
         </View>
@@ -282,7 +282,7 @@ function Welcome(props: { store: ChatStore; onProject: (project: Project) => voi
             <Each of={props.suggestions}>
               {(suggestion) => (
                 <PressTarget disabled={!props.store.ready()} onPress={() => props.onAsk(suggestion())}
-                  class="min-h-(--height-button) pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-2xl border border-border bg-card px-3 py-1.5 shadow-xs hover:bg-accent disabled:opacity-50">
+                  class="min-h-(--height-button) pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-(--radius-suggestion) border border-control-border bg-control px-3 py-1.5 shadow-xs shadow-shadow-control hover:bg-control-hover disabled:opacity-50">
                   <Text class="text-sm font-medium text-foreground">{suggestion()}</Text>
                 </PressTarget>
               )}

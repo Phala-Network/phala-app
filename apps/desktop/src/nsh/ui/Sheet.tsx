@@ -32,7 +32,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
     return (
       <BottomSheet open={props.open} closeOnSwipe grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
         grabberClass="mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"
-        popupClass="max-h-[92%] rounded-t-[28px] bg-card pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
+        popupClass="max-h-[92%] rounded-t-(--radius-sheet) bg-card pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
         {props.children}
       </BottomSheet>
     );

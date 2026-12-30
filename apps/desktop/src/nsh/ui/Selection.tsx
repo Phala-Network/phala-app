@@ -21,7 +21,7 @@ interface SelectionProps<T extends string> {
 
 export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnly?: boolean; fullWidth?: boolean }): JSX.Element {
   return (
-    <RadioGroup accessibilityLabel={props.label} class="max-w-full flex-row flex-wrap rounded-2xl bg-muted p-0.5"
+    <RadioGroup accessibilityLabel={props.label} class="max-w-full flex-row flex-wrap rounded-(--radius-segmented) bg-segment p-0.5"
       classList={{ "w-full": !!props.fullWidth, "self-start": !props.fullWidth }}>
       <Each of={props.options} key={(option) => option.value}>
         {(option) => (
@@ -33,7 +33,7 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
             onChange={() => {
               if (props.value !== option().value) props.onChange(option().value);
             }}
-            class="flex-row items-center gap-1.5 justify-center rounded-(--radius-control) checked:bg-brand checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            class="flex-row items-center gap-1.5 justify-center rounded-(--radius-segment) checked:bg-segment-on checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             classList={{
               "min-h-8 min-w-20 flex-1 px-1": !!props.fullWidth,
               "min-h-7 px-3": !props.fullWidth,
@@ -43,11 +43,11 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
             <If when={option().mark}>{(mark) => <BrandMark source={mark()} selected={props.value === option().value} />}</If>
             <If when={option().icon}>
               {(source) => <View class={props.iconOnly ? "" : "hidden sm:flex"}>
-                <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "brand-foreground" : "muted-foreground")} />
+                <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "segment-on-foreground" : "muted-foreground")} />
               </View>}
             </If>
             <If when={!props.iconOnly}>
-              <Text class="text-sm text-muted-foreground" classList={{ "text-brand-foreground": props.value === option().value }}>{option().label}</Text>
+              <Text class="text-sm text-muted-foreground" classList={{ "text-segment-on-foreground": props.value === option().value }}>{option().label}</Text>
             </If>
           </Radio>
         )}
@@ -87,7 +87,7 @@ export function Select(props: SelectProps): JSX.Element {
             <Icon source={icons.chevronDown} muted />
           </View>
         }
-        popupClass="rounded-lg border border-border bg-popover shadow-lg"
+        popupClass="rounded-(--radius-select) border border-border bg-popover shadow-lg"
         renderItem={props.renderMark ? (item) => <View class="flex-row items-center gap-2">
           <If when={item.value}>{props.renderMark?.(() => item.value)}</If>
           <Text class="min-w-0 flex-1 truncate text-sm text-popover-foreground">{item.title}</Text>

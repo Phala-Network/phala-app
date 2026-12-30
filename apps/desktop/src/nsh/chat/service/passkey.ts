@@ -4,6 +4,7 @@
 import { type Bytes, fromBase64Url, randomBytes, toBase64Url } from "./bytes";
 import { type KeyWrap, unwrapAccountKey, wrapAccountKey } from "./keys";
 import { parsed } from "./recovery";
+import type { Passkeys } from "../vault-store";
 import type { Vault } from "./vaults";
 
 const REMOVAL = "tinfoil-passkey-kit-removal-v1";
@@ -12,14 +13,11 @@ const TIME_LIMIT = 5 * 60_000;
 /** The user closed the system's window, or the passkey does not have what is needed. */
 export class PasskeyRefused extends Error {}
 
-export async function canUsePasskeys(): Promise<boolean> {
+async function canUsePasskeys(): Promise<boolean> {
   if (typeof PublicKeyCredential === "undefined") return false;
   const known = await PublicKeyCredential.getClientCapabilities?.().catch(() => undefined);
   return known?.["extension:prf"] ?? await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
 }
-
-/** Where the passkey belongs: the page's own host, never a parent domain. */
-const site = () => location.hostname;
 
 /** Some password managers give a plain array. */
 function outputOf(credential: PublicKeyCredential): Bytes | undefined {
@@ -41,21 +39,21 @@ async function asked(task: Promise<Credential | null>): Promise<PublicKeyCredent
 }
 
 /** Asks for one of these passkeys, each with the salt of its own secret. */
-const askFor = (salts: ReadonlyMap<string, Bytes>) => asked(navigator.credentials.get({
+const askFor = (site: string, salts: ReadonlyMap<string, Bytes>) => asked(navigator.credentials.get({
   publicKey: {
-    challenge: randomBytes(32), rpId: site(), userVerification: "required", timeout: TIME_LIMIT,
+    challenge: randomBytes(32), rpId: site, userVerification: "required", timeout: TIME_LIMIT,
     allowCredentials: [...salts.keys()].map((id) => ({ type: "public-key", id: fromBase64Url(id) })),
     extensions: { prf: { evalByCredential: Object.fromEntries([...salts].map(([id, first]) => [id, { first }])) } },
   },
 }));
 
 /** Makes a passkey and wraps the account key with it. `name` is what the user sees in their password manager. */
-export async function wrapWithPasskey(vault: string, name: string, raw: Bytes): Promise<KeyWrap> {
+async function wrapWithPasskey(site: string, vault: string, name: string, raw: Bytes): Promise<KeyWrap> {
   const salt = randomBytes(32);
   const info = randomBytes(32);
   const made = await asked(navigator.credentials.create({
     publicKey: {
-      challenge: randomBytes(32), rp: { id: site(), name: "Phala Chat" },
+      challenge: randomBytes(32), rp: { id: site, name: "Phala Chat" },
       // One for each vault: a passkey for the same user would replace the other vault's.
       user: { id: new TextEncoder().encode(vault), name, displayName: name },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
@@ -65,13 +63,13 @@ export async function wrapWithPasskey(vault: string, name: string, raw: Bytes): 
   }));
   const credentialId = toBase64Url(new Uint8Array(made.rawId));
   // Many give the secret only when the passkey is used.
-  const secret = outputOf(made) ?? outputOf(await askFor(new Map([[credentialId, salt]])));
+  const secret = outputOf(made) ?? outputOf(await askFor(site, new Map([[credentialId, salt]])));
   if (!secret) throw new PasskeyRefused("This passkey cannot protect a key.");
   const { removalVerifier, ...wrapped } = await wrapAccountKey({ secret, info, removalInfo: REMOVAL }, raw);
   return {
     id: crypto.randomUUID(), kind: "passkey", removal_verifier: removalVerifier,
     wrapped: JSON.stringify({
-      version: 1, profile: { version: 1, relyingPartyId: site(), prfSalt: toBase64Url(salt), hkdfInfo: toBase64Url(info) }, credentialId, ...wrapped,
+      version: 1, profile: { version: 1, relyingPartyId: site, prfSalt: toBase64Url(salt), hkdfInfo: toBase64Url(info) }, credentialId, ...wrapped,
     }),
   };
 }
@@ -83,26 +81,26 @@ interface PasskeyRecord {
   wrappedKeyHex: string;
 }
 
-function passkeyOf({ kind, wrapped }: KeyWrap): PasskeyRecord | undefined {
+function passkeyOf(site: string, { kind, wrapped }: KeyWrap): PasskeyRecord | undefined {
   const record = kind === "passkey" ? parsed(wrapped) : undefined;
   const { profile, credentialId } = record ?? {};
-  const read = record?.version === 1 && profile?.version === 1 && profile.relyingPartyId === site()
+  const read = record?.version === 1 && profile?.version === 1 && profile.relyingPartyId === site
     && [credentialId, profile.prfSalt, profile.hkdfInfo].every((text) => typeof text === "string" && /^[\w-]+$/.test(text));
   return read ? record as PasskeyRecord : undefined;
 }
 
-export const hasPasskey = (vaults: readonly Vault[]) => vaults.some(({ wraps }) => wraps.some(passkeyOf));
+const hasPasskey = (site: string, vaults: readonly Vault[]) => vaults.some(({ wraps }) => wraps.some((wrap) => passkeyOf(site, wrap)));
 
 /** Asks once for any passkey of these vaults. Tells what opens the account key of the vaults it is for. */
-export async function askPasskey(vaults: readonly Vault[]): Promise<(vault: Vault) => Promise<Bytes | undefined>> {
-  const records = vaults.flatMap(({ wraps }) => wraps.flatMap((wrap) => passkeyOf(wrap) ?? []));
-  const used = await askFor(new Map(records.map(({ credentialId, profile }) => [credentialId, fromBase64Url(profile.prfSalt)])));
+async function askPasskey(site: string, vaults: readonly Vault[]): Promise<(vault: Vault) => Promise<Bytes | undefined>> {
+  const records = vaults.flatMap(({ wraps }) => wraps.flatMap((wrap) => passkeyOf(site, wrap) ?? []));
+  const used = await askFor(site, new Map(records.map(({ credentialId, profile }) => [credentialId, fromBase64Url(profile.prfSalt)])));
   const id = toBase64Url(new Uint8Array(used.rawId));
   const secret = outputOf(used);
   if (!secret) throw new PasskeyRefused("This passkey cannot protect a key.");
   return async ({ wraps }) => {
     for (const wrap of wraps) {
-      const record = passkeyOf(wrap);
+      const record = passkeyOf(site, wrap);
       if (record?.credentialId !== id) continue;
       const raw = await unwrapAccountKey({ secret, info: fromBase64Url(record.profile.hkdfInfo) }, record);
       if (raw) return raw;
@@ -110,3 +108,11 @@ export async function askPasskey(vaults: readonly Vault[]): Promise<(vault: Vaul
     return undefined;
   };
 }
+
+/** `site` is where the passkeys belong: the page's own host, never a parent domain. */
+export const passkeysOf = (site: string): Passkeys => ({
+  usable: canUsePasskeys,
+  has: (vaults) => hasPasskey(site, vaults),
+  ask: (vaults) => askPasskey(site, vaults),
+  wrap: (vault, name, raw) => wrapWithPasskey(site, vault, name, raw),
+});

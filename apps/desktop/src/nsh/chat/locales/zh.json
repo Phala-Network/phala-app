@@ -450,5 +450,10 @@
   "vault.error.passkeyRefused": "没有使用通行密钥。你可以重试。",
   "vault.error.changed": "你的聊天已在另一台设备上更改。请确认后再继续。",
   "vault.error.limit": "你今天开始新聊天的次数过多，请明天再试。",
-  "vault.error.failed": "操作未成功。请检查网络连接后重试。"
+  "vault.error.failed": "操作未成功。请检查网络连接后重试。",
+  "demo.vault.new": "首次登录",
+  "demo.vault.locked": "在另一台设备上",
+  "demo.vault.failed": "服务未通过验证",
+  "demo.vault.tampered": "服务返回了别的聊天",
+  "demo.vault.stopped": "有人请求过删除"
 }

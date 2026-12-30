@@ -5,7 +5,7 @@
   "locales": ["zh"],
   "entry": "App.tsx",
   "theme": "src/nsh/theme.json",
-  "web": { "host": "src/nsh/chat/documents/host.js" },
+  "web": { "host": "src/nsh/chat/app/host.js" },
   "window": {
     "title": "Phala",
     "defaultSize": {
@@ -20,7 +20,7 @@
   "capabilities": {
     "clipboard": true,
     "picker": true,
-    "host": ["asset.url"],
+    "host": ["asset.url", "page.address", "page.go", "page.dropQuery"],
     "windows": {
       "kinds": [
         "normal"

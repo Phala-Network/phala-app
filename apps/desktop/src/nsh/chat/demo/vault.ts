@@ -1,6 +1,7 @@
 // The key to the sample chats: every step answers as the service would, and nothing is made or sent.
 import { batch, signal } from "nsh";
 import type { ChatSession, ChatSet, VaultState, VaultStore, VaultTrouble } from "../vault-store";
+import { t } from "../i18n";
 import { wait } from "./runs";
 
 const CODE = "SAMP1-ECODE-N0TRE-A1234-56789A";
@@ -10,21 +11,17 @@ const SETS: readonly ChatSet[] = [
   { id: "sample-old", createdOn: day(-400), usedOn: day(-120), current: false },
 ];
 
+export type SampleVaultState = "new" | "locked" | "failed" | "tampered" | "stopped";
+
 /** `CODE` and the passkey both open the first set. */
-export function sampleVault(session: ChatSession, first: Exclude<VaultState["state"], "open"> | "stopped"): VaultStore {
+export function sampleVault(session: ChatSession): VaultStore & { show(state: SampleVaultState): void } {
   const error = signal<VaultTrouble | undefined>(undefined);
   const busy = signal(false);
-  let sets = first === "new" ? [] : SETS;
+  let sets = SETS;
   const locked = (): VaultState => sets.length ? { state: "locked", vaults: sets } : { state: "new" };
   const open = (id: string, extra: { canAddPasskey: boolean; deletionStopped?: boolean }): VaultState =>
     ({ state: "open", session, vaults: sets.map((set) => ({ ...set, current: set.id === id })), ...extra });
-  const start = (): VaultState => {
-    if (first === "stopped") return open("sample-new", { canAddPasskey: false, deletionStopped: true });
-    if (first === "failed") return { state: "failed", detail: "Sample failure: this measurement is not on the release list." };
-    if (first === "saveCode") return { state: "saveCode", code: CODE };
-    return first === "new" || first === "locked" ? locked() : { state: first };
-  };
-  const state = signal<VaultState>(start());
+  const state = signal<VaultState>(open("sample-new", { canAddPasskey: false }));
   const act = async (task: () => VaultTrouble | void) => {
     batch(() => { busy.set(true); error.set(undefined); });
     await wait(500, new AbortController().signal);
@@ -36,6 +33,12 @@ export function sampleVault(session: ChatSession, first: Exclude<VaultState["sta
     if (current.state === "open") state.set({ ...current, canAddPasskey: false });
   };
   return {
+    show(next) {
+      sets = next === "new" ? [] : SETS;
+      state.set(next === "stopped" ? open("sample-new", { canAddPasskey: false, deletionStopped: true })
+        : next === "failed" ? { state: "failed", detail: t("demo.badRelease") }
+        : next === "tampered" ? { state: "tampered" } : locked());
+    },
     state, error, busy, canPasskey: signal(true),
     hasPasskey: () => state().state === "locked",
     retry: () => void state.set(locked()),
@@ -48,7 +51,7 @@ export function sampleVault(session: ChatSession, first: Exclude<VaultState["sta
     back: () => state.set(locked()),
     unlockWithCode: (text) => act(() => {
       if (text.trim().toUpperCase() !== CODE) return "wrongCode";
-      state.set(open("sample-new", { canAddPasskey: false }));
+      state.set(open("sample-new", { canAddPasskey: true }));
     }),
     unlockWithPasskey: () => act(() => state.set(open("sample-new", { canAddPasskey: false }))),
     addPasskey: () => act(skipPasskey),

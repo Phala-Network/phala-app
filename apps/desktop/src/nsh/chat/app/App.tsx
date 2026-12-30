@@ -1,6 +1,25 @@
-// The web app.
-import { openDevice } from "../device-web";
+// The web app. scripts/stage-chat.mjs writes the entry that calls it with the settings of a service.
+import { host } from "nsh";
+import { Chat } from "../Chat";
+import { openDevice, vaultDevice } from "../device-web";
 import { readPdf } from "../documents/pdf-web";
+import { passkeysOf } from "../service/passkey";
+import { type Releases, webPlatform } from "../service/platform-web";
+import { type SignInConfig, webSignIn } from "../sign-in-web";
 import { start } from "./start";
 
-await start({ readPdf, openDevice });
+export interface ServiceConfig {
+  address: string;
+  releases: Releases;
+  signIn: SignInConfig;
+}
+
+export async function startWeb({ address, releases, signIn }: ServiceConfig) {
+  const page = new URL(String(await host.call("page.address")));
+  const accounts = webSignIn(signIn, page, openDevice("sign-in"));
+  const setup = {
+    address, accounts, platform: webPlatform(releases, accounts.credential), device: vaultDevice, host: { readPdf, openDevice },
+    passkeys: passkeysOf(page.hostname),
+  };
+  await start((appearance) => <Chat setup={setup} appearance={appearance} />);
+}

@@ -450,5 +450,10 @@
   "vault.error.passkeyRefused": "The passkey was not used. You can try again.",
   "vault.error.changed": "Your chats were changed on another device. Look again before you go on.",
   "vault.error.limit": "You have started new chats too often today. Try again tomorrow.",
-  "vault.error.failed": "That did not work. Check your connection and try again."
+  "vault.error.failed": "That did not work. Check your connection and try again.",
+  "demo.vault.new": "First sign-in",
+  "demo.vault.locked": "On another device",
+  "demo.vault.failed": "Service not verified",
+  "demo.vault.tampered": "Service answers for other chats",
+  "demo.vault.stopped": "Deletion was asked for"
 }

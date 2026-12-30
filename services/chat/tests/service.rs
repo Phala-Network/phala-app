@@ -12,6 +12,7 @@ use aci_client::aci::types::AttestationReport;
 use aci_client::aci::verifier::{
     AppraisalInputs, ChannelEvidence, CheckId, CustodyEvidence, QuoteSource, appraise_report,
 };
+use aci_ohttp::OHTTP_GATEWAY_PATH;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{GatewayRelease, QuoteCheck, StartError};
 use common::{machine::Machine, *};
@@ -1453,6 +1454,34 @@ async fn a_sealed_request_is_served_once_and_nothing_is_served_unsealed(pool: Pg
         .bearer_auth("sk-alice")
         .header("x-issuer", "redpill");
     assert_eq!(unsealed.send().await.unwrap().status(), 404);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_browser_may_send_sealed_requests_from_our_pages_only(pool: PgPool) {
+    let ours = "https://chat.example.com";
+    let upstream = upstream().await;
+    let instance = Instance::start_with(&upstream, &pool, |config| {
+        config.origins = vec![ours.parse().unwrap()];
+    })
+    .await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for (origin, allowed) in [(ours, true), ("https://example.org", false)] {
+        let answer = client
+            .request(
+                reqwest::Method::OPTIONS,
+                format!("http://{}{OHTTP_GATEWAY_PATH}", instance.address),
+            )
+            .header("origin", origin)
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type,incremental")
+            .send()
+            .await
+            .unwrap();
+        let headers = answer.headers();
+        assert_eq!(headers.contains_key("access-control-allow-origin"), allowed);
+        let sent = headers["access-control-allow-headers"].to_str().unwrap();
+        assert_eq!(sent, "content-type,incremental");
+    }
 }
 
 #[derive(Clone, Default)]

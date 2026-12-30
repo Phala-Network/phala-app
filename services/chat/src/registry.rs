@@ -8,11 +8,15 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::access::Owner;
 use crate::error::{Error, ErrorKind, Result};
 use crate::reply::ReplyLog;
 
 /// What runs and their followers may hold on this instance.
 const INSTANCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
+/// What requests may hold while they arrive, before anyone knows from whom. It
+/// comes on top.
+const UPLOAD_BYTES: usize = INSTANCE_BYTES / 4;
 /// What the finished runs of one account may hold. The oldest go first.
 const ACCOUNT_BYTES: usize = 16 * 1024 * 1024;
 const FOLLOWERS: usize = 16;
@@ -42,6 +46,9 @@ fn units(bytes: usize) -> usize {
 
 /// A run this instance holds, until some time after its end.
 pub struct ActiveRun {
+    /// Who started it. The database says where a run belongs, and may be made to
+    /// say anything, so nobody else gets to see or stop it.
+    owner: Owner,
     pub log: watch::Sender<ReplyLog>,
     /// Asks the run to end.
     pub stop: CancellationToken,
@@ -56,8 +63,9 @@ pub struct Follower {
 }
 
 impl ActiveRun {
-    pub fn new(log: ReplyLog, room: Room) -> Self {
+    pub fn new(owner: Owner, log: ReplyLog, room: Room) -> Self {
         Self {
+            owner,
             log: watch::Sender::new(log),
             stop: CancellationToken::new(),
             room: Mutex::new(room),
@@ -89,19 +97,21 @@ struct Held {
 pub struct Registry {
     runs: Mutex<HashMap<RunKey, Held>>,
     memory: Arc<Semaphore>,
+    uploads: Arc<Semaphore>,
 }
 
 impl Default for Registry {
     fn default() -> Self {
-        Self::with_memory(INSTANCE_BYTES)
+        Self::with_memory(INSTANCE_BYTES, UPLOAD_BYTES)
     }
 }
 
 impl Registry {
-    pub fn with_memory(bytes: usize) -> Self {
+    pub fn with_memory(bytes: usize, uploads: usize) -> Self {
         Self {
             runs: Mutex::default(),
             memory: Arc::new(Semaphore::new(bytes / UNIT)),
+            uploads: Arc::new(Semaphore::new(uploads / UNIT)),
         }
     }
 
@@ -113,6 +123,14 @@ impl Registry {
 
     pub fn get(&self, key: RunKey) -> Option<Arc<ActiveRun>> {
         self.runs().get(&key)?.run.upgrade()
+    }
+
+    /// The run, for a request that wants to read or stop it.
+    pub fn get_as(&self, owner: &Owner, key: RunKey) -> Result<Option<Arc<ActiveRun>>> {
+        match self.get(key) {
+            Some(run) if !run.owner.is(owner) => Err(ErrorKind::NotFound.into()),
+            run => Ok(run),
+        }
     }
 
     pub fn insert(&self, key: RunKey, run: Arc<ActiveRun>) {
@@ -154,6 +172,16 @@ impl Registry {
         let runs = self.runs();
         let open = runs.iter().filter(|(_, held)| held.finished.is_none());
         open.map(|(key, _)| *key).collect()
+    }
+
+    /// Takes a share of what is there for requests that arrive.
+    pub fn upload(&self, bytes: usize) -> Result<Room> {
+        let wanted = u32::try_from(units(bytes)).ok();
+        let permit =
+            wanted.and_then(|wanted| self.uploads.clone().try_acquire_many_owned(wanted).ok());
+        permit
+            .map(Room)
+            .ok_or_else(|| Error::from(ErrorKind::Service).retry_after(5))
     }
 
     /// Takes a share of the memory. Finished runs give way, the oldest first.
@@ -224,14 +252,18 @@ mod tests {
             serde_json::json!({ "type": "text", "text": "x".repeat(text) }),
         ]);
         let key = (account, Uuid::new_v4());
-        let run = Arc::new(ActiveRun::new(log, registry.room(text + MIB)?));
+        let run = Arc::new(ActiveRun::new(
+            Owner::alice(),
+            log,
+            registry.room(text + MIB)?,
+        ));
         registry.insert(key, run.clone());
         Ok((key, run))
     }
 
     #[test]
     fn finished_runs_give_way_and_running_ones_do_not() {
-        let registry = Registry::with_memory(8 * MIB);
+        let registry = Registry::with_memory(8 * MIB, 0);
         let account = Uuid::new_v4();
         let (first, run) = hold(&registry, account, MIB).unwrap();
         registry.finish(first, &run);
@@ -292,7 +324,7 @@ mod tests {
 
     #[test]
     fn the_registry_and_a_log_never_wait_for_each_other() {
-        let registry = Arc::new(Registry::with_memory(4 * MIB));
+        let registry = Arc::new(Registry::with_memory(4 * MIB, 0));
         let account = Uuid::new_v4();
         let (_, written) = hold(&registry, account, MIB).unwrap();
         let (other, run) = hold(&registry, account, MIB).unwrap();

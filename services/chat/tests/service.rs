@@ -13,7 +13,7 @@ use aci_client::aci::verifier::{
     AppraisalInputs, ChannelEvidence, CheckId, CustodyEvidence, QuoteSource, appraise_report,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use chat_service::{QuoteCheck, StartError};
+use chat_service::{GatewayRelease, QuoteCheck, StartError};
 use common::{machine::Machine, *};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -1020,6 +1020,191 @@ async fn starting_fresh_without_end_is_refused_and_restoring_is_not(pool: PgPool
     assert_eq!(owner.get("/v1/changes").await.status, 200);
 }
 
+/// Somebody with a stolen sign-in key goes on with an empty account and a key of
+/// their own. None if that is refused.
+async fn steal(owner: &Device) -> Option<Device> {
+    let fresh = thief_of(owner).send("POST", "/v1/account/fresh", b"").await;
+    if fresh.status != 200 {
+        assert_eq!(fresh.status, 429);
+        assert_eq!(fresh.json().await["error"]["kind"], "rateLimit");
+        return None;
+    }
+    let thief = Device::new(&owner.instance, "redpill", "sk-alice").await;
+    assert_ne!(thief.account, owner.account);
+    thief.set_first_key().await;
+    Some(thief)
+}
+
+#[sqlx::test(migrations = false)]
+async fn after_a_restore_the_owner_stays(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let restore = async |device: &Device| {
+        let answer = device.send("POST", "/v1/account/restore", b"").await;
+        answer.status
+    };
+    let first = steal(&owner).await.unwrap();
+    let second = steal(&owner).await.unwrap();
+    assert_eq!(restore(&owner).await, 200);
+    for _ in 0..3 {
+        assert!(steal(&owner).await.is_none());
+        // Nor do the thief's own accounts come back in its place.
+        assert_eq!(restore(&first).await, 429);
+        assert_eq!(restore(&second).await, 429);
+        assert_eq!(restore(&owner).await, 200);
+        assert_eq!(owner.get("/v1/changes").await.status, 200);
+    }
+    // Deleting what they made does not help them either.
+    for thief in [first, second] {
+        assert_eq!(thief.send("DELETE", "/v1/account", b"").await.status, 204);
+        assert!(steal(&owner).await.is_none());
+    }
+    // A day later the owner may have lost the key after all.
+    let later = "update people set restored_at = restored_at - interval '24 hours'";
+    sqlx::query(later).execute(&pool).await.unwrap();
+    let third = steal(&owner).await.unwrap();
+    // Within the hour of the first two, that was the last one, deleted or not.
+    assert_eq!(third.send("DELETE", "/v1/account", b"").await.status, 204);
+    let fourth = Device::new(&owner.instance, "redpill", "sk-alice").await;
+    fourth.set_first_key().await;
+    assert!(steal(&owner).await.is_none());
+    assert_eq!(restore(&owner).await, 200);
+}
+
+#[sqlx::test(migrations = false)]
+async fn fresh_accounts_give_no_more_space(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let fill = async |device: &Device, bytes: i64| {
+        sqlx::query("update accounts set stored_bytes = $2 where id = $1")
+            .bind(device.account)
+            .bind(bytes)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let writes = async |device: &Device| {
+        let chat = ChatOnDevice::new(device);
+        let path = format!("/v1/chats/{}", chat.id);
+        let created = device.put(&path, &chat.created()).await.status;
+        if created != 204 {
+            return created;
+        }
+        let record = Uuid::now_v7();
+        let write = json!({ "revision": 1, "ciphertext": chat.seal(record, 1, &json!({})) });
+        let path = format!("{path}/records/{record}");
+        device.put(&path, &write).await.status
+    };
+    let full = 2 * 1024 * 1024 * 1024 - 1024 * 1024;
+    let thief = steal(&owner).await.unwrap();
+    assert_eq!(writes(&thief).await, 204);
+    fill(&owner, full + 1024 * 1024).await;
+    assert_eq!(writes(&thief).await, 413);
+    // What a thief fills takes nothing from the owner.
+    fill(&owner, 0).await;
+    fill(&thief, full).await;
+    let restored = owner.send("POST", "/v1/account/restore", b"").await;
+    assert_eq!(restored.status, 200);
+    assert_eq!(writes(&owner).await, 204);
+
+    // Three replaced accounts are kept at most, however slowly they are made.
+    let hour = async || {
+        let earlier = "update people set restored_at = null, fresh_starts = '{}'";
+        sqlx::query(earlier).execute(&pool).await.unwrap();
+    };
+    for made in [true, true, false] {
+        hour().await;
+        assert_eq!(steal(&owner).await.is_some(), made);
+    }
+}
+
+/// The database may refuse access and never grant it: whoever can write to it
+/// makes Alice's account theirs, and reads and stops nothing that is in memory.
+#[sqlx::test(migrations = false)]
+async fn who_controls_the_database_reads_no_run_in_memory(pool: PgPool) {
+    let (upstream, _home, alice) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&alice);
+    let (done, reply, start) = chat.first_run("quick", "Hello");
+    assert_eq!(
+        alice.put(&format!("/v1/runs/{done}"), &start).await.status,
+        201
+    );
+    alice.ended(done).await;
+    let current = chat.stored(&alice, reply).await;
+    let (stored, _, start) = ChatOnDevice::new(&alice).first_run("endless", "Hello");
+    let mut temporary = start.clone();
+    temporary.as_object_mut().unwrap().remove("store");
+    let temporary_run = Uuid::now_v7();
+    for (run, start) in [(stored, start), (temporary_run, temporary)] {
+        let started = alice.put(&format!("/v1/runs/{run}"), &start).await;
+        assert_eq!(started.status, 201);
+    }
+    let runs = [done, stored, temporary_run];
+    let give = async |subject: &str, verifier: &str| {
+        let rewrite =
+            "update accounts set subject = $2, access_verifier = decode($3, 'hex') where id = $1";
+        sqlx::query(rewrite)
+            .bind(alice.account)
+            .bind(subject)
+            .bind(verifier)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let own = alice.access_verifier();
+    let shown = async |device: &Device| {
+        for run in runs {
+            let answer = device.follow(run, 0).await;
+            assert_eq!(answer.status, 404);
+            assert_eq!(answer.json().await["error"]["kind"], "notFound");
+            let path = format!("/v1/runs/{run}/cancel");
+            assert_eq!(device.send("POST", &path, b"").await.status, 404);
+        }
+    };
+
+    // Somebody else's sign-in, with a key of their own.
+    give("mallory", &own).await;
+    let mallory = Device::new(&alice.instance, "redpill", "sk-mallory").await;
+    assert_eq!(mallory.account, alice.account);
+    // Even with Alice's account key: the sign-in is not hers.
+    let informed = mallory.with_key(Some(Sha256::digest("sk-alice").into()), 1);
+    assert_eq!(informed.access_verifier(), own);
+    shown(&informed).await;
+    let mallory = mallory.with_key(Some([9; 32]), 1);
+    give("mallory", &mallory.access_verifier()).await;
+    assert_eq!(mallory.get("/v1/changes").await.status, 200);
+    shown(&mallory).await;
+    // Continuing Alice's reply needs her chat key.
+    let continues = |chat: &ChatOnDevice| {
+        let (run, _, mut start) = chat.first_run("quick", "Hello");
+        let store = start["store"].as_object_mut().unwrap();
+        store.remove("new_chat");
+        store.insert("records".into(), json!([]));
+        store["reply"]["record_id"] = reply.to_string().into();
+        store["reply"]["append"] = true.into();
+        store["reply"]["base_revision"] = current["revision"].clone();
+        (format!("/v1/runs/{run}"), start)
+    };
+    let mut forged = ChatOnDevice::new(&mallory);
+    forged.id = chat.id;
+    let (path, start) = continues(&forged);
+    assert_eq!(mallory.put(&path, &start).await.status, 400);
+
+    // Alice's own sign-in key, stolen, with another account key.
+    let thief = alice.with_key(Some([9; 32]), 1);
+    give("alice", &thief.access_verifier()).await;
+    assert_eq!(thief.get("/v1/changes").await.status, 200);
+    shown(&thief).await;
+
+    // Her runs went on, and are hers.
+    assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);
+    give("alice", &own).await;
+    for run in runs {
+        let first = alice.follow(run, 0).await.event().await.unwrap();
+        assert_ne!(first["event"]["type"], "end");
+    }
+    let (path, start) = continues(&chat);
+    assert_eq!(alice.put(&path, &start).await.status, 201);
+}
+
 /// Starts an instance in this test's own runtime.
 async fn serve_here(upstream: &Upstream, pool: &PgPool) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1082,6 +1267,18 @@ async fn a_machine_that_cannot_prove_itself_serves_nobody(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_gateway_that_no_release_lists_is_not_used(pool: PgPool) {
+    let upstream = upstream().await;
+    let mut config = config(upstream.address, &upstream, quick_timing());
+    let mut elsewhere = Machine::running("gateway").measurements(&"ab".repeat(32));
+    elsewhere["tls"] = json!({ "gateway.example.com": "ab".repeat(32) });
+    let elsewhere = GatewayRelease::parse(elsewhere.to_string().as_bytes()).unwrap();
+    config.releases = vec![elsewhere];
+    let refused = chat_service::start(config, pool).await;
+    assert!(matches!(refused, Err(StartError::Gateway)));
+}
+
+#[sqlx::test(migrations = false)]
 async fn the_program_runs_from_its_settings(pool: PgPool) {
     let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = port.local_addr().unwrap();
@@ -1100,6 +1297,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
             }],
             "origins": ["https://chat.example.com"],
             "releases": [Machine::running("gateway").measurements(&"ab".repeat(32))],
+            "test_machine": true,
         })
     };
     let database: String = sqlx::query_scalar("select current_database()")
@@ -1128,6 +1326,14 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
         assert_eq!(ended.status.code(), Some(1));
         assert!(!ended.stderr.is_empty());
     }
+    // Only a test machine may use a database that does not prove itself.
+    let mut real = settings(&Machine::running("chat").guest());
+    real["test_machine"] = false.into();
+    let ended = tokio::time::timeout(Duration::from_secs(10), start(real).wait_with_output());
+    let ended = ended.await.expect("it stops").unwrap();
+    assert_eq!(ended.status.code(), Some(1));
+    let said = String::from_utf8(ended.stderr).unwrap();
+    assert!(said.contains("the database could not be reached"), "{said}");
     let _running = start(settings(&Machine::running("chat").guest()));
     let report = format!(
         "http://{address}/v1/aci/attestation?nonce={}",

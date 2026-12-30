@@ -71,7 +71,7 @@ impl Issuer {
     pub fn new(
         config: IssuerConfig,
         http: reqwest::Client,
-        releases: Arc<[GatewayRelease]>,
+        releases: &[GatewayRelease],
         quotes: QuoteCheck,
     ) -> Option<Self> {
         let link = Link::new(config.gateway.clone(), releases, quotes)?;

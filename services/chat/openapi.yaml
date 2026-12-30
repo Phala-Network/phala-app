@@ -163,7 +163,11 @@ paths:
       description: >-
         The current account is hidden and kept for 7 days, with its chats, and
         any device that has its key can restore it. An account without a key is
-        returned as it is. More than 3 within an hour is `rateLimit`.
+        returned as it is. `rateLimit` for more than 3 within an hour, with 3
+        accounts hidden already, and for 24 hours after a restore. The client
+        explains the last one: a device with the key was in use, so unlock with
+        that device, a passkey or the recovery code. Deleting accounts does not
+        reset the limits.
       responses:
         "200": {description: The new session., content: {application/json: {schema: {type: object, description: As `GET /v1/session` returns it.}}}}
         default: {$ref: "#/components/responses/Error"}
@@ -174,7 +178,9 @@ paths:
       summary: Bring back the account whose access secret is shown
       description: >-
         It becomes the current one. The one in its place is hidden and kept for
-        7 days in turn. For the current account it changes nothing.
+        7 days in turn. For the current account it changes nothing. For 24 hours
+        after a restore, only an account older than the current one can take its
+        place; another is `rateLimit`.
       responses:
         "200": {description: The new session., content: {application/json: {schema: {type: object, description: As `GET /v1/session` returns it.}}}}
         default: {$ref: "#/components/responses/Error"}
@@ -459,6 +465,10 @@ paths:
       tags: [sealed]
       summary: Follow a run from a cursor
       description: |
+        Only for who started the run: the same user with the same access secret.
+        To others it is `notFound`, and so it is after the account key was
+        replaced; the reply still arrives with the changes.
+
         Closing the stream does not affect the run. A comment line is sent after
         every 15 seconds of silence.
 
@@ -505,7 +515,8 @@ paths:
       tags: [sealed]
       summary: Stop a run and keep what arrived
       description: >-
-        Asked of the run's own instance. A run that is over is returned as it is.
+        Asked of the run's own instance, by who started it, as for its events.
+        A run that is over is returned as it is.
         An unknown id is recorded as `stopped` for as long as any run is kept
         (48 hours; a start needs an id under 24 hours old), so a start that
         arrives later calls no model and costs nothing.

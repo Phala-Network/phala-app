@@ -30,6 +30,8 @@ pub const ACCOUNT_LIMIT: i64 = 2 * 1024 * 1024 * 1024;
 pub const WRAPS_LIMIT: usize = 64;
 /// Whoever holds a sign-in key alone can start fresh, but not without end.
 const FRESH_PER_HOUR: i64 = 3;
+/// How many replaced accounts one user may have at a time.
+const REPLACED_KEPT: i64 = 3;
 const CHANGES_PAGE: usize = 500;
 const CHANGES_BYTES: i64 = 8 * 1024 * 1024;
 
@@ -180,6 +182,7 @@ pub async fn accounts(pool: &PgPool, issuer: &str, subject: &str) -> Result<Vec<
 /// key. The old one is hidden and kept for a while; its runs go on.
 pub async fn start_fresh(pool: &PgPool, issuer: &str, subject: &str) -> Result<Account> {
     let mut tx = pool.begin().await?;
+    let person = Person::lock(&mut tx, issuer, subject).await?;
     let current: Option<(Uuid, i32)> = sqlx::query_as(
         "select id, key_version from accounts where issuer = $1 and subject = $2 and replaced_at is null for update",
     )
@@ -189,16 +192,29 @@ pub async fn start_fresh(pool: &PgPool, issuer: &str, subject: &str) -> Result<A
     .await?;
     // Without a key it is fresh.
     if let Some((id, 1..)) = current {
-        let lately: i64 = sqlx::query_scalar(
-            "select count(*) from accounts where issuer = $1 and subject = $2 and replaced_at > now() - interval '1 hour'",
+        // Somebody has shown the key a moment ago, so it is not lost.
+        person.not_restored_lately()?;
+        if person.fresh_starts >= FRESH_PER_HOUR {
+            return Err(Error::from(ErrorKind::RateLimit).retry_after(60 * 60));
+        }
+        let replaced: i64 = sqlx::query_scalar(
+            "select count(*) from accounts where issuer = $1 and subject = $2 and replaced_at is not null",
         )
         .bind(issuer)
         .bind(subject)
         .fetch_one(&mut *tx)
         .await?;
-        if lately >= FRESH_PER_HOUR {
-            return Err(Error::from(ErrorKind::RateLimit).retry_after(60 * 60));
+        if replaced >= REPLACED_KEPT {
+            return Err(Error::from(ErrorKind::RateLimit).retry_after(24 * 60 * 60));
         }
+        sqlx::query(
+            "update people set fresh_starts = array(select at from unnest(fresh_starts) at where at > now() - interval '1 hour') || now()
+             where issuer = $1 and subject = $2",
+        )
+        .bind(issuer)
+        .bind(subject)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("update accounts set replaced_at = now() where id = $1")
             .bind(id)
             .execute(&mut *tx)
@@ -209,8 +225,48 @@ pub async fn start_fresh(pool: &PgPool, issuer: &str, subject: &str) -> Result<A
     open_account(pool, issuer, subject).await
 }
 
+/// What limits one user's changes between accounts.
+struct Person {
+    fresh_starts: i64,
+    /// For how many seconds a restore still holds.
+    restored: i64,
+}
+
+impl Person {
+    /// Only one such change of a user goes on at a time.
+    async fn lock(tx: &mut Transaction<'_, Postgres>, issuer: &str, subject: &str) -> Result<Self> {
+        sqlx::query("insert into people (issuer, subject) values ($1, $2) on conflict do nothing")
+            .bind(issuer)
+            .bind(subject)
+            .execute(&mut **tx)
+            .await?;
+        let (fresh_starts, restored) = sqlx::query_as(
+            "select (select count(*) from unnest(fresh_starts) at where at > now() - interval '1 hour'),
+               coalesce(ceil(extract(epoch from restored_at + interval '24 hours' - now())), 0)::bigint
+             from people where issuer = $1 and subject = $2 for update",
+        )
+        .bind(issuer)
+        .bind(subject)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(Self {
+            fresh_starts,
+            restored,
+        })
+    }
+
+    fn not_restored_lately(&self) -> Result<()> {
+        match u64::try_from(self.restored) {
+            Ok(wait @ 1..) => Err(Error::from(ErrorKind::RateLimit).retry_after(wait)),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Makes a replaced account the current one again. The one in its place is
-/// hidden and kept in turn, unless it never had a key.
+/// hidden and kept in turn, unless it never had a key. For a day after that
+/// only an older account can take its place: whoever has just a sign-in key
+/// can make new accounts, and so never keeps the owner out.
 pub async fn restore_account(
     pool: &PgPool,
     issuer: &str,
@@ -218,21 +274,25 @@ pub async fn restore_account(
     account: Uuid,
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
+    let person = Person::lock(&mut tx, issuer, subject).await?;
     let rows: Vec<(Uuid, i32, bool)> = sqlx::query_as(
         "select id, key_version, replaced_at is null from accounts
-         where issuer = $1 and subject = $2 order by id for update",
+         where issuer = $1 and subject = $2 order by created_at, id for update",
     )
     .bind(issuer)
     .bind(subject)
     .fetch_all(&mut *tx)
     .await?;
-    if !rows.iter().any(|(id, ..)| *id == account) {
-        return Err(ErrorKind::NotFound.into());
-    }
-    let current = rows.into_iter().find(|(.., current)| *current);
-    match current {
-        Some((id, ..)) if id == account => return Ok(()),
-        Some((id, version, _)) => {
+    // By age, the oldest first.
+    let place = rows.iter().position(|(id, ..)| *id == account);
+    let place = place.ok_or(ErrorKind::NotFound)?;
+    let current = rows.iter().position(|(.., current)| *current);
+    match current.map(|current| (current, rows[current])) {
+        Some((_, (id, ..))) if id == account => return Ok(()),
+        Some((current, (id, version, _))) => {
+            if place > current {
+                person.not_restored_lately()?;
+            }
             let hide = if version == 0 {
                 "delete from accounts where id = $1"
             } else {
@@ -245,6 +305,11 @@ pub async fn restore_account(
     }
     sqlx::query("update accounts set replaced_at = null where id = $1")
         .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("update people set restored_at = now() where issuer = $1 and subject = $2")
+        .bind(issuer)
+        .bind(subject)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -498,6 +563,12 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
         .execute(pool)
         .await?;
     sqlx::query(
+        "delete from people where coalesce(restored_at < now() - interval '24 hours', true)
+           and not exists (select from unnest(fresh_starts) at where at > now() - interval '1 hour')",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
         "with gone as (
            delete from chats where deleted_at < now() - interval '90 days' returning account_id, seq
          ), last as (
@@ -528,6 +599,10 @@ pub struct Writer {
     key_version: i32,
     access_verifier: Option<Vec<u8>>,
     stored_bytes: i64,
+    /// What the user's older accounts hold. It counts here too, so that starting
+    /// fresh gives no more space. What newer ones hold does not: they may be the
+    /// work of somebody who has only a sign-in key.
+    older_bytes: i64,
     /// Kept free for the replies being written.
     reserved_bytes: i64,
 }
@@ -536,8 +611,12 @@ impl Writer {
     /// Takes the account's lock. Runs whose lease ran out are over from here on.
     pub async fn begin(pool: &PgPool, account: Uuid) -> Result<Self> {
         let mut tx = pool.begin().await?;
-        let (seq, key_version, access_verifier, stored_bytes) = sqlx::query_as(
-            "select seq, key_version, access_verifier, stored_bytes from accounts where id = $1 for update",
+        let (seq, key_version, access_verifier, stored_bytes, older_bytes) = sqlx::query_as(
+            "select seq, key_version, access_verifier, stored_bytes,
+               (select coalesce(sum(older.stored_bytes), 0)::bigint from accounts older
+                where (older.issuer, older.subject) = (account.issuer, account.subject)
+                  and (older.created_at, older.id) < (account.created_at, account.id))
+             from accounts account where id = $1 for update",
         )
         .bind(account)
         .fetch_optional(&mut *tx)
@@ -563,6 +642,7 @@ impl Writer {
             key_version,
             access_verifier,
             stored_bytes,
+            older_bytes,
             reserved_bytes: replies * RECORD_LIMIT as i64,
         })
     }
@@ -598,7 +678,7 @@ impl Writer {
     }
 
     fn require_space(&self) -> Result<()> {
-        if self.stored_bytes + self.reserved_bytes > ACCOUNT_LIMIT {
+        if self.older_bytes + self.stored_bytes + self.reserved_bytes > ACCOUNT_LIMIT {
             return Err(ErrorKind::StorageFull.into());
         }
         Ok(())

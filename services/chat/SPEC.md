@@ -8,6 +8,7 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 - `PUT /v1/runs/{id}` starts a run. The id is a client-made UUIDv7. One transaction inserts it (unique per account) with the sealed user message, before the model is called.
 - Repeating an id returns the existing run, on either instance, whatever else the request holds. Ids older than 24 h are refused; rows are purged after 48 h. Model requests are never resent, so a run is billed at most once.
+- Only who started a run can follow or cancel it in memory: the same issuer, user id and access secret, as that request proved them (§7).
 - `GET …/events?after=<cursor>` follows from an in-memory log. Disconnecting changes nothing. Deleting the chat wipes the log on every instance and ends its followers.
 - `POST …/cancel` keeps the partial text; tokens already produced are billed. An unknown id is recorded as stopped, so a late start never runs.
 - A run names the reply revision it builds on. Continuing a reply appends to it. While a run is active, only the service writes that reply.
@@ -21,7 +22,7 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 
 A lease that ran out is never renewed, and each save names the revision it replaces, so an instance that was paused cannot overwrite a device. After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is a new, billed run. Temporary chats lose the reply.
 
-Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Memory is taken before anything is built from a request, and the reply a run continues may hold 16 MiB of it. Bodies from the gateway and issuers have limits too. A sealed request takes from the same memory as it arrives, before anyone is known: at most 32 MiB, within 5 min, never silent for 20 s. Only runs and blobs may exceed 4 MiB; that shows once a request is open.
+Limits: 30 min per run, 1 active run per chat, 4 per account, 20 starts per minute, 32 MiB request, 10,000 messages, JSON 64 levels deep, 16 followers per run. A start needs room for its reply: 1 MiB of free storage, and 64 KiB in the record it continues. Memory is counted: finished runs leave early, the oldest first, beyond 16 MiB per account or 2 GiB per instance; if active runs fill an instance it refuses new ones for a moment. Memory is taken before anything is built from a request, and the reply a run continues may hold 16 MiB of it. Bodies from the gateway and issuers have limits too. A sealed request is counted as it arrives, before anyone is known: at most 32 MiB, within 5 min, never silent for 20 s. Beyond its first 64 KiB it takes from a separate 512 MiB, so slow large uploads keep only other large uploads waiting. Only runs and blobs may exceed 4 MiB; that shows once a request is open.
 
 ## 2. Encryption
 
@@ -53,13 +54,17 @@ The web app is `https://chat.phala.com`, for both sign-ins. The passkey domain (
 
 Web keeps a non-extractable account key in IndexedDB; desktop uses the system credential store.
 
-**Rotation** replaces the account key, its access secret, every wrap and all wrapped chat keys in one transaction, and needs the old access secret. Of two devices that set a first key at once, one wins; the other gets `conflict` and unlocks with the winner's wraps. It cannot protect data already copied.
+**Rotation** replaces the account key, its access secret, every wrap and all wrapped chat keys in one transaction, and needs the old access secret. Of two devices that set a first key at once, one wins; the other gets `conflict` and unlocks with the winner's wraps. It cannot protect data already copied. Runs started before it can no longer be followed or cancelled; their replies are saved as usual.
 
-**Lost key.** Without device, passkey or code, chats are unrecoverable. "Start fresh" needs only a sign-in and opens an empty account at once. The old account is hidden, not deleted: for 7 days a device with its key, passkey or code can restore it, or delete it at once. Such a device says clearly that somebody started fresh. Restoring hides the other account in the same way. More than 3 fresh starts an hour are refused, so that a leaked sign-in key cannot fill the database.
+**Lost key.** Without device, passkey or code, chats are unrecoverable. "Start fresh" needs only a sign-in and opens an empty account at once. The old account is hidden, not deleted: for 7 days a device with its key, passkey or code can restore it, or delete it at once. Such a device says clearly that somebody started fresh. Restoring hides the other account in the same way. So that a leaked sign-in key can neither fill the database nor keep the owner out, limits belong to the person, `(issuer, user id)`, and neither restoring nor deleting resets them:
+
+- At most 3 fresh starts an hour, and 3 hidden accounts at a time.
+- For 24 hours after a restore there is no fresh start, and only an older account can be restored in place of the current one. The client says so.
+- An account may hold 2 GiB less what the person's older accounts hold. Newer ones do not count, or a thief could fill the owner's space.
 
 ## 3. Models and accounts
 
-- Before anything is sent, the gateway must show a fresh report that passes five checks: quote signed by the hardware vendor, nonce and keyset bound, not expired, one listed release matched as a whole (§6), and the TLS key of this very connection attested. Otherwise nothing is sent. The key is pinned, and the check repeats every 10 min and whenever the key changes. Hardware whose firmware the vendor calls outdated is accepted with a warning in the log.
+- Before anything is sent, the gateway must show a fresh report that passes five checks: quote signed by the hardware vendor, nonce and keyset bound, not expired, one listed release matched as a whole (§6), which must list the gateway's host, and the TLS key of this very connection attested. Otherwise nothing is sent. The key is pinned, and the check repeats every 10 min and whenever the key changes. Hardware whose firmware the vendor calls outdated is accepted with a warning in the log.
 - Key custody needs no check of its own: the release names the KMS that gave the gateway its keys.
 - Requests send `aci_verified: true`; models come from TEE-only hostnames, for both brands.
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
@@ -74,6 +79,7 @@ Everything visible in the database, besides ciphertext sizes:
 
 ```sql
 accounts (id, issuer, subject, seq, purged_seq, key_version, access_verifier, replaced_at, stored_bytes, created_at)
+people   (issuer, subject, fresh_starts, restored_at)
 key_wraps(account_id, id, key_version, kind, wrapped, removal_verifier, created_at)
 chats    (account_id, id, wrapped_key, key_version, seq, created_at, updated_at, deleted_at)
 records  (account_id, chat_id, id, revision, seq, ciphertext, updated_at)
@@ -88,7 +94,7 @@ Titles, models, receipts and settings are ciphertext. openapi.yaml defines the c
 - **Deletion** needs the access secret and is immediate. It removes content rows, cancels the run and leaves an id-only marker for 90 days. Backups expire after 7 days.
 - **Limits:** record 1 MiB, image 10 MiB, account 2 GiB, wrapped keys included; 64 key wraps. Documents store extracted text only.
 
-The database is a managed Postgres near the instances, with verified TLS and 7-day recovery.
+The database is a managed Postgres near the instances, with 7-day recovery. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
 
 ## 5. Behaviour
 
@@ -123,6 +129,15 @@ Two of three people sign with hardware keys, never the release author alone. CI 
 | Gateway and model hardware | Text of the current request |
 | Gateway control plane | Key hash, model, token counts, price, prompt-cache key |
 
+**The database may refuse access, never grant it.** Text and keys in memory are given out only for what the request itself proves: a credential its issuer confirms, the access secret, or a chat key that opens the record. A database row may lead to a refusal, a deletion or ciphertext, and to nothing else. By place:
+
+| In memory | Given out for |
+| --- | --- |
+| A run, running or finished, temporary or not: follow, cancel | Issuer, user id and access secret of the request that started it |
+| The stored reply that a run continues | The chat key in the request, for this account, chat, record and revision; it goes only into the requester's own run |
+| Saved replies | Sealed with the chat key before they leave memory |
+| Who a credential belongs to (cache) | The same credential; the issuer's answer |
+
 Remaining risks:
 
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
@@ -155,7 +170,7 @@ Web and desktop with text, images and everything above; not Web Push, compaction
 | 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |
 | 5. Release list | Expired, rolled-back and under-signed lists are refused |
 | 6. Client unlock, real transport | Real passkeys on the §2 matrix; recovery on every client |
-| 7. Production | Update during an active reply loses nothing; log scan finds no planted text; image rebuild matches |
+| 7. Production | Graceful stop: on SIGTERM an instance says `accepting: false`, starts no run and lets the others finish; an update during an active reply loses nothing; log scan finds no planted text; image rebuild matches |
 
 Needed from outside:
 
@@ -174,6 +189,7 @@ Public text may use a sentence only when its row says "enforced" and the release
 | --- | --- | --- | --- |
 | Your reply finishes after you close the page | Runs belong to the instance, not the connection | `the_client_leaves_and_the_reply_is_there_on_return` | Enforced |
 | Chats are stored encrypted | Records are sealed with the chat key; the database gets only §4 | `no_content_reaches_the_logs_or_the_database`, `moved_or_edited_ciphertext_fails` | Enforced |
+| Who controls the database cannot read your chats | Records are sealed; what is in memory is given out only for what the request proves (§7) | `who_controls_the_database_reads_no_run_in_memory`, `no_content_reaches_the_logs_or_the_database` | Enforced |
 | Temporary chats are never saved | A run without `store` writes only its run row | `no_content_reaches_the_logs_or_the_database` | Enforced |
 | We do not store your sign-in key | It is held in memory, and cached only as a hash | `no_content_reaches_the_logs_or_the_database` | Enforced |
 | Deleting a chat removes its content, from backups after 7 days | One transaction removes rows and stops runs; backup expiry is a database setting | `nothing_of_a_deleted_chat_can_be_followed`, `deleting_a_chat_stops_its_run_on_another_instance` | Not yet: backups |
@@ -182,4 +198,4 @@ Public text may use a sentence only when its row says "enforced" and the release
 | Messages are opened only inside verified secure hardware | The service's proof (§2), the client's check of it, the gateway's check of the model | `an_instance_proves_the_key_it_opens_requests_with`, `a_machine_that_cannot_prove_itself_serves_nobody` | Not yet: signed release list, clients, real hardware |
 | We do not have your key | The API has no field for the account key; clients must keep it | None | Not yet: clients |
 | A new device needs your passkey or recovery code | Key wraps (§2) | `keys_rotate_as_a_whole` covers storage only | Not yet: clients |
-| A leaked sign-in key neither reveals nor deletes your chats | The access secret (§2) on every route but five; a fresh start hides and keeps | `a_sign_in_key_alone_reads_and_destroys_nothing`, `starting_fresh_locks_nobody_out_and_loses_nothing` | Enforced |
+| A leaked sign-in key neither reveals nor deletes your chats | The access secret (§2) on every route but five; a fresh start hides and keeps | `a_sign_in_key_alone_reads_and_destroys_nothing`, `starting_fresh_locks_nobody_out_and_loses_nothing`, `after_a_restore_the_owner_stays` | Enforced |

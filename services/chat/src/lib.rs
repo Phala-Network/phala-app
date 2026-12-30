@@ -94,7 +94,7 @@ pub enum StartError {
     Guest(#[from] GuestError),
     #[error("the source is not named, or no gateway release is accepted")]
     Incomplete,
-    #[error("a gateway's address is not one that can be checked")]
+    #[error("a gateway's address cannot be checked, or no accepted release lists it")]
     Gateway,
     #[error("no randomness for the sealing key")]
     Random,
@@ -172,11 +172,11 @@ pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartErro
     // Whoever cannot prove itself serves nobody.
     proof.try_out().await?;
     let http = gateway::client_builder().build()?;
-    let releases: Arc<[GatewayRelease]> = std::mem::take(&mut config.releases).into();
+    let releases = std::mem::take(&mut config.releases);
     let issuers = std::mem::take(&mut config.issuers)
         .into_iter()
         .map(|issuer| {
-            issuer::Issuer::new(issuer, http.clone(), releases.clone(), config.quotes).map(Arc::new)
+            issuer::Issuer::new(issuer, http.clone(), &releases, config.quotes).map(Arc::new)
         })
         .collect::<Option<_>>()
         .ok_or(StartError::Gateway)?;

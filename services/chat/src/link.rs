@@ -84,7 +84,8 @@ struct Proven {
 pub struct Link {
     root: Url,
     host: String,
-    releases: Arc<[GatewayRelease]>,
+    /// Those that list this host.
+    releases: Vec<GatewayRelease>,
     quotes: QuoteCheck,
     /// The last check, and what came of it.
     last: Mutex<Option<(Instant, Result<Proven, ErrorKind>)>>,
@@ -92,10 +93,17 @@ pub struct Link {
 }
 
 impl Link {
-    /// None if the address has no TLS key that a report could attest.
-    pub fn new(root: Url, releases: Arc<[GatewayRelease]>, quotes: QuoteCheck) -> Option<Self> {
+    /// None if the address has no TLS key that a report could attest, or is of
+    /// none of these releases.
+    pub fn new(root: Url, releases: &[GatewayRelease], quotes: QuoteCheck) -> Option<Self> {
         let host = host_of(root.as_str()).ok()?;
-        (root.scheme() == "https").then(|| Self {
+        // A machine of another release does not answer here, whatever it attests.
+        let releases: Vec<_> = releases
+            .iter()
+            .filter(|release| release.lists(&host))
+            .cloned()
+            .collect();
+        (root.scheme() == "https" && !releases.is_empty()).then(|| Self {
             root,
             host,
             releases,

@@ -71,16 +71,11 @@ release with that changelog section as its notes.
   not mention the marker anywhere else in the PR description, and separate
   entries with blank lines. Then run `Desktop release PR` manually to refresh
   the release PR.
-- **Shared crates**: release-please assigns a commit to Private AI Proxy only
-  if it changes a file under `apps/desktop/`
-  ([commit splitting](https://github.com/googleapis/release-please/blob/v17.11.2/src/util/commit-split.ts)),
-  and it has no option to add other paths. A commit that changes only
-  `crates/aci-protocol` or `crates/aci-verify` therefore never reaches the
-  Private AI Proxy changelog or version, even when run manually. When such a
-  change affects Private AI Proxy, include a change under `apps/desktop/` in
-  the same commit, or follow it with an empty commit whose Conventional Commit
-  title describes the user-visible change (release-please counts an empty commit for
-  every package), then run `Desktop release PR` manually.
+- **Shared crates**: `aci-protocol` and `aci-verify` come from
+  [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at the commit pinned in `cli/Cargo.toml` and
+  `runtime/Cargo.toml`. To take a change, update both `rev` values and
+  `Cargo.lock` in one commit whose Conventional Commit title describes the
+  user-visible change.
 
 The tag starts `Desktop release` (`desktop-release.yml`), which runs only for
 release tags and calls `Desktop Native Shell` (`desktop-native.yml`) at the tagged

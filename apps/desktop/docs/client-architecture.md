@@ -26,8 +26,9 @@ There is one user-facing executable, whose commands and aliases are in
 events for process integration and post-delivery receipt auditing.
 The Private AI Proxy package owns the user-facing CLI, its managed service binary,
 and its relying-party ACI modules under `apps/desktop/cli/aci`; shared protocol
-encoding lives in `crates/aci-protocol` and shared policy-neutral verification
-mechanisms in `crates/aci-verify`. The CLI always includes its managed
+encoding lives in `aci-protocol` and shared policy-neutral verification
+mechanisms in `aci-verify`, both used from
+[Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at a pinned commit. The CLI always includes its managed
 runtime because every supported build and package ships both executable targets.
 
 Private AI Gateway and Private AI Proxy are independent projects. Gateway owns
@@ -301,7 +302,7 @@ no legacy-installation branches. Linux packages use the Private AI Proxy name.
 
 ## Sources
 
-Repository: https://github.com/Dstack-TEE/private-ai-gateway
+Repository: https://github.com/Phala-Network/phala-app
 Primary contracts: `apps/desktop/cli/args.rs`, `apps/desktop/cli/manage/args.rs`,
 `apps/desktop/core/src/protocol.rs`, `apps/desktop/cli/serve.rs`,
 `apps/desktop/runtime/src/verifier_session.rs`,

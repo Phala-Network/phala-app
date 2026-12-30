@@ -96,7 +96,7 @@ in its help.
 ## ACI Commands
 
 These commands are the relying party of the
-[ACI protocol](../../../spec/aci.md):
+[ACI protocol](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/spec/aci.md):
 
 | Command | Purpose |
 | --- | --- |
@@ -247,7 +247,7 @@ Command-line usage errors, such as a missing URL, exit 2 before verification.
 start unless the verdict is `VERIFIED`. It then listens on plain HTTP at
 `127.0.0.1:4180` (`--listen` changes the address), so any OpenAI- or
 Anthropic-compatible client can use it as a local base URL.
-[Quickstart step 4](../../../docs/quickstart.md#4-use-it-as-a-local-endpoint)
+[Quickstart step 4](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/quickstart.md#4-use-it-as-a-local-endpoint)
 walks through it against a live service.
 
 Both the proxy and its control listener (`127.0.0.1:4183`, changed by

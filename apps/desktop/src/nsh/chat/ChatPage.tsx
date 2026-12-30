@@ -153,7 +153,7 @@ export function ChatPage(props: {
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} chatOnly={Boolean(props.active)} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

@@ -5,7 +5,7 @@ import { Button, Icon, IconButton, icons, Menu, MenuItem, toneColor, type IconSo
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri } from "./attachments";
 import { attachmentsOf, textOf } from "./engine/tree";
-import type { UserMessage } from "./engine/types";
+import type { Attachment, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
 import type { ChatStore, ComposerDraft } from "./store";
@@ -102,7 +102,7 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
 
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pb-3 pt-1">
-      <Blocker store={store} />
+      <Blocker store={store} attachments={attachments()} />
       <View class="gap-1 rounded-3xl border border-input bg-card p-1.5 shadow-xs" classList={{ "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
@@ -167,7 +167,7 @@ export function Composer(props: { store: ChatStore; editing?: UserMessage; onEdi
 }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
-function Blocker(props: { store: ChatStore }) {
+function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }) {
   const { store } = props;
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string } | undefined => {
     const { state } = store.channel();
@@ -176,6 +176,10 @@ function Blocker(props: { store: ChatStore }) {
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };
     if (state === "verified" && store.models().length && !store.selectedModel()) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone") };
+    }
+    // The files were cut for the model chosen when they were added. Another may read less.
+    if (state === "verified" && props.attachments.length && roomFor(props.attachments, store.selectedModel()) < 0) {
+      return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }
     if (state === "verified" && store.nearlyFull()) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.nearlyFull") };

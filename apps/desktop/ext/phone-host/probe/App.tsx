@@ -3,7 +3,7 @@
 import { mount, Notifications, signal, Text, View } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { Haptics } from "nsh/mobile";
-import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatValues } from "chat-host";
+import { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases, ChatValues } from "chat-host";
 import { PhoneLock, PhoneProbe } from "phone-host";
 import sealed from "./sealed.json" with { type: "json" };
 import { deviceValues } from "./src/nsh/chat/device-native";
@@ -11,6 +11,7 @@ import { ChatError } from "./src/nsh/chat/engine/types";
 import { fromBase64, fromUtf8, readAll, utf8 } from "./src/nsh/chat/service/bytes";
 import type { SealedRequest } from "./src/nsh/chat/service/channel";
 import { nativeCopy, nativePlatform } from "./src/nsh/chat/service/platform-native";
+import { fixedReleases } from "./src/nsh/chat/service/releases";
 import { shareFile } from "./src/phone/files";
 
 const SERVICE = "127.0.0.1:8790";
@@ -35,9 +36,9 @@ async function attempt(step: string, work: () => Promise<Record<string, unknown>
   }
 }
 
-const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords };
+const host = { ChatChannel, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
 const release = JSON.parse(await PhoneProbe.trust(SERVICE));
-const { cipher, openChannel } = nativePlatform(host, { service: [release], gateway: [] });
+const { cipher, openChannel } = nativePlatform(host, fixedReleases({ service: [release], gateway: [] }));
 const channel = openChannel(`http://${SERVICE}`);
 const never = new AbortController().signal;
 

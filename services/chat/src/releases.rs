@@ -31,6 +31,7 @@ impl Releases {
                 let never = SystemTime::UNIX_EPOCH + Duration::from_secs(u32::MAX.into());
                 releases.set(ListedReleases {
                     gateways,
+                    services: Vec::new(),
                     expires: never,
                     signed_until: never,
                     root_forbidden: false,
@@ -117,6 +118,7 @@ mod tests {
         ] {
             releases.set(ListedReleases {
                 gateways: Vec::new(),
+                services: Vec::new(),
                 expires,
                 signed_until,
                 root_forbidden: false,

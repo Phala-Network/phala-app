@@ -51,6 +51,17 @@ export function listedReleases(read: () => Promise<ListedReleases>, clock = Date
   };
 }
 
+/** Why the gateway of a receipt proves nothing, by the releases accepted now. `check` may be asked twice. */
+export async function refuted(accepted: AcceptedReleases, check: (gateway: Releases["gateway"]) => Promise<string | undefined>): Promise<string | undefined> {
+  const found = async () => {
+    const { gateway } = await accepted.now();
+    if (!gateway.length) throw new NotVerified("No version of the gateway is on the signed list.");
+    return check(gateway);
+  };
+  const reason = await found();
+  return reason && await accepted.renew() ? found() : reason;
+}
+
 /** Accepts what is on the list now. When that changes, the service has to prove itself again. */
 export function listedChannel(accepted: AcceptedReleases, open: (releases: Releases) => SealedChannel): SealedChannel {
   let opened: { releases: Releases; channel: SealedChannel } | undefined;

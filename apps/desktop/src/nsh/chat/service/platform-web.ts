@@ -3,8 +3,8 @@
 import { host } from "nsh";
 import type { ChannelCheckId, ChannelProof } from "../engine/types";
 import type { KeyValues } from "../engine/storage";
-import { channelError, NotVerified, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
-import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases } from "./releases";
+import { channelError, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
+import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import type { Transcript } from "./web/verifier.js";
 import wasm from "./web/records.wasm?url";
 
@@ -82,16 +82,12 @@ export const webPlatform = (accepted: AcceptedReleases, credential: () => Creden
     // The report proved the key when the receipt was signed, and may have expired since.
     const servedAt = Number(receipt.served_at);
     const now = Math.min(Math.floor(Date.now() / 1000), Number.isSafeInteger(servedAt) ? servedAt : Infinity);
-    const checked = async () => {
-      const { gateway } = await accepted.now();
-      if (!gateway.length) throw new NotVerified("No version of the gateway is on the signed list.");
-      const { lines, verification } = await reportTranscript(report, nonce, { now, acceptedReleases: gateway });
-      return { verification, bad: [...LINES.hardware, ...LINES.release].map((id) => lines.find((line) => line.id === id)).find((line) => line?.status !== "pass") };
-    };
-    let { verification, bad } = await checked();
-    if (bad?.id === LINES.release[0] && await accepted.renew()) ({ verification, bad } = await checked());
-    if (bad || !verification.keyset || !verification.workloadKeysetDigest) return bad?.detail ?? "The gateway's report is incomplete.";
-    const { ok, checks } = await verifyReceipt(receipt, verification.keyset, verification.workloadKeysetDigest);
-    return ok ? undefined : checks.find((check) => !check.ok)?.detail ?? "The signature is wrong.";
+    return refuted(accepted, async (acceptedReleases) => {
+      const { lines, verification } = await reportTranscript(report, nonce, { now, acceptedReleases });
+      const bad = [...LINES.hardware, ...LINES.release].map((id) => lines.find((line) => line.id === id)).find((line) => line?.status !== "pass");
+      if (bad || !verification.keyset || !verification.workloadKeysetDigest) return bad?.detail ?? "The gateway's report is incomplete.";
+      const { ok, checks } = await verifyReceipt(receipt, verification.keyset, verification.workloadKeysetDigest);
+      return ok ? undefined : checks.find((check) => !check.ok)?.detail ?? "The signature is wrong.";
+    });
   },
 });

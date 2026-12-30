@@ -19,10 +19,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state: state.into(),
     };
     let listed = list.fetch().await?;
-    if listed.gateways.is_empty() {
-        println!("no gateway release is listed");
+    let releases = [listed.gateways, listed.services].concat();
+    if releases.is_empty() {
+        println!("no release is listed");
     }
-    for release in &listed.gateways {
+    for release in &releases {
         println!("{}", release.name());
     }
     let left = listed
@@ -31,7 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("valid for {} hours", left.as_secs() / 3600);
     for file in wanted {
         let release = GatewayRelease::parse(&std::fs::read(file)?)?;
-        if !listed.gateways.contains(&release) {
+        if !releases.contains(&release) {
             return Err(format!("{file} is not listed").into());
         }
         println!("{file} is listed");

@@ -7,6 +7,7 @@ mod copy;
 #[cfg(feature = "microphone")]
 mod microphone;
 mod records;
+mod releases;
 mod sealed_values;
 mod sign_in;
 mod values;
@@ -26,6 +27,7 @@ fn module(registry: &mut Registry) {
         .class::<channel::ChatRequest>()
         .class::<copy::ChatCopy>()
         .module::<channel::ChatReceipts>()
+        .module::<releases::ChatReleases>()
         .module::<values::ChatValues>()
         .module::<records::ChatRecords>();
     #[cfg(feature = "microphone")]

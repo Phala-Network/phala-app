@@ -1,4 +1,5 @@
 // Makes the native test app in .nsh/chat-native: node stage.mjs <service.json>
+// With the settings that name a signed list, `serve.mjs .nsh/run 8123` has to serve it.
 import { cp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";

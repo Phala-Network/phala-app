@@ -6,7 +6,12 @@ The signed list of releases that clients and the chat service accept. It is a [T
 
 One file for each accepted release, under `targets/`. A release is accepted while its file is there.
 
-Today there is one kind, `gateway-<name>.json`: the release's `measurements.json`, unchanged. Its `app_compose.json`, which clients do not need, lies beside the list as `composes/gateway-<name>.json`, for the checks below. Entries of this service (SPEC §6) come with the first client that reads them.
+There are two kinds, each the release's `measurements.json`, unchanged:
+
+- `gateway-<name>.json`, a release of the gateway. Clients need it to check a receipt, and the service to check its gateway.
+- `chat-<name>.json`, a release of this service (SPEC §6), for clients. It has a sealing key in place of TLS keys, so it must have no `tls`, and an entry of the gateway must have it.
+
+The `app_compose.json` of each, which clients do not need, lies beside the list under the same name in `composes/`, for the checks below.
 
 A client reads the names it knows and refuses the whole list if it does not understand one of them. A new format therefore gets a new prefix, so that older clients go on.
 
@@ -60,7 +65,7 @@ CI signs the timestamp on `main` every day without a pull request, which that ru
 
 ## A release
 
-1. Its author adds `targets/gateway-<name>.json` and `composes/gateway-<name>.json` on a branch `sign/<name>` and pushes it. The author's own signature is never one of the two; the tool does not check that, so whoever merges does.
+1. Its author adds `targets/gateway-<name>.json` and `composes/gateway-<name>.json`, or both as `chat-<name>.json`, on a branch `sign/<name>` and pushes it. The author's own signature is never one of the two; the tool does not check that, so whoever merges does.
 2. The check "Clients understand every entry" must have passed: one entry that a client cannot read stops chat everywhere. It also runs [check-compose.sh](check-compose.sh). Then two holders run `tuf-on-ci-sign sign/<name>`. Before the PIN, each works out the values of the entry themselves (below) and compares them.
 3. The pull request is merged. CI signs and publishes. The service reads the list every hour, clients daily and when they meet a release they do not know.
 4. The rollout may start, with one check before any traffic moves (below). Both the old and the new release stay listed while both answer.
@@ -103,6 +108,8 @@ If the hash differs, something else changed too: compare the two files with `jq 
 - `pre_launch_script` and `init_script` are empty or the same as before, nothing gives a shell, and `local_key_provider_enabled` is false.
 
 `check-compose.sh targets/gateway-<name>.json composes/gateway-<name>.json` tests the hash, the first rule and the third. The others need a reader.
+
+The first two rules are for the gateway alone, and the script knows an entry of the chat service by its name. For that one, what its compose must hold to is in SPEC §6.
 
 **Whose keys it gets.** `app_id` decides which keys the KMS gives a machine, and so who else can have them. It is the address of a contract, whose owner decides which compose hashes get those keys. Anybody can register a contract, and a hostile one answers every question below as a holder hopes. So the holders treat an `app_id` like the key of a new holder: before the first entry that has it, each hears it from the owner of the app, in person or on video and not through the author, and writes it down. The same goes for the owner's address and for the KMS's contract. A new one of the three starts this again.
 

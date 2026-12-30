@@ -5,23 +5,24 @@ import { Chat } from "./chat/Chat";
 import { deviceValues, nativeVaultDevice, openNativeDevice } from "./chat/device-native";
 import { pdfReader } from "./chat/documents/pdf-native";
 import { restorePreferences } from "./chat/preferences";
-import type { Releases } from "./chat/service/channel";
-import { nativePlatform } from "./chat/service/platform-native";
+import type { ReleaseList, Releases } from "./chat/service/channel";
+import { nativePlatform, nativeReleases } from "./chat/service/platform-native";
 import { chatMenu } from "./chat/shortcuts";
 import { nativeSignIn } from "./chat/sign-in-native";
 import { nativeSpeech } from "./chat/speech-native";
 import { api, appearance, report, saveAppearance } from "./session";
 import { start } from "./shell";
 
-export async function startWithService({ address, releases }: { address: string; releases: Releases }) {
+export async function startWithService({ address, releases }: { address: string; releases: Releases | ReleaseList }) {
   const [host] = await Promise.all([import("chat-host"), restorePreferences()]);
   const values = deviceValues(host.ChatValues);
+  const platform = nativePlatform(host, nativeReleases(host, releases));
   // `api` is there once the window opens.
   const setup = () => {
     const { chatSignIn, readPdf, saveFile } = api;
     if (!chatSignIn) throw new Error("The chat needs the desktop app.");
     return {
-      address, platform: nativePlatform(host, releases), device: nativeVaultDevice(values, host),
+      address, platform, device: nativeVaultDevice(values, host),
       accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
       host: { saveFile, readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), openDevice: openNativeDevice(values) },
     };

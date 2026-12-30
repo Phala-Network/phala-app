@@ -2,7 +2,8 @@
 // and the sign-in are in Rust: ext/chat-host.
 import type { ChannelProof } from "../engine/types";
 import type { KeyValues } from "../engine/storage";
-import { channelError, type RecordCipher, type Releases, type SealedChannel, type ServicePlatform } from "./channel";
+import { channelError, type RecordCipher, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
+import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 
 interface NativeRequest {
   respond(): Promise<number>;
@@ -28,6 +29,7 @@ export interface ChatHostModule {
   ChatChannel: new (origin: string, releases: string[]) => NativeChannel;
   ChatCopy: new (vault: string) => NativeCopy;
   ChatReceipts: { refute(receipt: string, report: string, nonce: string, releases: string[]): Promise<string | null | undefined> };
+  ChatReleases: { read(url: string, root: string): Promise<string> };
   ChatRecords: {
     sealRecord(key: Uint8Array, vault: string, chat: string, record: string, revision: number, content: Uint8Array): Promise<Uint8Array>;
     openRecord(key: Uint8Array, vault: string, chat: string, record: string, revision: number, sealed: Uint8Array): Promise<Uint8Array>;
@@ -97,16 +99,18 @@ const cipherOf = ({ ChatRecords }: ChatHostModule): RecordCipher => ({
   openBlob: (key, { vault, chat, blob }, sealed) => ChatRecords.openBlob(key, vault, chat, blob, sealed),
 });
 
-export function nativePlatform(host: ChatHostModule, releases: Releases): ServicePlatform {
-  const service = releases.service.map((release) => JSON.stringify(release));
-  const gateway = releases.gateway.map((release) => JSON.stringify(release));
-  return {
-    openChannel: (origin) => openChannel(host, origin, service),
-    cipher: cipherOf(host),
-    refuteReceipt: async (receipt, { nonce, report }) =>
-      await host.ChatReceipts.refute(JSON.stringify(receipt), JSON.stringify(report), nonce, gateway).catch((error) => { throw explained(error); }) ?? undefined,
-  };
-}
+export const nativeReleases = ({ ChatReleases }: ChatHostModule, releases: Releases | ReleaseList): AcceptedReleases =>
+  "url" in releases ? listedReleases(async () => JSON.parse(await ChatReleases.read(releases.url, JSON.stringify(releases.root))
+    .catch((error) => { throw unreadableList(error.message, error.code === "network"); }))) : fixedReleases(releases);
+
+const texts = (releases: readonly object[]) => releases.map((release) => JSON.stringify(release));
+
+export const nativePlatform = (host: ChatHostModule, accepted: AcceptedReleases): ServicePlatform => ({
+  openChannel: (origin) => listedChannel(accepted, ({ service }) => openChannel(host, origin, texts(service))),
+  cipher: cipherOf(host),
+  refuteReceipt: (receipt, { nonce, report }) => refuted(accepted, async (gateway) =>
+    await host.ChatReceipts.refute(JSON.stringify(receipt), JSON.stringify(report), nonce, texts(gateway)).catch((error) => { throw explained(error); }) ?? undefined),
+});
 
 /** The copy of a vault's chats, as files. */
 export function nativeCopy({ ChatCopy }: ChatHostModule, vault: string): KeyValues {

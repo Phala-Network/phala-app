@@ -138,7 +138,8 @@ impl Microphone {
 
     /// Ends the recording and returns it as a WAV file.
     pub async fn stop() -> Result<Vec<u8>, String> {
-        record(chat_recorder::stop).await?.map_err(Into::into)
+        let samples = record(chat_recorder::stop).await??;
+        Ok(chat_recorder::wav(&samples))
     }
 
     /// Forgets the recording.

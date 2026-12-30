@@ -10,7 +10,7 @@ publish = false
 
 [features]
 # Dictation. An app without it asks for no microphone.
-microphone = ["dep:chat-recorder", "dep:nsh-platform-android"]
+microphone = ["dep:apple-speech", "dep:chat-recorder", "dep:nsh-platform-android"]
 # For tests alone: trusts the hardware described in the file CHAT_TEST_ROOT. No release build compiles it.
 test-root = ["chat-channel/test-root", "dep:base64", "uuid/v4"]
 
@@ -31,6 +31,9 @@ tokio = { version = "1", features = ["rt", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
 uuid = "1"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+apple-speech = { path = "../../apple-speech", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 nsh-platform-android = { version = "=0.10.0", optional = true }

@@ -1,6 +1,6 @@
 // The phone app: Chat, the account, settings and verification, with what the
 // phone itself does from ext/phone-host. It has no proxy.
-import { ChatValues, Microphone } from "chat-host";
+import { ChatValues, LocalSpeech, Microphone } from "chat-host";
 import { Camera } from "nsh-extra";
 import { PdfReader } from "pdf-reader";
 import { PhoneLock } from "phone-host";
@@ -13,7 +13,7 @@ import type { ChatHost } from "./src/nsh/chat/store";
 import { incoming, shareFile } from "./src/phone/files";
 
 const host: ChatHost = {
-  openDevice: openNativeDevice(deviceValues(ChatValues)), incoming, saveFile: shareFile, lock: PhoneLock, speech: nativeSpeech(Microphone),
+  openDevice: openNativeDevice(deviceValues(ChatValues)), incoming, saveFile: shareFile, lock: PhoneLock, speech: nativeSpeech(Microphone, LocalSpeech),
   readPdf: pdfReader((file, room) => PdfReader.read(file, room)),
   takePhoto: await Camera.available() ? async (options) => (await Camera.takePhoto(options))?.file : undefined,
 };

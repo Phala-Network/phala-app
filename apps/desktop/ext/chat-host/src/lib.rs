@@ -29,7 +29,9 @@ fn module(registry: &mut Registry) {
         .module::<values::ChatValues>()
         .module::<records::ChatRecords>();
     #[cfg(feature = "microphone")]
-    registry.module::<microphone::Microphone>();
+    registry
+        .module::<microphone::Microphone>()
+        .module::<microphone::LocalSpeech>();
 }
 
 fn failure(code: &'static str, message: impl ToString) -> JsError {

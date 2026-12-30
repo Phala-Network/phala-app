@@ -133,7 +133,7 @@ impl From<sqlx::Error> for Error {
         // Only the class: a message could name what was stored.
         let code = error.as_database_error().and_then(|error| error.code());
         tracing::error!(code = code.as_deref().unwrap_or("connection"), "database");
-        ErrorKind::Service.into()
+        Self::from(ErrorKind::Service).retry_after(5)
     }
 }
 

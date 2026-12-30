@@ -15,13 +15,13 @@ use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::{Job, ReplyStore, supervise};
+use crate::people::Person;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{Prepared, StoreIn, prepare, reserve_base};
 use crate::store::{self, NewRun, Run, RunState, Writer};
 use crate::{App, now_ms};
 
-const ACTIVE_RUNS: usize = 4;
 const STARTS_PER_MINUTE: i64 = 20;
 /// Ids older than this are refused. Runs are kept twice as long, so an id is
 /// always known for as long as it could start.
@@ -45,19 +45,22 @@ pub async fn start(
     app: App,
     issuer: Arc<Issuer>,
     credential: Zeroizing<String>,
+    person: Arc<Person>,
     owner: Owner,
-    vault: Uuid,
-    id: Uuid,
+    (vault, id): RunKey,
     body: Bytes,
 ) -> Result<Started> {
     // A known id is answered whatever else the request holds.
-    if let Some(run) = store::find_run(&app.pool, vault, id).await? {
+    if let Some(run) = store::find_run(&app.database.requests, vault, id).await? {
         return Ok(Started::Before(run));
     }
     check_id(id)?;
+    let place = person.run()?;
     // Before anything is built from what the client sent.
-    let mut room = app.registry.room(REQUEST_COPIES * body.len() + RUN_BYTES)?;
-    let prepared = prepare(&body, &app.registry, &mut room);
+    let mut room = app
+        .registry
+        .room(&person, REQUEST_COPIES * body.len() + RUN_BYTES)?;
+    let prepared = prepare(&body, &app.registry, &person, &mut room);
     if let Ok(mut body) = body.try_into_mut() {
         body.zeroize();
     }
@@ -69,14 +72,19 @@ pub async fn start(
         store: input,
     } = prepared?;
 
-    let mut writer = Writer::begin(&app.pool, vault).await?;
+    let mut writer = Writer::begin(&app.database.requests, vault).await?;
     if let Some(run) = writer.run(id).await? {
         return Ok(Started::Before(run));
     }
     let target = input
         .as_ref()
         .map(|store| (store.chat_id, store.reply.record_id));
-    check_load(&mut writer, target.map(|(chat, _)| chat)).await?;
+    check_starts(&mut writer).await?;
+    if let Some((chat, _)) = target
+        && writer.is_busy(chat).await?
+    {
+        return Err(ErrorKind::Busy.into());
+    }
     // Before the reply is written, because a row in `runs` makes it the service's.
     let mut store = None;
     let mut continued = None;
@@ -95,9 +103,9 @@ pub async fn start(
         .insert_run(NewRun {
             id,
             reply: target,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Running,
-            lease_seconds: app.config.timing.lease.as_secs_f64(),
+            lease_seconds: app.timing.lease.as_secs_f64(),
         })
         .await?;
     let mut log = ReplyLog::new(
@@ -108,7 +116,7 @@ pub async fn start(
     );
     match continued {
         Some(content) => {
-            reserve_base(&app.registry, &mut room, &content)?;
+            reserve_base(&app.registry, &person, &mut room, &content)?;
             log.continue_record(&content)
                 .map_err(|_| ErrorKind::InvalidRequest)?;
         }
@@ -124,7 +132,7 @@ pub async fn start(
     }
     writer.commit().await?;
 
-    let active = Arc::new(ActiveRun::new(owner, log, room));
+    let active = Arc::new(ActiveRun::new(owner, person, log, room));
     app.registry.insert((vault, id), active.clone());
     let job = Job {
         app: app.clone(),
@@ -137,6 +145,7 @@ pub async fn start(
         title_prompt,
         store,
         active: active.clone(),
+        place,
     };
     tokio::spawn(supervise(app, (vault, id), active, job.run(held)));
     Ok(Started::Now(run))
@@ -148,7 +157,7 @@ pub async fn drop_deleted(app: &App, held: &[RunKey]) -> Result<()> {
     if held.is_empty() {
         return Ok(());
     }
-    for key in store::deleted_runs(&app.pool, held).await? {
+    for key in store::deleted_runs(&app.database.runs, held).await? {
         if let Some(run) = app.registry.remove(key) {
             run.stop.cancel();
             run.log.send_modify(ReplyLog::wipe);
@@ -165,29 +174,23 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
         let mut log = run.log.subscribe();
         // The run holds the sender until it has ended.
         let _ = log.wait_for(ReplyLog::ended).await;
-        let ended = store::find_run(&app.pool, vault, id).await?;
+        let ended = store::find_run(&app.database.requests, vault, id).await?;
         return ended.ok_or_else(|| ErrorKind::NotFound.into());
     }
-    let mut writer = Writer::begin(&app.pool, vault).await?;
+    let mut writer = Writer::begin(&app.database.requests, vault).await?;
     if let Some(run) = writer.run(id).await? {
-        return if run.state != RunState::Running {
-            Ok(run)
-        } else if run.instance == app.config.instance {
-            // Claimed a moment ago, and not in the registry yet.
-            Err(Error::from(ErrorKind::Service).retry_after(1))
-        } else {
-            Err(Error::from(ErrorKind::WrongInstance).about(run))
+        return match run.state {
+            RunState::Running => Err(not_here(app, run)),
+            _ => Ok(run),
         };
     }
     check_id(id).map_err(|_| ErrorKind::NotFound)?;
-    if writer.run_load().await?.0 >= STARTS_PER_MINUTE {
-        return Err(Error::from(ErrorKind::RateLimit).retry_after(60));
-    }
+    check_starts(&mut writer).await?;
     let run = writer
         .insert_run(NewRun {
             id,
             reply: None,
-            instance: &app.config.instance,
+            instance: &app.instance,
             state: RunState::Stopped,
             lease_seconds: 0.0,
         })
@@ -196,23 +199,29 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
     Ok(run)
 }
 
+/// Why a running run cannot be followed or stopped here.
+pub fn not_here(app: &App, run: Run) -> Error {
+    if run.instance == app.instance {
+        // Claimed a moment ago, and not in the registry yet.
+        Error::from(ErrorKind::Service).retry_after(1)
+    } else {
+        Error::from(ErrorKind::WrongInstance).about(run)
+    }
+}
+
 /// Keeps the leases of this instance's runs, and stops those that were ended
 /// elsewhere or whose lease ran out.
 pub async fn keep_leases(app: &App) -> Result<()> {
-    drop_deleted(app, &app.registry.held()).await?;
-    let held = app.registry.unfinished();
-    if held.is_empty() {
-        return Ok(());
-    }
-    let kept = store::renew_leases(&app.pool, &held, app.config.timing.lease.as_secs_f64()).await?;
-    for key in held {
-        if !kept.contains(&key)
-            && let Some(run) = app.registry.get(key)
-        {
+    // First, because nothing may keep it waiting.
+    let unfinished = app.registry.unfinished();
+    if !unfinished.is_empty() {
+        let (leases, lease) = (&app.database.leases, app.timing.lease);
+        let lost = store::renew_leases(leases, &unfinished, lease.as_secs_f64()).await?;
+        for run in lost.into_iter().filter_map(|key| app.registry.get(key)) {
             run.stop.cancel();
         }
     }
-    Ok(())
+    drop_deleted(app, &app.registry.held()).await
 }
 
 /// A client-made UUIDv7 from the last 24 hours.
@@ -229,13 +238,9 @@ fn check_id(id: Uuid) -> Result<()> {
     Ok(())
 }
 
-async fn check_load(writer: &mut Writer, chat: Option<Uuid>) -> Result<()> {
-    let (recent, active) = writer.run_load().await?;
-    if recent >= STARTS_PER_MINUTE {
+async fn check_starts(writer: &mut Writer) -> Result<()> {
+    if writer.recent_starts().await? >= STARTS_PER_MINUTE {
         return Err(Error::from(ErrorKind::RateLimit).retry_after(60));
-    }
-    if active.len() >= ACTIVE_RUNS || (chat.is_some() && active.contains(&chat)) {
-        return Err(ErrorKind::Busy.into());
     }
     Ok(())
 }
@@ -295,7 +300,7 @@ async fn store_input(
         chat,
         record: input.reply.record_id,
         revision,
-        size: current.map_or(0, |record| record.ciphertext.len()),
+        cost: current.map_or(0, |record| store::cost(record.ciphertext.len())),
     };
     Ok((store, base))
 }

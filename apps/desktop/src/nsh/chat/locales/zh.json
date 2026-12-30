@@ -617,6 +617,7 @@
   "menu.find": "在此聊天中查找",
   "menu.copyReply": "复制最后一条回复",
   "menu.shortcuts": "键盘快捷键",
+  "vault.expired": "登录已过期",
   "vault.checking": "正在打开你的聊天",
   "vault.failed.hardware": "这不是真正的安全硬件，因此没有发送任何内容。",
   "vault.failed.release": "这不是 Phala 发布的版本，因此没有发送任何内容。",

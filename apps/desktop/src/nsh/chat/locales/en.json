@@ -617,6 +617,7 @@
   "menu.find": "Find in This Chat",
   "menu.copyReply": "Copy Last Reply",
   "menu.shortcuts": "Keyboard Shortcuts",
+  "vault.expired": "Your sign-in has expired",
   "vault.checking": "Opening your chats",
   "vault.failed.hardware": "This is not genuine secure hardware, so nothing was sent.",
   "vault.failed.release": "This is not a version that Phala has released, so nothing was sent.",

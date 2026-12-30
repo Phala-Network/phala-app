@@ -641,6 +641,30 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   await expect(encrypted(page)).toBeVisible();
 });
 
+/** The provider gives keys that the service does not take, until the function it returns is called. */
+async function refuseSignIn(page) {
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  const ends = [
+    await standIn(page, "**/redpill/key", (route) => route.request().method() === "POST" ? route.fulfill({ json: { api_key: "sk-expired" }, headers }) : route.continue()),
+    await standIn(page, "**/redpill/key/activate", (route) => route.fulfill({ status: 204, headers })),
+  ];
+  return () => { for (const end of ends) end(); };
+}
+
+test("a sign-in that the service refuses at the start is told as that, and signing in again goes on", async ({ page }) => {
+  const user = newUser();
+  const signInWorks = await refuseSignIn(page);
+  await signIn(page, user);
+  await expect(page.getByRole("heading", { name: "Your sign-in has expired" })).toBeVisible();
+  await expect(page.getByText("The service could not be reached")).toHaveCount(0);
+  signInWorks();
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await page.getByRole("button", { name: "Continue with RedPill" }).click();
+  await page.getByLabel("User").fill(user);
+  await page.getByRole("button", { name: "Agree" }).click();
+  await expect(withCode(page)).toBeVisible();
+});
+
 test("an expired sign-in takes nothing from the device, and the same account goes on", async ({ page }) => {
   const user = newUser();
   await setUp(page, user);
@@ -653,8 +677,7 @@ test("an expired sign-in takes nothing from the device, and the same account goe
     await page.getByRole("button", { name: "Agree" }).click();
   };
   // The service knows a key for five minutes, so the page gets one that it never took.
-  const signInWorks = await standIn(page, "**/redpill/key", (route) => route.request().method() === "POST" ? route.fulfill({ json: { api_key: "sk-expired" }, headers: { "access-control-allow-origin": "*" } }) : route.continue());
-  const activates = await standIn(page, "**/redpill/key/activate", (route) => route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
+  const signInWorks = await refuseSignIn(page);
   // Drafts are written after a short pause.
   await page.waitForTimeout(1_000);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
@@ -665,7 +688,6 @@ test("an expired sign-in takes nothing from the device, and the same account goe
   await expect(composer(page)).toHaveValue("Half a thought");
 
   signInWorks();
-  activates();
   await page.getByRole("button", { name: "Sign in again" }).click();
   await again();
   await expect(page.getByText("You said: Before")).toBeVisible();

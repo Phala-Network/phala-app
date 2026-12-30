@@ -176,32 +176,32 @@ async fn receive(mut body: Body, registry: &Registry) -> Result<(Bytes, Room), R
     let refused = |error: Error| error.into_response();
     let mut small = registry.room(0).map_err(refused)?;
     let mut large = registry.upload(0).map_err(refused)?;
-    let mut chunks = Vec::new();
-    let mut length = 0;
+    let mut bytes = Vec::new();
     let reading = async {
         while let Some(frame) = timeout(SILENCE, body.frame()).await.map_err(too_slow)? {
             let frame = frame.map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
             let Ok(chunk) = frame.into_data() else {
                 continue;
             };
-            length += chunk.len();
+            let length = bytes.len() + chunk.len();
             if length > SEALED_LIMIT {
                 return Err(too_large());
             }
-            // A chunk of any size costs its place in the list too.
-            let cost = chunk.len() + size_of::<Bytes>();
-            if length <= SMALL {
-                small.grow(registry.room(cost).map_err(refused)?);
-            } else {
-                large.grow(registry.upload(cost).map_err(refused)?);
+            if length > bytes.capacity() {
+                let wanted = length.next_power_of_two().min(SEALED_LIMIT);
+                let more = small.missing(wanted.min(SMALL));
+                small.grow(registry.room(more).map_err(refused)?);
+                let more = large.missing(wanted.saturating_sub(SMALL));
+                large.grow(registry.upload(more).map_err(refused)?);
+                bytes.reserve_exact(wanted - bytes.len());
             }
-            chunks.push(chunk);
+            bytes.extend_from_slice(&chunk);
         }
         Ok(())
     };
     timeout(RECEIVE_TIME, reading).await.map_err(too_slow)??;
-    let room = registry.room(COPIES * length).map_err(refused)?;
-    Ok((chunks.concat().into(), room))
+    let room = registry.room(COPIES * bytes.capacity()).map_err(refused)?;
+    Ok((bytes.into(), room))
 }
 
 impl Outside {
@@ -293,6 +293,10 @@ mod tests {
         assert!(registry.room(7 * MIB).is_ok());
         assert!(receive(Body::from(vec![1; SMALL]), &registry).await.is_ok());
         drop(uploads);
+        // Pieces of any size cost what they hold.
+        let small = Registry::with_memory(2 * COPIES * SMALL, 0);
+        let bytes = stream::iter(vec![Ok::<_, Infallible>(Bytes::from_static(b"1")); 10_000]);
+        assert!(receive(Body::from_stream(bytes), &small).await.is_ok());
         let whole = Body::from(vec![1; MIB]);
         let (bytes, room) = receive(whole, &registry).await.unwrap();
         assert_eq!(bytes.len(), MIB);

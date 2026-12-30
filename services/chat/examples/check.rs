@@ -173,7 +173,7 @@ async fn main() -> Result<(), Failure> {
         let device = Device::stranger(&instance.url, "redpill", "none").await;
         let (sealed, _) = device
             .with_config(old)
-            .seal("GET", "/v1/session", b"", SystemTime::now())
+            .seal("GET", "/v1/vaults", b"", SystemTime::now())
             .await;
         let refused = device.post(sealed).await.status();
         expect("a request sealed to the old key is refused", refused == 400);
@@ -198,7 +198,7 @@ async fn main() -> Result<(), Failure> {
 }
 
 /// Starts a run, leaves, comes back and reads the reply.
-/// The key of this account comes from its sign-in key: use a test account.
+/// The key of its vault comes from the sign-in key: use a test account.
 async fn reply(url: &str, credential: &str) -> Result<(), Failure> {
     let device = Device::new(url, "redpill", credential).await;
     let models = device.get("/v1/models").await;
@@ -211,8 +211,8 @@ async fn reply(url: &str, credential: &str) -> Result<(), Failure> {
         .as_str()
         .ok_or("no model")?
         .to_owned();
-    // Again from an earlier time, if this is the second one.
-    device.put("/v1/keys/1", &device.first_key()).await;
+    // It is there already, if this is the second time.
+    device.try_vault().await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run(&model, "Say hello.");
     let started = device.put(&format!("/v1/runs/{run}"), &start).await;

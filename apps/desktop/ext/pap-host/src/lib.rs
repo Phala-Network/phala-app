@@ -9,6 +9,8 @@ mod distribution;
 #[cfg(target_os = "macos")]
 mod dock;
 mod permission;
+#[cfg(target_os = "macos")]
+mod reopen;
 mod supervision;
 mod tray;
 mod update;
@@ -439,8 +441,10 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                 "restart_to_update" => {
                     #[cfg(windows)]
                     desktop::quit(); // NSIS /R relaunches the app.
-                    #[cfg(not(windows))]
+                    #[cfg(target_os = "linux")]
                     desktop::restart();
+                    #[cfg(target_os = "macos")]
+                    update::restart();
                 }
                 _ => return Ok(value),
             }

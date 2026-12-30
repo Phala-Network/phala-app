@@ -1,8 +1,12 @@
 //! Updates a real app bundle and waits for Launch Services to reopen it.
 //!
 //! The test's own executable is the app: started from a bundle whose
-//! `Resources/role` says `old`, it installs the archive beside it and restarts;
+//! `Resources/role` names a version, it installs the archive beside it and restarts;
 //! reopened from the new bundle, it writes down where it runs.
+
+#[cfg(target_os = "macos")]
+#[path = "../src/reopen.rs"]
+mod reopen;
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -22,6 +26,7 @@ mod macos {
         time::{Duration, Instant},
     };
 
+    use super::reopen;
     use nsh_core::restart;
     use nsh_updater::install::Installation;
 
@@ -34,7 +39,16 @@ mod macos {
         let executable = env::current_exe().unwrap();
         let bundle = executable.ancestors().nth(3).unwrap();
         match fs::read_to_string(bundle.join("Contents/Resources/role")).as_deref() {
-            Ok("old") => update(&executable, bundle),
+            Ok("0.17.0") => {
+                // It keeps its path from startup, installs and restarts.
+                restart::remember_program();
+                install(&executable, bundle);
+                restart::spawn_after_exit().unwrap();
+            }
+            Ok("current") => {
+                let updated = install(&executable, bundle);
+                reopen::open_after_exit(updated.ancestors().nth(3).unwrap()).unwrap();
+            }
             Ok("new") => fs::write(
                 bundle.with_file_name(OPENED),
                 bundle.file_name().unwrap().to_str().unwrap(),
@@ -44,24 +58,24 @@ mod macos {
         }
     }
 
-    /// What 0.17.0 does: it keeps its path from startup, installs, restarts.
-    fn update(executable: &Path, bundle: &Path) {
-        restart::remember_program();
+    fn install(executable: &Path, bundle: &Path) -> PathBuf {
         Installation::directory(bundle, executable)
             .unwrap()
             .install(&bundle.with_file_name(ARCHIVE))
-            .unwrap();
-        restart::spawn_after_exit().unwrap();
+            .unwrap()
     }
 
     fn tests() {
-        let reopened = reopened(OLD_NAME, NEW_NAME);
-        assert_eq!(reopened.as_deref(), Some(NEW_NAME));
+        // 0.17.0 only finds an app that keeps its name.
+        assert_eq!(reopened("0.17.0", OLD_NAME, OLD_NAME), OLD_NAME);
+        // Later versions take the new name and stay there.
+        assert_eq!(reopened("current", OLD_NAME, NEW_NAME), NEW_NAME);
+        assert_eq!(reopened("current", NEW_NAME, NEW_NAME), NEW_NAME);
     }
 
-    /// The bundle that runs after `installed` updated itself from an archive
-    /// that holds `archived`.
-    fn reopened(installed: &str, archived: &str) -> Option<String> {
+    /// The bundle that opens after `version`, installed as `installed`, updated
+    /// itself from an archive that holds `archived`.
+    fn reopened(version: &str, installed: &str, archived: &str) -> String {
         let temp = tempfile::tempdir().unwrap();
         // `open` resolves the bundle's path; `/var` is a link.
         let root = temp.path().canonicalize().unwrap();
@@ -74,26 +88,18 @@ mod macos {
             .arg("-C")
             .arg(&build)
             .arg(archived));
-        run(&mut Command::new(bundle(&root, installed, "old")));
+        run(&mut Command::new(bundle(&root, installed, version)));
 
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             if let Ok(name) = fs::read_to_string(root.join(OPENED)) {
                 if !name.is_empty() {
-                    return Some(name);
+                    return name;
                 }
             }
             thread::sleep(Duration::from_millis(100));
         }
-        eprintln!(
-            "installed: {:?}",
-            fs::read_dir(&root)
-                .unwrap()
-                .flatten()
-                .map(|entry| entry.file_name())
-                .collect::<Vec<_>>()
-        );
-        None
+        panic!("{version} in {installed} did not open the {archived} it installed");
     }
 
     /// Writes a signed app that runs this executable, and returns its path.
@@ -111,7 +117,7 @@ mod macos {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>app</string>
-<key>CFBundleIdentifier</key><string>org.example.update-reopen.{role}</string>
+<key>CFBundleIdentifier</key><string>org.example.update-reopen</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

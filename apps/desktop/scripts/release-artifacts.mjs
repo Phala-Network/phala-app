@@ -4,7 +4,10 @@ import { cliTargets } from "./distribution.mjs";
 export const desktopPackages = cliTargets.flatMap(({ platform, arch }) => {
   const cpu = arch === "arm64" ? "aarch64" : "x86_64";
   const artifacts = {
-    macos: [[".app.tar.gz", `darwin-${cpu}`]],
+    // The app's folder is `Private AI Proxy.app` in the first, for 0.17.0 and
+    // earlier, and `Phala.app` in the second. See "macOS update packages" in
+    // docs/distribution.md.
+    macos: [[".app.tar.gz", `darwin-${cpu}`], [".phala.app.tar.gz", `darwin-${cpu}-phala`]],
     windows: [[".exe", `windows-${cpu}`]],
     linux: [[".deb", `linux-${cpu}-deb`], [".rpm", `linux-${cpu}-rpm`]],
   };

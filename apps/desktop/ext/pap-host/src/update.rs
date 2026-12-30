@@ -432,10 +432,15 @@ fn target() -> Option<String> {
     }
     None
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn target() -> Option<String> {
-    let platform = if cfg!(windows) { "windows" } else { "darwin" };
-    Some(format!("{platform}-{}", std::env::consts::ARCH))
+    Some(format!("windows-{}", std::env::consts::ARCH))
+}
+// The `darwin-<arch>` package keeps the app's old folder name for 0.17.0 and
+// earlier, which reopen the path they started from. This one holds `Phala.app`.
+#[cfg(target_os = "macos")]
+fn target() -> Option<String> {
+    Some(format!("darwin-{}-phala", std::env::consts::ARCH))
 }
 
 #[cfg(target_os = "linux")]
@@ -496,10 +501,27 @@ fn install(_target: &str, bytes: &[u8], _restart: bool) -> Result<(), String> {
     let installation = installation()?;
     let mut archive = tempfile::NamedTempFile::new().map_err(|_| INSTALL)?;
     archive.write_all(bytes).map_err(|_| INSTALL)?;
-    installation
-        .install(archive.path())
-        .map(|_| ())
-        .map_err(|_| INSTALL.into())
+    let executable = installation.install(archive.path()).map_err(|_| INSTALL)?;
+    *UPDATED.lock().map_err(|_| INSTALL)? = executable.ancestors().nth(3).map(Into::into);
+    Ok(())
+}
+
+/// The app bundle that the last installation wrote.
+#[cfg(target_os = "macos")]
+static UPDATED: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Quits and opens the updated app, which may have a new name.
+#[cfg(target_os = "macos")]
+pub(super) fn restart() {
+    let updated = UPDATED.lock().ok().and_then(|bundle| bundle.clone());
+    match updated.as_deref().map(reopen::open_after_exit) {
+        Some(Ok(())) => desktop::quit(),
+        Some(Err(error)) => {
+            tracing::warn!("Cannot open the updated app: {error}");
+            desktop::restart();
+        }
+        None => desktop::restart(),
+    }
 }
 
 #[cfg(test)]

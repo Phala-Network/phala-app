@@ -92,8 +92,18 @@ node scripts/verify-dmg-layout.mjs "$dmg"
 base="private-ai-proxy-${VERSION}-macos-$PAP_CLI_ARCH"
 cp "$dmg" "release/$base.dmg"
 if [[ -n "$RELEASE_CHANNEL" ]]; then
-  updater="$(find "$PAP_BUNDLE_DIR/macos" -maxdepth 1 -name '*.app.tar.gz' -print -quit)"
-  test -n "$updater"
-  mv "$updater" "release/$base.app.tar.gz"
-  mv "$updater.sig" "release/$base.app.tar.gz.sig"
+  stage_update() {
+    local app="$1" name="$2" scratch
+    scratch="$(mktemp -d "$RUNNER_TEMP/pap-update.XXXXXX")"
+    tar -xzf "$PAP_BUNDLE_DIR/macos/$app.tar.gz" -C "$scratch"
+    # The updater accepts an archive that holds one app and nothing else.
+    test "$(ls -A "$scratch")" = "$app"
+    codesign --verify --deep --strict --verbose=2 "$scratch/$app"
+    xcrun stapler validate "$scratch/$app"
+    rm -rf "$scratch"
+    mv "$PAP_BUNDLE_DIR/macos/$app.tar.gz" "release/$name"
+    mv "$PAP_BUNDLE_DIR/macos/$app.tar.gz.sig" "release/$name.sig"
+  }
+  stage_update 'Private AI Proxy.app' "$base.app.tar.gz"
+  stage_update Phala.app "$base.phala.app.tar.gz"
 fi

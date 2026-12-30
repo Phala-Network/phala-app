@@ -11,7 +11,7 @@ import { voices } from "../read-aloud-web";
 import { speech } from "../speech-web";
 import { start } from "./start";
 
-export interface ServiceConfig {
+interface ServiceConfig {
   address: string;
   releases: Releases;
   signIn: SignInConfig;

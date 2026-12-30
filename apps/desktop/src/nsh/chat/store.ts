@@ -7,6 +7,7 @@ import type { PhoneUser } from "./AppLock";
 import type { TakePhoto } from "./attachments";
 import { noticeReply } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
+import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
@@ -27,6 +28,8 @@ export interface ChatHost {
   incoming?: (receive: (shared: { text?: string; files: readonly File[] }) => void) => () => void;
   /** Without it there is no dictation. */
   speech?: Speech;
+  /** A small window that takes a question from anywhere. */
+  askWindow?: AskWindow;
   /** Without it nothing is read aloud. */
   voices?: Voices;
   /**
@@ -56,7 +59,7 @@ export interface ChatHost {
   openDevice?: (account: string) => Promise<ChatStorage>;
 }
 
-export interface ChatStoreOptions {
+interface ChatStoreOptions {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service. */
@@ -193,6 +196,7 @@ export function createChatStore(options: ChatStoreOptions) {
     project,
     incoming: options.host?.incoming,
     lock: options.host?.lock,
+    askWindow: options.host?.askWindow,
     engine, connect, online, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */

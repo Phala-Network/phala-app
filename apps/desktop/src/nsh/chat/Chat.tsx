@@ -13,7 +13,7 @@ import { VaultPage } from "./VaultPage";
 const MODEL = "chat.model";
 
 /** What one platform brings, and where the service is. */
-export interface ChatSetup {
+interface ChatSetup {
   address: string;
   accounts: AccountService;
   platform: ServicePlatform;

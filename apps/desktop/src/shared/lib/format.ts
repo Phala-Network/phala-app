@@ -116,11 +116,11 @@ export function protectedShare(count: number, total: number): string {
 /** What the usage chart plots. */
 export type UsageMetric = "tokens" | "cost" | "requests";
 
-/** A value of the usage chart's metric, as its tooltip and table show it: a cost as the Cost card writes it, a count in full. */
 export function formatCount(value: number): string {
   return countFormat().format(value);
 }
 
+/** A value of the usage chart's metric: a cost as the Cost card writes it, a count in full. */
 export function formatUsageValue(metric: UsageMetric, value: number): string {
   return metric === "cost" ? formatMoney(value) : formatCount(value);
 }

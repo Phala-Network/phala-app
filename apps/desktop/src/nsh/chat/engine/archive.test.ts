@@ -1,14 +1,11 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, encode, recordsOf } from "./stored";
-import { ChatError, type ChannelProof, CHANNEL_CHECKS, type ChatTransport, type Conversation } from "./types";
+import type { Conversation } from "./types";
 
-const proof: ChannelProof = { at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} };
-const transport: ChatTransport = {
-  verify: async (_signal, report) => report(proof), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
-  start: () => Promise.reject(new ChatError("service", "None.")), follow: () => { throw new ChatError("network", "None."); }, cancel: async () => {},
-};
+const transport = idleService();
 const chat: Conversation = {
   id: "one", title: "One", createdAt: 1, updatedAt: 1, chosen: {}, pinned: true,
   messages: [{ role: "user", id: "m", parentId: null, createdAt: 1, parts: [{ type: "text", text: "hi" }] }],

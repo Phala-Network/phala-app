@@ -1,14 +1,12 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { memoryStorage, memoryValues } from "./storage";
 import { recordsOf } from "./stored";
 import { activePath, attachmentsOf, textOf } from "./tree";
-import { ChatError, type ChatTransport, type Conversation } from "./types";
+import type { Conversation } from "./types";
 
-const transport: ChatTransport = {
-  verify: async () => {}, listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }),
-  start: () => Promise.reject(new ChatError("network", "None.")), follow: () => { throw new ChatError("network", "None."); }, cancel: async () => {},
-};
+const transport = idleService();
 const PICTURE = "data:image/png;base64,AA==";
 const reply = (id: string, parentId: string) => ({
   role: "assistant" as const, id, parentId, createdAt: 2, model: "m", status: "done" as const, parts: [{ type: "text" as const, text: id }], responses: [],

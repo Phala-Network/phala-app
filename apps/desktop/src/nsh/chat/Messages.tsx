@@ -154,7 +154,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   );
 }
 
-export type Unfolded = ReturnType<typeof createUnfolded>;
+type Unfolded = ReturnType<typeof createUnfolded>;
 
 /** Which thoughts and searches are shown whole, by message and place among its parts. List cells are reused, so it is kept outside of them. */
 export function createUnfolded() {

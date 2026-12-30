@@ -1,29 +1,25 @@
 // The signed-out page, and the account at the foot of the conversations.
-import { Scroll, signal, Text, View, type JSX } from "nsh";
+import { signal, Text, View, type JSX } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
 import { type Account, type AccountProvider, type AccountStore, allowance } from "./account-store";
 import { t } from "./i18n";
+import { StartPage } from "./StartPage";
 
 const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
 const labelOf = (provider: AccountProvider) => SERVICE_PROVIDERS[provider].label;
 
 export function SignInPage(props: { account: AccountStore; corner?: JSX.Element }) {
   return (
-    <View class="flex-1 bg-background pt-[env(safe-area-inset-top)]">
-      <View class="h-12 flex-row items-center justify-end px-2">{props.corner}</View>
-      <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center">
-        <View class="w-full max-w-sm items-center gap-6 self-center px-4 pb-16 pt-4">
-          <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={icons.lock} size={22} /></View>
-          <View class="items-center gap-2">
-            <Text role="header" class="text-center text-xl font-semibold text-foreground">{t("signIn.title")}</Text>
-            <Text class="text-pretty text-center text-sm leading-5 text-muted-foreground">{t("page.welcomeAbout")}</Text>
-          </View>
-          <View class="w-full"><SignInChoices account={props.account} /></View>
-        </View>
-      </Scroll>
-    </View>
+    <StartPage corner={props.corner}>
+      <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={icons.lock} size={22} /></View>
+      <View class="items-center gap-2">
+        <Text role="header" class="text-center text-xl font-semibold text-foreground">{t("signIn.title")}</Text>
+        <Text class="text-pretty text-center text-sm leading-5 text-muted-foreground">{t("page.welcomeAbout")}</Text>
+      </View>
+      <View class="w-full"><SignInChoices account={props.account} /></View>
+    </StartPage>
   );
 }
 
@@ -54,7 +50,7 @@ function SignInChoices(props: { account: AccountStore; onDone?: () => void }) {
 }
 
 /** Signs in to another account. The one in use stays until that is done. */
-export function SwitchAccountSheet(props: { account: AccountStore; onClose: () => void }) {
+function SwitchAccountSheet(props: { account: AccountStore; onClose: () => void }) {
   const close = () => { props.account.cancel(); props.onClose(); };
   return (
     <Sheet open title={t("account.switch")} description={t("account.switchAbout")} onClose={close} footer={<Button label={t("common.cancel")} onPress={close} />}>

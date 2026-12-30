@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import { sampleService } from "../demo/runs";
 import { createChatEngine } from "./engine";
+import { idleService, proof } from "./idle-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
 import { displayMath } from "./markdown";
 import { applyEvent, beginRun } from "./reply";
@@ -9,7 +10,7 @@ import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainSto
 import { decode, encode, recordsOf } from "./stored";
 import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { chatModels, contextOf } from "./wire";
-import { CHANNEL_CHECKS, ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation, type ReplyEvent, type RunEvent, type Turn } from "./types";
+import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation, type ReplyEvent, type RunEvent, type Turn } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -17,7 +18,6 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
  * A service whose runs the test writes event by event. It keeps them whoever is
  * reading, and stores the replies as the contract says.
  */
-const proof: ChannelProof = { at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} };
 
 function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStorage = memoryStorage()) {
   const runs: ReturnType<typeof newRun>[] = [];
@@ -82,9 +82,8 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
     };
   }
   const known = (id: string) => runs.find(({ turn }) => turn.id === id);
-  const transport: ChatTransport = {
+  const transport = idleService({
     verify: async (_signal, report) => { await verify(); report(proof); },
-    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }),
     async start(turn) {
       const failure = failures.shift();
       if (failure && failure.kind !== "network") throw failure;
@@ -115,7 +114,7 @@ function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStora
       await known(id)?.stored;
     },
     check: async ({ state }) => ({ state: state as "verified" | "failed" }),
-  };
+  });
   /** The same chats, as a client may write them. */
   const storage: ChatStorage = {
     ...chats,

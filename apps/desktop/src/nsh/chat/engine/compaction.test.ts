@@ -1,11 +1,12 @@
 import { expect, test } from "nsh/test";
 import { compactionBelow } from "./compaction";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { encode, encodeMessage, recordsOf } from "./stored";
 import { activePath, shellOf, textOf } from "./tree";
-import { CHANNEL_CHECKS, ChatError, type AssistantMessage, type ChatTransport, type Conversation, type Message, type RunEvent, type Turn } from "./types";
+import { ChatError, type AssistantMessage, type Conversation, type Message, type RunEvent, type Turn } from "./types";
 import { contextOf } from "./wire";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
@@ -25,9 +26,7 @@ async function start(chat: Conversation, reply: (turn: Turn) => number | "tooLon
   for (const record of recordsOf(chat)) await storage.write(record);
   const turns: Turn[] = [];
   const ends = new Map<string, number>();
-  const transport: ChatTransport = {
-    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }),
-    listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {}, check: async () => ({ state: "verified" }),
+  const transport = idleService({
     async start(turn) {
       turns.push(turn);
       const tokens = reply(turn);
@@ -46,7 +45,7 @@ async function start(chat: Conversation, reply: (turn: Turn) => number | "tooLon
       ];
       for (const [at, event] of events.entries()) yield { cursor: at + 1, at: 100, event };
     },
-  };
+  });
   let time = 1000;
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, contextLength: () => 1000, now: () => time++ });
   await Promise.all([engine.verify(), engine.load()]);

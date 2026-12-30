@@ -1,14 +1,13 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { encodeMessage, recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
-import { CHANNEL_CHECKS, type ChatTransport, type Conversation, type Message } from "./types";
+import type { Conversation, Message } from "./types";
 
 /** Stores what comes with a run, and a reply of one word with it, as the service does. */
-const answering = (storage: ChatStorage): ChatTransport => ({
-  verify: async (_, report) => report({ checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })) } as never),
-  listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), check: async () => ({ state: "verified" }), cancel: async () => {},
+const answering = (storage: ChatStorage) => idleService({
   async start({ id, model, store }) {
     const { chat, records, reply } = store!;
     const over: Message = {

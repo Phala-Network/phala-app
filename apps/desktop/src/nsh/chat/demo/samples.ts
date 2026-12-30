@@ -95,7 +95,7 @@ The focus this week is **${FOCUS[(n - 1) % 4]}**. Keep the easy days easy: you s
 
 `;
 
-export const marathon: Sample = {
+const marathon: Sample = {
   prompt: "Plan 24 weeks of marathon training",
   title: "24-week marathon plan",
   text: Array.from({ length: 24 }, (_, at) => week(at + 1)).join(""),

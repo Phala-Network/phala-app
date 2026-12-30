@@ -7,7 +7,7 @@ import { type ImportedChats, type ImportOptions, readExport } from "./engine/imp
 /** The text of all chats, unpacked. */
 const MAX_TEXT = 512 * 1024 * 1024;
 
-export type ImportTrouble = "tooLarge" | "unknown";
+type ImportTrouble = "tooLarge" | "unknown";
 
 /** Newer exports of ChatGPT come in several numbered files. */
 const CHATS = /(^|\/)conversations(-\d+)?\.json$/i;

@@ -1,4 +1,5 @@
 import { appInfo, Clipboard } from "nsh";
+import { download } from "./download";
 import { openAllowed } from "./web-links";
 import {
   ABOUT_LINKS,
@@ -394,15 +395,4 @@ function isProfileBackup(value: unknown): value is ProfileBackup {
       && "provider" in profile && typeof profile.provider === "string" && Object.hasOwn(SERVICE_PROVIDERS, profile.provider)
       && "remoteUrl" in profile && typeof profile.remoteUrl === "string",
   ));
-}
-
-function download(name: string, content: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }

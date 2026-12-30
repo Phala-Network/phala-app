@@ -7,10 +7,11 @@ import summaries from "../../../../../../services/chat/fixtures/summaries.json" 
 import { fromBase64 } from "../service/bytes";
 import { accessSecret, holdKey } from "../service/keys";
 import { createChatEngine } from "./engine";
+import { idleService } from "./idle-service";
 import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, decodeMessage, encode } from "./stored";
-import { CHANNEL_CHECKS, type AssistantMessage, type ChatTransport, type Message, type RunEvent } from "./types";
+import type { AssistantMessage, Message, RunEvent } from "./types";
 import { contextOf } from "./wire";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -39,15 +40,13 @@ for (const run of runs) {
     await storage.write({ chat, id: user.id!, revision: 1, data: encode(user) });
     await storage.write({ chat, id: record.id, revision: 1, data: encode(begun) });
     const { event: end } = events.at(-1)!;
-    const transport: ChatTransport = {
-      verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {},
+    const transport = idleService({
       start: async () => { throw new Error("Nothing starts here."); },
       async *follow(_id, after) {
         await storage.write({ chat, id: record.id, revision: 2, data: JSON.stringify(run.record) });
         yield { cursor: after + 1, at: record.run.at, event: end };
       },
-      check: async () => ({ state: "verified" }),
-    };
+    });
     const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
     await Promise.all([engine.verify(), engine.load()]);
     await settle();
@@ -77,10 +76,10 @@ test("contract: records are read, and written back without losing what this vers
   }
   const [image] = records[0]!.content.value.parts!;
   await storage.writeBlob(records[0]!.chat, (image as { id: string }).id, "data:image/png;base64,AAAA");
-  const transport: ChatTransport = {
-    verify: async (_signal, report) => report({ at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} }), listModels: async () => [], features: async () => ({}), transcribe: async () => ({ text: "" }), cancel: async () => {}, start: async () => ({ startedAt: 0, created: true }),
-    follow: async function* () {}, check: async () => ({ state: "verified" }),
-  };
+  const transport = idleService({
+    start: async () => ({ startedAt: 0, created: true }),
+    follow: async function* () {},
+  });
   const engine = createChatEngine({ transport, storage, account, device: memoryValues(), onChange: () => {} });
   await Promise.all([engine.verify(), engine.load()]);
   engine.setInstructions("Answer in French.");

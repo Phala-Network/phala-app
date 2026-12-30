@@ -3,15 +3,14 @@ import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/b
 import type { UsagePage, UsageQuery } from "../shared/contracts";
 import { api, desktopUsageFilters, isWeb, state, webAddress } from "./session";
 import { AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, Segmented, Select, Stat, SURFACE } from "./ui";
-import { formatCount, protectedShare } from "../shared/lib/format";
+import { formatCount, inLanguage, protectedShare, type UsageMetric } from "../shared/lib/format";
 import { agentName, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { agentsView } from "./pages/agents";
 import { receiptSheet, UsageList } from "./pages/receipt";
 import { UsageChart, UsageChartPlaceholder } from "./pages/usage-chart";
-import { DATE_PRESETS, USAGE_PAGE_SIZES, dayKey, usageDateBounds, usageDateLabel, type UsageMetric } from "./pages/usage-data";
+import { DATE_PRESETS, USAGE_PAGE_SIZES, dayKey, usageDateBounds, usageDateLabel } from "./pages/usage-data";
 import { DEFAULT_FILTERS, formatUsageSearch, parseUsageSearch, USAGE_PATH, type UsageFilters } from "./pages/usage-search";
 import { countText, t } from "./i18n";
-import { inLanguage } from "./../shared/lib/format";
 
 const monthFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short" }));
 const monthName = (month: number) => monthFormat().format(new Date(2000, month - 1, 1));

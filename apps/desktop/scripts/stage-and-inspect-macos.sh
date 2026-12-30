@@ -94,7 +94,7 @@ cp "$dmg" "release/$base.dmg"
 if [[ -n "$RELEASE_CHANNEL" ]]; then
   stage_update() {
     local app="$1" name="$2" scratch
-    scratch="$(mktemp -d "$RUNNER_TEMP/pap-update.XXXXXX")"
+    scratch="$(mktemp -d "$RUNNER_TEMP/update.XXXXXX")"
     tar -xzf "$PAP_BUNDLE_DIR/macos/$app.tar.gz" -C "$scratch"
     # The updater accepts an archive that holds one app and nothing else.
     test "$(ls -A "$scratch")" = "$app"

@@ -1,8 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { cp, mkdtemp, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import semver from "semver";
+import { desktopTargets } from "./release-artifacts.mjs";
+
+// The macOS update package for 0.17.0 and earlier. This file goes when those no
+// longer need to update: see "Support for 0.17.0 and earlier" in docs/distribution.md.
 
 const root = path.resolve(import.meta.dirname, "..");
+
+// The feed targets a release must have. 0.17.0 and earlier have one macOS package,
+// and their feeds can be published again.
+export const requiredTargets = (version) =>
+  desktopTargets.filter((target) => target !== "darwin-aarch64-phala" || semver.gt(version, "0.17.0"));
 
 // Packs and signs the finished `app` again as `<renamed>.tar.gz`. A bundle's
 // signature and notarization ticket do not cover its folder's name.

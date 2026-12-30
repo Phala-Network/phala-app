@@ -1,6 +1,7 @@
 // A user's vaults at the service. SPEC.md §2 "Vaults" has the rules a client keeps.
 import { ChatError } from "../engine/types";
 import type { Bytes } from "./bytes";
+import { Unanswered } from "./channel";
 import { type AccountKey, accessSecret, holdKey, type KeyWrap } from "./keys";
 import { refusedWith, type Service } from "./service";
 
@@ -98,9 +99,27 @@ export async function replaceKey(service: Service, key: AccountKey, raw: Bytes, 
 export const askDeletion = async (service: Service, vault: string): Promise<string> =>
   (await service.ask<{ deletes_on: string }>({ method: "POST", path: `/v1/vaults/${vault}/deletion` })).deletes_on;
 
-/** At once, and for good. */
-export const deleteVault = async (service: Service, key: AccountKey) =>
-  service.send({ method: "DELETE", path: "/v1/vault", secret: (await accessSecret(key)).secret });
+/** At once, and for good. False when nobody can tell whether it is deleted, as no answer came. */
+export async function deleteVault(service: Service, key: AccountKey): Promise<boolean> {
+  const { secret } = await accessSecret(key);
+  const attempt = () => service.send({ method: "DELETE", path: "/v1/vault", secret, once: true });
+  try {
+    await attempt();
+    return true;
+  } catch (error) {
+    if (!(error instanceof Unanswered || error instanceof ChatError && error.kind === "interrupted")) throw error;
+  }
+  try {
+    await attempt();
+    return true;
+  } catch (error) {
+    if (!refusedWith(error, "locked")) return false;
+    // The first try deleted it, or its key was replaced: only a vault that is still there is listed.
+    const left = await listVaults(service).catch(() => undefined);
+    if (left?.some(({ id }) => id === key.vault)) throw error;
+    return left !== undefined;
+  }
+}
 
 export const addWrap = async (service: Service, key: AccountKey, wrap: KeyWrap) =>
   service.send({ method: "PUT", path: `/v1/keys/${key.version}/wraps/${wrap.id}`, secret: (await accessSecret(key)).secret, body: wrap });

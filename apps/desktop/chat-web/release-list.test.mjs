@@ -29,15 +29,17 @@ function host() {
   const signed = signedList();
   const root = JSON.parse(signed.root(1));
   let up = true;
+  let broken;
   mock.method(globalThis, "fetch", async (url) => {
     if (!up) throw new TypeError("no network");
+    if (broken) return new Response("", { status: broken });
     const file = signed.files.get(String(url).replace("https://list.example/", ""));
     return new Response(file ?? "", { status: file === undefined ? 404 : 200 });
   });
   const list = (on) => readReleaseList({ url: "https://list.example", root }, on);
   /** The names of the accepted versions, or "refused". */
   const read = (on) => list(on).then(({ service }) => service.map(({ release }) => release).join(), () => "refused");
-  return { ...signed, list, read, down: () => { up = false; } };
+  return { ...signed, list, read, down: () => { up = false; }, answer: (status) => { broken = status; } };
 }
 mock.method(console, "warn", () => {});
 afterEach(() => { mock.timers.reset(); });
@@ -105,6 +107,18 @@ test("the last list holds while its host is down, until it expires", async () =>
   assert.equal(await read(on), "refused");
   // As without a network, and not as a list that was tampered with.
   await assert.rejects(list(on), TypeError);
+});
+
+test("a host that is out of order is not taken for one without a list", async () => {
+  const { list, answer } = host();
+  for (const status of [500, 503, 429]) {
+    answer(status);
+    await assert.rejects(list(device()), TypeError, String(status));
+  }
+  for (const status of [404, 403]) {
+    answer(status);
+    await assert.rejects(list(device()), (error) => !(error instanceof TypeError), String(status));
+  }
 });
 
 test("a list that nobody signs again expires, though the host goes on", async () => {

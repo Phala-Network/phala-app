@@ -11,6 +11,8 @@ test("signs in with the browser flow, sends, and signs out", async () => {
   await app.press("role:button[Create recovery code]");
   await app.press("role:button[I have saved it]");
   await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
+  // Nothing can be sent before the models are there.
+  await app.waitFor("text:Echo", long);
   await app.type("id:composer", "Hello from the desktop");
   await app.press("role:button[Send]");
   await app.waitFor("text:You said: Hello from the desktop", long);

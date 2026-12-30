@@ -6,7 +6,8 @@
 # The settings are those of scripts/stage-chat.mjs. With the second file the app
 # trusts the stand-in hardware described there, and else the vendor's own root.
 # Only the provider's sign-in is a stand-in: here its address leads to phala.mjs.
-# Runs in a container alone, as root, with nsh, Rust, Node and what GTK needs.
+# Runs in a container alone, as root, with nsh, Rust, Node and what GTK needs. Without
+# the second file it also needs a session bus: dbus-run-session -- desktop.sh ...
 set -euo pipefail
 [ -e /.dockerenv ] || { echo "Not outside a container: this changes /etc/hosts." >&2; exit 1; }
 settings=$(realpath "$1")

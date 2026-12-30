@@ -41,35 +41,17 @@ mod phone {
     use futures_util::future::BoxFuture;
     use nsh::{
         activity,
-        jni::{
-            errors::Result,
-            objects::{JObject, JValue},
-            JNIEnv,
-        },
+        jni::objects::{JObject, JValue},
     };
+
+    use crate::android::system_service;
 
     /// `WindowManager.LayoutParams.FLAG_SECURE`.
     const FLAG_SECURE: i32 = 0x2000;
 
-    /// The `KeyguardManager`.
-    fn keyguard<'a>(env: &mut JNIEnv<'a>) -> Result<JObject<'a>> {
-        // SAFETY: NSH sets the process's application context, a global
-        // reference it never deletes, before a module's code runs.
-        #[allow(unsafe_code)]
-        let context = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
-        let name = env.new_string("keyguard")?;
-        env.call_method(
-            &context,
-            "getSystemService",
-            "(Ljava/lang/String;)Ljava/lang/Object;",
-            &[JValue::Object(&name)],
-        )?
-        .l()
-    }
-
     pub async fn available() -> bool {
         nsh::with_env(|env| {
-            let keyguard = keyguard(env)?;
+            let keyguard = system_service(env, "keyguard")?;
             env.call_method(&keyguard, "isDeviceSecure", "()Z", &[])?
                 .z()
         })
@@ -81,7 +63,7 @@ mod phone {
     /// or a fingerprint as well as the passcode.
     pub async fn unlock(reason: String) -> bool {
         let asked = nsh::with_env(|env| {
-            let keyguard = keyguard(env)?;
+            let keyguard = system_service(env, "keyguard")?;
             let title = env.new_string(reason)?;
             let intent = env
                 .call_method(

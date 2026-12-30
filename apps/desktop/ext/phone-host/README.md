@@ -9,6 +9,7 @@ It has no proxy code.
 | `key_store.rs` | Tells `chat-host` where the phone keeps the chat's sealed values, and opens the key store for their keys | the native stores of `keyring-core`: the iOS Keychain, and the Android Keystore |
 | `files.rs`, `files.ts` | Offer an export in the phone's share sheet, and take what other apps share | `nsh-extra` (`share`) |
 | `shared.rs` | Opens what the iPhone's share extension (`../../phone/share`) sealed for the app | HPKE (RFC 9180): `hpke` here, CryptoKit there |
+| `clipboard.rs` | Copies a secret so that no clipboard history or other device keeps it | iOS `UIPasteboard` options; Android's mark for sensitive content |
 | `lock.rs` | Asks the phone who holds it, and keeps the app out of the app switcher's picture | iOS `LAContext`; Android's own screen for it, as `BiometricPrompt` needs Java |
 
 Rules:

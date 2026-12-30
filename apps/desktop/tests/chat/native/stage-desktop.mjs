@@ -17,5 +17,5 @@ const { address, releases } = JSON.parse(await readFile(settings, "utf8"));
 await writeFile(path.join(app, "App.tsx"), `import { startWithService } from "./src/nsh/AppWithService";\nvoid startWithService(${JSON.stringify({ address, releases })});\n`);
 const manifest = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 for (const module of Object.values(manifest.dependencies)) module.path = path.relative(app, path.join(root, module.path));
-if (testRoot) manifest.dependencies["chat-host"].features.push("test-root");
+manifest.dependencies["chat-host"].features.push("test-folder", ...(testRoot ? ["test-root"] : []));
 await writeFile(path.join(app, "nsh.json"), JSON.stringify({ ...manifest, entry: "App.tsx" }));

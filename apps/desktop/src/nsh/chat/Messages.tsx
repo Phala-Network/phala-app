@@ -5,7 +5,7 @@ import { AttachmentChip } from "./AttachmentChip";
 import { EncryptionLock } from "./Encryption";
 import { verificationOf } from "./engine/reply";
 import { attachmentsOf, textOf } from "./engine/tree";
-import type { AssistantMessage, Message, ReasoningPart, UserMessage } from "./engine/types";
+import type { AssistantMessage, Message, MessagePart, ReasoningPart, UserMessage } from "./engine/types";
 import { Caret, Markdown } from "./Markdown";
 
 export interface MessageActions {
@@ -83,13 +83,16 @@ export function Reply(props: {
   reconnecting: boolean;
   modelName: string;
   sample?: string;
-  reasoningOpen: boolean;
-  onToggleReasoning: () => void;
+  /** Whether the reasoning at this place among the parts is open. */
+  reasoningOpen: (index: number) => boolean;
+  onToggleReasoning: (index: number) => void;
   actions: MessageActions;
 }) {
   const streaming = () => props.message.status === "streaming";
   const text = () => textOf(props.message);
-  const reasoning = () => props.message.parts.find((part): part is ReasoningPart => part.type === "reasoning");
+  const parts = () => props.message.parts;
+  /** The part being written now. */
+  const active = (index: number) => streaming() && index === parts().length - 1;
   /** Why the reply ends early, when it can go on from there. */
   const early = () => props.message.cut === "length" ? "The reply reached the model's length limit."
     : props.message.status === "interrupted" ? "The service lost this reply before it was finished." : undefined;
@@ -102,12 +105,10 @@ export function Reply(props: {
           {(verification) => <EncryptionLock scope="reply" verification={verification()} sample={props.sample} />}
         </If>
       </View>
-      <If when={reasoning()}>
-        <Reasoning part={reasoning()!} active={streaming() && !text()} open={props.reasoningOpen} onToggle={props.onToggleReasoning} />
-      </If>
-      <If when={text()} else={<If when={streaming() && !reasoning()}><View class="h-6 justify-center"><Caret /></View></If>}>
-        <Markdown text={text()} streaming={streaming()} />
-      </If>
+      <Each of={parts().map((_, index) => index)}>
+        {(index) => <Part part={parts()[index()]} active={active(index())} open={props.reasoningOpen(index())} onToggle={() => props.onToggleReasoning(index())} />}
+      </Each>
+      <If when={streaming() && !parts().length}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && props.reconnecting}><Note text="Reconnecting. The reply continues in the meantime." /></If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
@@ -149,6 +150,17 @@ export function Reply(props: {
         </View>
       </If>
     </View>
+  );
+}
+
+/** One piece of a reply, at its place. Kinds without a look of their own are left out. */
+function Part(props: { part?: MessagePart; active: boolean; open: boolean; onToggle: () => void }) {
+  const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
+  const text = () => props.part?.type === "text" ? props.part.text : undefined;
+  return (
+    <If when={reasoning()} else={<If when={text()}>{(value) => <Markdown text={value()} streaming={props.active} />}</If>}>
+      {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
+    </If>
   );
 }
 

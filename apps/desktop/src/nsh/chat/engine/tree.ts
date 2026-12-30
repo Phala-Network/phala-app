@@ -56,7 +56,14 @@ export function reveal(conversation: Conversation, messageId: string): Conversat
 /** The message's text, without its reasoning and attachments. */
 export function textOf(message: Message): string {
   let text = "";
-  for (const part of message.parts) if (part.type === "text") text += part.text;
+  let apart = false;
+  for (const part of message.parts) {
+    // Text goes on after reasoning, even within a word when a reply was continued. After a tool it starts anew.
+    if (part.type === "tool") apart = Boolean(text);
+    if (part.type !== "text") continue;
+    text += apart ? `\n\n${part.text}` : part.text;
+    apart = false;
+  }
   return text;
 }
 

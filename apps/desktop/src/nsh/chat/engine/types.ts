@@ -34,11 +34,21 @@ export interface FilePart {
 export type Attachment = ImagePart | FilePart;
 
 /**
- * One piece of a message, in the order it was written. A tool's call, result or
- * approval becomes one more kind here: code that reads parts skips the kinds it
- * does not handle.
+ * One call of a tool, from its first argument to its result. The states are
+ * those of a tool part in the AI SDK (Vercel, Apache-2.0). Nothing makes or
+ * shows one yet: the shape is fixed now so that saved chats need no change.
  */
-export type MessagePart = TextPart | ReasoningPart | Attachment;
+export type ToolPart = { type: "tool"; callId: string; name: string } & (
+  | { state: "input-streaming"; input?: unknown }
+  | { state: "input-available" | "approval-requested"; input: unknown }
+  | { state: "approval-responded"; input: unknown; approved: boolean }
+  | { state: "output-available"; input: unknown; output: unknown }
+  | { state: "output-error"; input?: unknown; error: string }
+  | { state: "output-denied"; input: unknown }
+);
+
+/** One piece of a message, in the order it was written. Code that reads parts skips the kinds it does not handle. */
+export type MessagePart = TextPart | ReasoningPart | ToolPart | Attachment;
 
 export interface ChatModel {
   id: string;
@@ -207,7 +217,7 @@ export interface Turn {
 
 export type ReplyEvent =
   /** The reply so far. It replaces what the client has. */
-  | { type: "snapshot"; parts: readonly (TextPart | ReasoningPart)[] }
+  | { type: "snapshot"; parts: readonly (TextPart | ReasoningPart | ToolPart)[] }
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
   /** What this device found when it checked the reply's signed receipt. */

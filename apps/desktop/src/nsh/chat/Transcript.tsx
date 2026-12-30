@@ -20,7 +20,7 @@ export function Transcript(props: {
 }) {
   let list: ListRef | undefined;
   const atEnd = signal(true);
-  // List cells are reused, so a row's own state is kept here by message.
+  // List cells are reused, so a row's own state is kept here, by message and part.
   const reasoning = signal<Record<string, boolean>>({});
   const modelName = (id: string) => props.models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
@@ -59,8 +59,11 @@ export function Transcript(props: {
                     reconnecting={props.reconnecting.includes(message().id)}
                     modelName={modelName((message() as AssistantMessage).model)}
                     sample={props.sample}
-                    reasoningOpen={Boolean(reasoning()[message().id])}
-                    onToggleReasoning={() => reasoning.update((open) => ({ ...open, [message().id]: !open[message().id] }))}
+                    reasoningOpen={(index) => Boolean(reasoning()[`${message().id} ${index}`])}
+                    onToggleReasoning={(index) => {
+                      const key = `${message().id} ${index}`;
+                      reasoning.update((open) => ({ ...open, [key]: !open[key] }));
+                    }}
                     actions={props.actions}
                   />
                 }>

@@ -346,6 +346,13 @@ test("what the service has written so far replaces what the client holds", async
   expect(last().parts).toEqual([{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once upon" }]);
 });
 
+test("text after a tool starts anew, and text after reasoning goes on", () => {
+  const tool = { type: "tool", callId: "c", name: "search", state: "output-available", input: {}, output: {} } as const;
+  const text = (value: string) => ({ type: "text", text: value }) as const;
+  const [, reply] = chat("a", "", 0, ["one", "two"]).messages;
+  expect(textOf({ ...reply!, parts: [tool, text("Let me "), { type: "reasoning", text: "Hm.", ms: 1 }, text("look."), tool, tool, text("Found.")] })).toBe("Let me look.\n\nFound.");
+});
+
 test("two tabs keep each other's changes, and a message sent in both becomes two versions", async () => {
   const first = await ready();
   first.engine.send({ text: "one" }, "m");

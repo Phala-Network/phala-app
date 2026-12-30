@@ -4,7 +4,8 @@
 #
 #   rehearse.sh <directory of tuf-on-ci> <directory of aci-client's examples>
 #
-# Needs tuf-on-ci and tuf-on-ci-sign on the PATH, softhsm2, faketime and openssl.
+# Needs tuf-on-ci and tuf-on-ci-sign on the PATH, softhsm2, faketime, openssl, jq
+# and docker compose.
 set -euo pipefail
 
 tuf_on_ci=$(realpath "$1")
@@ -132,6 +133,44 @@ author_pushes() {
     mkdir -p targets
     "$read_entries" targets >>"$work/log" 2>&1 || fail "an entry is not understood"
 }
+
+# compose_is <yes or no> <what it is> [sed command]: whether the check lets a compose
+# through, after the change that the command makes to a good one.
+compose_is() {
+    local answer=no
+    sed "${3:-}" <<'END' | jq -Rs '{docker_compose_file: .}' >"$work/app_compose.json"
+services:
+  gateway:
+    image: gateway
+    environment:
+      - PRIVATE_AI_GATEWAY_CONFIG_PATH=/etc/gateway.json
+      - TOKEN=${TOKEN}
+    configs:
+      - source: gateway
+        target: /etc/gateway.json
+configs:
+  gateway:
+    content: |
+      {
+        "price": "$$1",
+        "accepted_releases": {
+          "url": "https://example.com/list.json",
+          "signer_identity": "https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main"
+        }
+      }
+END
+    jq -n --arg hash "$(sha256sum <"$work/app_compose.json" | cut -d' ' -f1)" '{app: {compose_hash: $hash}}' >"$work/entry.json"
+    if "$here/check-compose.sh" "$work/entry.json" "$work/app_compose.json" >>"$work/log" 2>&1; then answer=yes; fi
+    [ "$answer" = "$1" ] || fail "$2 passes: $answer"
+    echo "ok   $2 passes: $1"
+}
+
+step "What a script can tell of a gateway's compose"
+compose_is yes "one that keeps the rules"
+compose_is no "another list of models" 's/confidential-models/other/'
+compose_is no "no list of models" 's/accepted_releases/other/'
+compose_is no "a value of the operator in a config" 's/"price": .*/"price": "${TOKEN}",/'
+compose_is no "a value of the operator in an image name" 's/image: .*/image: ${TOKEN}/'
 
 step "Three holders, two of whom must sign"
 git init -q --bare --initial-branch=main "$work/origin"

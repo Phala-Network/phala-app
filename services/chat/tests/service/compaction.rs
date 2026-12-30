@@ -15,7 +15,7 @@ impl Answered {
     pub async fn new(device: &Device) -> Self {
         let chat = ChatOnDevice::new(device);
         let (run, reply, start) = chat.first_run("quick", "Hello");
-        let started = device.put(&format!("/v1/runs/{run}"), &start).await;
+        let started = device.put_run(run, &start).await;
         assert_eq!(started.status, 201);
         assert_eq!(device.ended(run).await["state"], "done");
         let question = start["store"]["records"][0]["id"].as_str().unwrap();
@@ -40,7 +40,7 @@ impl Answered {
         start["store"]["records"] = json!([]);
         start["store"]["reply"]["parent_id"] = json!(self.reply);
         start["store"]["read_to"] = self.read_to.into();
-        start["store"].as_object_mut().unwrap().remove("new_chat");
+        start["store"]["new_chat"] = Value::Null;
         (run, record, start)
     }
 }
@@ -68,10 +68,7 @@ async fn a_long_chat_is_summarised_while_the_user_goes_on(pool: PgPool) {
     // One of each kind at a time.
     assert_eq!(refusal(&device, &start).await, "busy");
     let (next, _, mut question) = answered.chat.first_run("quick", "And then?");
-    question["store"]
-        .as_object_mut()
-        .unwrap()
-        .remove("new_chat");
+    question["store"]["new_chat"] = Value::Null;
     let path = format!("/v1/runs/{next}");
     assert_eq!(device.put(&path, &question).await.status, 201);
     assert_eq!(device.ended(next).await["kind"], "reply");

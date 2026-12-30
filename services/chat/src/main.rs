@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    Config, GatewayRelease, IssuerConfig, IssuerKind, PROVIDER_ADDRESS, QuoteCheck, ReleaseList,
-    ReleaseSource, SearchConfig, SourceProvenance, Timing,
+    Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, QuoteCheck, ReleaseList, ReleaseSource,
+    SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -29,7 +29,8 @@ struct Settings {
     /// The socket of dstack's guest agent.
     guest: String,
     source: SourceProvenance,
-    issuers: Vec<IssuerSettings>,
+    /// The API root of the gateway.
+    gateway: String,
     /// Without one the service turns no speech into text.
     transcription_model: Option<String>,
     /// Without it no run may search the web.
@@ -63,21 +64,6 @@ enum Accepted {
 struct SearchSettings {
     /// How often a person may search in a day.
     per_day: i32,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct IssuerSettings {
-    kind: Kind,
-    identity: String,
-    gateway: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Kind {
-    Phala,
-    Redpill,
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -143,19 +129,10 @@ async fn serve() -> Result<(), Failure> {
         source: settings.source,
         releases,
         quotes: QuoteCheck::Vendor,
-        issuers: settings
-            .issuers
+        gateway: settings.gateway.parse()?,
+        issuers: ISSUERS
             .into_iter()
-            .map(|issuer| {
-                Ok(IssuerConfig {
-                    kind: match issuer.kind {
-                        Kind::Phala => IssuerKind::Phala,
-                        Kind::Redpill => IssuerKind::Redpill,
-                    },
-                    identity: issuer.identity.parse()?,
-                    gateway: issuer.gateway.parse()?,
-                })
-            })
+            .map(|(kind, identity)| Ok((kind, identity.parse()?)))
             .collect::<Result<_, Failure>>()?,
         transcription_model: settings.transcription_model,
         search,

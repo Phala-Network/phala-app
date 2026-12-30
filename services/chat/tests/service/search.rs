@@ -9,7 +9,7 @@ async fn ask(device: &Device, text: &str) -> (Uuid, Value) {
     let chat = ChatOnDevice::new(device);
     let (run, reply, mut start) = chat.first_run("curious", text);
     start["search"] = true.into();
-    let started = device.put(&format!("/v1/runs/{run}"), &start).await;
+    let started = device.put_run(run, &start).await;
     assert_eq!(started.status, 201);
     assert_eq!(device.ended(run).await["state"], "done");
     (run, chat.read(device, reply).await)
@@ -130,7 +130,7 @@ async fn only_a_run_that_may_search_does(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, mut start) = chat.first_run("curious", "tides");
-    device.put(&format!("/v1/runs/{run}"), &start).await;
+    device.put_run(run, &start).await;
     device.ended(run).await;
     assert_eq!(text_of(&chat.read(&device, reply).await), words(5));
 

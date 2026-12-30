@@ -41,6 +41,7 @@ pub use aci_client::aci::types::SourceProvenance;
 pub use aci_client::aci::verifier::GatewayRelease;
 use aci_ohttp::OhttpGatewayKey;
 use axum::{Router, http::HeaderValue};
+use reqwest::Url;
 use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
@@ -49,7 +50,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use guest::GuestError;
-pub use issuer::{IssuerConfig, IssuerKind};
+pub use issuer::{ISSUERS, IssuerKind};
 pub use link::QuoteCheck;
 pub use releases::ReleaseSource;
 pub use search::{PROVIDER_ADDRESS, SearchConfig};
@@ -69,8 +70,12 @@ pub struct Config {
     /// The gateway releases that may see prompts.
     pub releases: ReleaseSource,
     pub quotes: QuoteCheck,
-    pub issuers: Vec<IssuerConfig>,
-    /// Turns recordings into text, by its id at every gateway. Without one the
+    /// The API root of the gateway, over `https`. It takes the credentials of
+    /// every issuer.
+    pub gateway: Url,
+    /// `ISSUERS`, or stand-ins.
+    pub issuers: Vec<(IssuerKind, Url)>,
+    /// Turns recordings into text, by its id at the gateway. Without one the
     /// service does not offer it.
     pub transcription_model: Option<String>,
     /// Without it no run may search the web.
@@ -119,7 +124,7 @@ pub enum StartError {
     Guest(#[from] GuestError),
     #[error("the source is not named")]
     Incomplete,
-    #[error("a gateway's address is not one that can be checked")]
+    #[error("the gateway's address is not one that can be checked")]
     Gateway,
     #[error("no randomness for the sealing key")]
     Random,
@@ -137,7 +142,8 @@ struct State {
     instance: String,
     timing: Timing,
     database: store::Database,
-    issuers: Vec<Arc<issuer::Issuer>>,
+    gateway: gateway::Gateway,
+    issuers: Vec<issuer::Issuer>,
     transcription_model: Option<String>,
     search: Option<search::Search>,
     allowances: allowances::Allowances,
@@ -183,12 +189,15 @@ impl std::ops::Deref for App {
 
 #[cfg(test)]
 impl App {
-    /// An instance without issuers, HTTP or background work.
+    /// An instance without issuers or background work. No release lists its gateway.
     fn idle(pool: sqlx::PgPool, timing: Timing) -> Self {
+        let gateway = "https://gateway.invalid/v1".parse().unwrap();
+        let link = link::Link::new(gateway, Releases::default(), QuoteCheck::Vendor);
         Self(Arc::new(State {
             instance: "here".into(),
             timing,
             database: store::Database::new((*pool.connect_options()).clone()),
+            gateway: gateway::Gateway::new(link.unwrap()),
             issuers: Vec::new(),
             transcription_model: None,
             search: None,
@@ -238,14 +247,13 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
     let issuers = config
         .issuers
         .into_iter()
-        .map(|issuer| {
-            issuer::Issuer::new(issuer, http.clone(), releases.clone(), config.quotes).map(Arc::new)
-        })
-        .collect::<Option<_>>()
-        .ok_or(StartError::Gateway)?;
+        .map(|(kind, identity)| issuer::Issuer::new(kind, identity, http.clone()))
+        .collect();
+    let link = link::Link::new(config.gateway, releases.clone(), config.quotes);
     let app = App(Arc::new(State {
         instance: config.instance,
         timing: config.timing,
+        gateway: gateway::Gateway::new(link.ok_or(StartError::Gateway)?),
         issuers,
         transcription_model: config.transcription_model,
         search: config
@@ -270,6 +278,11 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
 /// Service time in Unix milliseconds.
 fn now_ms() -> i64 {
     (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+/// The same in Unix seconds.
+fn now() -> u64 {
+    OffsetDateTime::now_utc().unix_timestamp().unsigned_abs()
 }
 
 async fn pass_on_changes(app: App, mut listener: PgListener) {

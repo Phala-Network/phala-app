@@ -28,6 +28,7 @@ const MEDIA_TYPES: [(&str, &str); 6] = [
 /// A request as `multipart/form-data`, in pieces so that the recording is not
 /// held twice.
 pub struct Form {
+    pub model: String,
     pub content_type: String,
     pub pieces: [Bytes; 3],
 }
@@ -71,6 +72,7 @@ impl Form {
              filename=\"recording.{ending}\"\r\nContent-Type: {media_type}\r\n\r\n"
         );
         Ok(Self {
+            model: model.to_owned(),
             content_type: format!("multipart/form-data; boundary={boundary}"),
             pieces: [
                 head.into(),

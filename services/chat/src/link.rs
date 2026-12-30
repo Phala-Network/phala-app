@@ -1,8 +1,9 @@
 //! The way to a gateway that has proven itself. A credential or a prompt goes
-//! only over TLS to a key that a fresh report of an accepted release attests.
-//! Without such a report nothing is sent.
+//! only over TLS to a key that a fresh report of an accepted release attests,
+//! and a prompt only for a model that this gateway holds to its own signed list
+//! of releases. Without such a report and such a list nothing is sent.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::Duration;
 
@@ -13,14 +14,14 @@ use aci_client::aci::verifier::{
     QuoteSource, appraise_report,
 };
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::sync::Mutex;
 use tokio::time::{Instant, timeout};
 
 use crate::error::ErrorKind;
 use crate::gateway::{client_builder, read};
-use crate::now_ms;
+use crate::now;
 use crate::releases::Releases;
 
 /// How long one report is relied on, and one refusal.
@@ -28,6 +29,10 @@ const RECHECK: Duration = Duration::from_secs(10 * 60);
 const REFUSED: Duration = Duration::from_secs(5);
 const CHECK_TIME: Duration = Duration::from_secs(45);
 const REPORT_LIMIT: usize = 2 * 1024 * 1024;
+const MODEL_LIST_LIMIT: usize = 1024 * 1024;
+/// How long ago the gateway may have confirmed that its list is the newest: it
+/// asks every few minutes, and the list's host may be down for some hours.
+const MODEL_LIST_AGE: u64 = 24 * 60 * 60;
 const REPORTS_KEPT: usize = 16;
 /// How often a report is asked for that another replica may hold.
 const REPORT_TRIES: usize = 4;
@@ -73,6 +78,8 @@ enum Refusal {
     Client,
     #[error("no release list holds now")]
     NoList,
+    #[error("it holds its models to no list of releases that it confirmed lately")]
+    NoModelList,
 }
 
 /// A gateway that has proven itself, and a client that reaches only it.
@@ -83,6 +90,7 @@ struct Proven {
     since: Instant,
     not_after: u64,
     obeys_header_at: Vec<String>,
+    held: Arc<HashSet<String>>,
 }
 
 /// What a report says that was found good.
@@ -93,6 +101,27 @@ struct Accepted {
     /// The paths where the gateway obeys a demand for verified hardware that
     /// stands in a header.
     obeys_header_at: Vec<String>,
+}
+
+/// The gateway's signed list of the releases that may serve its models, as far as
+/// it matters here.
+#[derive(Deserialize)]
+struct ModelList {
+    /// In Unix seconds.
+    verified_at: Option<u64>,
+    list: Document,
+}
+
+#[derive(Deserialize)]
+struct Document {
+    schema: String,
+    workloads: HashMap<String, Workload>,
+}
+
+#[derive(Deserialize)]
+struct Workload {
+    models: Vec<String>,
+    enforce: bool,
 }
 
 pub struct Link {
@@ -135,31 +164,54 @@ impl Link {
         path: &[&str],
         request: impl Fn(&Client, Url) -> RequestBuilder,
     ) -> Result<Response, ErrorKind> {
-        self.send_if(|_| true, self.url(path), request).await
+        self.send_if(None, false, path, request).await
+    }
+
+    /// The same for a request whose content goes to a model. The gateway lets any
+    /// machine serve a model that its list does not name, so such a model gets
+    /// nothing.
+    pub async fn ask(
+        &self,
+        model: &str,
+        path: &[&str],
+        request: impl Fn(&Client, Url) -> RequestBuilder,
+    ) -> Result<Response, ErrorKind> {
+        self.send_if(Some(model), false, path, request).await
     }
 
     /// The same for a request that demands verified hardware in a header. A
     /// gateway that does not say that it obeys this header gets nothing.
-    pub async fn send_with_header(
+    pub async fn ask_with_header(
         &self,
+        model: &str,
         path: &[&str],
         request: impl Fn(&Client, Url) -> RequestBuilder,
     ) -> Result<Response, ErrorKind> {
-        let url = self.url(path);
-        let obeys = |proven: &Proven| proven.obeys_header_at.iter().any(|path| path == url.path());
-        self.send_if(obeys, url.clone(), request).await
+        self.send_if(Some(model), true, path, request).await
+    }
+
+    /// The models that the gateway holds to its list, in lower case.
+    pub async fn held(&self) -> Result<Arc<HashSet<String>>, ErrorKind> {
+        Ok(self.proven().await?.held)
     }
 
     async fn send_if(
         &self,
-        suits: impl Fn(&Proven) -> bool,
-        url: Url,
+        model: Option<&str>,
+        demands_in_header: bool,
+        path: &[&str],
         request: impl Fn(&Client, Url) -> RequestBuilder,
     ) -> Result<Response, ErrorKind> {
+        let url = self.url(path);
         let mut proven = self.proven().await?;
         for again in [true, false] {
-            if !suits(&proven) {
+            if demands_in_header && !proven.obeys_header_at.iter().any(|path| path == url.path()) {
                 break;
+            }
+            if let Some(model) = model
+                && !proven.held.contains(&model.to_ascii_lowercase())
+            {
+                return Err(ErrorKind::ModelUnavailable);
             }
             match request(&proven.http, url.clone()).send().await {
                 Ok(response) => return Ok(response),
@@ -199,7 +251,9 @@ impl Link {
     fn refuse(&self, refusal: &Refusal) -> ErrorKind {
         tracing::error!(gateway = self.host, %refusal, "a gateway was not accepted");
         match refusal {
-            Refusal::Check { .. } | Refusal::NoList => ErrorKind::Verification,
+            Refusal::Check { .. } | Refusal::NoList | Refusal::NoModelList => {
+                ErrorKind::Verification
+            }
             Refusal::NoReport | Refusal::Client => ErrorKind::Service,
         }
     }
@@ -222,13 +276,36 @@ impl Link {
         let accepted = self.check(&http, &seen).await?;
         // The one connection so far showed a key among these.
         seen.pin(&self.host, &accepted.pins);
+        let (held, list_until) = self.model_list(&http).await?;
         Ok(Proven {
             http,
             seen,
             since: Instant::now(),
-            not_after: accepted.not_after,
+            not_after: accepted.not_after.min(list_until),
             obeys_header_at: accepted.obeys_header_at,
+            held: Arc::new(held),
         })
+    }
+
+    /// The models that the gateway holds to its list, and until when that is
+    /// relied on. A model may stand in several workloads, which agree.
+    async fn model_list(&self, http: &Client) -> Result<(HashSet<String>, u64), Refusal> {
+        let request = http.get(self.url(&["accepted-releases"])).send();
+        let response = request.await.map_err(|_| Refusal::NoReport)?;
+        if !response.status().is_success() {
+            return Err(Refusal::NoModelList);
+        }
+        let body = read(response, MODEL_LIST_LIMIT).await;
+        let body = body.map_err(|_| Refusal::NoReport)?;
+        let ModelList { verified_at, list } =
+            serde_json::from_slice(&body).map_err(|_| Refusal::NoModelList)?;
+        let until = verified_at.map_or(0, |at| at.saturating_add(MODEL_LIST_AGE));
+        if list.schema != "accepted-releases/v1" || until <= now() {
+            return Err(Refusal::NoModelList);
+        }
+        let enforced = list.workloads.into_values().filter(|load| load.enforce);
+        let names = enforced.flat_map(|load| load.models);
+        Ok((names.map(|name| name.to_ascii_lowercase()).collect(), until))
     }
 
     /// Asks for a fresh report and checks it.
@@ -349,9 +426,4 @@ impl Link {
             }
         }
     }
-}
-
-/// In Unix seconds.
-fn now() -> u64 {
-    now_ms().unsigned_abs() / 1000
 }

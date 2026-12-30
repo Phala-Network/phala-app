@@ -14,14 +14,13 @@ use crate::access::Owner;
 use crate::allowances::Allowance;
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
-use crate::issuer::Issuer;
 use crate::job::{Job, ReplyStore, supervise};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{Prepared, StoreIn, prepare, reserve_base};
 use crate::search::SEARCH_BYTES;
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
-use crate::{App, Stage, now_ms};
+use crate::{App, Stage, now};
 
 const STARTS_PER_MINUTE: i64 = 20;
 /// Ids older than this are refused. Runs are kept twice as long, so an id is
@@ -44,7 +43,6 @@ pub enum Started {
 
 pub async fn start(
     app: App,
-    issuer: Arc<Issuer>,
     credential: Zeroizing<String>,
     allowance: Arc<Allowance>,
     owner: Owner,
@@ -147,7 +145,6 @@ pub async fn start(
     app.registry.insert((vault, id), active.clone());
     let job = Job {
         app: app.clone(),
-        issuer,
         credential,
         vault,
         id,
@@ -249,7 +246,7 @@ fn check_id(id: Uuid) -> Result<()> {
         (7, Some(time)) => Duration::from_secs(time.to_unix().0),
         _ => return Err(invalid()),
     };
-    let now = Duration::from_secs(now_ms().unsigned_abs() / 1000);
+    let now = Duration::from_secs(now());
     if made + ID_AGE < now || made > now + ID_AHEAD {
         return Err(invalid());
     }

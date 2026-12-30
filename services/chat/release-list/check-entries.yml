@@ -33,3 +33,8 @@ jobs:
       - run: mkdir -p list/targets
       - run: cargo run --locked -p aci-client --example release_entries -- "$GITHUB_WORKSPACE/list/targets"
         working-directory: app/apps/desktop
+      - run: |
+          shopt -s nullglob
+          for entry in list/targets/gateway-*.json; do
+            app/services/chat/release-list/check-compose.sh "$entry" "list/composes/${entry##*/}"
+          done

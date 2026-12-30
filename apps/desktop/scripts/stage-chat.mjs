@@ -36,6 +36,8 @@ function headers(hosts, list, frames) {
       "! Content-Security-Policy": "", "! Permissions-Policy": "",
       "Content-Security-Policy": `${policy}; sandbox allow-scripts; frame-ancestors 'self'`,
       "Permissions-Policy": [...features, "microphone=()"].join(", "), "Connection-Allowlist": "();webrtc=block", "X-DNS-Prefetch-Control": "off",
+      // A kept copy would have the headers of its time.
+      "Cache-Control": "no-store",
     }])),
     // An old one would hide that a release was withdrawn.
     ...(list && { [`${new URL(list).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } }),

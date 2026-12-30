@@ -43,6 +43,7 @@ const markup = (word) => {
   const to = (way) => `http://${way}.${word}.leak.test:${net.web}/`;
   return {
     links: `<a id=go href="${to("blank")}" target=_blank ping="${to("ping")}">go</a><a href="${to("anchor")}">x</a><map><area href="${to("area")}"></map>`,
+    data: `<a id=go href="data:text/html,<img src='${to("data")}'>">go</a><svg><a href="data:text/html,x"><text y="20">x</text></a></svg>`,
     top: `<a id=go href="${to("top")}" target=_top>go</a>`,
     form: `<form action="${to("form")}"><button id=go formaction="${to("formaction")}">go</button></form>`,
     refresh: `<meta http-equiv=refresh content="0;url=${to("refresh")}">`,
@@ -111,6 +112,10 @@ test("scripts of a page do not run in the still view, a drawing or a diagram", a
   await expect(good.getByRole("img", { name: "A page" })).toBeVisible({ timeout: 15_000 });
   const bad = await show(page, "frame", { kind: "diagram", library, source: "flowchart TD\n  A[[[ -->" });
   await expect(bad.getByRole("alert")).toHaveText("Cannot be shown", { timeout: 15_000 });
+  // Each reading takes one line break from the start of `pre`: this page does not come to rest, so its source is shown.
+  const restless = await show(page, "frame", { kind: "page", source: document(`<pre>${"\n".repeat(30)}x</pre>`) });
+  await expect(restless.getByRole("alert")).toHaveText("Cannot be shown");
+  await expect(restless.getByText("<p>It is here</p>")).toBeVisible();
   expect(messages).toEqual([]);
   expect(net.reached(word)).toEqual([]);
 });
@@ -121,6 +126,7 @@ test("a frame takes no message from the page it shows, nor from a page that fram
     expect(headers["content-security-policy"]).toContain("; sandbox allow-scripts; frame-ancestors 'self'");
     expect(headers["content-security-policy"]).toContain("default-src 'none'");
     expect(headers["connection-allowlist"]).toBe("();webrtc=block");
+    expect(headers["cache-control"]).toBe("no-store");
   }
   // The app's own page keeps its policy but for its own files in frames.
   expect((await request.get("/")).headers()["content-security-policy"]).toContain("frame-src 'self' blob:;");

@@ -21,20 +21,65 @@ const DOCUMENT_LINES = 10;
 const LONG_REPLY = 3000;
 const LONG_REPLY_HEADINGS = 3;
 
+// A model may write anything, and all of this runs as soon as a reply is drawn. So each part
+// reads forward once: its time grows with the length of the text and no faster.
+
+/** Where the text goes on after white space. */
+function skipSpace(text: string, at: number): number {
+  while (at < text.length && /\s/.test(text[at]!)) at++;
+  return at;
+}
+
+/** A line that opens or closes a code block, which may be in lists. */
+function fenceOf(line: string): { indent: number; fence: string; info: string } | undefined {
+  if (!line.includes("```") && !line.includes("~~~")) return undefined;
+  let at = skipSpace(line, 0);
+  for (;;) {
+    let end = at;
+    if ("-*+".includes(line[at] ?? " ")) end++;
+    else {
+      while (line[end]! >= "0" && line[end]! <= "9") end++;
+      if (end === at || !".)".includes(line[end] ?? " ")) break;
+      end++;
+    }
+    const next = skipSpace(line, end);
+    if (next === end) break;
+    at = next;
+  }
+  const mark = line[at];
+  if (mark !== "`" && mark !== "~") return undefined;
+  let end = at;
+  while (line[end] === mark) end++;
+  return end - at < 3 ? undefined : { indent: at, fence: line.slice(at, end), info: line.slice(end).trim() };
+}
+
 /** The closed code blocks, with the first word after their fence. A reply that was cut off ends with an open one. */
 function blocksOf(markdown: string): { language: string; code: string }[] {
   const blocks: { language: string; code: string }[] = [];
   let open: { fence: string; indent: number; language: string; lines: string[] } | undefined;
   for (const line of markdown.split("\n")) {
-    const [, indent = "", fence, info = ""] = /^((?:[-*+]\s+|\d+[.)]\s+|\s)*)(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    const found = fenceOf(line);
     if (!open) {
-      if (fence && !(fence.startsWith("`") && info.includes("`"))) open = { fence, indent: indent.length, language: info.trim().split(/\s/)[0]!.toLowerCase(), lines: [] };
-    } else if (fence?.startsWith(open.fence) && !info.trim()) {
+      if (found && !(found.fence.startsWith("`") && found.info.includes("`"))) open = { ...found, language: found.info.split(/\s/, 1)[0]!.toLowerCase(), lines: [] };
+    } else if (found?.fence.startsWith(open.fence) && !found.info) {
       blocks.push({ language: open.language, code: open.lines.join("\n") });
       open = undefined;
-    } else open.lines.push(line.slice(Math.min(open.indent, line.search(/\S|$/))));
+    } else open.lines.push(line.slice(Math.min(open.indent, skipSpace(line, 0))));
   }
   return blocks;
+}
+
+/** Where a page or a drawing begins, after the comments and declarations before it. */
+function beginning(text: string): number {
+  for (let at = 0; ;) {
+    at = skipSpace(text, at);
+    const next = text.slice(at, at + 13).toLowerCase();
+    const end = next.startsWith("<!--") ? "-->" : next.startsWith("<?xml") || next === "<!doctype svg" ? ">" : undefined;
+    if (!end) return at;
+    const found = text.indexOf(end, at + 4);
+    if (found < 0) return text.length;
+    at = found + end.length;
+  }
 }
 
 function kindOf(language: string, code: string): PreviewKind | undefined {
@@ -42,19 +87,32 @@ function kindOf(language: string, code: string): PreviewKind | undefined {
   if (language === "mermaid") return text ? "diagram" : undefined;
   if (language === "markdown" || language === "md") return text.split("\n").length >= DOCUMENT_LINES ? "document" : undefined;
   if (!["", "html", "htm", "xhtml", "svg", "xml"].includes(language)) return undefined;
-  if (/^(?:<\?xml[^>]*>\s*|<!--[^]*?-->\s*|<!doctype svg[^>]*>\s*)*<svg[\s>][^]*<\/svg>$/i.test(text)) return "drawing";
+  const at = beginning(text), start = text.slice(at, at + 15), end = text.slice(-7).toLowerCase();
+  if (/^<svg[\s>]/i.test(start)) return end.endsWith("</svg>") ? "drawing" : undefined;
   // Pieces of a page stay code: alone they would look like nothing the model meant.
-  return /^(?:<!--[^]*?-->\s*)*(?:<!doctype html[^>]*>|<html[\s>])[^]*<\/html>$/i.test(text) ? "page" : undefined;
+  return /^(?:<!doctype html[\s>]|<html[\s>])/i.test(start) && end === "</html>" ? "page" : undefined;
 }
 
 const NAMED: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
 
-function titleOf(kind: PreviewKind, source: string): string | undefined {
-  const found = kind === "document" ? /^#{1,2}\s+(.+?)\s*#*$/m.exec(source)?.[1]?.replace(/[*_`]/g, "")
-    : kind === "diagram" ? /^---\n[^]*?^title:\s*(.+)$[^]*?^---$/m.exec(source)?.[1]
-      : /<title[^>]*>([^<]+)<\/title>/i.exec(source)?.[1]?.replace(/&(#?\w+);/g, (mark, name: string) => NAMED[name] ?? mark);
-  return found?.replace(/\s+/g, " ").trim() || undefined;
+/** A longer title is cut. */
+const TITLE = 200;
+
+function writtenTitle(kind: PreviewKind, source: string): string | undefined {
+  if (kind === "document") {
+    const heading = source.split("\n").find((line) => /^##?\s+[^\s#]/.test(line.slice(0, TITLE)));
+    return heading?.slice(0, TITLE).replace(/^#+|#+\s*$/g, "").replace(/[*_`]/g, "");
+  }
+  if (kind === "diagram") {
+    const lines = source.trimStart().split("\n"), end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+    return lines[0]!.trim() === "---" && end > 0 ? lines.slice(1, end).find((line) => line.startsWith("title:"))?.slice(6, 6 + TITLE) : undefined;
+  }
+  const at = source.search(/<title[\s>]/i), from = at < 0 ? -1 : source.indexOf(">", at) + 1;
+  return from > 0 ? source.slice(from, from + TITLE).split("<", 1)[0]!.replace(/&(#?\w+);/g, (mark, name: string) => NAMED[name] ?? mark) : undefined;
 }
+
+/** In one line, and without marks that turn the direction of the text around it. */
+const titleOf = (kind: PreviewKind, source: string) => writtenTitle(kind, source)?.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim() || undefined;
 
 /** A message never changes once it is written. */
 const read = new WeakMap<Message, readonly PreviewItem[]>();
@@ -93,21 +151,43 @@ export function versionsOfItem(messages: readonly Message[], item: PreviewItem):
   return messages.flatMap((message) => alike(message.id, itemsOf(message)) ?? []);
 }
 
-/** Whether a page has code of its own that would have to run. */
-export const hasScripts = (page: string) => /<script\b|<[^>]+\son\w+\s*=|javascript:/i.test(page);
+/** More characters are shown as source only: a device may take too long to draw them, and holds up the app meanwhile. */
+const LARGEST: Record<PreviewKind, number> = { page: 500_000, document: 500_000, drawing: 100_000, diagram: 10_000 };
+export const tooLarge = ({ kind, source }: PreviewItem) => source.length > LARGEST[kind];
+
+/** The tags of a page, up to the `>` that is in no value. */
+function tagsOf(page: string): string[] {
+  const tags: string[] = [];
+  const next = />|=\s*["']/g;
+  for (let at = page.indexOf("<"); at >= 0; at = page.indexOf("<", at)) {
+    if (!/[a-z]/i.test(page[at + 1] ?? "")) { at++; continue; }
+    let end = page.length;
+    next.lastIndex = at;
+    for (let found = next.exec(page); found; found = next.exec(page)) {
+      if (found[0] === ">") { end = next.lastIndex; break; }
+      const close = page.indexOf(found[0].at(-1)!, next.lastIndex);
+      if (close < 0) break;
+      next.lastIndex = close + 1;
+    }
+    tags.push(page.slice(at, end));
+    at = end;
+  }
+  return tags;
+}
+
+/** Whether a page or a drawing has code of its own that would have to run. */
+export const hasScripts = (source: string) => tagsOf(source).some((tag) => /^<script\b|[\s"'/]on\w+\s*=|javascript:/i.test(tag));
+
+const ELSEWHERE = String.raw`(?:https?:|wss?:)?\/\/[^\s"'\x60)]`;
+const LOADS = new RegExp(String.raw`\s(?:src|srcset|poster|data|background)\s*=\s*(?:["']\s*)?${ELSEWHERE}`, "i");
+const LINKS = new RegExp(String.raw`[\s:]href\s*=\s*(?:["']\s*)?${ELSEWHERE}`, "i");
+const NAMES = new RegExp([
+  String.raw`\burl\(\s*(?:["']\s*)?`, String.raw`@import\s+["']`, String.raw`\b(?:fetch|import|importScripts|WebSocket|EventSource)\s*\(\s*["'\x60]`, String.raw`\bfrom\s*["']`,
+].map((before) => before + ELSEWHERE).join("|"), "i");
 
 /** Whether it asks for something from elsewhere, which it does not get. A link to another page is no such thing. */
-export function needsOthers(source: string): boolean {
-  const elsewhere = String.raw`(?:https?:|wss?:)?\/\/[^\s"'\x60)]`;
-  return [
-    String.raw`<(?!a\b|area\b)[a-z][^>]*\s(?:src|srcset|poster|data|background)\s*=\s*["']?\s*${elsewhere}`,
-    String.raw`<(?:link|image|use)\b[^>]*\shref\s*=\s*["']?\s*${elsewhere}`,
-    String.raw`url\(\s*["']?${elsewhere}`,
-    String.raw`@import\s+["']${elsewhere}`,
-    String.raw`\b(?:fetch|import|importScripts|WebSocket|EventSource)\s*\(\s*["'\x60]${elsewhere}`,
-    String.raw`\bfrom\s*["']${elsewhere}`,
-  ].some((pattern) => new RegExp(pattern, "i").test(source));
-}
+export const needsOthers = (source: string) => NAMES.test(source)
+  || tagsOf(source).some((tag) => (!/^<(?:a|area)\b/i.test(tag) && LOADS.test(tag)) || (/^<(?:link|image|use)\b/i.test(tag) && LINKS.test(tag)));
 
 const ENDINGS: Record<PreviewKind, string> = { page: "html", drawing: "svg", diagram: "mmd", document: "md" };
 

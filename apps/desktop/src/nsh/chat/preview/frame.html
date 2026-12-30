@@ -5,7 +5,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-StNSt2BQZxQySbOMgrrR2tGOgpL+0JjOkUWUZw33FS8=' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WtMOuOqiX8BIncZv1cK62oAofe0Q5KQ7kAX5Iy8Tsls=' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width">
 <style>
 html, body { height: 100%; margin: 0; }
@@ -15,6 +15,7 @@ iframe { display: block; border: 0; width: 100%; height: 100%; }
 main { box-sizing: border-box; min-height: 100%; padding: 16px; display: grid; place-items: safe center; }
 main img { max-width: 100%; height: auto; }
 p { margin: 0; max-width: 28em; text-align: center; }
+pre { margin: 16px 0 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -31,7 +32,7 @@ function strip(root) {
   for (const part of root.querySelectorAll(PARTS)) { part.remove(); found++; }
   for (const element of root.querySelectorAll("*")) {
     for (const { name, value } of [...element.attributes]) {
-      const own = /^\s*data:/i.test(value) || (value.trim().startsWith("#") && !/^(a|area)$/i.test(element.localName));
+      const own = !/^(a|area)$/i.test(element.localName) && (/^\s*data:/i.test(value) || value.trim().startsWith("#"));
       const animates = name.toLowerCase() === "attributename" && /href|src/i.test(value);
       if (/^on/i.test(name) || animates || (ADDRESSES.has(name.toLowerCase()) && !own)) { element.removeAttribute(name); found++; }
     }
@@ -39,13 +40,14 @@ function strip(root) {
   return found;
 }
 
-/** The page as text without them. Text can be read anew as something else, so it is good only once a reading finds nothing. */
+/** The page as text without them. Text can be read anew as something else, so it is good only once reading and writing it changes nothing. */
 function still(page) {
-  for (let turn = 0; turn < 5; turn++) {
+  for (let turn = 0; turn < 10; turn++) {
     const read = new DOMParser().parseFromString(page, "text/html");
     const found = strip(read);
-    page = "<!doctype html>" + read.documentElement.outerHTML;
-    if (turn && !found) return page;
+    const written = "<!doctype html>" + read.documentElement.outerHTML;
+    if (!found && written === page) return page;
+    page = written;
   }
   throw new Error("changes with each reading");
 }
@@ -95,6 +97,7 @@ addEventListener("message", async ({ source: from, data }) => {
     document.body.classList.toggle("dark", dark);
     main.append(Object.assign(document.createElement("p"), { textContent: failed }));
     main.firstChild.setAttribute("role", "alert");
+    main.append(Object.assign(document.createElement("pre"), { textContent: source }));
   }
   document.body.replaceChildren(main);
 });

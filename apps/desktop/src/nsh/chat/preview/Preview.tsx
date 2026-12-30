@@ -10,7 +10,7 @@ import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
 import type { SaveFile } from "../save-file";
-import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, sameItem, versionsOfItem } from "./find";
+import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, sameItem, tooLarge, versionsOfItem } from "./find";
 import { canRun, Frame } from "./Frame";
 
 /** From this width there is room for the chats, the chat and a preview. */
@@ -21,6 +21,8 @@ const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", di
 const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText };
 
 const nameOf = (item: PreviewItem) => item.title ?? t(`preview.${item.kind}`);
+/** The content chooses its title, so what the app calls it comes first. */
+const headingOf = (item: PreviewItem) => t("preview.region", { title: nameOf(item) });
 
 /** Below a reply: opens what can be shown of it. */
 export function PreviewCards(props: { message: Message; onOpen: (item: PreviewItem) => void }) {
@@ -63,13 +65,13 @@ export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: Preview
       <If when={props.item}>
         {(item) => (
           <If when={beside()} else={
-            <SheetFrame open title={nameOf(item())} onClose={props.onClose}>
+            <SheetFrame open title={headingOf(item())} onClose={props.onClose}>
               <View class="min-h-0 shrink" style={{ height: Math.round(windowSize().height * 0.75) }}>
                 <Body {...props} item={item()} />
               </View>
             </SheetFrame>
           }>
-            <View role="region" accessibilityLabel={t("preview.region", { title: nameOf(item()) })} class="w-[42%] border-l border-border bg-background">
+            <View role="region" accessibilityLabel={headingOf(item())} class="w-[42%] border-l border-border bg-background">
               <Heading item={item()} onClose={props.onClose} />
               <Body {...props} item={item()} />
             </View>
@@ -86,7 +88,7 @@ function Heading(props: { item: PreviewItem; onClose: () => void }) {
   requestAnimationFrame(() => close?.focus());
   return (
     <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-4" style={{ paddingRight: titleBar().right + 8 }}>
-      <Text role="header" accessibilityLevel={2} class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{nameOf(props.item)}</Text>
+      <Text role="header" accessibilityLevel={2} class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{headingOf(props.item)}</Text>
       <IconButton ref={(button) => { close = button; }} ghost label={t("preview.close")} icon={icons.x} onPress={props.onClose} />
     </View>
   );
@@ -104,11 +106,13 @@ function Body(props: PreviewProps) {
   const index = () => versions().findIndex((item) => sameItem(item, props.item));
   const go = (step: number) => { const item = versions()[index() + step]; if (item) { started.set(undefined); props.onItem(item); } };
   const framed = () => props.item.kind !== "document";
-  const source = () => view() === "source" || (framed() && unavailable());
+  const onlySource = () => tooLarge(props.item) ? t("preview.large") : framed() && unavailable() ? t("preview.unavailable") : undefined;
+  const source = () => view() === "source" || onlySource() !== undefined;
   const scripted = () => props.item.kind === "page" && hasScripts(props.item.source);
   const save = async (saveFile: SaveFile) => {
     try {
       await saveFile(fileName(props.item, t(`preview.${props.item.kind}`)), props.item.source);
+      if (framed() && hasScripts(props.item.source)) notify(t("preview.savedScripts"), "neutral");
     } catch {
       notify(t("export.failed"), "danger");
     }
@@ -116,7 +120,7 @@ function Body(props: PreviewProps) {
   return (
     <View class="min-h-0 flex-1">
       <View class="flex-row flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">
-        <Segmented label={t("preview.view")} value={source() ? "source" : "shown"} disabled={framed() && unavailable()} onChange={view.set}
+        <Segmented label={t("preview.view")} value={source() ? "source" : "shown"} disabled={onlySource() !== undefined} onChange={view.set}
           options={[{ value: "shown", label: t("preview.shown") }, { value: "source", label: t("preview.source") }]} />
         <View class="flex-1" />
         <If when={versions().length > 1}>
@@ -129,7 +133,7 @@ function Body(props: PreviewProps) {
         <IconButton ghost size="sm" label={t("preview.copySource")} icon={icons.copy} onPress={() => void copyItem({ text: props.item.source })} />
         <If when={props.saveFile}>{(saveFile) => <IconButton ghost size="sm" label={t("preview.save")} icon={icons.download} onPress={() => void save(saveFile())} />}</If>
       </View>
-      <If when={framed() && unavailable()}><Notice text={t("preview.unavailable")} /></If>
+      <If when={onlySource()}>{(why) => <Notice text={why()} />}</If>
       <If when={!source()}>
         <If when={scripted()}>
           <Notice text={t(running() ? "preview.running" : runs() ? "preview.scripts" : "preview.scriptsNever")}>

@@ -119,7 +119,9 @@ once per backend version.
   after the user asks, and only where the browser also blocks WebRTC and name lookups by
   the `Connection-Allowlist` header: the web app in Chromium 152 or newer on a computer,
   if its server sends that header. A policy alone does not stop these, so do not offer
-  scripts anywhere else. After a change to the script in `frame.html` run
+  scripts anywhere else. Neither frame is cached. What is too large to draw is shown as
+  source. `find.ts` reads every reply as it is drawn, so it only scans forward: its time
+  grows with the length of the text and no faster. After a change to the script in `frame.html` run
   `node src/nsh/chat/preview/hash.mjs --write`. `tests/preview/run.sh` tries to get out
   in three browsers.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like

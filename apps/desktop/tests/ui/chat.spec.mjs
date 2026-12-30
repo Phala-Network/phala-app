@@ -74,14 +74,14 @@ for (const colorScheme of ["light", "dark"]) {
   });
 }
 
-for (const [width, height, place, prefix] of [[1280, 800, "region", "Preview of "], [360, 760, "dialog", ""]]) {
+for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"]]) {
   test(`what a reply made opens with its source and versions, at a width of ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page);
     if (width < 768) await page.getByRole("button", { name: "Chats", exact: true }).click();
     await page.getByRole("button", { name: "Tip calculator", exact: true }).click();
     await page.getByRole("button", { name: "Open A stamp" }).press("Enter");
-    const drawing = page.getByRole(place, { name: `${prefix}A stamp` });
+    const drawing = page.getByRole(place, { name: "Preview: A stamp" });
     await expect(drawing.frameLocator("iframe").getByRole("img", { name: "A stamp" })).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(drawing).toBeHidden();
@@ -93,7 +93,7 @@ for (const [width, height, place, prefix] of [[1280, 800, "region", "Preview of 
     const cards = page.getByRole("button", { name: "Open Tip calculator" });
     const tops = await cards.evaluateAll((all) => all.map((card) => card.getBoundingClientRect().top));
     await cards.nth(tops.indexOf(Math.min(...tops))).click();
-    const preview = page.getByRole(place, { name: `${prefix}Tip calculator` });
+    const preview = page.getByRole(place, { name: "Preview: Tip calculator" });
     const shown = preview.frameLocator("iframe").frameLocator("iframe");
     await expect(shown.getByLabel("Bill")).toBeVisible();
     await expect(shown.getByLabel("People")).toHaveCount(0);
@@ -107,6 +107,8 @@ for (const [width, height, place, prefix] of [[1280, 800, "region", "Preview of 
     await preview.getByRole("radio", { name: "Source" }).click();
     await expect(preview.getByText("<!doctype html>").first()).toBeVisible();
     await expectAccessible(page, "its source");
+    await preview.getByRole("button", { name: "Save the file" }).click();
+    await expect(page.getByText("Opened outside the app, this file can run its scripts")).toBeVisible();
     await preview.getByRole("button", { name: /^Close/ }).click();
     await expect(preview).toBeHidden();
   });

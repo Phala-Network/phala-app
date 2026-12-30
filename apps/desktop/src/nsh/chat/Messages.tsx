@@ -1,4 +1,5 @@
 import { announce, Clipboard, signal, Text, View } from "nsh";
+import { Haptics } from "nsh/mobile";
 import { TextView } from "nsh/base";
 import { Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -34,6 +35,7 @@ const copied = signal("");
 async function copy(id: string, text: string) {
   await Clipboard.writeText(text);
   announce(t("common.copied"));
+  Haptics.notification("success");
   copied.set(id);
   setTimeout(() => { if (copied() === id) copied.set(""); }, 1600);
 }

@@ -5,6 +5,7 @@ import { platform, safeAreaInsets, Text, View, type JSX } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { IconButton, icons, isMobileApp } from "../ui";
+import { windowMaterial } from "../ui/platform";
 import { UnreadDot } from "./ConversationList";
 import { t } from "./i18n";
 
@@ -47,7 +48,7 @@ export function ChatLayout(props: {
     </View>
   );
   return (
-    <View class="flex-1 bg-background" style={{ paddingTop: isMobileApp && !props.wide ? 0 : insets().top }}>
+    <View class="flex-1" classList={{ "bg-background": !(props.wide && windowMaterial()) }} style={{ paddingTop: isMobileApp && !props.wide ? 0 : insets().top }}>
       <If when={props.wide} else={
         <NavStack state={stack} class="min-h-0 flex-1">
           {(page) => page === "list" ? (
@@ -66,7 +67,7 @@ export function ChatLayout(props: {
       }>
         <View class="min-h-0 flex-1 flex-row">
           <View role="navigation" accessibilityLabel={t("page.conversations")} class="w-64 border-r border-border">{props.list()}</View>
-          <View class="min-w-0 flex-1">
+          <View class="min-w-0 flex-1 bg-background">
             <Bar>{props.heading()}{props.trailing()}</Bar>
             {props.chat()}
           </View>

@@ -313,5 +313,10 @@
   "message.from": "%{model} 的回复",
   "announce.writing": "正在生成回复。",
   "announce.done": "回复已完成。",
-  "announce.ended": "回复提前结束。"
+  "announce.ended": "回复提前结束。",
+  "menu.title": "聊天",
+  "menu.create": "新聊天",
+  "menu.search": "搜索聊天…",
+  "menu.copyReply": "复制最后一条回复",
+  "menu.shortcuts": "键盘快捷键"
 }

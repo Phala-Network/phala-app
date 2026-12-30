@@ -1,11 +1,14 @@
-import { signal, Text, View, type JSX } from "nsh";
+import { keymap, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Section, Segmented, Select, Sheet } from "../ui";
+import { Button, icons, Section, Segmented, Select, Sheet, Switch } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
-import { binAll, exportAll, keepDraftsAgain } from "./dialogs";
-import { chooseLanguage, language, LANGUAGES, t } from "./i18n";
+import { ASK_KEYS, askOffer } from "./AskWindow";
+import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
+import { language, LANGUAGES, t } from "./i18n";
+import { askAnywhere, enterKey, textSize } from "./preferences";
+import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
 
 export type Appearance = "system" | "light" | "dark";
@@ -17,6 +20,8 @@ export interface AppearanceSetting {
 }
 
 const MAX_INSTRUCTIONS = 4000;
+const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
+const AUTO_DELETE = [7, 30, 90, 365];
 
 export function SettingsSheet(props: {
   store: ChatStore;
@@ -33,6 +38,15 @@ export function SettingsSheet(props: {
   const instructions = signal(store.settings().instructions);
   const changed = () => instructions().trim() !== store.settings().instructions;
   const saved = signal(false);
+  const days = () => store.settings().autoDeleteDays;
+  /** Another version of the app may offer other times. */
+  const choices = () => [...new Set([...AUTO_DELETE, days() ?? 7])].sort((a, b) => a - b);
+  /** The first chats to go. */
+  const next = () => {
+    const dates = store.conversations().flatMap(({ deleteAt }) => deleteAt ?? []);
+    const first = Math.min(...dates);
+    return dates.length ? { date: dayOf(first), count: dates.filter((date) => date === first).length } : undefined;
+  };
   const empty = () => !store.conversations().length;
   return (
     <Sheet open title={t("common.settings")} onClose={props.onClose}>
@@ -67,9 +81,23 @@ export function SettingsSheet(props: {
         <Section title={t("settings.general")}>
           <Row title={t("settings.language")} description={props.chatOnly ? t("settings.languageChat") : undefined}>
             <View class="max-w-48 items-end">
-              <Select compact label={t("settings.language")} value={language()} options={LANGUAGES.map(({ value, name }) => ({ value, label: name ?? t("settings.system") }))} onChange={chooseLanguage} />
+              <Select compact label={t("settings.language")} value={language.value()} options={LANGUAGES.map((known) => ({ value: known.value, label: "name" in known ? known.name : t("settings.system") }))} onChange={language.set} />
             </View>
           </Row>
+          <Row title={t("settings.textSize")}>
+            <Select compact label={t("settings.textSize")} value={textSize.value()} options={TEXT_SIZES.map((value) => ({ value, label: t(`settings.textSize.${value}`) }))} onChange={textSize.set} />
+          </Row>
+          <If when={hasKeyboard()}>
+            <Row title={t("settings.enter")} description={enterKey.value() === "send" ? t("settings.enterSends", { keys: keymap.label("shift+enter") }) : t("settings.enterAdds", { keys: keymap.label(SEND_KEYS) })}>
+              <Select compact label={t("settings.enter")} value={enterKey.value()} onChange={enterKey.set}
+                options={[{ value: "send", label: t("settings.enter.send") }, { value: "newline", label: t("settings.enter.newline") }]} />
+            </Row>
+          </If>
+          <If when={askOffer()}>
+            <Row title={t("ask.setting")} description={t(askOffer() === "refused" ? "ask.refused" : "ask.about", { keys: keymap.label(ASK_KEYS) })}>
+              <Switch label={t("ask.setting")} checked={askAnywhere.value() === "on"} onToggle={(on) => askAnywhere.set(on ? "on" : "off")} />
+            </Row>
+          </If>
           <Row title={t("settings.theme")} last>
             <Segmented iconOnly label={t("settings.theme")} value={props.appearance.value()} onChange={props.appearance.set} options={[
               { value: "system", label: t("settings.system"), icon: icons.monitor },
@@ -89,6 +117,10 @@ export function SettingsSheet(props: {
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </Row>
           </If>
+          <Row title={t("auto.title")} description={next() ? `${t("auto.about")} ${t("auto.next", next()!)}` : t("auto.about")}>
+            <Select compact label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
+              options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
+          </Row>
           <Row title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("archive.title")} disabled={!store.archived().length} onPress={props.onArchive} />
           </Row>

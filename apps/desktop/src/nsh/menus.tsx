@@ -7,6 +7,7 @@ import idleLinuxIcon from "../../assets/tray/unprotected-linux.png";
 import { AuthoredError, errorMessage } from "../shared/lib/error-message";
 import { api, applyState, capabilities, notify, pages, protectionPending, state, titles, toggleProtection, type Destination, type Page } from "./session";
 import { ask } from "./confirm";
+import type { Chat } from "./shell";
 import { agentsView, setConnection } from "./pages/agents";
 import { checkForUpdates, checks, ready, restartable, restartToUpdate, updates } from "./settings/update-state";
 
@@ -19,7 +20,7 @@ function trayIcon(protectedNow: boolean) {
 }
 
 /** Install the desktop tray and macOS application menus for this workspace. */
-export function DesktopMenus(focus: () => void, request: (target: Destination | Page) => void, chatMenu?: (show: () => void) => MenuItem) {
+export function DesktopMenus(focus: () => void, request: (target: Destination | Page) => void, chat?: Pick<Chat, "menu" | "tray">) {
   /** A tray or menu action that failed shows the window, which reports it. */
   function fail(title: string, error: unknown) {
     focus();
@@ -106,6 +107,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
   };
   const stopAll: MenuItem = { label: "Stop Background Service and Quit…", onSelect: () => run("Could not stop the background service", confirmStopAll) };
 
+  const chatEntry = chat?.tray(() => show("chat"));
   effect(() => {
     const current = state();
     const protection = current.protection;
@@ -124,6 +126,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
         { label: protection.title, disabled: true },
         protectionItem(),
         { type: "separator" },
+        chatEntry?.(),
         { label: `Open ${PRODUCT}`, onSelect: focus },
         { label: "Settings…", onSelect: () => show("settings") },
         { type: "separator" },
@@ -204,7 +207,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
         label: "View",
         submenu: [...pages.map((target, index) => page(target, index + 1)), { type: "separator" }, { role: "toggleFullScreen" }],
       },
-      chatMenu?.(() => show("chat")),
+      chat?.menu(() => show("chat")),
       {
         label: "Protection",
         submenu: [

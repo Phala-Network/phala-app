@@ -1,4 +1,5 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
+import { dateFits, deleteDate } from "./auto-delete";
 import { uuidv7 } from "./ids";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
@@ -136,13 +137,21 @@ export function createChatEngine(options: EngineOptions) {
       // A chat started meanwhile stays.
       const known = new Set(state.conversations.map(({ id }) => id));
       publish({
-        ...state, settings: settings ?? state.settings, history: { ...state.history, state: "ready", unreadable },
+        ...state, settings, history: { ...state.history, state: "ready", unreadable },
         conversations: [...state.conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
+      renewDates();
       await Promise.all(unfinished.map((id) => read(id).then(() => catchUp(id))));
     } catch {
       publish({ ...state, history: { ...state.history, state: "failed", unreadable: 0 } });
     }
+  };
+
+  /** Another device may have changed the setting, or written while it did not know of the change. What fails is done at the next start. */
+  const renewDates = () => {
+    const { autoDeleteDays } = state.settings;
+    if (state.conversations.every((chat) => chat.temporary || !(chat.body || chat.messages.length) || dateFits(chat, autoDeleteDays, now()))) return;
+    void records.renewDates(autoDeleteDays, now()).catch(() => {});
   };
 
   /** A reply was being written when this chat was last saved. When it ended meanwhile, nobody has seen it. */
@@ -350,9 +359,12 @@ export function createChatEngine(options: EngineOptions) {
             if (stored && stored.run.id !== before.run.id) return settle(run, () => stored);
           }
           start = false;
-          const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : records.start(id, replyId, (store) => {
+          const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : records.start(id, replyId, async (store) => {
             attempt.signal.throwIfAborted();
-            return transport.start({ ...turn, store }, attempt.signal);
+            const deleteAt = deleteDate(find(id)!, state.settings.autoDeleteDays, now());
+            const result = await transport.start({ ...turn, store: { ...store, deleteAt } }, attempt.signal);
+            change(id, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
+            return result;
           }));
           if (signal.aborted) return;
           starting = false;
@@ -651,9 +663,17 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     setInstructions(instructions: string) {
-      const settings = { ...state.settings, instructions: instructions.trim() };
-      publish({ ...state, settings });
-      records.saveSettings(settings);
+      const change = { instructions: instructions.trim() };
+      publish({ ...state, settings: { ...state.settings, ...change } });
+      records.saveSettings(change);
+    },
+
+    /** Deletes each chat for good so many days after its last message, or never. Rejects when it could not be set. */
+    async setAutoDelete(days: number | undefined) {
+      await records.autoDelete(days, now());
+      publish({ ...state, settings: { ...state.settings, autoDeleteDays: days } });
+      // A message may have been sent meanwhile.
+      renewDates();
     },
 
     /** Sends to a conversation, the selected one unless another is named. Returns whether it was accepted. */
@@ -757,6 +777,7 @@ export function createChatEngine(options: EngineOptions) {
       const next = { ...empty(), title, messages };
       show([next, ...state.conversations], next.id);
       save(next.id);
+      renewDates();
     },
 
     /** Shows the version `step` places after (or, negative, before) this one. */

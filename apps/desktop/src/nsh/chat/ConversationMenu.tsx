@@ -20,7 +20,7 @@ export function conversationActions(store: ChatStore, conversation: Conversation
       ...(onFind ? [{ label: t("find.title"), icon: icons.search, symbol: "magnifyingglass", onSelect: onFind }] : []),
       { label: t("common.rename"), icon: icons.pencil, symbol: "pencil", onSelect: () => onRename(conversation) },
       ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => store.engine.pin(conversation.id, !pinned) }]),
-      ...(store.saveFile ? [{ label: t("common.export"), icon: icons.download, symbol: "square.and.arrow.up", onSelect: () => void exportConversation(store, conversation) }] : []),
+      ...(onFind && store.saveFile ? [{ label: t("common.export"), icon: icons.download, symbol: "square.and.arrow.up", onSelect: () => void exportConversation(store, conversation) }] : []),
       ...(onSelect ? [{ label: t("select.start"), icon: icons.listChecks, symbol: "checklist", onSelect }] : []),
     ] },
     { actions: [

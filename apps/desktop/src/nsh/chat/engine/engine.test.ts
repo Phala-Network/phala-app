@@ -433,7 +433,7 @@ test("the sample service goes on by the clock, for every tab", async () => {
   const chats = memoryStorage();
   const tab = () => sampleService({ state: () => "normal", models: () => [], storage, chats, now: () => now, pace: 1 });
   const { signal } = new AbortController();
-  const turn: Turn = { id: "r", model: "m", title: true, store: { chat: "c", reply: { id: "a", parentId: "u", createdAt: 0, baseRevision: 0 }, records: [] }, messages: [{ role: "user", id: "u", parentId: null, createdAt: 0, parts: [{ type: "text", text: "Hi" }] }] };
+  const turn: Turn = { id: "r", model: "m", title: true, store: { chat: "c", reply: { id: "a", parentId: "u", createdAt: 0, baseRevision: 0 }, records: [], deleteAt: null }, messages: [{ role: "user", id: "u", parentId: null, createdAt: 0, parts: [{ type: "text", text: "Hi" }] }] };
   const first = tab();
   await first.start(turn, signal);
   now = 40;

@@ -1,5 +1,4 @@
-import { announce, effect, keymap, platform, signal, Storage, Text, View, type InputRef } from "nsh";
-import { Input } from "nsh/base";
+import { announce, platform, signal, Storage, Text, View, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Icon, IconButton, icons, toneColor, type IconSource } from "../ui";
@@ -8,13 +7,15 @@ import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Sourc
 import { withQuote } from "./engine/quote";
 import type { Attachment } from "./engine/types";
 import { t } from "./i18n";
+import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
 import { binDate, restore } from "./dialogs";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
 import type { ComposerDraft } from "./unsent";
 
-const LINE = 24;
+/** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
+const LONG_PASTE = 4000;
 const UNKEPT = "chat.draftsUnkept";
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
@@ -88,15 +89,7 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
   const { store } = props;
   problems.set([]);
   const edited = signal(props.editing?.text ?? "");
-  const height = signal(LINE);
   let input: InputRef | undefined;
-
-  const focused = signal(false);
-  // Only from the field: with a dialog or a menu open, Escape closes that.
-  effect(() => {
-    const run = !focused() ? undefined : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined;
-    if (run) keymap.bind("escape", run, { when: "always" });
-  });
 
   const text = () => props.editing ? edited() : store.unsent.draft().text;
   const setText = (value: string) => {
@@ -134,6 +127,14 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
     input?.commitComposition();
     if (props.editing) props.onEditEnd();
   };
+  /** So that two of them can be told apart. */
+  const pastedName = () => {
+    const { attachments, reading } = store.unsent.draft();
+    const names = [...attachments, ...reading].map(({ name }) => name);
+    let name = `${t("paste.name")}.txt`;
+    for (let number = 2; names.includes(name); number++) name = `${t("paste.name")} ${number}.txt`;
+    return name;
+  };
   const reading = () => props.editing ? [] : store.unsent.draft().reading;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
@@ -151,34 +152,28 @@ export function Composer(props: { store: ChatStore; editing?: Editing; onEditEnd
         <If when={attachments().length + reading().length}>
           <View class="flex-row flex-wrap gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
-              {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => remove(item().id)} />}
+              {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => remove(item().id)}
+                onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />}
             </Each>
             <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
           </View>
         </If>
-        <Input
+        <MessageInput
           ref={input}
-          multiline
           autoFocus={platform.desktop || Boolean(props.editing)}
-          accessibilityLabel={t("composer.message")}
-          placeholder={t("composer.message")}
-          value={text()}
-          onChange={({ value }) => setText(value)}
-          // Return sends where there is a keyboard, Shift+Return adds a line. Phones keep Return for lines.
-          submitBehavior={platform.desktop ? "submit" : "newline"}
-          onSubmit={send}
-          onFocus={() => focused.set(true)}
-          onBlur={() => focused.set(false)}
-          // Reported, not inserted: a file copied in a file manager also has its name on the clipboard.
-          pasteBehavior="report"
-          onPaste={({ text: pasted, files, uris }) => {
-            if (!files.length && !uris.length) input?.insertText(pasted);
-            else if (!props.editing) void receive(store, { files, uris });
-          }}
-          onContentSizeChange={({ size }) => height.set(Math.min(LINE * 7, Math.max(LINE, size.height)))}
+          label={t("composer.message")}
           testID="composer"
-          class="px-3 py-2 text-[15px] leading-6 text-foreground placeholder:text-muted-foreground"
-          style={{ height: height() + 16 }}
+          value={text()}
+          onChange={setText}
+          onSubmit={send}
+          onEscape={props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+          onPaste={({ text: pasted, files, uris }) => {
+            if (!files.length && !uris.length) {
+              if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
+              void addAttachments(store, async () => [sourceOf(new File([pasted], pastedName(), { type: "text/plain" }))]);
+              announce(t("paste.added"));
+            } else if (!props.editing) void receive(store, { files, uris });
+          }}
         />
         <Each of={wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
@@ -215,8 +210,8 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[] }
   const tell = () => { told.set(true); void Storage.setItem(UNKEPT, "1").catch(() => {}); };
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void } | undefined => {
     const { state } = store.channel();
-    const { id, binnedUntil } = store.selected();
-    if (binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(binnedUntil) }), retry: t("bin.restore"), act: () => void restore(store, id) };
+    const selected = store.selected();
+    if (selected.binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(selected) }), retry: t("bin.restore"), act: () => void restore(store, selected.id) };
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
     if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t("composer.failed"), retry: t("composer.checkAgain") };
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };

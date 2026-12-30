@@ -149,6 +149,8 @@ export interface Chat {
   view: ChatView;
   /** Its menu in the menu bar of macOS. `show` brings its page to the front. */
   menu: (show: () => void) => MenuItem;
+  /** Its entry in the tray's menu. */
+  tray: (show: () => void) => () => MenuItem;
 }
 
 function Workspace(props: { focus?: () => void; chat?: Chat }) {
@@ -162,7 +164,7 @@ function Workspace(props: { focus?: () => void; chat?: Chat }) {
   const { request, resume, registerPageSheet } = createMenuNavigation();
   effect(resume);
   if (isWeb) keymap.bind("mod+,", () => request("settings"));
-  if (props.focus) DesktopMenus(props.focus, request, props.chat?.menu);
+  if (props.focus) DesktopMenus(props.focus, request, props.chat);
   return (
     <View class="flex-1 flex-row">
       <Head title={`${titles[page()]} · Phala`} />

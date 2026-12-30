@@ -1,5 +1,5 @@
 import { Image, Text, View } from "nsh";
-import { Icon, IconButton, icons } from "../ui";
+import { Icon, IconButton, icons, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
 import { t } from "./i18n";
@@ -29,8 +29,8 @@ export function ReadingChip(props: { reading: Reading }) {
   );
 }
 
-/** A picture or a file, in the composer (with `onRemove`) or above a sent message. */
-export function AttachmentChip(props: { attachment: Attachment; onRemove?: () => void }) {
+/** A picture or a file, in the composer (with `onRemove`) or above a sent message. `onInsert` gets the text of a file that is only text. */
+export function AttachmentChip(props: { attachment: Attachment; onRemove?: () => void; onInsert?: (text: string) => void }) {
   const size = () => props.onRemove ? { width: 64, height: 64, borderRadius: 12 } : { width: 160, height: 120, borderRadius: 16 };
   const file = () => props.attachment.type === "file" ? props.attachment : undefined;
   return (
@@ -47,7 +47,13 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
           <Icon source={icons.fileText} size={20} muted />
           <View class="min-w-0 shrink gap-0.5">
             <Text class="truncate text-sm font-medium text-foreground">{item().name}</Text>
-            <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(item()), "text-warning": incomplete(item()) }}>{extentOf(item())}</Text>
+            <If when={props.onInsert && item().mediaType === "text/plain" && !item().extent} else={
+              <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(item()), "text-warning": incomplete(item()) }}>{extentOf(item())}</Text>
+            }>
+              <PressTarget onPress={() => props.onInsert?.(item().text)} hitSlop={8} class="self-start rounded-sm">
+                <Text class="text-xs font-medium text-foreground underline">{t("paste.insert")}</Text>
+              </PressTarget>
+            </If>
           </View>
           <If when={props.onRemove}>{(remove) => <IconButton ghost size="xs" label={t("attach.remove", { name: item().name })} icon={icons.x} onPress={() => remove()()} />}</If>
         </View>

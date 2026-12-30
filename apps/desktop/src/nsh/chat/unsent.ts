@@ -197,6 +197,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       keep(from);
       return true;
     }),
+    /** Sends a text to the open chat, beside its draft. */
+    sendText: (text: string, model: string) => send(place(), state().selectedId, { text, attachments: [] }, model),
     noteStored: (messageId: string) => changeSending(({ id }) => id === messageId),
     forget,
     forgetAll() {

@@ -50,6 +50,8 @@ pub enum Event {
     },
     Finish {
         truncated: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     Receipt {
         receipt: Value,
@@ -63,6 +65,8 @@ pub enum Event {
         error: Option<ReplyError>,
         #[serde(skip_serializing_if = "Option::is_none")]
         revision: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
     },
 }
 
@@ -199,6 +203,10 @@ impl ReplyLog {
         self.usage = Some(usage);
     }
 
+    pub fn usage(&self) -> Option<Usage> {
+        self.usage
+    }
+
     /// Bytes of text and reasoning this run wrote.
     pub fn text_bytes(&self) -> usize {
         self.text_bytes
@@ -250,7 +258,7 @@ impl ReplyLog {
 
     fn record_after(&self, end: Option<(i64, EndState, Option<&ReplyError>)>) -> Vec<u8> {
         let mut value = self.value.clone();
-        for outdated in ["truncated", "error", "verification"] {
+        for outdated in ["truncated", "finishReason", "error", "verification"] {
             value.remove(outdated);
         }
         let mut response = json!({ "runId": self.run, "model": self.model });
@@ -260,10 +268,13 @@ impl ReplyLog {
         let mut finished = false;
         for event in &self.events {
             match &event.event {
-                Event::Finish { truncated } => {
+                Event::Finish { truncated, reason } => {
                     finished = true;
                     if *truncated {
                         value.insert("truncated".into(), true.into());
+                    }
+                    if let Some(reason) = reason {
+                        value.insert("finishReason".into(), reason.as_str().into());
                     }
                 }
                 Event::Receipt { receipt } => response["receipt"] = receipt.clone(),
@@ -331,6 +342,7 @@ mod tests {
             "reasoning" => Event::Reasoning { text: text("text") },
             "finish" => Event::Finish {
                 truncated: value["truncated"].as_bool().unwrap(),
+                reason: value["reason"].as_str().map(str::to_owned),
             },
             "receipt" => Event::Receipt {
                 receipt: value["receipt"].clone(),
@@ -349,6 +361,12 @@ mod tests {
                     .as_str()
                     .map(|kind| ErrorKind::from_name(kind.into()).into()),
                 revision: value["revision"].as_i64(),
+                usage: value["usage"]["inputTokens"]
+                    .as_u64()
+                    .map(|input_tokens| Usage {
+                        input_tokens,
+                        output_tokens: value["usage"]["outputTokens"].as_u64().unwrap(),
+                    }),
             },
             other => panic!("unknown event {other}"),
         }

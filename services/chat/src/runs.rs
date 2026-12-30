@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 use tokio::sync::watch;
@@ -16,13 +15,13 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::App;
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::Exchange;
 use crate::issuer::Issuer;
 use crate::reply::{EndState, Event, ReplyError, ReplyHead, ReplyLog};
 use crate::store::{self, NewRun, RECORD_LIMIT, Run, RunState, Writer};
+use crate::{App, now_ms};
 
 const ACTIVE_RUNS: usize = 4;
 const STARTS_PER_MINUTE: i64 = 20;
@@ -197,7 +196,7 @@ pub async fn start(
         .await?;
     let mut log = ReplyLog::new(
         id,
-        run.started_at.timestamp_millis(),
+        (run.started_at.unix_timestamp_nanos() / 1_000_000) as i64,
         start.model.clone(),
         store.as_ref().map(|(_, head)| head),
     );
@@ -301,7 +300,7 @@ fn check_id(id: Uuid) -> Result<()> {
         (7, Some(time)) => Duration::from_secs(time.to_unix().0),
         _ => return Err(invalid()),
     };
-    let now = Duration::from_secs(Utc::now().timestamp().unsigned_abs());
+    let now = Duration::from_secs(now_ms().unsigned_abs() / 1000);
     if made + ID_AGE < now || made > now + ID_AHEAD {
         return Err(invalid());
     }
@@ -421,7 +420,7 @@ impl Job {
     }
 
     fn push(&self, event: Event) {
-        let at = Utc::now().timestamp_millis();
+        let at = now_ms();
         self.active.log.send_modify(|log| log.push(at, event));
     }
 
@@ -487,11 +486,17 @@ impl Job {
             if let Some(text) = chunk.text {
                 self.push(Event::Text { text });
             }
-            if let Some(truncated) = chunk.finished {
+            if let Some(finish) = chunk.finished {
                 finished = true;
-                self.push(Event::Finish { truncated });
+                self.push(Event::Finish {
+                    truncated: finish.truncated,
+                    reason: finish.reason,
+                });
             } else if active.log.borrow().text_bytes() > TEXT_LIMIT {
-                self.push(Event::Finish { truncated: true });
+                self.push(Event::Finish {
+                    truncated: true,
+                    reason: None,
+                });
                 return Outcome::CutOff;
             }
         }
@@ -575,7 +580,7 @@ impl Job {
 
     /// Saves the reply and the end of the run together, then tells followers.
     async fn end(&mut self, state: EndState, error: Option<ReplyError>) {
-        let at = Utc::now().timestamp_millis();
+        let at = now_ms();
         let content = Zeroizing::new(self.active.log.borrow().final_record(
             at,
             state,
@@ -595,6 +600,7 @@ impl Job {
                 state,
                 error,
                 revision,
+                usage: self.active.log.borrow().usage(),
             },
             // Ended elsewhere: its chat or account is gone, or its lease ran out.
             Ok(Err(RunState::Interrupted)) => end_event(EndState::Interrupted, None),
@@ -669,6 +675,7 @@ pub fn end_event(state: EndState, error: Option<ReplyError>) -> Event {
         state,
         error,
         revision: None,
+        usage: None,
     }
 }
 

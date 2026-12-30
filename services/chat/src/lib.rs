@@ -21,6 +21,7 @@ use std::time::Duration;
 use aci_ohttp::OhttpGatewayKey;
 use axum::{Router, http::HeaderValue};
 use sqlx::{PgPool, postgres::PgListener};
+use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
 use uuid::Uuid;
@@ -125,6 +126,11 @@ pub async fn start(mut config: Config, pool: PgPool) -> Result<Router, StartErro
     tokio::spawn(keep_leases(app.clone()));
     tokio::spawn(purge(app.clone()));
     Ok(ohttp::router(key, routes::router(app), origins))
+}
+
+/// Service time in Unix milliseconds.
+fn now_ms() -> i64 {
+    (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
 async fn pass_on_changes(app: App, mut listener: PgListener) {

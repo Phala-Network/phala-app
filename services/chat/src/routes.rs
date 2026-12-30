@@ -20,7 +20,6 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use chrono::Utc;
 use futures_util::Stream;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::json;
@@ -28,7 +27,6 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::App;
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
@@ -37,6 +35,7 @@ use crate::runs::{self, ActiveRun, ChatKeyIn, RunStart, Started, end_event};
 use crate::store::{
     self, ACCOUNT_LIMIT, BLOB_LIMIT, ChangesFilter, KeyWrap, RECORD_LIMIT, RunState, Writer,
 };
+use crate::{App, now_ms};
 
 /// The largest request: a run with images.
 pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
@@ -515,7 +514,7 @@ async fn follow_run(
     }
     let end = sse_event(&RunEvent {
         cursor: query.after + 1,
-        at: Utc::now().timestamp_millis(),
+        at: now_ms(),
         event,
     });
     Ok(Sse::new(futures_util::stream::iter([end])).into_response())

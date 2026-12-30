@@ -20,6 +20,7 @@ use crate::error::ErrorKind;
 const SILENCE: Duration = Duration::from_secs(300);
 /// The receipt is issued once the stream is complete.
 const RECEIPT_TRIES: u32 = 5;
+const REASON_LENGTH: usize = 64;
 
 type Result<T> = std::result::Result<T, ErrorKind>;
 
@@ -46,12 +47,20 @@ pub struct Usage {
     pub output_tokens: u64,
 }
 
+/// Why the model stopped writing.
+#[derive(Debug, PartialEq)]
+pub struct Finish {
+    /// It reached its output limit.
+    pub truncated: bool,
+    /// The model's own word, unless it is the usual end or the limit.
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Chunk {
     pub reasoning: Option<String>,
     pub text: Option<String>,
-    /// The model finished; whether at its output limit.
-    pub finished: Option<bool>,
+    pub finished: Option<Finish>,
     pub usage: Option<Usage>,
 }
 
@@ -297,7 +306,16 @@ fn parse_chunk(data: &str) -> Result<Chunk> {
         } = choice.delta;
         chunk.text = filled(content);
         chunk.reasoning = filled(reasoning_content).or(filled(reasoning));
-        chunk.finished = choice.finish_reason.map(|reason| reason == "length");
+        chunk.finished = match choice.finish_reason.as_deref() {
+            None => None,
+            // The model broke off, which some servers say only here.
+            Some("error") => return Err(ErrorKind::Service),
+            Some(reason) => Some(Finish {
+                truncated: reason == "length",
+                reason: (!["stop", "length"].contains(&reason))
+                    .then(|| reason.chars().take(REASON_LENGTH).collect()),
+            }),
+        };
     }
     Ok(chunk)
 }

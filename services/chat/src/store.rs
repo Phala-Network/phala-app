@@ -7,10 +7,10 @@
 use std::collections::HashMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::{Error, ErrorKind, Result};
@@ -42,8 +42,8 @@ pub struct Run {
     pub id: Uuid,
     pub instance: String,
     pub state: RunState,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    pub started_at: DateTime<Utc>,
+    #[serde(with = "time::serde::timestamp::milliseconds")]
+    pub started_at: OffsetDateTime,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,7 +60,8 @@ pub struct Record {
     pub seq: i64,
     #[serde(serialize_with = "as_base64")]
     pub ciphertext: Vec<u8>,
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -74,8 +75,10 @@ pub struct Chat {
     )]
     pub wrapped_key: Option<Vec<u8>>,
     pub key_version: i32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Debug, Serialize)]

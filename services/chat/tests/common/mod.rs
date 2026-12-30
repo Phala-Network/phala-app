@@ -50,7 +50,7 @@ pub struct Upstream {
 }
 
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
-/// apart), `endless`, `broken` (fails after some text) and `poor` (no credit).
+/// apart), `finish:<reason>`, `endless`, `broken` (fails after some text) and `poor` (no credit).
 /// A credential `sk-<name>` belongs to the user `<name>`.
 pub async fn upstream() -> Upstream {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -148,7 +148,8 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         if model == "broken" {
             yield event(json!({ "error": { "message": "PLANTED upstream text", "code": "internal" } }));
         } else {
-            yield event(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
+            let reason = model.strip_prefix("finish:").unwrap_or("stop");
+            yield event(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }));
             yield event(json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 7 } }));
         }
         hash.update("data: [DONE]\n\n");

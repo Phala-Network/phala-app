@@ -327,6 +327,48 @@ async fn a_failed_model_call_keeps_its_text_and_repeats_no_upstream_text(pool: P
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_reply_says_how_the_model_finished(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    for (reason, state, truncated, told) in [
+        ("stop", "done", false, None),
+        ("length", "done", true, None),
+        ("content_filter", "done", false, Some("content_filter")),
+        ("a_new_reason", "done", false, Some("a_new_reason")),
+        ("error", "failed", false, None),
+    ] {
+        let chat = ChatOnDevice::new(&device);
+        let (run, reply, start) = chat.first_run(&format!("finish:{reason}"), "Hello");
+        device.put(&format!("/v1/runs/{run}"), &start).await;
+        let events = device.follow(run, 0).await.events().await;
+        let event = |kind: &str| {
+            events
+                .iter()
+                .map(|item| &item["event"])
+                .find(|event| event["type"] == kind)
+        };
+        assert_eq!(event("end").unwrap()["state"], state, "{reason}");
+        let stored = chat.read(&device, reply).await;
+        // The text stays whatever the reason.
+        assert_eq!(text_of(&stored), words(5), "{reason}");
+        assert_eq!(stored["finishReason"].as_str(), told);
+        assert_eq!(stored["truncated"] == true, truncated);
+        if state == "failed" {
+            assert_eq!(event("finish"), None);
+            assert_eq!(stored["error"]["kind"], "service");
+        } else {
+            let finish = event("finish").unwrap();
+            assert_eq!(finish["reason"].as_str(), told);
+            assert_eq!(finish["truncated"], truncated);
+            assert_eq!(
+                event("end").unwrap()["usage"],
+                stored["responses"][0]["usage"]
+            );
+            assert_eq!(event("end").unwrap()["usage"]["outputTokens"], 7);
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn moved_or_edited_ciphertext_fails(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);

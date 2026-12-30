@@ -18,7 +18,6 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 base64 = "0.22"
 bytes = "1"
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
-chrono = { version = "0.4", default-features = false, features = ["serde"] }
 futures-util = "0.3"
 getrandom = "0.4"
 hex = "0.4"
@@ -29,9 +28,10 @@ reqwest = { version = "0.13", default-features = false, features = ["http2", "js
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
-sqlx = { version = "0.9", default-features = false, features = ["chrono", "macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
+sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "time", "tls-rustls-aws-lc-rs", "uuid"] }
 sse-stream = "0.3"
 thiserror = "2"
+time = { version = "0.3", features = ["formatting", "serde"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"
 tower = { version = "0.5", features = ["util"] }

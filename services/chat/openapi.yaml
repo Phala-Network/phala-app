@@ -50,7 +50,9 @@ paths:
       description: >-
         The sealed request names this host as its authority and carries a `Date`
         within 300 seconds of the service's. It is served once: the same bytes
-        again get a sealed `conflict`.
+        again get a sealed `conflict`. A `Date` outside the window gets a sealed 400 of
+        problem type `date` with the service's `Date`. A client that corrects its
+        clock by it also makes its run ids with the corrected time.
       requestBody:
         required: true
         content: {message/ohttp-chunked-req: {}}
@@ -357,11 +359,14 @@ paths:
       operationId: startRun
       tags: [sealed]
       summary: Start a run once
-      description: >-
+      description: |
         The run and the sealed records commit together before the model is called.
         A known id returns the existing run whatever the body holds, and
         never calls the model again. That includes an id cancelled before it
         started. The run goes on when the client leaves.
+
+        The start itself writes the reply record, empty and `streaming`, as the
+        revision after `base_revision`. The client does not write it.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/RunStart"}}}
@@ -402,7 +407,9 @@ paths:
 
         The events stay for 10 minutes after `end`. Later, and on every other
         instance, a run that is over is answered with `end` alone, numbered
-        `after + 1`: the client reads the stored reply. While a run is active, another
+        `after + 1`: the client reads the stored reply. A temporary chat has none, so
+        `done` without a `finish` seen before means that the text is gone, and the
+        client shows the reply as interrupted. While a run is active, another
         instance answers 421 with `run.instance`. A run nobody knows is `notFound`.
       parameters:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
@@ -616,7 +623,10 @@ components:
         - type: object
           description: The model finished. No text follows, and a cancel changes nothing any more.
           required: [type, truncated]
-          properties: {type: {const: finish}, truncated: {type: boolean}}
+          properties:
+            type: {const: finish}
+            truncated: {type: boolean, description: The model reached its output limit.}
+            reason: {type: string, description: "The model's own word for any other end but the usual one, such as `content_filter`. Clients accept words they do not know."}
         - type: object
           description: The model's receipt. The client checks it and shows the result; without one a reply is not proven.
           required: [type, receipt]
@@ -632,9 +642,14 @@ components:
             state: {type: string, enum: [done, stopped, failed, interrupted]}
             error: {$ref: "#/components/schemas/ReplyError", description: Only with `failed`.}
             revision: {type: integer, description: The stored reply's revision. Absent for a temporary chat or when nothing is stored.}
+            usage: {$ref: "#/components/schemas/Usage", description: What this run used. Absent when the model did not say or the events are gone.}
     Receipt:
       type: object
       description: The gateway's signed receipt, unchanged. Its `workload_keyset_digest` names the report to fetch.
+    Usage:
+      type: object
+      required: [inputTokens, outputTokens]
+      properties: {inputTokens: {type: integer}, outputTokens: {type: integer}}
     ReplyError:
       type: object
       required: [kind, message]
@@ -692,6 +707,7 @@ components:
           enum: [streaming, done, stopped, interrupted, error]
           description: The service writes `streaming` until the model finished. If the run is `interrupted`, only the run says so, and a client may write it.
         truncated: {type: boolean, description: The model reached its output limit. Absent when false.}
+        finishReason: {type: string, description: The `reason` of the `finish` event.}
         error: {$ref: "#/components/schemas/ReplyError"}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
         title: {type: string, description: A suggestion for the chat. The summary's own title wins when `renamed`.}
@@ -705,10 +721,7 @@ components:
               runId: {$ref: "#/components/schemas/Id"}
               model: {type: string}
               receipt: {$ref: "#/components/schemas/Receipt"}
-              usage:
-                type: object
-                required: [inputTokens, outputTokens]
-                properties: {inputTokens: {type: integer}, outputTokens: {type: integer}}
+              usage: {$ref: "#/components/schemas/Usage"}
         verification:
           type: object
           description: What a client found when it checked the receipts. Never written by the service.
@@ -724,7 +737,7 @@ components:
             id: {$ref: "#/components/schemas/Id"}
             cursor: {type: integer, minimum: 0}
             at: {type: integer, description: The time of that event.}
-            state: {type: string, enum: [open, cancelling, over], description: The service writes `open` and `over`.}
+            state: {type: string, enum: [open, over]}
     StoredSummary:
       description: What a list shows of a chat, so its messages can stay unread.
       type: object

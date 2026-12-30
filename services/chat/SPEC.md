@@ -1,6 +1,6 @@
 # Chat service
 
-The design of the chat service. API: [openapi.yaml](openapi.yaml).
+The design of the chat service. API: [openapi.yaml](openapi.yaml). To run it: [README.md](README.md).
 
 Clients seal requests to an attested instance. It calls the verified gateway with the user's key and stores only ciphertext.
 
@@ -60,7 +60,7 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 - The issuer says who owns a credential: RedPill `/api/oauth/account`, Phala `/private_ai/self`, cached five minutes. The credential goes only to issuer and gateway, and is never stored.
 - An account is `(issuer, user id)`. The two brands are not merged. Only sign-in keys work, as pasted keys may be shared.
 - An issuer must return a stable user id and the client that issued the key.
-- Gateway receipts live one hour in one replica's memory, so the service fetches each at once and checks body hashes. The client checks signature, keyset and verified upstream.
+- Gateway receipts live one hour in one replica's memory, so the service fetches each at once and checks body hashes. The client checks signature, keyset and verified upstream, but cannot tell that a receipt belongs to this text (§7).
 
 ## 4. Storage
 
@@ -121,6 +121,7 @@ Remaining risks:
 
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
 - Whoever controls the gateway's key policy could admit a bad gateway release holding the same keys.
+- **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
 - Hardware attacks, bugs in reviewed code, compromised devices, undetected rollback on a new device.
 
 We may say: "Messages are encrypted on your device and opened only inside verified secure hardware. Chats are stored encrypted, and we do not have your key." Not "nobody can ever read them", nor anonymity.

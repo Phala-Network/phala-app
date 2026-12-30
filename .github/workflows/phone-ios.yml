@@ -1,4 +1,4 @@
-# The phone app and its own module in an iPhone simulator. One job on a standard
+# The phone app and its own module in an iPhone simulator, and Apple's speech. One job on a standard
 # runner, and a newer push takes its place, so that the desktop's checks get Macs.
 name: Phone iOS
 
@@ -116,6 +116,19 @@ jobs:
       - name: The Mac's PDF program reads files, and can do nothing else
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml --target-dir ext/phone-host/target
+      # An iPhone simulator writes nothing down, so the Mac stands in for it.
+      - name: Write down and read aloud on the Mac, and build that for a real iPhone
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_TARGET_DIR: ext/phone-host/target
+          # As the app. For older systems Swift's own libraries would have to come along.
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          cargo clippy --locked -p apple-speech --all-targets -- -D warnings
+          say -v Samantha -o "$RUNNER_TEMP/spoken.wav" --file-format=WAVE --data-format=LEI16@16000 "The weather is nice today."
+          SPOKEN="$RUNNER_TEMP/spoken.wav" cargo test --locked -p apple-speech -- --include-ignored --nocapture
+          rustup target add aarch64-apple-ios
+          cargo test --locked -p apple-speech --no-run --target aarch64-apple-ios
       - name: Test the phone module
         if: ${{ !cancelled() }}
         run: node ext/phone-host/probe/drive.mjs ios "$(echo "$RUNNER_TEMP"/probe/*.app)" ext/phone-host/target/debug/examples/mock-service "$SHOTS"

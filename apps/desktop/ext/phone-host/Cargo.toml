@@ -1,0 +1,66 @@
+[package]
+name = "phone-host"
+version = "0.1.0"
+description = "What Phala Chat needs of iPhone and Android beyond its shared UI: keys, the sealed channel and record encryption"
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+# The attestor and the plain-HTTP address of the local mock service. Never in an app for users.
+mock-service = ["dep:aci-protocol", "dep:aci-verify", "dep:ed25519-dalek"]
+
+[dependencies]
+nsh-core = "=0.10.0"
+aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf", optional = true }
+aci-verify = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf", optional = true }
+base64 = "0.23"
+bytes = "1"
+bhttp = { version = "0.9", features = ["stream"] }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+ed25519-dalek = { version = "3", optional = true }
+futures-util = { version = "0.3", features = ["io"] }
+hex = "0.4"
+httpdate = "1"
+keyring-core = "1"
+# The revision the gateway's service side uses: 0.8.0 has no AES-256-GCM.
+ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "a5c6e6248339be8513479dc81b36d609d65fcc94", default-features = false, features = ["client", "rust-hpke", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+url = "2"
+uuid = { version = "1", features = ["serde"] }
+webpki-roots = "1"
+zeroize = { version = "1", features = ["serde"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+security-framework = "3"
+
+[dev-dependencies]
+aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
+async-stream = "0.3"
+axum = { version = "0.8", features = ["macros"] }
+tokio = { version = "1", features = ["macros", "net"] }
+tower = { version = "0.5", features = ["util"] }
+
+[[example]]
+name = "mock-service"
+required-features = ["mock-service"]
+
+[[test]]
+name = "channel"
+required-features = ["mock-service"]
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"

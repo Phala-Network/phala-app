@@ -1,0 +1,250 @@
+//! What TypeScript sees.
+
+use std::{collections::HashMap, sync::Arc};
+
+use nsh_core::prelude::*;
+use tokio::sync::Mutex;
+use tokio_util::sync::{CancellationToken, DropGuard};
+
+use crate::{
+    attest::Attestor,
+    channel::{on_network, Channel, ChannelError, Credential, Reply, Request},
+    secrets::{phone_store, SecretError, Secrets},
+};
+
+pub(crate) static SECRETS: Secrets = Secrets::new(phone_store);
+/// The key that opens every chat of this phone.
+const ACCOUNT_KEY: &str = "account-key";
+/// The issuer and token of the sign-in, as JSON.
+pub(crate) const CREDENTIAL: &str = "credential";
+
+/// The phone's key for its chats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum KeyState {
+    /// There is a key.
+    Ready,
+    /// There is none, so one may be made or restored.
+    Absent,
+    /// The phone does not give the key now. Try again later.
+    Locked,
+    /// The key can never be read again. Only a passkey or recovery code helps.
+    Lost,
+    /// The phone's key storage does not work, so nothing may be saved.
+    #[default]
+    Unavailable,
+}
+
+impl From<SecretError> for KeyState {
+    fn from(error: SecretError) -> Self {
+        match error {
+            SecretError::Locked => Self::Locked,
+            SecretError::Lost => Self::Lost,
+            SecretError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+/// The key of this phone's chats, in the phone's own key storage.
+#[module]
+pub struct PhoneKey;
+
+#[module]
+impl PhoneKey {
+    /// Whether the key can be used.
+    pub async fn state() -> KeyState {
+        stored(|| match SECRETS.read(ACCOUNT_KEY)? {
+            Some(_) => Ok(KeyState::Ready),
+            None => Ok(KeyState::Absent),
+        })
+        .await
+        .unwrap_or_else(KeyState::from)
+    }
+
+    /// Makes a key if there is none. A locked or lost key is never replaced.
+    pub async fn create() -> KeyState {
+        stored(|| SECRETS.create(ACCOUNT_KEY).map(|_| KeyState::Ready))
+            .await
+            .unwrap_or_else(KeyState::from)
+    }
+}
+
+/// Key storage may wait for the phone's secure hardware, so not on the UI's thread.
+pub(crate) async fn stored<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, SecretError> + Send + 'static,
+) -> Result<T, SecretError> {
+    on_network(async move { tokio::task::spawn_blocking(work).await })
+        .await
+        .map_err(|_| SecretError::Unavailable)?
+        .map_err(|_| SecretError::Unavailable)?
+}
+
+/// The sealed channel to the chat service.
+#[class]
+pub struct PhoneChannel {
+    channel: Arc<Channel>,
+}
+
+#[class]
+impl PhoneChannel {
+    /// A channel to the service at the origin `gateway`. Nothing is sent yet.
+    pub fn new(gateway: String) -> Result<Self, JsError> {
+        let channel = Channel::new(&gateway, attestor()).map_err(js_error)?;
+        Ok(Self {
+            channel: Arc::new(channel),
+        })
+    }
+
+    /// Verifies the service's hardware and release; fails when it cannot.
+    pub async fn confirm(this: Instance<Self>) -> Result<(), JsError> {
+        let channel = this.with(|this| this.channel.clone());
+        on_network(async move { channel.confirm().await })
+            .await
+            .and_then(|confirmed| confirmed)
+            .map_err(js_error)
+    }
+
+    /// A request to the service. It is sent by `respond`, once the service is
+    /// verified, with the phone's sign-in inside the seal.
+    pub fn request(
+        &self,
+        method: String,
+        path: String,
+        headers: HashMap<String, String>,
+        body: Option<Vec<u8>>,
+    ) -> PhoneRequest {
+        let cancel = CancellationToken::new();
+        PhoneRequest {
+            channel: self.channel.clone(),
+            request: Some(Request {
+                method,
+                path,
+                headers: headers.into_iter().collect(),
+                body: body.unwrap_or_default(),
+            }),
+            reply: Arc::default(),
+            _drop: cancel.clone().drop_guard(),
+            cancel,
+        }
+    }
+}
+
+/// The status and headers of an answer.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PhoneResponse {
+    pub status: u32,
+    pub headers: HashMap<String, String>,
+}
+
+/// One request and its answer, read piece by piece.
+#[class]
+pub struct PhoneRequest {
+    channel: Arc<Channel>,
+    request: Option<Request>,
+    reply: Arc<Mutex<Option<Reply>>>,
+    cancel: CancellationToken,
+    _drop: DropGuard,
+}
+
+#[class]
+impl PhoneRequest {
+    /// Sends the request, once; resolves with the start of the answer.
+    pub async fn respond(this: Instance<Self>) -> Result<PhoneResponse, JsError> {
+        let (channel, request, slot, cancel) = this.with_mut(|this| {
+            (
+                this.channel.clone(),
+                this.request.take(),
+                this.reply.clone(),
+                this.cancel.clone(),
+            )
+        });
+        let request =
+            request.ok_or_else(|| js_error(ChannelError::UnsupportedRequest("it was sent")))?;
+        let credential = stored(|| SECRETS.read(CREDENTIAL))
+            .await
+            .map_err(|error| {
+                let code = match error {
+                    SecretError::Locked => "locked",
+                    SecretError::Lost => "signed-out",
+                    SecretError::Unavailable => "unavailable",
+                };
+                JsError::Error(error.to_string()).with_code(code)
+            })?
+            .and_then(|stored| serde_json::from_slice::<Credential>(&stored).ok())
+            .ok_or_else(|| {
+                JsError::Error("Sign in to use the chat service.".to_owned())
+                    .with_code("signed-out")
+            })?;
+        until_cancelled(cancel, async move {
+            let reply = channel.send(&request, Some(&credential)).await?;
+            let response = PhoneResponse {
+                status: reply.status.into(),
+                headers: reply.headers.iter().cloned().collect(),
+            };
+            *slot.lock().await = Some(reply);
+            Ok(response)
+        })
+        .await
+    }
+
+    /// The next piece of the answer's body, or nothing after its sealed end.
+    pub async fn read(this: Instance<Self>) -> Result<Option<Vec<u8>>, JsError> {
+        let (slot, cancel) = this.with(|this| (this.reply.clone(), this.cancel.clone()));
+        until_cancelled(cancel, async move {
+            match slot.lock().await.as_mut() {
+                Some(reply) => reply.read().await,
+                None => Err(ChannelError::UnsupportedRequest("it has no answer yet")),
+            }
+        })
+        .await
+    }
+
+    /// Stops the request and closes its connection.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+        // A read in progress holds the lock, and ends by itself.
+        if let Ok(mut reply) = self.reply.try_lock() {
+            reply.take();
+        }
+    }
+}
+
+async fn until_cancelled<T: Send + 'static>(
+    cancel: CancellationToken,
+    work: impl std::future::Future<Output = Result<T, ChannelError>> + Send + 'static,
+) -> Result<T, JsError> {
+    let done = on_network(async move { cancel.run_until_cancelled(work).await }).await;
+    match done.map_err(js_error)? {
+        Some(result) => result.map_err(js_error),
+        None => Err(JsError::Error("The request was stopped.".to_owned()).with_code("cancelled")),
+    }
+}
+
+fn attestor() -> Box<dyn Attestor> {
+    #[cfg(feature = "mock-service")]
+    return Box::new(crate::attest::mock::MockAttestor);
+    #[cfg(not(feature = "mock-service"))]
+    Box::new(crate::attest::NoVerifier)
+}
+
+/// The codes of the web client's `OhttpError`, and `network`.
+fn js_error(error: ChannelError) -> JsError {
+    let code = match error {
+        ChannelError::Attestation(_) => "attestation",
+        ChannelError::OhttpKey => "ohttp-key",
+        ChannelError::Date => "date",
+        ChannelError::Refused(_) => "refused",
+        ChannelError::Incomplete => "incomplete",
+        ChannelError::InvalidResponse => "invalid-response",
+        ChannelError::UnsupportedRequest(_) => "unsupported-request",
+        ChannelError::Network => "network",
+    };
+    let status = match error {
+        ChannelError::Refused(status) => Some(status),
+        _ => None,
+    };
+    let error = JsError::Error(error.to_string()).with_code(code);
+    match status {
+        Some(status) => error.with("status", u32::from(status)),
+        None => error,
+    }
+}

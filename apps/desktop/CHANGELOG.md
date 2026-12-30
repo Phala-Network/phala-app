@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.18.0-beta.1](https://github.com/Phala-Network/phala-app/compare/desktop-v0.17.0...desktop-v0.18.0-beta.1) (2026-12-30)
+
+
+### Features
+
+* **desktop:** add the phala-ai command and prepare the first Phala beta ([d203595](https://github.com/Phala-Network/phala-app/commit/d2035954973ac1fa7f74b355b296a36205dd19b5))
+* **desktop:** add the phala-app command ([9a22d69](https://github.com/Phala-Network/phala-app/commit/9a22d6925a7d9c8016dbfd78900f08f362f71c15))
+* **desktop:** install updates from the web UI (Dstack-TEE/private-ai-gateway[#946](https://github.com/Phala-Network/phala-app/issues/946)) ([b1d996f](https://github.com/Phala-Network/phala-app/commit/b1d996f88d0d945cfb9bcf15da083ff17f2786cf))
+* **desktop:** name the command phala-ai ([7f1e3c3](https://github.com/Phala-Network/phala-app/commit/7f1e3c3c4b9b779ad9773bbe952c03ec1ad57cf2))
+* **desktop:** rename the app to Phala ([2277043](https://github.com/Phala-Network/phala-app/commit/2277043adf7f2dcc16c14362b5501aaa9939bfc1))
+* **desktop:** rename the app to Phala with the Phala icon ([b1154f3](https://github.com/Phala-Network/phala-app/commit/b1154f3230e0c930d9e5a32cfc3b4099e658b671))
+* **desktop:** show phala-app as the only command name ([0d449c3](https://github.com/Phala-Network/phala-app/commit/0d449c325f1ef1c1ebc883105b5b95a15ee27c9f))
+* **desktop:** use the Phala name for installed apps, commands and docs ([8966c4a](https://github.com/Phala-Network/phala-app/commit/8966c4aa32971e5dca1b90d20a7154a6a4d2fe96))
+
+
+### Bug Fixes
+
+* **desktop:** keep the loaded API key when protection is started twice (Dstack-TEE/private-ai-gateway[#942](https://github.com/Phala-Network/phala-app/issues/942)) ([ca468c6](https://github.com/Phala-Network/phala-app/commit/ca468c61214c9494ca92496e4d3dfaff7f01f7a4))
+* **desktop:** keep web UI sign-in across service restarts and upgrades (Dstack-TEE/private-ai-gateway[#943](https://github.com/Phala-Network/phala-app/issues/943)) ([3421c36](https://github.com/Phala-Network/phala-app/commit/3421c36e0ca32dcf6f132d6dc007959e049ac9dc))
+* **desktop:** show a working command when phala-app is taken ([483f5d6](https://github.com/Phala-Network/phala-app/commit/483f5d64c6397762c4e838fe120c57a381024eb3))
+* **desktop:** update the release image and the recovery transcript for the new name ([dbdf05b](https://github.com/Phala-Network/phala-app/commit/dbdf05b258a2179377ec05f32b017d12114453fa))
+
 ## [0.17.0](https://github.com/Dstack-TEE/private-ai-gateway/compare/desktop-v0.16.0...desktop-v0.17.0) (2026-12-28)
 
 This release covers every change since 0.16.0.

@@ -45,6 +45,22 @@ test("on an upright iPhone the buttons of a sheet stand above the keyboard, and 
   expect(foot()).toBe(before);
 }, 60_000);
 
+test("on an iPhone the button of a sheet with little in it stands at the foot, right above the keyboard", async () => {
+  // A large one: with less room left the content fills any sheet.
+  const [width, height, keyboard] = [440, 956, 345];
+  const app = await open("./demo/Bare.tsx", { platform: "ios", width, height, safeArea: { top: 62, bottom: 34 } });
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
+  // The menu they are in is the phone's own.
+  await app.keyboard.press("mod+,");
+  await app.waitFor("text:Custom instructions");
+  await app.press("label:Open: What is remembered");
+  await app.waitFor("role:button[Done]");
+  await app.setKeyboardHeight(keyboard);
+  const { y, height: tall } = app.layout("role:button[Done]")!;
+  const room = height - keyboard - y - tall;
+  expect([room >= 0, room < 20]).toEqual([true, true]);
+}, 60_000);
+
 test("the list of models stays open when the keyboard for its search comes on a phone on its side", async () => {
   const app = await open("./demo/Bare.tsx", { platform: "android", width: WIDTH, height: HEIGHT, safeArea: { top: 24, bottom: 16 } });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });

@@ -627,6 +627,27 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   await expect(page.getByText("You said: Before")).toBeVisible();
 });
 
+test("a device whose chats were deleted on another one keeps nothing of them", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  await send(page, "Soon gone");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await expect(encrypted(other)).toBeVisible();
+
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: /^Delete: Chats since/ }).click();
+  await page.getByRole("button", { name: "Delete everything" }).click();
+  for (const each of [page, other]) await expect(withCode(each)).toBeVisible();
+  // Both were told of the deletion: neither keeps a key to chats that it cannot find.
+  await other.reload();
+  await expect(withCode(other)).toBeVisible();
+  await expect(other.getByText("Your chats are not available now")).toHaveCount(0);
+});
+
 test("signing out with a passkey alone offers the recovery code first", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
   const user = newUser();

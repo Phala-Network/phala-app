@@ -116,10 +116,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. */
   const pull = async (chat?: string) => {
     let after = await readTo(chat);
+    /** Began at 0. The service then has nothing to tell of what was deleted before. */
+    let whole = !after;
     for (;;) {
       let page: Changes;
       try {
-        page = await ask<Changes>({ method: "GET", path: changesAfter(after, chat) });
+        page = await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${whole && after ? "&whole=true" : ""}` });
       } catch (error) {
         if (!after || !refusedWith(error, "resync")) throw error;
         // What was deleted meanwhile is not told any more.
@@ -127,6 +129,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         keys.clear();
         for (const key of await copy.keys()) await copy.removeItem(key);
         after = 0;
+        whole = true;
         continue;
       }
       for (const changed of page.chats) await (changed.deleted ? forget(changed.id) : keepChat(changed));

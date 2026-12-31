@@ -40,7 +40,7 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
       }
       publish({ ...state(), channel: { state: "verified", proof } });
       reconnect();
-      for (const { id } of state().conversations) prove(id);
+      proveAll();
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof ChatError && error.kind === "network") {
@@ -57,6 +57,8 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
     const { messages = [], compactions = [] } = find(id) ?? {};
     for (const message of [...messages, ...compactions]) if (message.role === "assistant") void proveReply(id, message);
   };
+  /** Also those that could not be checked before. */
+  const proveAll = () => { for (const { id } of state().conversations) prove(id); };
   const proveReply = async (id: string, reply: AssistantMessage) => {
     const { id: replyId, model, run, responses } = reply;
     const receipts = receiptsToCheck(reply);
@@ -71,5 +73,5 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
     save(id);
   };
 
-  return { verify, fail, prove, abandon: () => check?.abort() };
+  return { verify, fail, prove, proveAll, abandon: () => check?.abort() };
 }

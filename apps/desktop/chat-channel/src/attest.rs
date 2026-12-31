@@ -7,7 +7,7 @@ use aci_client::aci::{
     types::AttestationReport,
     verifier::{
         appraise_report, Appraisal, AppraisalInputs, ChannelEvidence, CheckId, CustodyEvidence,
-        GatewayRelease, QuoteSource, DEFAULT_PCCS_URL,
+        FailureCause, GatewayRelease, Outcome, QuoteSource, QuoteStepError, DEFAULT_PCCS_URL,
     },
 };
 use serde::Serialize;
@@ -78,7 +78,11 @@ impl Verifier {
     ) -> (Proof, Result<u64, String>) {
         let at = now();
         let (checks, not_after) = match self.appraise(&report, &nonce, at).await {
-            Ok(appraisal) => judge(&appraisal, key),
+            // Not a word about the machine: nobody looked.
+            Ok(appraisal) => match unchecked(&appraisal) {
+                Some(reason) => (Vec::new(), Err(reason)),
+                None => judge(&appraisal, key),
+            },
             Err(reason) => (Vec::new(), Err(reason)),
         };
         let proof = Proof {
@@ -124,6 +128,20 @@ pub(crate) fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+/// Why the hardware is neither proven nor refuted: the vendor's certificates
+/// could not be fetched. It passes no check, but another try may.
+pub(crate) fn unchecked(appraisal: &Appraisal) -> Option<String> {
+    appraisal
+        .results
+        .iter()
+        .find_map(|part| match &part.outcome {
+            Outcome::Failed(FailureCause::Quote(QuoteStepError::Collateral { .. })) => {
+                Some(part.detail.clone())
+            }
+            _ => None,
+        })
 }
 
 /// Whether all of these checks were made and passed, and what the first that failed says.

@@ -30,6 +30,9 @@ const PADDING = 12;
 /** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
 const TALL_SHOWN = 96;
 
+/** A chat with more messages than this fills any page. */
+const SHORT = 12;
+
 /** The message at the top of each conversation the reader left before its end, and how far into it. Kept while the app runs. */
 export type Places = Map<string, { messageId: string; offset: number }>;
 
@@ -64,6 +67,12 @@ export function Transcript(props: {
 }) {
   let list: ListRef | undefined;
   const { places, conversation: { id: conversationId } } = props;
+  /**
+   * NSH opens at the end with as many rows as it estimates would fill the page, and puts older ones behind them in
+   * the document. Most replies are far higher than 160, so a long chat needs few. One that fits on the page is
+   * drawn in one go: Firefox and Safari would go through it with Tab in the order of the document.
+   */
+  const estimate = props.messages.length > SHORT ? 600 : 160;
   // Read now, as opening at the end already counts as scrolling.
   const place = places.get(conversationId);
   const offset = signal(0);
@@ -177,15 +186,17 @@ export function Transcript(props: {
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
+  /** The line of some code that the search has gone to. */
+  const foundLine = (id: string, code: string) => {
+    const here = match();
+    const message = here?.messageId === id && props.messages.find((each) => each.id === id);
+    return message ? lineIn(code, here!, message) : undefined;
+  };
   const foldsOf = ({ id, status }: AssistantMessage) => {
     return status === "streaming" || written.has(id) ? undefined : {
       moving,
       isOpen: (code: string) => openCode().has(`${id} ${code}`),
-      found: (code: string) => {
-        const here = match();
-        const message = here?.messageId === id && props.messages.find((each) => each.id === id);
-        return message ? lineIn(code, here!, message) : undefined;
-      },
+      found: (code: string) => foundLine(id, code),
       toggle: (code: string) => openCode.update((open) => {
         const next = new Set(open);
         if (!next.delete(`${id} ${code}`)) next.add(`${id} ${code}`);
@@ -277,7 +288,7 @@ export function Transcript(props: {
           ref={list}
           each={props.messages}
           keyExtractor={(message) => message.id}
-          estimatedItemSize={160}
+          estimatedItemSize={estimate}
           initialScrollAtEnd
           keyboardDismissMode="interactive"
           // The next step of the glide would end the reader's own scrolling before it shows in the position.
@@ -318,7 +329,7 @@ export function Transcript(props: {
                       makingRoom={makingRoom(props.conversation)}
                       last={props.messages.at(-1)?.id === message().id}
                       reconnecting={props.reconnecting.includes(message().id)}
-                      modelName={modelName(props.models, (message() as AssistantMessage).model)}
+                      modelName={modelName(props.models, (message() as AssistantMessage).model, props.conversation.names)}
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
@@ -326,6 +337,7 @@ export function Transcript(props: {
                       shown={props.shown}
                       unfolded={unfolded}
                       folds={foldsOf(message() as AssistantMessage)}
+                      searched={(code) => foundLine(message().id, code) !== undefined}
                       found={(index) => foundIn().get(`${message().id} ${index}`)}
                       actions={props.actions}
                     />
@@ -338,7 +350,7 @@ export function Transcript(props: {
                 </If>
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
-                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model)} sample={props.sample} saveFile={props.saveFile}
+                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model, props.conversation.names)} sample={props.sample} saveFile={props.saveFile}
                       open={unfolded.has(compaction().id)} onToggle={() => unfolded.toggle(compaction().id)} />
                   )}
                 </If>

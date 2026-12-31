@@ -275,6 +275,8 @@ export interface Conversation {
   search?: boolean;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
+  /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
+  names?: Readonly<Record<string, string>>;
   /** The project it is in. One that is gone counts as none. */
   project?: string;
   /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */

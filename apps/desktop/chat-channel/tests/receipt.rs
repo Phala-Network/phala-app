@@ -1,7 +1,7 @@
 //! Receipts of a gateway on test hardware.
 
 use aci_client::aci::{identity::workload_keyset_digest, receipt::receipt_signing_input};
-use chat_channel::{GatewayRelease, Verifier};
+use chat_channel::{ChannelError, GatewayRelease, Verifier};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use test_hardware::{Machine, Vendor};
@@ -53,13 +53,25 @@ impl Gateway {
     }
 
     async fn refute(&self, machine: &Machine, receipt: &Value) -> Option<String> {
+        self.refute_with(&self.collateral, &self.root, machine, receipt)
+            .await
+            .unwrap()
+    }
+
+    async fn refute_with(
+        &self,
+        collateral: &str,
+        root: &[u8],
+        machine: &Machine,
+        receipt: &Value,
+    ) -> Result<Option<String>, ChannelError> {
         let release = machine
             .measurements(Some(json!({ "gateway.test": "ab".repeat(32) })))
             .to_string();
         let nonce = "11".repeat(32);
         let report = self.machine.report(&nonce, self.keyset.clone()).to_string();
         Verifier::new(vec![GatewayRelease::parse(release.as_bytes()).unwrap()])
-            .with_test_root(self.collateral.clone(), self.root.clone())
+            .with_test_root(collateral.to_owned(), root.to_vec())
             .refute_receipt(receipt, report.as_bytes(), &nonce)
             .await
     }
@@ -89,4 +101,41 @@ async fn a_receipt_proves_only_what_a_released_gateway_signed_in_time() {
     let other = Machine::running(&Vendor::new(), "another program");
     let told = gateway.refute(&other, &gateway.receipt(json!({}))).await;
     assert!(told.is_some());
+}
+
+#[tokio::test]
+async fn without_the_vendors_certificates_a_receipt_stays_open_unless_it_is_wrong() {
+    let gateway = Gateway::start().await;
+    let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gone = format!("http://{}", nobody.local_addr().unwrap());
+    drop(nobody);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let broken = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().fallback(|| async { axum::http::StatusCode::BAD_GATEWAY });
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let machine = &gateway.machine;
+    let other = Machine::running(&Vendor::new(), "another program");
+    let good = gateway.receipt(json!({}));
+    let mut edited = good.clone();
+    edited["receipt_id"] = "2".into();
+    for collateral in [gone, broken] {
+        let refute = async |machine, receipt| {
+            let root = &gateway.root;
+            gateway
+                .refute_with(&collateral, root, machine, receipt)
+                .await
+        };
+        let open = refute(machine, &good).await;
+        assert!(
+            matches!(open, Err(ChannelError::Attestation(_))),
+            "{open:?}"
+        );
+        assert!(matches!(refute(machine, &edited).await, Ok(Some(_))));
+        assert!(matches!(refute(&other, &good).await, Ok(Some(_))));
+    }
+    // Certificates that lead elsewhere are an answer.
+    let elsewhere = Vendor::new().root().to_vec();
+    let told = gateway.refute_with(&gateway.collateral, &elsewhere, machine, &good);
+    assert!(matches!(told.await, Ok(Some(_))));
 }

@@ -1,34 +1,122 @@
 // What is remembered across chats, where the user reads and changes it.
-import { signal, Text, View } from "nsh";
-import { Button, Icon, icons, LIT_QUIET, PressTarget, Sheet, TextArea } from "../ui";
+import { effect, type InputRef, platform, signal, Text, untracked, View } from "nsh";
+import { Button, createRows, Field, Icon, IconButton, icons, LIT_QUIET, Muted, PressTarget, Sheet, TextArea } from "../ui";
+import { labels } from "../ui/labels";
+import { notify } from "../ui/Notifications";
 import { MAX_MEMORIES, MAX_MEMORY } from "./engine/memory";
 import type { Memory } from "./engine/types";
 import { sentences, t } from "./i18n";
 import type { ChatStore } from "./store";
 
-/** The list as text, one memory a line. */
+/** As one line, which is how a model reads it. */
+const inOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const made = (text: string): Memory => ({ id: crypto.randomUUID(), text, createdAt: Date.now() });
+
+/** Each change is kept at once. The newest comes first, below the field that adds one. */
 export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
   const { store } = props;
-  const memories = store.settings().memories ?? [];
-  const text = signal(memories.map((memory) => memory.text).join("\n"));
-  const lines = () => [...new Set(text().split("\n").map((line) => line.trim()).filter(Boolean))];
-  const tooMuch = () => lines().length > MAX_MEMORIES || lines().some(({ length }) => length > MAX_MEMORY);
-  const save = () => {
-    store.engine.setMemory({ memories: lines().map((line): Memory => memories.find((memory) => memory.text === line) ?? { id: crypto.randomUUID(), text: line, createdAt: Date.now() }) }, memories);
+  const memories = () => store.settings().memories ?? [];
+  const change = (next: readonly Memory[]) => store.engine.setMemory({ memories: [...next] });
+  const added = signal("");
+  const editing = signal<string | undefined>(undefined);
+  const edited = signal("");
+  /** Its button gets the focus once it is there again. */
+  let changed: string | undefined;
+  let field: InputRef | undefined;
+  const rows = createRows(() => memories().map(({ id }) => id).reverse());
+
+  const isFull = () => memories().length >= MAX_MEMORIES;
+  const isKnown = (text: string, id?: string) => memories().some((memory) => memory.id !== id && memory.text === text);
+  const add = () => {
+    const text = inOneLine(added());
+    if (!text || isFull() || isKnown(text)) return;
+    change([...memories(), made(text)]);
+    added.set("");
+  };
+  const edit = ({ id, text }: Memory) => { edited.set(text); editing.set(id); };
+  const end = (id: string) => { changed = id; editing.set(undefined); };
+  const save = ({ id, text: before }: Memory) => {
+    const text = inOneLine(edited());
+    if (!text || isKnown(text, id)) return;
+    if (text === before) return end(id);
+    // The service merges lists of things that only come and go, so a changed one is a new one, and new ones are last.
+    const next = made(text);
+    end(next.id);
+    change([...memories().filter((memory) => memory.id !== id), next]);
+  };
+  const remove = (memory: Memory) => {
+    if (memories().length > 1) rows.hold(memory.id);
+    else if (platform.desktop) field?.focus();
+    change(memories().filter(({ id }) => id !== memory.id));
+    notify(t("memory.deleted", { text: memory.text }), "success", { label: t("common.undo"), onPress: () => {
+      if (isFull()) notify(t("memory.full", { count: MAX_MEMORIES }), "danger");
+      else if (!isKnown(memory.text)) change([...memories(), memory]);
+    } });
+  };
+  // A reply or another device may take the entry away that is being changed.
+  effect(() => {
+    if (!editing() || memories().some(({ id }) => id === editing())) return;
+    untracked(() => {
+      editing.set(undefined);
+      if (!added()) added.set(edited());
+      notify(t("memory.gone", { text: inOneLine(edited()) }), "neutral");
+    });
+  });
+  /** Keeps what is written but not added or saved yet, too. */
+  const done = () => {
+    const memory = memories().find(({ id }) => id === editing());
+    if (memory) save(memory);
+    add();
     props.onClose();
   };
   return (
-    <Sheet open title={t("memory.list")} onClose={props.onClose} footer={<>
-      <Button label={t("common.cancel")} onPress={props.onClose} />
-      <Button variant="primary" label={t("common.save")} disabled={tooMuch()} onPress={save} />
-    </>}>
-      <View class="gap-3">
-        <Text class="text-sm text-muted-foreground">{t("memory.listAbout")}</Text>
-        <TextArea tall label={t("memory.list")} placeholder={t("memory.example")} value={text()} onChange={text.set} />
-        <If when={tooMuch()}><Text role="alert" class="text-sm text-destructive">{t("memory.tooMuch", { count: MAX_MEMORIES, length: MAX_MEMORY })}</Text></If>
+    <Sheet open title={t("memory.list")} onClose={props.onClose} footer={<Button label={labels.done()} onPress={done} />}>
+      <View class="gap-4">
+        <Muted text={t("memory.listAbout")} />
+        <View class="gap-2">
+          <View class="flex-row items-end gap-2">
+            <View class="min-w-0 flex-1">
+              <Field ref={(node) => { field = node; }} label={t("memory.add")} placeholder={t("memory.example")} value={added()} maxLength={MAX_MEMORY} disabled={isFull()} onChange={added.set} onSubmit={add} />
+            </View>
+            <Button size="md" label={t("common.add")} disabled={!inOneLine(added()) || isFull() || isKnown(inOneLine(added()))} onPress={add} />
+          </View>
+          <If when={isFull()} else={<Twice shown={isKnown(inOneLine(added()))} />}><Muted text={t("memory.full", { count: MAX_MEMORIES })} /></If>
+        </View>
+        <If when={memories().length} else={<Muted text={t("memory.none")} />}>
+          <View role="group" accessibilityLabel={t("memory.list")}>
+            <Each of={[...memories()].reverse()} key={({ id }) => id}>
+              {(memory) => (
+                <If when={editing() === memory().id} else={
+                  <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5 last:border-b-0">
+                    <Text class="min-w-0 flex-1 select-text text-sm leading-5 text-foreground">{memory().text}</Text>
+                    <IconButton ghost label={t("memory.edit", { text: memory().text })} icon={icons.pencil} onPress={() => edit(memory())}
+                      ref={(button) => {
+                        rows.ref(() => memory().id)(button);
+                        if (changed === memory().id) { changed = undefined; requestAnimationFrame(() => button.focus()); }
+                      }} />
+                    <IconButton ghost label={t("memory.delete", { text: memory().text })} icon={icons.trash} onPress={() => remove(memory())} />
+                  </View>
+                }>
+                  <View class="gap-2 border-b border-border py-3 last:border-b-0">
+                    <TextArea autoFocus label={t("memory.edit", { text: memory().text })} value={edited()} maxLength={MAX_MEMORY} onChange={edited.set} />
+                    <Twice shown={isKnown(inOneLine(edited()), memory().id)} />
+                    <View class="flex-row justify-end gap-2">
+                      <Button label={t("common.cancel")} onPress={() => end(memory().id)} />
+                      <Button variant="primary" label={t("common.save")} disabled={!inOneLine(edited()) || isKnown(inOneLine(edited()), memory().id)} onPress={() => save(memory())} />
+                    </View>
+                  </View>
+                </If>
+              )}
+            </Each>
+          </View>
+        </If>
       </View>
     </Sheet>
   );
+}
+
+function Twice(props: { shown: boolean }) {
+  return <If when={props.shown}><Text role="alert" class="text-sm leading-5 text-destructive">{t("memory.twice")}</Text></If>;
 }
 
 /** Below a reply: what was kept of its question. */

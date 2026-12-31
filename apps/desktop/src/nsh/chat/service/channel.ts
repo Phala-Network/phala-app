@@ -75,7 +75,7 @@ export interface ServicePlatform {
   /** Its requests go out with the sign-in of this account alone, and else are refused here as `unauthorized`. */
   openChannel(origin: string, account: string): SealedChannel;
   cipher: RecordCipher;
-  /** Why nobody can go by what the receipt says: its signature, or the hardware and release behind the key. Nothing when one can. */
+  /** Why nobody can go by what the receipt says: its signature, or the hardware and release behind the key. Nothing when one can. Throws when that could not be found out now. */
   refuteReceipt(receipt: Receipt, gateway: GatewayReport): Promise<string | undefined>;
 }
 

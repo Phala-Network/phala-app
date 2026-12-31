@@ -16,7 +16,7 @@ export function webHeaders({ hosts, frames = "'none'", features = {}, rules = {}
   // NSH's strict policy (website/docs/web.md there) for a page that is in nobody's frame.
   const policy = [
     "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'", "img-src 'self' blob: data:", `connect-src 'self' ${reached.join(" ")}`,
-    `frame-src ${frames}`, "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+    `frame-src ${frames}`, "worker-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
   ];
   const newest = { "Cache-Control": "no-cache" };
   const { "/*": every, ...single } = rules;

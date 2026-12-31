@@ -1,6 +1,6 @@
-import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
-import { Command } from "nsh/base";
-import { Dialog, Icon, IconButton, icons } from "../ui";
+import { announce, batch, cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
+import { Command, type CommandRef } from "nsh/base";
+import { Dialog, heightLeft, Icon, IconButton, icons, isLow } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
 import type { Message } from "./engine/types";
 import { t } from "./i18n";
@@ -16,23 +16,61 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
   const query = signal("");
   /** Those of the chats not opened yet. Results fill in as they are read. */
   const texts = signal<ReadonlyMap<string, readonly Message[]>>(new Map());
+  /** How many chats are still to be read. */
+  const left = signal(0);
+  const failed = signal(false);
   const closed = new AbortController();
   cleanup(() => closed.abort());
   const listed = computed(() => props.store.history().state === "ready");
   effect(() => {
     if (!listed()) return;
-    // What cannot be read now is not found, as without a connection.
-    untracked(() => props.store.engine.readTexts(closed.signal, (read) => texts.update((before) => new Map<string, readonly Message[]>([...before, ...read])))).catch(() => {});
+    untracked(() => {
+      failed.set(false);
+      props.store.engine.readTexts(closed.signal, (read, remaining) => batch(() => {
+        texts.update((before) => new Map<string, readonly Message[]>([...before, ...read]));
+        left.set(remaining);
+      })).catch(() => failed.set(true));
+    });
   });
+  const conversations = computed(() => props.store.conversations().map((chat) => chat.body ? { ...chat, messages: texts().get(chat.id) ?? [] } : chat));
   const results = computed(() => {
-    const conversations = props.store.conversations().map((chat) => chat.body ? { ...chat, messages: texts().get(chat.id) ?? [] } : chat);
-    if (query().trim()) return searchConversations(conversations, query());
-    return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, RECENT).map((conversation): SearchResult => ({ conversation }));
+    if (query().trim()) return searchConversations(conversations(), query());
+    return [...conversations()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, RECENT).map((conversation): SearchResult => ({ conversation }));
+  });
+  /** Why there may be more than what shows. */
+  const unfinished = computed(() => {
+    const { state } = props.store.history();
+    if (state !== "ready") return t(state === "loading" ? "list.loading" : "list.failed");
+    if (!query().trim() || !left()) return undefined;
+    const all = conversations().length;
+    return t(failed() ? "search.part" : "search.reading", { count: all - left(), all });
+  });
+  /** The same, below the chats found so far. */
+  const footer = computed(() => results().length ? unfinished() : undefined);
+  effect(() => {
+    if (!unfinished()) untracked(() => { if (query().trim() && !results().length) announce(t("search.none")); });
+  });
+
+  let command: CommandRef | undefined;
+  let highlighted: string | undefined;
+  /** The chats whose rows are drawn, in and near the view. */
+  const drawn = new Set<string>();
+  /** Changes with the rows, and not with every word of a reply being written. */
+  const found = computed(() => results().map(rowId).join("\n"));
+  // `Command` shows new items only after a key or once a row is highlighted. That brings the row into view, so it is one that is there.
+  effect(() => {
+    found();
+    requestAnimationFrame(() => untracked(() => {
+      const there = results().filter(({ conversation }) => drawn.has(conversation.id));
+      const row = there.find(({ conversation }) => conversation.id === highlighted) ?? there[Math.floor(there.length / 2)] ?? results()[0];
+      if (row) command?.highlight(rowId(row));
+    }));
   });
   return (
     <Dialog open accessibilityLabel={t("list.search")} onOpenChange={({ open }) => { if (!open) props.onClose(); }}
-      class="mx-auto mt-12 md:mt-24 w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg">
+      class={`mx-auto ${isLow() ? "mt-2" : "mt-12 md:mt-24"} w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg`}>
       <Command
+        ref={(ref) => { command = ref; }}
         autoFocus
         filterable={false}
         query={query()}
@@ -44,6 +82,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         accessibilityLabel={t("list.chats")}
         searchAccessibilityLabel={t("list.search")}
         onCancel={props.onClose}
+        onHighlightChange={({ highlighted: id }) => { highlighted = id?.split(" ")[0]; }}
         onSelect={({ id }) => {
           const result = results().find((current) => rowId(current) === id);
           if (!result) return;
@@ -58,11 +97,16 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         searchClass="h-12 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground"
         listClass="p-2"
         // The field and the room around the dialog stay.
-        listStyle={{ maxHeight: Math.min(384, windowSize().height * 0.88 - 144) }}
+        listStyle={{ maxHeight: Math.min(384, isLow() ? heightLeft() - (footer() ? 110 : 72) : windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
         itemClass="min-h-10 pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-2 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active"
         renderItem={(entry) => {
           const result = results().find((current) => rowId(current) === entry.id);
+          const { id } = result?.conversation ?? {};
+          if (id) {
+            drawn.add(id);
+            cleanup(() => drawn.delete(id));
+          }
           return (
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="truncate text-sm text-foreground">{result?.conversation.title}</Text>
@@ -70,7 +114,8 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
             </View>
           );
         }}
-        empty={<Text class="px-4 py-8 text-center text-sm text-muted-foreground">{query().trim() ? t("search.none") : t("list.empty")}</Text>}
+        empty={<Text class="px-4 py-8 text-center text-sm text-muted-foreground">{unfinished() ?? t(query().trim() ? "search.none" : "list.empty")}</Text>}
+        footer={<If when={footer()}>{(text) => <Text class="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">{text()}</Text>}</If>}
       />
     </Dialog>
   );

@@ -19,7 +19,7 @@ export function AskSetting() {
   const choose = () => { taken.set(undefined); choosing.set(true); };
   const end = () => { choosing.set(false); requestAnimationFrame(() => button?.focus()); };
   return (
-    <SettingRow title={t("ask.setting")} description={about()} wrap>
+    <SettingRow title={t("ask.setting")} description={about()}>
       <If when={askKeys.value()}>
         <If when={choosing()} else={<Button ref={(node) => { button = node; }} label={label()} accessibilityLabel={t("ask.change", { keys: label() })} onPress={choose} />}>
           <View ref={(field) => requestAnimationFrame(() => field.focus())} focusable role="button" accessibilityLabel={t("ask.press")} captureKeys="all"

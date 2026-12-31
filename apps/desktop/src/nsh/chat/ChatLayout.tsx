@@ -70,6 +70,9 @@ export function SidebarTop(props: { children?: JSX.Element }) {
   );
 }
 
+/** At the corner of the picture of a button, which is larger for a finger. */
+const DOT = "absolute right-1 top-1 pointer-coarse:right-2.5 pointer-coarse:top-2.5";
+
 export function ChatLayout(props: {
   wide: boolean;
   navigation: ReturnType<typeof createChatNavigation>;
@@ -78,7 +81,10 @@ export function ChatLayout(props: {
   unread: boolean;
   /** Something in the sidebar needs the user, which has to show where it is away. */
   attention?: boolean;
-  list: () => JSX.Element;
+  /** What went wrong with the chats, which the sidebar says too. */
+  trouble?: string;
+  /** Takes what stands above it, which goes with the list where little height is left. */
+  list: (top?: () => JSX.Element) => JSX.Element;
   chat: () => JSX.Element;
   /** The settings as a page of their own, on phones. */
   settings: () => JSX.Element;
@@ -104,15 +110,15 @@ export function ChatLayout(props: {
   /** One stands in the sidebar, one on the page while that is away. The one that takes the other's place takes its focus. */
   const toggle = (place: keyof typeof toggles) => (
     <View>
-      <IconButton ghost ref={(button) => { toggles[place] = button; }} label={t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft}
+      <IconButton ghost ref={(button) => { toggles[place] = button; }} label={away() && props.trouble ? `${t("page.sidebar")}. ${props.trouble}` : t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft}
         onPress={() => { props.navigation.toggleSidebar(); requestAnimationFrame(() => toggles[away() ? "page" : "list"]?.focus()); }} />
-      <If when={away() && props.attention}><AttentionDot class="absolute right-1 top-1" /></If>
+      <If when={away() && (props.attention || props.trouble)}><AttentionDot class={DOT} /></If>
     </View>
   );
   const opener = () => (
     <View>
-      <IconButton ghost label={t(props.attention ? "page.menuAttention" : props.unread ? "page.menuUnread" : "page.menu")} icon={icons.menu} onPress={() => menu.set(true)} />
-      <If when={props.attention} else={<If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>}><AttentionDot class="absolute right-1 top-1" /></If>
+      <IconButton ghost label={props.trouble ? `${t("page.menu")}. ${props.trouble}` : t(props.attention ? "page.menuAttention" : props.unread ? "page.menuUnread" : "page.menu")} icon={icons.menu} onPress={() => menu.set(true)} />
+      <If when={props.attention || props.trouble} else={<If when={props.unread}><UnreadDot class={DOT} /></If>}><AttentionDot class={DOT} /></If>
     </View>
   );
   let region: ViewRef | undefined;
@@ -144,8 +150,7 @@ export function ChatLayout(props: {
           <View class="min-h-0 flex-1" style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}>
             <HistoryStep />
             <Notifications inSheet />
-            <SidebarTop />
-            {props.list()}
+            {props.list(() => <SidebarTop />)}
           </View>
         </Sheet>
       </>}>

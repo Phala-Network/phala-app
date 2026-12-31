@@ -26,8 +26,8 @@ interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaite
   onStored?: (messageId: string) => void;
   /** Called once chats were deleted for good, here or on another device. */
   onGone?: (chats: readonly string[]) => void;
-  /** Called when the user deletes messages for good. They stay when it rejects. */
-  onErase?: (messages: readonly string[]) => Promise<void>;
+  /** Called when the user deletes messages for good, and with the last of them their chat. They stay when it rejects. */
+  onErase?: (messages: readonly string[], chat?: string) => Promise<void>;
   /** The pause before a lost stream is opened again, after this many attempts in a row. */
   retryDelay?: (attempts: number) => number;
   /** How long the service may say nothing at all before its stream counts as lost. */
@@ -618,7 +618,8 @@ export function createChatEngine(options: EngineOptions) {
       const local = following ? withFollowing(conversation.messages, messageId).map((message) => message.id) : [messageId];
       const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following);
       const gone = new Set([...local, ...stored.ids]);
-      if (!conversation.temporary) await options.onErase?.([...gone]);
+      const last = !stored.others && conversation.messages.every((message) => message.erased || gone.has(message.id));
+      if (!conversation.temporary) await options.onErase?.([...gone], last ? id : undefined);
       // They hold what earlier messages said.
       for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);
       if (!stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id))) {

@@ -278,6 +278,22 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     onForget?.(keys);
   });
 
+  /** Takes what was written for these chats, or for all, off this device for good. Rejects when that fails, and all of it stays. */
+  const clear = (chats?: readonly string[]) => untracked(async () => {
+    const written = Object.keys({ ...drafts(), ...queues(), ...sending });
+    const gone = chats ?? [...written, ...Object.values(sending).flat().map(({ chat }) => chat)];
+    const places = written.filter((key) => gone.includes(key) || sending[key]?.some(({ chat }) => gone.includes(chat)));
+    const records = await kept;
+    try {
+      await Promise.all(places.map((key) => records?.replace(key, gone.includes(key) ? { ...NO_DRAFT, sending: [], queue: [] } : { ...keptAt(key), sending: sending[key]!.filter(({ chat }) => !gone.includes(chat)) })));
+    } catch (error) {
+      places.forEach(keep);
+      throw error;
+    }
+    forget(gone);
+    if (!chats) onForget?.();
+  });
+
   const found = kept.then((records) => records?.load());
   void found.then(async (found) => {
     if (!found || lifetime.aborted) return;
@@ -392,13 +408,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       tabs?.tell(ids);
     },
     noteStored: (messageId: string) => drop(({ id }) => id === messageId),
-    forget,
-    forgetAll() {
-      sending = {};
-      returned.set({});
-      forget([NEW, ...Object.keys(drafts()), ...Object.keys(queues())]);
-      onForget?.();
-    },
+    forget, clear,
     flush: () => kept.then((records) => records?.flush()),
 
     /** Whether the chat takes no message yet, so the next one waits. */

@@ -335,6 +335,44 @@ test("what else was written stays on the device when a message with a picture co
   expect(await onDevice(kept)).toContain("Butter");
 });
 
+test("a chat is not called deleted while this device still has what was written in it", async () => {
+  const [kept, chats] = [memoryStorage(), memoryStorage()];
+  let full = false;
+  const disk: ChatStorage = { ...kept, remove: async (chat) => { if (full) throw new Error("No room."); return kept.remove(chat); } };
+  const { store, send, texts, question } = await cuttable({ kept: disk, chats });
+  const tried = (task: Promise<unknown>) => task.then((result) => result ?? "done", () => "failed");
+  /** Deletes a chat with a draft: first in vain, so that all of it stays, and then with it. */
+  const deleted = async (id: string, remove: () => Promise<unknown>) => {
+    await store.unsent.flush();
+    expect(await onDevice(kept)).toContain("Mine");
+    full = true;
+    const said = await tried(remove());
+    expect([store.unsent.draft(id).text, store.engine.state().conversations.some((chat) => chat.id === id)]).toEqual(["Mine", true]);
+    full = false;
+    expect(await tried(remove())).toBe("done");
+    await store.unsent.flush();
+    expect(await onDevice(kept)).not.toContain("Mine");
+    return said;
+  };
+  const written = async (binned = true) => {
+    store.engine.create();
+    await send("Bread");
+    store.unsent.writeDraft((draft) => ({ ...draft, text: "Mine" }));
+    const { id } = store.selected();
+    if (binned) await store.engine.bin(id);
+    return id;
+  };
+  const one = await written();
+  expect(await deleted(one, () => store.remove(one))).toBe("failed");
+  expect(await deleted(await written(), store.emptyBin)).toBe("left");
+  expect(await deleted(await written(), store.removeAll)).toBe("left");
+  // With its only message a chat goes too.
+  const last = await written(false);
+  const message = question("Bread");
+  expect(await deleted(last, () => store.engine.erase(message, true))).toBe("failed");
+  expect(texts()).toEqual([]);
+});
+
 test("what is deleted in one tab goes from the edits and drafts of another", async () => {
   const [kept, chats] = [memoryStorage(), memoryStorage()];
   const notices: ((ids: readonly string[]) => void)[] = [];

@@ -15,12 +15,12 @@ export const madeOn = ({ createdOn }: ChatSet) => t("vault.made", { date: dayOf(
 export const lastDay = ({ deletesOn, usedOn }: ChatSet) => deletesOn ? t("vault.deletes", { date: dayOf(deletesOn) }) : t("vault.used", { date: dayOf(usedOn) });
 
 /** All the user's chats at the service, each set with a way to delete it. */
-export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /** The open ones were deleted. */ onDeleted?: () => void }) {
+export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /** Comes before the open ones are deleted. They stay when it rejects. */ onDelete?: () => Promise<void> }) {
   const { vault } = props;
   const remove = async ({ id, current }: ChatSet) => {
     const cancel = t("common.cancel");
     if (current) {
-      if (await confirmed({ title: t("vault.deleteTitle"), description: sentences(t("vault.deleteAbout"), t("delete.how")), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll(() => props.onDeleted?.());
+      if (await confirmed({ title: t("vault.deleteTitle"), description: sentences(t("vault.deleteAbout"), t("delete.how")), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll(async () => props.onDelete?.());
     } else if (await confirmed({ title: t("vault.askTitle"), description: sentences(t("vault.askAbout"), t("delete.how")), confirm: t("common.delete"), cancel })) void vault.askDeletion(id);
   };
   return (
@@ -39,14 +39,14 @@ export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /
 }
 
 /** The chats that the service keeps. */
-export function VaultSettings(props: { vault: VaultStore; onDeleted: () => void }) {
+export function VaultSettings(props: { vault: VaultStore; onDelete: () => Promise<void> }) {
   const sets = () => {
     const state = props.vault.state();
     return state.state === "open" ? state.vaults : [];
   };
   return (
     <View class="gap-2">
-      <ChatSets vault={props.vault} sets={sets()} onDeleted={props.onDeleted} />
+      <ChatSets vault={props.vault} sets={sets()} onDelete={props.onDelete} />
       <Muted text={t(sets().length ? "vault.others" : "vault.offline")} />
       <VaultError vault={props.vault} />
     </View>

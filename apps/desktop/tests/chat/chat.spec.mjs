@@ -636,7 +636,7 @@ test("a browser keeps only what is named after its content, and never the answer
   for (const [folder, site] of [[".nsh/run/web/Phala", "http://localhost:8123"], [".nsh/run/share/site", SHARE_PAGE]]) {
     const files = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((file) => file.isFile() && !/\.(br|gz)$/.test(file.name))
       .map((file) => path.relative(folder, path.join(file.parentPath, file.name)));
-    for (const file of files) expect([file, await kept(new URL(file, site).href)]).toEqual([file, /\.[0-9a-f]{10}[./]/.test(file) && !/\/preview\/|\.txt$/.test(file)]);
+    for (const file of files) expect([file, await kept(new URL(file, site).href)]).toEqual([file, /\.[0-9a-f]{10}[./]/.test(file) && !/\/preview\/|^browser.*\.txt$/.test(file)]);
     for (const file of ["app.0123456789.js", "assets/gone.0123456789.svg"]) {
       const answer = await request.get(new URL(file, site).href);
       expect([answer.status(), answer.headers()["cache-control"]]).toEqual([404, "no-store"]);

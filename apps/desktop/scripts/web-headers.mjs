@@ -4,7 +4,11 @@
 
 const FEATURES = ["camera", "display-capture", "geolocation", "microphone", "midi", "payment", "serial", "usb"];
 
-/** For good: `nsh package` names these files after what is in them and in all they import, so another content is another file. */
+/**
+ * For good: `nsh package` names these files after what is in them and in all they import, so another content is another file.
+ * The headers are kept with them, and a worker obeys the policy that came with its script: a changed policy
+ * reaches a worker only under a new name.
+ */
 const KEPT = { "! Cache-Control": "", "Cache-Control": "public, max-age=31536000, immutable" };
 
 /** What Cloudflare Pages answers for a file that is not there, beside `_headers`. Without it that would be the page itself, as if it were the file. */

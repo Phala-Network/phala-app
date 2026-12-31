@@ -113,7 +113,7 @@ function Ask(props: Page & { show: () => void }) {
           <MessageInput autoFocus label={t(conversation() ? "ask.more" : "ask.title")} value={question()} onChange={(text) => { question.set(text); refused.set(false); }} onSubmit={send} />
         </View>
         <If when={writing()} else={<IconButton primary label={t("composer.send")} icon={icons.arrowUp} disabled={!question().trim()} onPress={send} />}>
-          <IconButton label={t("composer.stop")} icon={icons.circleStop} disabled={reply()?.run.state === "cancelling"} onPress={() => store.engine.stop(chat())} />
+          <IconButton primary label={t("composer.stop")} icon={icons.stop} disabled={reply()?.run.state === "cancelling"} onPress={() => store.engine.stop(chat())} />
         </If>
       </View>
       <If when={refused()}>

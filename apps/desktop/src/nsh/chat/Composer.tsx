@@ -178,9 +178,10 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
+  /** Stop has the place of Send. Once something is written they stand side by side, and only Send is filled. */
   const sending = () => <>
     <If when={store.streaming() && !props.editing?.queued}>
-      <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); refocus(); }} />
+      <IconButton primary={!written()} label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.stop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); refocus(); }} />
     </If>
     <If when={!store.streaming() || written()}>
       <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />

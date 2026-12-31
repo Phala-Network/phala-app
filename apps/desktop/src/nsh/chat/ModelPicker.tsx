@@ -1,6 +1,7 @@
 import { cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, Popover } from "nsh/base";
-import { Icon, IconButton, icons, isPhone, ModelMark, Segmented, SheetFrame } from "../ui";
+import { currency, formatCompact } from "../../shared/lib/intl";
+import { CONTROL_TEXT, Icon, IconButton, icons, isPhone, ModelMark, Segmented, SheetFrame } from "../ui";
 import { t } from "./i18n";
 import { type ListedModel, listModels, modelName } from "./models";
 import type { ChatStore } from "./store";
@@ -139,7 +140,7 @@ export function ModelList(props: {
           {(shown) => <View class="-mr-2 opacity-0 focus-within:opacity-100"><IconButton ghost size="sm" icon={icons.info} label={t("models.details", { name: shown().model.name })} onPress={() => toggle(shown().model.id)} /></View>}
         </If>}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border px-4"
-        searchClass="h-(--touch) min-w-0 flex-1 text-sm text-foreground placeholder:text-muted-foreground"
+        searchClass={`h-(--touch) min-w-0 flex-1 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground`}
         listClass="max-h-100 min-h-0 shrink p-1.5"
         separator={false}
         groupClass="px-2.5 pt-3 pb-1 text-xs text-muted-foreground"
@@ -180,17 +181,14 @@ export function ModelList(props: {
   );
 }
 
-const count = (tokens: number) => new Intl.NumberFormat(t("language.tag"), { notation: "compact", maximumSignificantDigits: 2 }).format(tokens);
-const dollars = (price: number) => new Intl.NumberFormat(t("language.tag"), { style: "currency", currency: "USD", maximumFractionDigits: 6 }).format(price);
-
 function Facts(props: { of: ListedModel }) {
   const { model, about } = props.of;
   const facts = () => [
     { term: t("models.fullName"), value: model.fullName !== model.name && model.fullName },
     { term: t("models.maker"), value: model.maker },
     { term: t("models.reads"), value: t(model.acceptsImages ? "models.textAndImages" : "models.textOnly") },
-    { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: count(model.contextLength) }) },
-    { term: t("models.price"), value: model.price && t("models.priceValue", { input: dollars(model.price.input), output: dollars(model.price.output) }) },
+    { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: formatCompact(model.contextLength) }) },
+    { term: t("models.price"), value: model.price && t("models.priceValue", { input: currency(model.price.input), output: currency(model.price.output) }) },
   ];
   return (
     <View class="gap-3">

@@ -16,7 +16,7 @@ import { createUnsent } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
-import { createThinking } from "./thinking";
+import { createThinking, startThinking } from "./thinking";
 import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
@@ -92,11 +92,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const engine: ChatEngine = createChatEngine({
     transport: {
       ...options.transport,
-      async start(turn, signal) {
-        if (!turn.thinking || await thinking.canHave(turn.model, turn.thinking)) return options.transport.start(turn, signal);
-        notify(t("thinking.unset"), "neutral");
-        return options.transport.start({ ...turn, thinking: undefined }, signal);
-      },
+      start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "neutral")),
     },
     storage: options.storage,
     account: options.account,

@@ -3,7 +3,7 @@ import { expect, test } from "nsh/test";
 import { memoryValues } from "./engine/storage";
 import type { AssistantMessage, ChatModel, Conversation } from "./engine/types";
 import { chatModels, reasoningOf } from "./engine/wire";
-import { createThinking, thinkingLevels } from "./thinking";
+import { createThinking, startThinking, thinkingLevels } from "./thinking";
 
 const model = (reasoning?: unknown) => chatModels({ data: [{ id: "m", reasoning }] })[0]!;
 const names = (reasoning?: unknown) => thinkingLevels(model(reasoning)).map(({ value, name }) => `${value}=${name.replace("thinking.", "")}`);
@@ -61,4 +61,17 @@ test("a choice that cannot be checked is asked about again, and one the catalog 
   expect([await thinking.canHave("m", "none"), thinking.wanted(off, "m")]).toEqual([false, "none"]);
   offered.set(false);
   expect(thinking.wanted(off, "m")).toBe(undefined);
+});
+
+test("a reply without the chosen level says so once it has started, unless it was stopped before", async () => {
+  const told = async (level: string | undefined, can: boolean, withoutThinking = false, stopped = false) => {
+    let times = 0;
+    const abort = new AbortController();
+    const start = startThinking(async () => ({ startedAt: 0, created: true, withoutThinking }), async () => { if (stopped) abort.abort(); return can; }, () => { times++; });
+    await start({ id: "r", model: "m", messages: [], thinking: level }, abort.signal);
+    return times;
+  };
+  expect([await told("none", true), await told(undefined, false)]).toEqual([0, 0]);
+  expect([await told("none", false), await told("none", true, true)]).toEqual([1, 1]);
+  expect(await told("none", false, false, true)).toBe(0);
 });

@@ -1,7 +1,7 @@
 // How long a model can be told to think, in plain words for the catalog's.
 import { signal } from "nsh";
 import type { KeyValues } from "./engine/storage";
-import type { ChatModel, Conversation } from "./engine/types";
+import type { ChatModel, ChatTransport, Conversation } from "./engine/types";
 import type { TextKey } from "./i18n";
 
 export interface ThinkingLevel {
@@ -82,5 +82,15 @@ export function createThinking({ models, offered, ask, device }: ThinkingOptions
       last.update((all) => ({ ...all, [id]: level }));
       void device.setItem(KEY, JSON.stringify(last())).catch(() => {});
     },
+  };
+}
+
+/** Starts a turn with its level, or without one that cannot be had. The user is told so once it has started. */
+export function startThinking(start: ChatTransport["start"], canHave: (model: string, level: string) => Promise<boolean>, tell: () => void): ChatTransport["start"] {
+  return async (turn, signal) => {
+    const can = !turn.thinking || await canHave(turn.model, turn.thinking);
+    const started = await start(can ? turn : { ...turn, thinking: undefined }, signal);
+    if ((!can || started.withoutThinking) && !signal.aborted) tell();
+    return started;
   };
 }

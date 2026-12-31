@@ -425,6 +425,8 @@ interface StartedRun {
   startedAt: number;
   /** Whether this call made the run and stored its records. */
   created: boolean;
+  /** The service did not know the turn's level of thinking. The run has the model's default. */
+  withoutThinking?: boolean;
 }
 
 export interface RunEvent {

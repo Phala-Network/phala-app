@@ -75,7 +75,7 @@ export interface ServicePlatform {
   /** Its requests go out with the sign-in of this account alone, and else are refused here as `unauthorized`. */
   openChannel(origin: string, account: string): SealedChannel;
   cipher: RecordCipher;
-  /** Why nobody can go by what the receipt says: its signature, or the hardware and release behind the key. Nothing when one can. */
+  /** Why nobody can go by what the receipt says: its signature, or the hardware and release behind the key. Nothing when one can. Throws when that could not be found out now. */
   refuteReceipt(receipt: Receipt, gateway: GatewayReport): Promise<string | undefined>;
 }
 
@@ -138,8 +138,9 @@ export function channelError({ code, status, message }: { code?: unknown; status
       return new NotVerified(message, proof?.checks);
     case "refused":
       return status === 413 ? new ChatError("tooLarge", "The request is too large.") : new ChatError("network", message);
+    case "clock":
     case "date":
-      return new ChatError("network", "The clock of this device is wrong.");
+      return new ChatError("clock", message);
     case "unsupported-request":
       return new ChatError("invalidRequest", message);
     case "signed-out":

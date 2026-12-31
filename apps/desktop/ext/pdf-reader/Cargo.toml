@@ -3,7 +3,7 @@ name = "pdf-reader"
 version = "0.17.0"
 edition = "2021"
 publish = false
-description = "Reads the text of PDFs for the chat: a process of its own on the desktop, a module on phones"
+description = "Reads PDFs and shrinks pictures for the chat: a process of its own on the desktop, a module on phones"
 
 [workspace]
 
@@ -24,6 +24,8 @@ required-features = ["program"]
 [dependencies]
 # Without `legacy-crypto`, files encrypted before PDF 2.0 cannot be read, also those that open without a password.
 pdf_oxide = { version = "=0.3.82", default-features = false, features = ["legacy-crypto"] }
+# Which pdf_oxide needs too, there without GIF and WebP.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 nsh-core = { version = "=0.10.0", optional = true }
@@ -38,3 +40,9 @@ opt-level = "s"
 codegen-units = 1
 lto = true
 strip = true
+
+# Pictures wait for these.
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3

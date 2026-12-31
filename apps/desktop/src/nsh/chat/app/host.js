@@ -3,6 +3,7 @@
 export const createHost = (player) => {
   const microphone = createMicrophone(player);
   const voices = createVoices(player);
+  keepFieldInView();
   return {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
@@ -20,12 +21,49 @@ export const createHost = (player) => {
       if (name === "microphone.stop") return microphone.stop();
       if (name === "microphone.cancel") return microphone.cancel();
       if (name === "voices.languages") return voices.languages();
+      if (name === "voices.speed") return voices.setSpeed(value);
       if (name === "voices.speak") return voices.speak(value);
       if (name === "voices.stop") return voices.stop();
       throw new Error(`No host function ${name}`);
     },
   };
 };
+
+/**
+ * The app lays itself out above a keyboard. A phone's browser also moves the page to where the
+ * field was before that, and leaves it there: the head of a sheet is out of sight then. So the
+ * page goes back, and the field scrolls into the room that is left. React Aria does so for
+ * Safari in `usePreventScroll`.
+ */
+function keepFieldInView() {
+  const view = window.visualViewport;
+  if (!view) return;
+  let settled;
+  let touched = false;
+  /** Something changed while a finger was moving the page. */
+  let waits = false;
+  const settle = () => {
+    clearTimeout(settled);
+    settled = setTimeout(() => {
+      waits = touched;
+      const field = document.activeElement;
+      // Without a keyboard nothing is covered: only `innerHeight` is a whole number, so a zoomed page may differ a little. Whoever has zoomed in with two fingers moves the page alone.
+      if (touched || innerHeight - view.height < 2 || view.scale > 1.01 || !field?.matches("input, textarea, [contenteditable]")) return;
+      if (view.offsetTop) document.getElementById("app").scrollIntoView();
+      // The app hears of it first, and has the new room a frame later.
+      requestAnimationFrame(() => requestAnimationFrame(() => field.scrollIntoView({ block: "nearest" })));
+    }, 150);
+  };
+  view.addEventListener("resize", settle);
+  document.addEventListener("focusin", settle);
+  // The end of a touch is not told of a button that went away with the press, but `pointerup` is.
+  for (const type of ["touchstart", "touchend", "touchcancel", "pointerup"]) {
+    document.addEventListener(type, ({ touches }) => {
+      touched = touches?.length > 0;
+      if (waits && !touched) settle();
+    }, { capture: true, passive: true });
+  }
+}
 
 /**
  * Whether a model's page may run in the frame at this address without a way out. Of the
@@ -119,6 +157,9 @@ function createVoices(player) {
     return local().filter(({ lang }) => lang.toLowerCase().split(/[-_]/)[0] === language)
       .sort((a, b) => b.default - a.default || region(a) - region(b) || STANDARD.test(b.name) - STANDARD.test(a.name))[0];
   };
+  // Safari makes 2 the fastest its voices can, which is four times their speed: https://bugs.webkit.org/show_bug.cgi?id=258587
+  const rateOf = (speed) => speed > 1 && navigator.vendor.startsWith("Apple") ? 1 + (speed - 1) / 3 : speed;
+  let rate = 1;
   let turn = 0;
   // Chrome tells the end of an utterance only while something holds it.
   let current;
@@ -134,12 +175,13 @@ function createVoices(player) {
     const voice = voiceFor(language);
     if (!voice) return reject(new Error("unavailable"));
     current = Object.assign(new SpeechSynthesisUtterance(text), {
-      voice, lang: voice.lang, onend: resolve, onerror: ({ error }) => reject(new Error(error)),
+      voice, lang: voice.lang, rate, onend: resolve, onerror: ({ error }) => reject(new Error(error)),
     });
     synthesis.speak(current);
   });
   return {
     languages, stop,
+    setSpeed(speed) { rate = rateOf(speed); },
     async speak(utterances) {
       stop();
       const mine = turn;

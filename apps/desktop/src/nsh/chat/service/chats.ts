@@ -45,6 +45,9 @@ const allWaiting = async (values: ManyValues) => (await values.entriesOf(WAITING
 /** How many chats were deleted here, or put into the bin, and the service does not know it. */
 export const deletionsWaiting = async (copy: ManyValues): Promise<number> => (await allWaiting(copy)).filter(({ to }) => to !== "restore").length;
 
+/** What the user changed of a chat in the list and the service may not have, sealed with the chat's key. */
+const NOTED = "noted/";
+
 /** In place of a chat's id, all chats with all their records. */
 const ALL = "all";
 // Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
@@ -138,7 +141,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const forget = async (chat: string, from: ManyValues) => {
     touched.add(chat);
     keys.delete(chat);
-    for (const key of [cursorAt(chat), chatAt(chat), ...await from.keysOf(recordAt(chat), blobAt(chat))]) await from.removeItem(key);
+    for (const key of [cursorAt(chat), chatAt(chat), NOTED + chat, ...await from.keysOf(recordAt(chat), blobAt(chat))]) await from.removeItem(key);
   };
   const keptChat = async (chat: string, from: KeyValues = copy): Promise<Omit<WireChat, "id" | "deleted"> | undefined> => {
     const kept = await from.getItem(chatAt(chat));
@@ -218,7 +221,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const turn = (key: string) => own.includes(key) ? 2 : key.startsWith(cursorAt()) ? 0 : 1;
     for (const key of (await from.keys()).sort((one, other) => turn(one) - turn(other))) {
       // Nobody will tell of what was deleted before.
-      const waits = key.startsWith(WAITING) && await waitingOf(from, key.slice(WAITING.length)).then((note) => note && !note.done, () => false);
+      const waits = key.startsWith(NOTED) || key.startsWith(WAITING) && await waitingOf(from, key.slice(WAITING.length)).then((note) => note && !note.done, () => false);
       if (!waits) await from.removeItem(key);
     }
   };
@@ -429,6 +432,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     return { ...head, binnedUntil, deleteAt: timeOf(about.delete_at) };
   };
 
+  // --- Changes that the service does not have yet ---
+  /** No record has the revision 0, so a note never passes for one. */
+  const NOTE = 0;
+
   // --- Deletions ---
   /** What is written to a chat goes before its deletion. */
   const before = new Map<string, Promise<unknown>>();
@@ -596,6 +603,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await sync();
       return news();
     },
+    deliver: deliverAll,
     async records(chats, known = () => 0, here) {
       // Not with a request for each.
       const asked = chats.length === 1 ? chats[0] : ALL;
@@ -624,6 +632,38 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         return refused(chat, error);
       }
       await step((now) => keepAll(chat, [{ id, ...sealed }], now));
+    },
+    async note(chat, join) {
+      const at = NOTED + chat;
+      for (;;) {
+        const there = await copy.getItem(at);
+        const key = await knownKey(chat);
+        if (!key) return false;
+        const known = there === null ? undefined : await open(chat, chat, { revision: NOTE, ciphertext: there }).then(({ data }) => data, () => undefined);
+        const data = join(known);
+        const next = data === undefined ? undefined : (await seal(key, { chat, id: chat, revision: NOTE, data })).ciphertext;
+        const done = await step(async (now) => {
+          // Another tab noted something meanwhile, which is to be joined too.
+          if (await now.getItem(at) !== there) return undefined;
+          if (next === undefined) await now.removeItem(at);
+          else if (await keptChat(chat, now)) await now.setItem(at, next);
+          else return false;
+          return true;
+        });
+        if (done !== undefined) return done && !copy.unkept?.(at);
+      }
+    },
+    async noted(only) {
+      const found = await step(async (now) => {
+        const here = new Set(await chatsIn(now));
+        const all = (await now.entriesOf(NOTED + (only ?? ""))).map(([key, ciphertext]) => ({ chat: key.slice(NOTED.length), ciphertext }));
+        // Deleted while this device was away.
+        for (const { chat } of all) if (!here.has(chat)) await now.removeItem(NOTED + chat);
+        return all.filter(({ chat }) => here.has(chat));
+      });
+      const read = await Promise.all(found.map(({ chat, ciphertext }) =>
+        open(chat, chat, { revision: NOTE, ciphertext }).then(({ data }): [string, string][] => [[chat, data]], () => [])));
+      return new Map(read.flat());
     },
     async readBlob(chat, id) {
       const key = await knownKey(chat);

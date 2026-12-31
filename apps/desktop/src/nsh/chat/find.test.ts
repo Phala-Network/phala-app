@@ -1,7 +1,8 @@
 import { TextView } from "nsh/base";
 import { expect, test } from "nsh/test";
 import type { Message } from "./engine/types";
-import { asDocument, findMatches } from "./find";
+import { findMatches } from "./find";
+import { asDocument } from "./markdown-document";
 
 const user = (id: string, text: string): Message => ({ role: "user", id, parentId: null, createdAt: 1, parts: [{ type: "text", text }] });
 const reply = (id: string, text: string): Message => ({

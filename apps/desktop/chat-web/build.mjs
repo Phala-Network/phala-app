@@ -1,26 +1,32 @@
 // Builds what the web app needs beside its own code, into src/nsh/chat/service/web:
-// the ACI verifier with its sealed channel, and the encryption of chats as WebAssembly.
+// the ACI verifier with its sealed channel, and as WebAssembly the encryption of chats and
+// the colors of code, which run in a worker.
 //
 // The verifier's `acceptedReleases` is not on npm yet, so it is built from a fixed
 // commit with `verifier.patch`, which is proposed there. `verifier-transcript.patch`
 // adds what was checked to a result and to a refusal, for the protection view.
-// `verifier-padding.patch` hides how long a request is.
+// `verifier-padding.patch` hides how long a request is. `verifier-thread.patch` takes the
+// check of a report from outside, as it runs in a worker: report.js, and verifier.js for the page.
+// `verifier-collateral.patch` tells a machine whose certificates could not be fetched, or do not hold now, from one that is not genuine.
 // The TUF client that reads the signed list of releases comes from npm.
 // Without a lockfile there, the date fixes what npm installs.
 //
 // --test-root <file>: trusts the stand-in hardware described there ({"root", "pccs"})
 // in place of the vendor's. For tests only; the output says so in its first line.
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
 const REPOSITORY = "https://github.com/Dstack-TEE/private-ai-gateway";
 const COMMIT = "6a2e0fee6456c8134b7fb2bd7abe64722d97e4e7";
-const PATCHES = ["verifier.patch", "verifier-transcript.patch", "verifier-padding.patch"].map((name) => path.join(import.meta.dirname, name));
+const PATCHES = ["verifier.patch", "verifier-transcript.patch", "verifier-padding.patch", "verifier-thread.patch", "verifier-collateral.patch"].map((name) => path.join(import.meta.dirname, name));
 const TUF = "@freedomofpress/tuf-browser@0.3.0";
 const INSTALLED_BEFORE = "2026-12-29";
+/** The version whose rules, kinds of code and colors `chat-colors` and the app have. */
+const COLORS_OF = "0.10.0";
 
 const here = import.meta.dirname;
 const root = path.resolve(here, "..");
@@ -71,14 +77,20 @@ const trusting = ({ root: certificate, pccs }) => ({
 });
 
 const verifier = await source();
-for (const file of ["verifier.ts", "release-list.ts"]) await cp(path.join(here, file), path.join(verifier, file));
+const OWN = ["verifier.ts", "report-thread.ts", "release-list.ts", "hash.ts"];
+for (const file of OWN) await cp(path.join(here, file), path.join(verifier, file));
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
+const hardware = testRoot && JSON.parse(await readFile(testRoot, "utf8"));
+// What both are made of, so that neither takes a word from one of another build.
+const made = createHash("sha256");
+for (const file of ["built-from", ...OWN]) made.update(await readFile(path.join(verifier, file)));
+const BUILD = JSON.stringify(made.update(JSON.stringify(hardware) ?? "").digest("hex"));
 await build({
-  absWorkingDir: verifier, entryPoints: ["verifier.ts"], outfile: path.join(output, "verifier.js"),
+  absWorkingDir: verifier, entryPoints: { verifier: "verifier.ts", report: "report-thread.ts" }, outdir: output, define: { BUILD },
   bundle: true, format: "esm", minify: true, platform: "browser", target: "es2022", inject: ["./browser-shim.js"],
-  ...(testRoot && {
-    plugins: [trusting(JSON.parse(await readFile(testRoot, "utf8")))],
+  ...(hardware && {
+    plugins: [trusting(hardware)],
     banner: { js: "// FOR TESTS ONLY: trusts stand-in hardware." },
   }),
 });
@@ -88,4 +100,20 @@ await build({
 const records = path.join(root, ".nsh/records");
 await cp(path.join(records, "chat_records.js"), path.join(output, "records.js"));
 await cp(path.join(records, "chat_records_bg.wasm"), path.join(output, "records.wasm"));
+
+// The colors of code: the same with `chat-colors`, made small with
+// CARGO_PROFILE_RELEASE_OPT_LEVEL=z, into .nsh/colors.
+const nsh = await realpath(execFileSync("sh", ["-c", "command -v nsh"], { encoding: "utf8" }).trim());
+const version = execFileSync(nsh, ["--version"], { encoding: "utf8" }).split(" ")[1];
+if (version !== COLORS_OF) {
+  throw new Error(`The colors of code are made for NSH ${COLORS_OF}, and this is ${version}. Bring chat-colors (its syntect, kinds of code and LICENSES.txt), the colors in code-colors.ts and the names in code-language.ts to the new one.`);
+}
+const colors = path.join(root, ".nsh/colors");
+await build({
+  absWorkingDir: here, entryPoints: ["color-thread.ts"], outfile: path.join(output, "colors.js"),
+  bundle: true, format: "esm", minify: true, platform: "browser", target: "es2022",
+});
+await cp(path.join(colors, "chat_colors_bg.wasm"), path.join(output, "colors.wasm"));
+await cp(path.join(nsh, "../../runtime/web/nsh-syntaxes.bin"), path.join(output, "syntaxes.bin"));
+await cp(path.join(root, "chat-colors/LICENSES.txt"), path.join(output, "colors-licenses.txt"));
 console.log(output);

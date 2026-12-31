@@ -7,11 +7,12 @@ import { type Account, type AccountStore, createAccountStore } from "../account-
 import { SignInPage } from "../Account";
 import { ChatPage } from "../ChatPage";
 import { t } from "../i18n";
+import { downloadFile } from "../save-file";
 import type { AppearanceSetting } from "../SettingsSheet";
 import { type ChatHost, createChatStore } from "../store";
 import { askedChat, lastSelected, rememberSelected } from "../tab";
 import { VaultPage } from "../VaultPage";
-import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleShares, sampleStorage } from "./mock";
+import { clearDemo, type DemoState, failing, GONE, mockAccounts, MODELS, sampleShares, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
 import { samples } from "./samples";
 import { type SampleVaultState, sampleVault } from "./vault";
@@ -22,7 +23,7 @@ const LONG = "sample-house";
 
 const STATES: readonly DemoState[] = [
   "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "summarised", "tooLong",
-  "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long",
+  "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long", "unread", "unsaved",
 ];
 
 const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked", "failed", "tampered", "stopped"];
@@ -30,7 +31,7 @@ const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked", "failed", "t
 /** These show in a reply, so choosing one asks a question. */
 const IN_REPLY: readonly DemoState[] = ["outOfCredit", "summarised", "tooLong", "unverified", "cutOff", "lost"];
 /** These change what is stored, so the page starts over. */
-const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long"];
+const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long", "unread"];
 
 function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onVault?: (state: SampleVaultState) => void; onSignOut?: () => void; onRestart?: () => void }) {
   return (
@@ -69,7 +70,11 @@ function Chat(props: {
   show?: () => void;
   host: ChatHost;
 }) {
-  const storage = sampleStorage(props.account, props.state, Storage, Date.now());
+  const stored = sampleStorage(props.account, props.state, Storage, Date.now());
+  /** Fails while the state says so, else does what it should. */
+  const kept = <A extends unknown[], R>(write: (...args: A) => Promise<R>) => (...args: A): Promise<R> => props.state === "unsaved" ? failing() : write(...args);
+  const storage = { ...stored, write: kept(stored.write), writeBlob: kept(stored.writeBlob) };
+  const saveFile = props.host.saveFile ?? downloadFile;
   const transport = sampleService({
     state: () => props.state, storage: Storage, chats: storage,
     models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
@@ -80,12 +85,12 @@ function Chat(props: {
     device: Storage,
     transport,
     storage,
-    shares: sampleShares(),
+    shares: sampleShares(() => props.state),
     selected: lastSelected(),
     model: props.model,
     onModelChange: props.onModel,
     online: () => props.state !== "offline",
-    host: props.host,
+    host: { ...props.host, saveFile: saveFile && kept(async (...file: Parameters<typeof saveFile>) => saveFile(...file)) },
   });
   rememberSelected(store);
   if (!props.active) followAddress(store, asked);

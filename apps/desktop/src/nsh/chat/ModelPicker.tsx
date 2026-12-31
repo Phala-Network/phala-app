@@ -1,7 +1,7 @@
-import { announce, cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
+import { announce, cleanup, computed, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, HoverCard, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
-import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
+import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import type { ChatModel } from "./engine/types";
 import { asksForVariant, type ListedModel, listModels, modelName, plainName, remarksOn, rowOf } from "./models";
@@ -12,15 +12,14 @@ const WIDE = 720;
 /** The least height the list is of use in: the search, a few models and how long they think. */
 const LEAST = 300;
 
-export function ModelPicker(props: { store: ChatStore; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef }) {
-  const { store } = props;
-  const open = signal(false);
+export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void }) {
+  const { store, open } = props;
   /** The height beside the message box. */
   const room = signal<number | undefined>(undefined);
   const inSheet = signal(isPhone);
   const row = computed(() => rowOf(listModels(store.models()), store.model()));
   const uncensored = () => store.selectedModel()?.uncensored ? t("models.uncensored") : undefined;
-  const label = () => store.models().length ? modelName(store.models(), store.model()) : t(store.channel().state === "verifying" || store.listing() ? "models.loading" : "models.none");
+  const label = () => store.models().length ? modelName(store.models(), store.model(), store.selected().names) : t(store.channel().state === "verifying" || store.listing() ? "models.loading" : "models.none");
   /** Said only when it is not the usual one. */
   const thinking = () => {
     const level = store.thinking()?.levels.find(({ value }) => value === store.thinking()?.chosen);
@@ -36,6 +35,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
     inSheet.set(Math.max(above, below) < LEAST);
     open.set(true);
   };
+  props.onReady?.(() => void show(true));
   const button = (onPress?: () => void) => (
     <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
       class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
@@ -52,7 +52,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
       <Icon source={icons.chevronDown} size={14} muted />
     </View>
   );
-  const list = (beside: boolean) => <ModelList store={store} beside={beside} variant={<If when={row()?.uncensored}>
+  const list = (beside: boolean) => <ModelList store={store} beside={beside} room={inSheet() ? undefined : room()} variant={<If when={row()?.uncensored}>
     {(variant) => <Uncensored on={store.model() === variant().id} explained={inSheet()} onToggle={(on) => store.chooseModel(on ? variant().id : row()!.model.id)} />}
   </If>} foot={<Thinking store={store} explained={inSheet()} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
   const sheet = <If when={open() && inSheet()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>;
@@ -117,6 +117,8 @@ export function ModelList(props: {
   images?: boolean;
   /** Has room for the details in a card beside the row that a pointer or the keys rest on. Without it, and for a finger, they open in the row, by a button there, or by one at the search for the keyboard. */
   beside?: boolean;
+  /** The height it has, if not that of a sheet. */
+  room?: number;
   /** One press is the whole choice, so nothing is chosen yet that a switch could change: the one here leaves the uncensored models alone in the list. */
   once?: boolean;
   /** Below the list: the switch for the variant of the chosen one, */
@@ -164,7 +166,14 @@ export function ModelList(props: {
       if (shown) announce([choiceOf(shown).fullName, ...factsOf(choiceOf(shown)).map(({ term, value }) => `${term}: ${value}`)].join(". "));
     }, about() ? 0 : 400);
   };
+  /** The search, the list and what is below it then scroll as one. */
+  const low = () => isLow(props.room);
+  /** Under the head of a sheet. The same elements stay when a keyboard comes, or the search would lose the focus. */
+  const most = () => low() ? undefined : props.room ?? windowSize().height * 0.88 - 72;
+  /** The name has the line to itself, and what is said of the model stands below it. */
+  const stacked = () => Math.min(windowSize().width, 352) / fontScale() < 240;
   return (
+    <Scroll class="min-h-0 shrink" classList={{ grow: low() && !props.room }} keyboardShouldPersistTaps="handled" contentStyle={{ maxHeight: most() }}>
     <View class="min-h-0 shrink" onTouchStart={() => { rests = false; about.set(undefined); }} onMouseMove={({ pointerType }) => { rests = pointerType !== "touch"; }}>
       <Command
         ref={(list) => { const id = current(); if (id) list.highlight(id); }}
@@ -192,7 +201,7 @@ export function ModelList(props: {
         </If>}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border px-4"
         searchClass={`h-(--touch) min-w-0 flex-1 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground`}
-        listClass="max-h-80 min-h-0 shrink p-1"
+        listClass={low() ? "shrink-0 p-1" : "max-h-80 min-h-0 shrink p-1"}
         separator={false}
         groupClass="px-3 pt-2 pb-1 text-xs text-muted-foreground"
         // The highlight follows the pointer and the keys, so there is one.
@@ -202,17 +211,17 @@ export function ModelList(props: {
           const choice = () => item() && choiceOf(item()!);
           const note = () => choice() && remarksOn(choice()!).note;
           /** Below the name, where it would break the name of the chosen model in two. */
-          const below = () => note() === "models.uncensored" && windowSize().width < 480;
+          const below = () => stacked() || (note() === "models.uncensored" && windowSize().width < 480);
           return (
             <View class="min-w-0 flex-1 gap-1">
               <View class="w-full min-w-0 flex-row items-center gap-2">
                 <ModelMark id={entry.id} />
                 <View class="min-w-0 flex-1">
-                  <View class="flex-row items-center gap-2">
+                  <View classList={{ "flex-row items-center gap-2": !stacked(), "items-start gap-1": stacked() }}>
                     <Text class="min-w-0 shrink text-sm text-foreground">{item() && plainName(item()!.model)}</Text>
                     <TeeMark />
                   </View>
-                  <If when={below()}><Text class="text-xs leading-4 text-muted-foreground">{t("models.uncensored")}</Text></If>
+                  <If when={below() ? note() : undefined}>{(short) => <Text class="text-xs leading-4 text-muted-foreground">{t(short())}</Text>}</If>
                 </View>
                 <If when={below() ? undefined : note()}>{(short) => <Text class="shrink-0 text-xs text-muted-foreground">{t(short())}</Text>}</If>
                 <If when={choice()?.id === chosen()}><Icon source={icons.check} /></If>
@@ -246,6 +255,7 @@ export function ModelList(props: {
       </If>
       {props.foot}
     </View>
+    </Scroll>
   );
 }
 

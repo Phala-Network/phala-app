@@ -26,11 +26,13 @@ function report(step: string, result: Record<string, unknown> = {}) {
 const failure = (error: unknown) => error instanceof Error
   ? { error: error instanceof ChatError ? error.kind : error.name, message: error.message } : { error: String(error) };
 
-async function attempt(step: string, work: () => Promise<Record<string, unknown>>) {
+/** A phone cuts the connections of an app it suspends. Like Chat, this asks again, but only once. */
+async function attempt(step: string, work: () => Promise<Record<string, unknown>>, again = false): Promise<boolean> {
   try {
     report(step, { ok: true, ...await work() });
     return true;
   } catch (error) {
+    if (!again && failure(error).error === "network") return attempt(step, work, true);
     report(step, { ok: false, ...failure(error) });
     return false;
   }
@@ -146,7 +148,7 @@ async function files() {
   await attempt("badName", async () => { await shareFile("../private.md", "private words"); return {}; });
   for (const step of ["closed", "shared"]) {
     report("sharing", { file: step });
-    await attempt(step, async () => { await shareFile("private 计划.md", "# private words"); return {}; });
+    await attempt(step, async () => ({ certain: await shareFile("private 计划.md", "# private words") }));
   }
 }
 

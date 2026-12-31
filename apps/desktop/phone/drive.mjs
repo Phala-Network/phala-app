@@ -26,6 +26,15 @@ async function toList() {
   await press(/^Open sidebar/);
   await see("Search chats");
 }
+/** Presses a setting once it is between the bars of the sheet. A simulator takes seconds for each look at so long a sheet. */
+async function pressSetting(label) {
+  const { height } = phone.nodes()[0];
+  await until(async () => {
+    const setting = find(label);
+    return setting && setting.y < height * 0.75 || void await phone.scroll();
+  }, `no setting ${label} in sight`, 120);
+  await press(label);
+}
 const failures = [];
 /** One failure does not hide the others: the app starts again for the next test. */
 async function test(name, work) {
@@ -61,6 +70,37 @@ await test("starts with a new chat, light and dark", async () => {
   phone.dark(false);
 });
 
+// Before any test types.
+await test("landscape", async () => {
+  await toList();
+  await press("Why the orders query is slow");
+  try {
+    phone.landscape(true);
+    await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
+    await see("Message");
+    await shot("landscape");
+    if (platform === "ios") {
+      // On its side AXe touches other places, so the field gets its touch upright.
+      phone.landscape(false);
+      await sleep(2000);
+      await press("Message");
+      phone.landscape(true);
+      await sleep(2000);
+    } else await press("Message");
+    await shot("landscape-keyboard");
+    const top = await until(() => phone.keyboardTop(), () => `no keyboard in ${JSON.stringify(phone.nodes().filter(({ label }, index) => index === 0 || label.length === 1))}`);
+    // Text typed by a test counts as a hardware keyboard on iPhone, which hides this one.
+    for (const draft of platform === "ios" ? ["empty"] : ["empty", "filled"]) {
+      if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
+      const send = await see("Send");
+      await shot(`landscape-keyboard-${draft}`);
+      assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
+    }
+  } finally {
+    phone.landscape(false);
+  }
+});
+
 await test("the keyboard leaves the message in sight, and a reply arrives", async () => {
   await press("Message");
   const top = await until(() => phone.keyboardTop(), "no keyboard");
@@ -92,16 +132,46 @@ await test("the list is a side menu, and its menu moves a chat to the bin and ba
   await shot("list-dark");
   phone.dark(false);
   await sleep(1000);
-  await hold(CHAT);
+  const binned = "The quadratic formula";
+  await hold(binned);
   await shot("chat-menu");
+  if (platform === "android") {
+    // The row is no longer lit.
+    phone.back();
+    await shot("chat-menu-closed");
+    await hold(binned);
+  }
   await press("Move to the bin");
   // At once: the offer goes away after a few seconds, which a picture can take.
   await press("Undo");
-  await see(CHAT);
+  await see(binned);
   await hold("Action items from Monday's meeting");
   await press("Move to the bin");
   await see("Undo");
   await shot("undo");
+});
+
+await test("what the side menu opens is there once the menu has gone", async () => {
+  const row = (label) => async () => { await hold("Tip calculator"); await press(label); };
+  for (const [name, open, shown] of [
+    ["search", () => press("Search chats"), "Recent"],
+    ["project", () => press("New project"), "Create"],
+    ["project-pressed-twice", () => phone.pressTwice("New project"), "Create"],
+    ["move", row("Move to project"), "Cancel"],
+    ["share", row(/^Share/), "Share a copy of this chat"],
+  ]) {
+    phone.kill();
+    phone.launch();
+    await see("Demo", 60);
+    await toList();
+    await open();
+    await see(shown);
+    // iOS ended the app only after the sheet was seen, when the menu had slid out.
+    await sleep(3000);
+    assert(find(shown), `${name} is gone again`);
+    phone.assertHealthy();
+    await shot(`from-menu-${name}`);
+  }
 });
 
 await test("a chat opens from the list, and is exported through the share sheet", async () => {
@@ -114,6 +184,8 @@ await test("a chat opens from the list, and is exported through the share sheet"
   await press("Export");
   await until(() => phone.sharing(), "no share sheet");
   await shot("share-sheet");
+  // The iPhone's log has the name of the file.
+  if (platform === "ios") assert.match(phone.exports().join(), /\/Phala chat \d{4}-\d\d-\d\d\.md$/);
   await phone.closeShare();
   await until(() => phone.exports().length === 0, "the export is left");
 });
@@ -129,22 +201,25 @@ await test("what a reply made opens over the chat", async () => {
     await shot(`preview-${name.split(" ").at(-1).toLowerCase()}`);
     await press("Source");
     await shot(`source-${name.split(" ").at(-1).toLowerCase()}`);
-    phone.back();
+    if (platform === "ios") await press("Close");
+    else phone.back();
     await until(() => !find("Source"), "the preview stays open");
   }
-  // Its page is in the reply above.
+  // Its page is in the reply above. An iPhone also tells of what is out of sight.
   const { width, height } = phone.nodes()[0];
-  for (let turn = 0; turn < 6 && !find("Open Tip calculator"); turn++) {
+  await until(async () => {
+    const card = find("Open Tip calculator");
+    if (card && card.y > height * 0.2 && card.y < height * 0.75) return true;
     phone.drag(width / 2, height * 0.35, height * 0.75);
     await sleep(1000);
-  }
+  }, "no page in sight", 90);
   await press("Open Tip calculator");
   await see("This page has scripts. They stay off here, so parts of it may not work.");
   await sleep(3000);
   await shot("preview-page");
 });
 
-await test("the sheets for protection and settings", async () => {
+await test("the sheet for protection, and the page of the settings with the system's way back", async () => {
   await press(/^Encrypted\. About this conversation/);
   await shot("protection");
   phone.dark(true);
@@ -158,16 +233,67 @@ await test("the sheets for protection and settings", async () => {
   await shot("account-menu");
   await press("Settings");
   await shot("settings");
+  // A notice with a button of its own.
+  await press("Billing");
+  await see("Dismiss");
+  await shot("settings-notice");
+  await press("Dismiss");
+  await until(() => !find("Dismiss"), "the notice stays");
+  phone.back();
+  await until(() => !find("Custom instructions") && find("Message"), "the settings stay");
+  // It would be the system's own screen if that had left the app.
+  await see("Demo");
+});
+
+await test("a list opens over the settings", async () => {
+  await toList();
+  await press(/^Account: /);
+  await press("Settings");
+  await see("Custom instructions");
+  phone.dark(true);
+  await shot("settings-dark");
+  phone.dark(false);
+  await pressSetting("Open: What is remembered");
+  await see(/^(Close|Done)$/);
+  await shot("settings-list");
+  phone.dark(true);
+  await shot("settings-list-dark");
+  phone.dark(false);
+});
+
+await test("each button of the top bar reacts to a touch", async () => {
+  const silent = [];
+  for (const [name, button, shown] of [
+    ["demo", "Demo", /^Demo with sample replies/],
+    ["lock", /About this conversation's encryption$/, "How your chat is protected"],
+    ["temporary", "Start a temporary chat", /^This chat is never saved/],
+    ["options", `Options for ${CHAT}`, "Export"],
+  ]) {
+    phone.kill();
+    phone.launch();
+    await see("Demo", 60);
+    if (name === "options") {
+      await toList();
+      await press(CHAT);
+    }
+    // The page may still move as the app starts.
+    await sleep(1000);
+    const { x, y, width, height } = await see(button);
+    await press(button);
+    await shot(`top-bar-${name}`);
+    if (find(shown)) continue;
+    await press(button);
+    await sleep(2000);
+    silent.push({ name, x, y, width, height, second: Boolean(find(shown)) });
+  }
+  assert.deepEqual(silent, []);
 });
 
 await test("a picture is attached from the phone's own picker", async () => {
   await phone.addPhoto(path.resolve(import.meta.dirname, "../src-tauri/icons/icon.png"));
   await press("Add");
   await press("Add images");
-  await see(phone.photo);
-  await shot("photo-picker");
-  await press(phone.photo);
-  await press(/^(Add|Done|Add \(1\))$/);
+  await phone.choosePhoto(() => shot("photo-picker"));
   await see(/^Remove /);
   await shot("picture-attached");
 });
@@ -175,7 +301,8 @@ await test("a picture is attached from the phone's own picker", async () => {
 if (platform === "ios") {
   await test("a reply is read aloud until it is stopped", async () => {
     await toList();
-    await press(CHAT);
+    // Its reply takes longer to read than the steps below.
+    await press("Why the orders query is slow");
     await press("Read aloud");
     await see("Stop reading");
     await sleep(3000);
@@ -232,15 +359,13 @@ if (platform === "ios") {
     await press("Export");
     await until(() => phone.sharing(), "no share sheet");
     await phone.shareTo("Phala Test");
-    await see("Ready in Phala");
     await shot("shared-to-phala");
     assert.deepEqual(phone.sharedSealed(CHAT), { items: 1, readable: 0 });
-    await press("OK");
+    await phone.endShare();
     phone.openPage("https://example.com/");
-    await phone.sharePage();
+    await phone.sharePage(shot);
     await phone.shareTo("Phala Test");
-    await see("Ready in Phala");
-    await press("OK");
+    await phone.endShare();
     phone.launch();
     await see(/^Remove .*\.md$/, 60);
     await until(() => phone.nodes().some(({ value }) => value.includes("https://example.com/")), "the link did not arrive");
@@ -277,7 +402,25 @@ if (platform === "ios") {
     await shot("shared-files");
     await until(() => phone.shared().length === 0, "the system's copies are left");
   });
+
+  await test("a shared file that a killed run did not read is deleted at the next start", async () => {
+    phone.kill();
+    phone.leaveShared();
+    assert.equal(phone.shared().length, 1);
+    phone.launch();
+    await until(() => phone.shared().length === 0, "the system's copy is left");
+  });
 }
+
+// Text typed by a test hides the iPhone's keyboard.
+if (platform === "android") await test("a long message in a new chat leaves Send above the keyboard", async () => {
+  await press("Message");
+  phone.type("A long message that goes on and on, ".repeat(8));
+  const top = await until(() => phone.keyboardTop(), "no keyboard");
+  await shot("long-message-keyboard");
+  const send = await see("Send");
+  assert.ok(send.y + send.height <= top, JSON.stringify({ send, top }));
+});
 
 await test("large text", async () => {
   phone.largeText(true);
@@ -288,25 +431,6 @@ await test("large text", async () => {
 });
 phone.largeText(false);
 
-await test("landscape", async () => {
-  // A chat with no draft: other tests leave one in the new chat.
-  await toList();
-  await press("Why the orders query is slow");
-  phone.landscape(true);
-  await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
-  await see("Message");
-  await shot("landscape");
-  await press("Message");
-  const top = await until(() => phone.keyboardTop(), "no keyboard");
-  for (const draft of ["empty", "filled"]) {
-    if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
-    const send = await see("Send");
-    await shot(`landscape-keyboard-${draft}`);
-    assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
-  }
-});
-phone.landscape(false);
-
 await test("the app locks, and shows nothing of the chats until it is opened", async () => {
   phone.setUpLock();
   await toList();
@@ -315,13 +439,25 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await press(/^Account: /);
   await press("Settings");
   await see("Custom instructions");
-  await phone.scroll();
+  await pressSetting("Off");
   await shot("settings-lock");
-  await press("Off");
   await press("After 1 min away");
   await sleep(3000);
   await phone.authenticate();
-  await sleep(2000);
+  await until(() => find("After 1 min away") && !find("Off"), "the lock is not on", 60);
+  phone.background();
+  // Longer than the lock waits.
+  await sleep(65_000);
+  phone.launch();
+  await sleep(4000);
+  await phone.refuse();
+  await see("Phala is locked");
+  assert.deepEqual(phone.nodes().filter(({ label }) => /^(Settings|Custom instructions|Message)$/.test(label)), []);
+  await shot("locked-over-settings");
+  await press("Unlock");
+  await sleep(3000);
+  await phone.authenticate();
+  await see("Message");
   phone.background();
   await sleep(1500);
   phone.appSwitcher();
@@ -337,6 +473,13 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await sleep(3000);
   await phone.authenticate();
   await see("Message");
+  await toList();
+  await press(/^Account: /);
+  await press("Settings");
+  await see("Custom instructions");
+  await pressSetting("After 1 min away");
+  await press("Off");
+  await until(() => !find("After 1 min away"), "the lock stays on");
 });
 phone.removeLock();
 

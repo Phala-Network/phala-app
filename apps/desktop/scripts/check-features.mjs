@@ -2,7 +2,7 @@
 // listed in features.json. The source map of a bundle names every module in it.
 // "desktop" is also the web UI that the desktop app's service hosts.
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -13,7 +13,7 @@ const nsh = process.env.NSH_BIN || "nsh";
 const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/(contracts(\.generated)?|lib\/intl)\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
-  : /^(src\/nsh\/chat|node_modules\/(pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
+  : /^(src\/nsh\/chat|node_modules\/(katex|pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
 const STAGED = /^\.nsh\/(chat|phone|share)\//;
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 
@@ -21,6 +21,10 @@ execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: 
 const sample = path.join(root, ".nsh/share.json");
 await writeFile(sample, JSON.stringify({ services: ["https://chat.example.com"] }));
 execFileSync(process.execPath, ["scripts/stage-share.mjs", sample], { cwd: root, stdio: "ignore" });
+// What chat-web/build.mjs makes for the page, which only takes their addresses.
+const made = path.join(root, ".nsh/share/src/nsh/chat/service/web");
+await mkdir(made, { recursive: true });
+for (const name of ["colors.js", "colors.wasm", "colors-licenses.txt", "syntaxes.bin"]) await writeFile(path.join(made, name), "");
 const failures = [];
 const { entry: released } = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 if (released !== targets.desktop.entry) failures.push(`releases build ${released}, not the entry checked here`);

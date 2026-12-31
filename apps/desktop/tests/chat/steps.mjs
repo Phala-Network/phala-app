@@ -68,7 +68,10 @@ export async function unlock(page, code, opens = true) {
 
 export async function useModel(page, name) {
   await page.getByRole("button", { name: /^Model: / }).click();
-  await page.getByRole("option", { name }).click();
+  const model = page.getByRole("option", { name });
+  // A click that itself scrolls a list that still slides in sends Firefox no event at all, and says it worked.
+  await model.scrollIntoViewIfNeeded();
+  await model.click();
 }
 
 export async function send(page, text) {

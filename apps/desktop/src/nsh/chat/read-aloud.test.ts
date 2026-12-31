@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
 import type { AssistantMessage } from "./engine/types";
+import { lockAfter, readingSpeed } from "./preferences";
 import { createReadAloud, type Utterance, type Voices } from "./read-aloud";
 import { utterancesOf } from "./utterances";
 
@@ -26,15 +27,17 @@ test("each language has its own voice, and a Chinese one also says the English w
 
 const reply = (id: string, text: string) => ({ id, role: "assistant", status: "done", parts: [{ type: "text", text }] }) as unknown as AssistantMessage;
 
-function device(tags: string[]) {
+function device(tags: string[], away?: () => boolean) {
   const spoken: { utterances: readonly Utterance[]; signal: AbortSignal; end: () => void; fail: () => void }[] = [];
+  const speeds: number[] = [];
   let change = (_tags: readonly string[]) => {};
   const voices: Voices = {
     watch(listener) { change = listener; listener(tags); return () => {}; },
+    setSpeed: (speed) => { speeds.push(speed); },
     speak: (utterances, stopped) => new Promise((resolve, reject) => spoken.push({ utterances, signal: stopped, end: resolve, fail: () => reject(new Error("no sound")) })),
   };
   let failures = 0;
-  return { aloud: createReadAloud(voices, () => { failures++; }), spoken, change: (next: string[]) => change(next), failures: () => failures };
+  return { aloud: createReadAloud(voices, () => { failures++; }, away), spoken, speeds, change: (next: string[]) => change(next), failures: () => failures };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -70,3 +73,27 @@ test("one reply is read at a time, until its end, a second press, or until it is
   await settle();
   expect([aloud.isReading("a"), failures()]).toEqual([false, 1]);
 });
+
+test("a change of speed reaches the voices while they read, and does not begin the reply again", async () => {
+  const { aloud, spoken, speeds } = device(["en-US"]);
+  aloud.start(reply("a", "Hello"), () => true);
+  readingSpeed.set("1.5");
+  await settle();
+  expect([speeds, spoken.length, aloud.isReading("a")]).toEqual([[1, 1.5], 1, true]);
+  readingSpeed.set("1");
+});
+
+for (const [lock, goesOn] of [["off", true], ["60", false]] as const) {
+  test(`with the app's lock ${lock === "off" ? "off, reading goes on" : "on, reading stops at once"} when the phone is locked`, async () => {
+    lockAfter.set(lock);
+    const away = signal(false);
+    const { aloud, spoken } = device(["en-US"], away);
+    aloud.start(reply("a", "Hello"), () => true);
+    await settle();
+    expect(aloud.isReading("a")).toBe(true);
+    away.set(true);
+    await settle();
+    expect([aloud.isReading("a"), spoken[0]!.signal.aborted]).toEqual([goesOn, !goesOn]);
+    lockAfter.set("off");
+  });
+}

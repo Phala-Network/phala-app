@@ -3,9 +3,10 @@ import { expect, test } from "nsh/test";
 import { type ChatStorage, type ManyValues, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
 import { idleService } from "../engine/fake-service";
-import { recordsOf } from "../engine/stored";
-import { ChatError } from "../engine/types";
-import { type Bytes, randomBytes, toBase64, utf8 } from "./bytes";
+import { deleteDate } from "../engine/auto-delete";
+import { decode, encode, recordsOf } from "../engine/stored";
+import { ChatError, type Conversation } from "../engine/types";
+import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { deletionsWaiting, vaultChats } from "./chats";
 import { holdKey, newAccountKey, wrapChatKey } from "./keys";
 import { createService, type VaultService } from "./service";
@@ -338,7 +339,7 @@ test("while a copy that is too old is replaced, no chat looks deleted or without
 async function devices(chats: number[]) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
   let seq = 0;
-  const rows = new Map<string, { id: string; seq: number; deleted: boolean; binned_until?: string; wrapped_key?: string; key_version: number }>();
+  const rows = new Map<string, { id: string; seq: number; deleted: boolean; binned_until?: string; delete_at?: string | null; wrapped_key?: string; key_version: number }>();
   const records = new Map<string, { id: string; chat_id: string; revision: number; ciphertext: string; seq: number }>();
   const say = (chat: number, n: number, revision: number, data: string) => void records.set(id(n), { id: id(n), chat_id: id(chat), revision, ciphertext: toBase64(utf8(data)), seq: ++seq });
   for (const chat of chats) {
@@ -349,6 +350,11 @@ async function devices(chats: number[]) {
   const asked: string[] = [];
   const act = async (method: string, path: string, body?: Uint8Array): Promise<[number, object]> => {
     const [, , , chat, part, record] = path.split("?")[0]!.split("/");
+    if (chat === "delete-at") {
+      const { chats: dates } = JSON.parse(new TextDecoder().decode(body)) as { chats: { id: string; delete_at: string | null }[] };
+      for (const date of dates) rows.set(date.id, { ...rows.get(date.id)!, ...date, seq: ++seq });
+      return [200, { chats: dates }];
+    }
     const row = rows.get(chat ?? "");
     if (method !== "GET") asked.push(`${method} ${path}`);
     if (method === "GET") {
@@ -368,6 +374,8 @@ async function devices(chats: number[]) {
     if (!row || row.deleted) return method === "DELETE" && !part ? [200, {}] : [404, { error: { kind: "notFound", message: "Gone." } }];
     if (part === "records") {
       const { revision, ciphertext } = JSON.parse(new TextDecoder().decode(body)) as { revision: number; ciphertext: string };
+      const current = records.get(record!);
+      if (revision !== (current?.revision ?? 0) + 1) return [409, { error: { kind: "conflict", message: "Not the next." }, current }];
       records.set(record!, { id: record!, chat_id: chat!, revision, ciphertext, seq: ++seq });
       return [200, {}];
     }
@@ -375,7 +383,7 @@ async function devices(chats: number[]) {
     else if (Boolean(row.binned_until) !== (method === "PUT")) rows.set(row.id, { ...row, seq: ++seq, binned_until: method === "PUT" ? "2027-01-30T00:00:00Z" : undefined });
     return [200, rows.get(row.id)!];
   };
-  const connection: { up: boolean; answer?: (method: string, path: string) => Promise<void> | void } = { up: true };
+  const connection: { up: boolean; /** Nothing arrives, and nobody is told so. */ hangs?: boolean; answer?: (method: string, path: string) => Promise<void> | void } = { up: true };
   /** With no copy given, a device of its own, which is always online. */
   const tab = (copy?: SharedValues) => {
     const platform = {
@@ -383,6 +391,7 @@ async function devices(chats: number[]) {
         confirm: async () => {},
         async send({ method, path, body }) {
           if (copy && !connection.up) throw new Unanswered();
+          if (copy && connection.hangs) return new Promise(() => {});
           const [status, value] = await act(method, path, body);
           if (copy) await connection.answer?.(method, path);
           return { status, body: new Response(JSON.stringify(value)).body! };
@@ -398,6 +407,10 @@ async function devices(chats: number[]) {
 }
 const shown = async (chats: ReturnType<typeof vaultChats>) => (await chats.heads()).map(({ chat, binnedUntil }) => `${Number(chat.slice(-12))}${binnedUntil ? " in the bin" : ""}`).sort();
 const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+const aChat = (chat: number, about: Partial<Conversation> = {}): Conversation => ({
+  id: id(chat), title: `About ${chat}`, createdAt: 1, updatedAt: 1, chosen: {}, ...about,
+  messages: [{ role: "user", id: id(chat + 1), parentId: null, createdAt: 1, parts: [{ type: "text", text: "Hello" }] }],
+});
 
 test("what is deleted without a connection is gone here at once and after a restart, and at the service once it can be asked", async () => {
   const { tab, rows, asked, connection } = await devices([10, 20, 30]);
@@ -425,6 +438,23 @@ test("what is deleted without a connection is gone here at once and after a rest
   await pause();
   expect([asked, rows.get(id(10))!.deleted, Boolean(rows.get(id(20))!.binned_until)]).toEqual([[`DELETE /v1/chats/${id(10)}`, `PUT /v1/chats/${id(20)}/bin`], true, true]);
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
+});
+
+test("what was deleted without a connection is sent while a question for changes still waits", async () => {
+  const { tab, asked, connection } = await devices([10]);
+  const here = tab(sharedCopy(memoryValues(), async () => {}));
+  await here.heads();
+  connection.answer = (method) => method === "GET" ? new Promise(() => {}) : undefined;
+  void here.changes!();
+  await pause();
+  connection.up = false;
+  await here.remove(id(10));
+  await pause();
+  asked.length = 0;
+  connection.up = true;
+  await here.deliver!();
+  await pause();
+  expect(asked).toEqual([`DELETE /v1/chats/${id(10)}`]);
 });
 
 /** As a browser's database: the work is called at once, and what it reads and writes waits for the steps before it. `full`: there is no room. */
@@ -574,10 +604,7 @@ test("a chat is taken out of the bin, and while its answer is late or lost all e
   const found = await Promise.all([false, true].flatMap((lost) => Object.entries(presses).map(async ([name, press]) => {
     const { tab, rows, records, connection } = await devices([]);
     const elsewhere = tab();
-    for (const chat of [10, 20, 30, 40]) for (const record of recordsOf({
-      id: id(chat), title: `About ${chat}`, createdAt: 1, updatedAt: 1, chosen: {},
-      messages: [{ role: "user", id: id(chat + 1), parentId: null, createdAt: 1, parts: [{ type: "text", text: "Hello" }] }],
-    })) await elsewhere.write(record);
+    for (const chat of [10, 20, 30, 40]) for (const record of recordsOf(aChat(chat))) await elsewhere.write(record);
     await elsewhere.bin(id(10));
     await pause();
     const copy = sharedCopy(memoryValues(), async () => {});
@@ -801,4 +828,260 @@ test("in an app, a chat deleted for good right after it went into the bin is del
     return rows.get(id(10))!.deleted;
   }));
   expect(deleted).toEqual(deleted.map(() => true));
+});
+
+test("what is changed in the list holds after a restart, though the service had not answered, beside what another device changed", async () => {
+  const changes = {
+    renamed: [(engine) => engine.rename(id(10), "Mine"), { title: "Mine", renamed: true, pinned: true }],
+    unpinned: [(engine) => engine.pin(id(10), false), { title: "About 10" }],
+    archived: [(engine) => engine.archive(id(10), true), { title: "About 10", archived: true }],
+    moved: [(engine) => engine.setProject(id(10), id(90)), { title: "About 10", pinned: true, project: id(90) }],
+  } satisfies Record<string, [(engine: ReturnType<typeof createChatEngine>) => void, object]>;
+  const seen = ({ title, renamed, pinned, archived, project }: Partial<Conversation>) => JSON.parse(JSON.stringify({ title, renamed, pinned, archived, project }));
+  // The app ends while the answer is late, or there is no connection.
+  for (const late of [true, false]) for (const [change, expected] of Object.values(changes)) {
+    const { tab, records, connection } = await devices([]);
+    const elsewhere = tab();
+    for (const record of recordsOf(aChat(10, { pinned: true }))) await elsewhere.write(record);
+    const values = memoryValues();
+    const copy = sharedCopy(values, async () => {});
+    const open = async () => {
+      const engine = createChatEngine({ transport: idleService(), storage: tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+      await Promise.all([engine.load(), engine.verify()]);
+      return engine;
+    };
+    const chat = (engine: ReturnType<typeof createChatEngine>) => engine.state().conversations.find((one) => one.id === id(10))!;
+    const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext)));
+    const first = await open();
+    connection.hangs = late;
+    connection.up = late;
+    change(first);
+    await pause();
+    // It waits here, and nobody is told that it is lost.
+    expect(first.state().history.unsaved).toBe(undefined);
+    first.dispose();
+    expect(stored().title).toBe("About 10");
+
+    connection.up = false;
+    connection.hangs = false;
+    const second = await open();
+    expect(seen(chat(second))).toEqual(expected);
+    // Meanwhile another device searches the web in this chat.
+    const { revision, ciphertext } = records.get(id(10))!;
+    await elsewhere.write({ chat: id(10), id: id(10), revision: revision + 1, data: encode({ ...decode<Conversation>(fromUtf8(fromBase64(ciphertext))), search: true }) });
+    connection.up = true;
+    for (let tries = 0; tries < 100 && (await values.keysOf("noted/")).length; tries++) await pause();
+    await second.saved();
+    expect([seen(stored()), stored().search]).toEqual([expected, true]);
+    expect([seen(chat(second)), await values.keysOf("noted/")]).toEqual([expected, []]);
+    second.dispose();
+  }
+});
+
+test("without room on the device a change in the list that is not stored is not called saved", async () => {
+  const { tab, connection } = await devices([]);
+  const elsewhere = tab();
+  for (const record of recordsOf(aChat(10))) await elsewhere.write(record);
+  const state = { full: false };
+  const copy = roomy(database(memoryValues(), state), () => {}, "cursor/");
+  const engine = createChatEngine({ transport: idleService(), storage: tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+  await Promise.all([engine.load(), engine.verify()]);
+  state.full = true;
+  connection.up = false;
+  engine.rename(id(10), "Mine");
+  await engine.saved();
+  expect(engine.state().history.unsaved).toBe(true);
+  connection.up = true;
+  for (let tries = 0; tries < 100 && engine.state().history.unsaved; tries++) await pause();
+  expect(engine.state().history.unsaved).toBe(undefined);
+  engine.dispose();
+});
+
+test("a note of a chat that was deleted for good goes with it", async () => {
+  const { tab, connection } = await devices([]);
+  const elsewhere = tab();
+  for (const record of recordsOf(aChat(10))) await elsewhere.write(record);
+  const values = memoryValues();
+  const here = tab(sharedCopy(values, async () => {}));
+  await here.heads();
+  connection.up = false;
+  expect(await here.note!(id(10), () => "note")).toBe(true);
+  await elsewhere.remove(id(10));
+  await pause();
+  connection.up = true;
+  await here.heads();
+  expect([await values.keysOf("noted/"), (await here.noted!()).size]).toEqual([[], 0]);
+});
+
+test("what two tabs changed of a chat holds, though both end before the service has it, and what one stored does not take the other's away", async () => {
+  const { tab, records, connection } = await devices([]);
+  const elsewhere = tab();
+  for (const record of recordsOf(aChat(10))) await elsewhere.write(record);
+  const values = memoryValues();
+  const copy = sharedCopy(values, () => new Promise((resolve) => setTimeout(resolve, 1)));
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    return engine;
+  };
+  const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext)));
+  const [one, other] = [await open(), await open()];
+  connection.up = false;
+  // At the same moment, so that each joins what the other notes.
+  one.rename(id(10), "Of one");
+  other.pin(id(10), true);
+  await pause();
+  one.rename(id(10), "Of one, again");
+  await pause();
+  other.setProject(id(10), id(90));
+  await pause();
+  one.setProject(id(10), id(91));
+  await pause();
+  expect([one.waits(), other.waits()]).toEqual([true, true]);
+  one.dispose();
+  other.dispose();
+  // A page that is closed sends nothing more.
+  await Promise.all([one.saved(), other.saved()]);
+  const next = await open();
+  // Of the same field the later one.
+  expect(next.state().conversations.find((chat) => chat.id === id(10))).toMatchObject({ title: "Of one, again", pinned: true, project: id(91) });
+  connection.up = true;
+  for (let tries = 0; tries < 100 && next.waits(); tries++) await pause();
+  expect(stored()).toMatchObject({ title: "Of one, again", pinned: true, project: id(91) });
+  expect(await values.keysOf("noted/")).toEqual([]);
+  next.dispose();
+
+  // One tab ends with its note while the other goes on and has its own stored.
+  const [ends, goesOn] = [await open(), await open()];
+  connection.up = false;
+  ends.rename(id(10), "Of the one that ended");
+  await pause();
+  ends.dispose();
+  await ends.saved();
+  goesOn.pin(id(10), false);
+  await pause();
+  connection.up = true;
+  for (let tries = 0; tries < 100 && goesOn.waits(); tries++) await pause();
+  expect(stored().pinned).toBe(undefined);
+  goesOn.dispose();
+  const last = await open();
+  for (let tries = 0; tries < 100 && last.waits(); tries++) await pause();
+  expect([stored().title, stored().pinned, await values.keysOf("noted/")]).toEqual(["Of the one that ended", undefined, []]);
+  last.dispose();
+});
+
+/** A chat on a device whose tabs share a copy, each with an engine of its own that can be cut off alone. */
+async function sharedChat(about: Partial<Conversation> = {}) {
+  const { tab, records } = await devices([]);
+  const elsewhere = tab();
+  for (const record of recordsOf(aChat(10, about))) await elsewhere.write(record);
+  const copy = sharedCopy(memoryValues(), async () => {});
+  const open = async () => {
+    const storage = tab(copy);
+    const own = { up: true };
+    const engine = createChatEngine({
+      transport: idleService(), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {},
+      storage: {
+        ...storage, write: async (record) => { if (!own.up) throw new Unanswered(); return storage.write(record); },
+        heads: async (here) => { if (!own.up && !here) throw new Unanswered(); return storage.heads(here); },
+        changes: async () => { if (!own.up) throw new Unanswered(); return storage.changes!(); },
+      },
+    });
+    await Promise.all([engine.load(), engine.verify()]);
+    const chat = () => engine.state().conversations.find((one) => one.id === id(10))!;
+    return { engine, own, chat };
+  };
+  const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext)));
+  /** Another device uses the chat. */
+  const elsewhereChange = async (change: Partial<Conversation>) => {
+    await elsewhere.write({ chat: id(10), id: id(10), revision: records.get(id(10))!.revision + 1, data: encode({ ...stored(), ...change }) });
+  };
+  return { open, stored, copy, elsewhereChange };
+}
+
+test("of two names from two tabs the newer one holds, whichever tab reaches the service first", async () => {
+  for (const newerFirst of [true, false]) {
+    const { open, stored, copy } = await sharedChat();
+    const one = await open();
+    one.own.up = false;
+    one.engine.rename(id(10), "Older");
+    await pause();
+    // It takes over what waits, before the other one is renamed again.
+    const other = await open();
+    other.own.up = false;
+    expect(other.chat().title).toBe("Older");
+    await pause();
+    one.engine.rename(id(10), "Newer");
+    await pause();
+    const [first, second] = newerFirst ? [one, other] : [other, one];
+    first.own.up = true;
+    for (let tries = 0; tries < 100 && first.engine.waits(); tries++) await pause();
+    second.own.up = true;
+    for (let tries = 0; tries < 100 && second.engine.waits(); tries++) await pause();
+    await pause();
+    expect([newerFirst, stored().title, one.chat().title, other.chat().title, await copy.keysOf("noted/")]).toEqual([newerFirst, "Newer", "Newer", "Newer", []]);
+    one.engine.dispose();
+    other.engine.dispose();
+  }
+});
+
+test("a note never takes back when a chat was last used, nor when it is to be deleted", async () => {
+  const DAY = 24 * 60 * 60_000;
+  const { open, stored, copy, elsewhereChange } = await sharedChat({ createdAt: Date.now() - 60 * DAY, updatedAt: Date.now() - 60 * DAY });
+  const here = await open();
+  here.own.up = false;
+  // What is sent without a connection moves the time here.
+  here.engine.select(id(10));
+  await pause();
+  here.engine.send({ text: "Never arrives" }, "m");
+  here.engine.pin(id(10), true);
+  await pause();
+  here.engine.dispose();
+  const noted = decode<object>(fromUtf8(fromBase64((await copy.entriesOf("noted/"))[0]![1])));
+  expect(Object.keys(noted)).toEqual(["pinned"]);
+
+  const used = Date.now() + 40 * DAY;
+  await elsewhereChange({ updatedAt: used });
+  const again = await open();
+  for (let tries = 0; tries < 100 && again.engine.waits(); tries++) await pause();
+  expect([stored().pinned, stored().updatedAt, again.chat().updatedAt]).toEqual([true, used, used]);
+  await again.engine.setAutoDelete(30);
+  await pause();
+  expect(again.chat().deleteAt).toBe(deleteDate({ updatedAt: used }, 30, Date.now())!);
+  again.engine.dispose();
+});
+
+test("a pin leaves the mark of a reply that another device just started in the open chat", async () => {
+  const { open, stored, copy, elsewhereChange } = await sharedChat();
+  const here = await open();
+  here.engine.select(id(10));
+  await pause();
+  expect(here.chat().body).toBe(undefined);
+  here.own.up = false;
+  here.engine.pin(id(10), true);
+  await elsewhereChange({ unfinished: true } as Partial<Conversation>);
+  here.own.up = true;
+  for (let tries = 0; tries < 100 && here.engine.waits(); tries++) await pause();
+  await pause();
+  const { pinned, unfinished } = stored() as Conversation & { unfinished?: boolean };
+  expect([pinned, unfinished, await copy.keysOf("noted/")]).toEqual([true, true, []]);
+  here.engine.dispose();
+});
+
+test("the note of a newer version is left as it is", async () => {
+  const { open, copy } = await sharedChat();
+  const first = await open();
+  first.own.up = false;
+  first.engine.pin(id(10), true);
+  await pause();
+  first.engine.dispose();
+  const [[key]] = await copy.entriesOf("noted/") as [[string, string]];
+  const newer = toBase64(utf8(JSON.stringify({ version: 99, value: { other: 1 } })));
+  await copy.setItem(key, newer);
+  const next = await open();
+  next.engine.rename(id(10), "Mine");
+  await next.engine.saved();
+  await pause();
+  expect([await copy.getItem(key), next.chat().title]).toEqual([newer, "Mine"]);
+  next.engine.dispose();
 });

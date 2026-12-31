@@ -16,6 +16,7 @@ import { incoming, shareFile } from "./src/phone/files";
 const host: ChatHost = {
   openDevice: openNativeDevice(deviceValues(ChatValues)), incoming, saveFile: shareFile, copySecret: PhoneClipboard.copySecret, lock: PhoneLock, speech: nativeSpeech(Microphone, LocalSpeech), voices: nativeVoices(LocalVoices),
   readPdf: pdfReader((file, room) => PdfReader.read(file, room)),
+  shrinkPicture: (file, side) => PdfReader.shrink(file, side),
   takePhoto: await Camera.available() ? async (options) => (await Camera.takePhoto(options))?.file : undefined,
 };
 const { model } = await readChoices();

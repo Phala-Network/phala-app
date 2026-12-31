@@ -1,6 +1,7 @@
 // Every Lucide icon the app draws, in one registry: the renderer's pages, its
 // Settings and the sidebar. Exported from `lucide-react` (`renderToStaticMarkup`)
 // and tinted by `Icon`, so their stroke color does not matter. License: `./icons/LICENSE`.
+import { Image, platform } from "nsh";
 import arrowDown from "./icons/arrow-down.svg";
 import archive from "./icons/archive.svg";
 import archiveRestore from "./icons/archive-restore.svg";
@@ -169,3 +170,8 @@ export const icons = {
 
 /** An icon of `icons`: the module an `.svg` import gives. */
 export type IconSource = typeof icons.x;
+
+/** On the web each icon is a file, downloaded when it is first shown. This gets the others ahead, one by one, so that none is missing without a connection. */
+export async function fetchIcons() {
+  if (platform.os === "web") for (const icon of Object.values(icons)) await Image.prefetch(icon).catch(() => {});
+}

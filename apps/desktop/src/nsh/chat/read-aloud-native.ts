@@ -4,6 +4,7 @@ import type { Voices } from "./read-aloud";
 
 export interface LocalVoices {
   languages: () => Promise<string[]>;
+  setSpeed: (speed: number) => void;
   speak: (utterances: string) => Promise<void>;
   stop: () => void;
 }
@@ -17,6 +18,7 @@ export const nativeVoices = (local: LocalVoices): Voices => ({
     });
     return () => { stopped = true; };
   },
+  setSpeed: (speed) => local.setSpeed(speed),
   speak(utterances, signal) {
     if (signal.aborted) return Promise.resolve();
     return new Promise((resolve, reject) => {

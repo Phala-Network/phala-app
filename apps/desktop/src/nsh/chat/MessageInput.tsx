@@ -5,8 +5,8 @@ import { SEND_KEYS } from "./shortcuts";
 
 const LINE = 24;
 
-/** The field a message is written in. It grows with it, up to `maxLines`. */
-export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPaste" | "testID"> & {
+/** The field a message, or another text that Enter ends, is written in. It grows with it, up to `maxLines`. */
+export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "maxLength" | "onPaste" | "testID"> & {
   /** Says what it is for. */
   label: string;
   /** Stands in it while it is empty, in place of `label`. */
@@ -36,6 +36,7 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPa
       accessibilityLabel={props.label}
       placeholder={props.placeholder ?? props.label}
       value={props.value}
+      maxLength={props.maxLength}
       onChange={({ value }) => props.onChange(value)}
       submitBehavior={enterSends() ? "submit" : "newline"}
       onSubmit={() => props.onSubmit()}

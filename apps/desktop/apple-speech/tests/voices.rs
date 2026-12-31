@@ -25,7 +25,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 async fn reads_aloud() {
-    use apple_speech::voices::{languages, speak, stop};
+    use apple_speech::voices::{languages, set_speed, speak, stop};
     use std::time::{Duration, Instant};
     use tokio::time::{sleep, timeout};
 
@@ -40,6 +40,19 @@ async fn reads_aloud() {
     let whole = started.elapsed();
     println!("read in {whole:?}");
     assert!(whole > Duration::from_secs(1), "{whole:?}");
+
+    let sentences = r#"[{"text":"The weather is nice today, and it will be nice tomorrow, too. We go to the sea in the morning and come back late.","language":"en"}]"#;
+    let mut times = Vec::new();
+    for speed in [1.0, 2.0, 0.75] {
+        set_speed(speed);
+        let started = Instant::now();
+        timeout(limit, speak(sentences)).await.unwrap().unwrap();
+        times.push(started.elapsed().as_secs_f32());
+    }
+    println!("read at 1, 2 and 0.75 in {times:?}");
+    assert!((1.5..2.6).contains(&(times[0] / times[1])), "{times:?}");
+    assert!((0.6..0.95).contains(&(times[0] / times[2])), "{times:?}");
+    set_speed(1.0);
 
     let long = format!(
         r#"[{{"text":"{}","language":"en"}}]"#,

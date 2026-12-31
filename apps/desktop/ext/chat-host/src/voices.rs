@@ -17,6 +17,14 @@ impl LocalVoices {
         Vec::new()
     }
 
+    /// A multiple of the voices' own speed, from the next utterance on.
+    pub fn set_speed(speed: f64) {
+        #[cfg(target_vendor = "apple")]
+        apple_speech::voices::set_speed(speed as f32);
+        #[cfg(not(target_vendor = "apple"))]
+        let _ = speed;
+    }
+
     /// Reads a JSON list of `Utterance`, until its end or `stop`.
     pub async fn speak(utterances: String) -> Result<(), String> {
         #[cfg(target_vendor = "apple")]

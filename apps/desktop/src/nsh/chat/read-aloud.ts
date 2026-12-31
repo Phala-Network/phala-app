@@ -1,8 +1,9 @@
 // Reads a reply aloud: one at a time, for the whole app.
-import { cleanup, effect, signal, untracked } from "nsh";
+import { cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import { sourcesOf, textOf } from "./engine/tree";
 import type { AssistantMessage } from "./engine/types";
 import { t } from "./i18n";
+import { lockAfter, readingSpeed } from "./preferences";
 import { mainLanguage, utterancesOf } from "./utterances";
 
 /** What is said with one voice. */
@@ -25,6 +26,8 @@ export interface Voices {
    * None: an empty list. Returns how to stop.
    */
   watch: (change: (languages: readonly string[]) => void) => () => void;
+  /** A multiple of the voice's own speed, 1 until it is set. It holds from the next utterance on. */
+  setSpeed: (speed: number) => void;
   /**
    * Says the utterances one after another, each with a voice for its language:
    * the one the user set in the system for it, else the one for the user's region,
@@ -45,7 +48,7 @@ const primary = (tag: string) => tag.toLowerCase().split(/[-_]/)[0]!;
 
 export type ReadAloud = ReturnType<typeof createReadAloud>;
 
-export function createReadAloud(voices: Voices | undefined, failed: () => void) {
+export function createReadAloud(voices: Voices | undefined, failed: () => void, away = () => lifecycle() === "background") {
   const languages = signal<ReadonlySet<string>>(new Set());
   /** The reply being read, and whether it is still in front of the user. */
   const current = signal<{ id: string; shown: (id: string) => boolean } | undefined>(undefined);
@@ -55,14 +58,21 @@ export function createReadAloud(voices: Voices | undefined, failed: () => void) 
     current.set(undefined);
   };
   if (voices) cleanup(voices.watch((tags) => languages.set(new Set(tags.map(primary)))));
+  if (voices) effect(() => voices.setSpeed(Number(readingSpeed.value())));
   cleanup(stop);
   effect(() => {
     const now = current();
-    if (now && !now.shown(now.id)) untracked(stop);
+    // Without the app's lock it goes on with the screen off. Who turned that on wants nobody to hear their chats.
+    const locked = lockAfter.value() !== "off" && away();
+    if (now && (locked || !now.shown(now.id))) untracked(stop);
   });
 
   return {
+    /** Whether there is a voice at all. */
+    offered: () => languages().size > 0,
     isReading: (id: string) => current()?.id === id,
+    /** Whether one of these is being read. */
+    isReadingIn: (messages: readonly { id: string }[]) => messages.some(({ id }) => current()?.id === id),
     /** Whether there is a voice for most of the reply. */
     available: (message: AssistantMessage) => languages().has(mainLanguage(textOf(message))),
     stop,

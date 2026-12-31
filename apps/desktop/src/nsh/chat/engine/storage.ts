@@ -67,6 +67,8 @@ export interface ChatStorage {
    * writes does not have it.
    */
   changes?(): Promise<HeadChange[]>;
+  /** Sends what was deleted or restored without a connection. `changes` does too, but one that waits already would do it late. */
+  deliver?(): Promise<void>;
   /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. */
   records(chats: readonly string[], known?: (id: string) => number, here?: boolean): Promise<ChatRecord[]>;
   /**
@@ -81,6 +83,15 @@ export interface ChatStorage {
    * the one before it, and `ChatError` with `busy` for a reply the service still writes.
    */
   write(record: ChatRecord): Promise<void>;
+  /**
+   * Notes on this device what is to change in the record that describes a chat, so that `noted` still
+   * has it if the app ends before `write` is done. `join` makes the note from the one there, which may
+   * be another tab's, and may be called again. Tells whether it stays when the app ends. Storage that
+   * only this app writes does not have it.
+   */
+  note?(chat: string, join: (noted: string | undefined) => string | undefined): Promise<boolean>;
+  /** What is noted, by chat: of all, or of this one. */
+  noted?(chat?: string): Promise<ReadonlyMap<string, string>>;
   /** An image or the text of a project's file, kept apart from what names it and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;

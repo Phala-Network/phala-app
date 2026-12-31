@@ -3,8 +3,11 @@ import { effect, host } from "nsh";
 import { Button, icons } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { Chat } from "../Chat";
+import { setCodeColors } from "../code-colors";
+import { workerColors } from "../code-colors-web";
 import { deviceTrouble, openDevice, releaseValues, vaultDevice } from "../device-web";
 import { readPdf } from "../documents/pdf-web";
+import { shrinkPicture } from "../picture-web";
 import { passkeysOf } from "../service/passkey";
 import type { ReleaseList, Releases } from "../service/channel";
 import { webPlatform, webReleases } from "../service/platform-web";
@@ -27,9 +30,10 @@ export async function startWeb({ addresses, releases, signIn }: ServiceConfig) {
   const page = new URL(String(await host.call("page.address")));
   const accounts = webSignIn(signIn, page, openDevice("sign-in"));
   const setup = {
-    addresses, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, speech, voices },
+    addresses, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, shrinkPicture, speech, voices },
     passkeys: passkeysOf(page.hostname),
   };
+  setCodeColors(workerColors);
   await start((appearance) => {
     effect(() => { if (deviceTrouble() === "full") notify(t("device.full"), "danger"); });
     return (

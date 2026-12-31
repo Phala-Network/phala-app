@@ -8,6 +8,7 @@ export const voices: Voices = {
     void host.call<string[]>("voices.languages").then(change, () => {});
     return stop;
   },
+  setSpeed: (speed) => host.post("voices.speed", speed),
   speak: (utterances, signal) => new Promise((resolve, reject) => {
     if (signal.aborted) return resolve();
     // Not every browser says when a voice was stopped.

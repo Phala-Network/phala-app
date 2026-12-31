@@ -29,6 +29,7 @@ mod runs;
 mod search;
 mod server;
 mod shares;
+mod sizes;
 mod store;
 mod title;
 mod transcription;

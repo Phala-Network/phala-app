@@ -48,7 +48,7 @@ So nothing limits a person as such, and need not: made-up secrets are as many as
 Four rules stand behind the table:
 
 1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others. The one exception is Postgres's own: transactions that tell the instances of a change commit one after another.
-2. Every byte is counted from its arrival until it is released: up to 64 KiB of a request or an answer as part of its connection, more in a budget. Not counted are the copies made while an answer is written out, at most one for each connection to the database.
+2. Every byte is counted from its arrival until it is released: up to 64 KiB of a request or an answer as part of its connection, more in a budget. Not counted are the copies made while an answer is written out, at most one for each connection to the database, and one for each thread while an answer is filled up (§2).
 3. What is not expected is refused.
 4. A limit counts for what the request itself proves, never for what the database says of it. Only the 20 starts a minute and the searches of a day are counted in the database, which can refuse service anyway (§7).
 
@@ -118,6 +118,30 @@ Together an instance takes at most about 6 GiB of memory (§6). What these limit
 - Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, vault (`account`), chat, record and revision.
 
 The service holds chat key, credential and text in memory until the reply and receipt are saved, then zeroizes its buffers; library copies may linger. No swap or core dumps.
+
+**Sizes and times.** A seal hides the text, not its size. If each word of a reply travels on its own, its size shows the length of the word and its time the rhythm of the model. From that alone [one attack](https://arxiv.org/abs/2403.09751) reconstructed 27% of an assistant's answers, and [another](https://arxiv.org/abs/2511.03675) recognised topics. So sizes and times are made even (`sizes.rs`):
+
+| What | How | Size |
+| --- | --- | --- |
+| Request | The client adds zero bytes after the Binary HTTP message (RFC 9292 §3.8). The service takes requests without them too | The next step |
+| JSON answer, errors included | Spaces after the JSON | The next step |
+| Status and header fields of an answer | A field `padding`, which nobody reads. An answer without content is filled to the total of a small one with content | A multiple of 256 bytes |
+| Blob | Zeros after it and its size in `content-size`, if the client asks with `accept-padding: ?1` | The next step |
+| Events of a run | One piece every 100 ms while somebody follows, with all events since the last one, or none. A comment fills it | 1 KiB, or a multiple |
+
+Steps are 4, 8, 16, 32 and 64 KiB; above, those of [Padmé](https://petsymposium.org/popets/2019/popets-2019-0056.php), at most 3.2% more. `fixtures/sizes.json` has samples for every client. Content is filled inside its own piece, not by the header, because the seal closes status, fields and each piece of content one by one and shows the length of each. Fixed sizes rather than random ones, which average out over many messages.
+
+Measured with 200 streams at once, each of 50 words a second for 30 s, against a stream that sends each word at once:
+
+| | Each word at once | Every 100 ms |
+| --- | --- | --- |
+| Bytes on the wire, each stream | 5.1 KB/s | 10.5 KB/s, whatever the model does |
+| Delay that the service adds | 0.5 ms on average, 5 at most | 51 ms on average, 103 at most |
+| Processor time for all 200 streams, without the runs themselves | 4.2 s, 13% of a core | 1.6 s, 5% of a core |
+
+What stays visible: that somebody chats, when and how often; how long a reply takes; the step of a request, which grows with the chat; whether an answer has content, to whoever sees the pieces of the seal. Above about 110 words a second a piece needs a second KiB. **The way from the service to the gateway is not evened out:** there the words still come one by one, over TLS.
+
+A relay (RFC 9458) between client and service could hide the user's network address from the service and its host. It would not hide the account, which the sealed credential names, nor sizes and times. There is none, and no setting for one.
 
 **A shared chat** is a copy that the user's device makes, sealed under a key of its own (§5). The link is `<share page>/#1<secret>`: 32 random bytes in base64url. HKDF-SHA256 of the secret, without salt, gives with the label `phala-chat share id v1` the copy's id, 16 bytes in the form of a random UUID, and with `phala-chat share key v1` its key. The key seals this one copy, so AES-256-GCM with a random nonce of 12 bytes does, which every browser has: `version (1 byte, 1) || nonce || output`, with the associated data `{"share":"<id>","v":1}`. What is sealed: the length of the JSON (4 bytes, big-endian), the JSON, and the pictures it names, one after another. The JSON has `version`, `title`, `sharedAt`, `expiresAt` and `messages`, each with `role`, `model`, `text`, `attachments` and `sources` (`share/copy.ts` of the client). The service keeps the secret too, sealed with the chat's key as a blob whose id is the copy's, so that the user's other devices can show the link again. *It never gets the secret itself, nor the key.*
 
@@ -243,7 +267,7 @@ We review `tuf-browser` ourselves before launch.
 | Party | Sees |
 | --- | --- |
 | Operator, database | §4 columns, sizes, times; can delete, withhold or roll back |
-| Cloud host, network | Addresses, timing, sizes. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
+| Cloud host, network | Addresses, when somebody is connected, sizes in steps (§2). Between service and gateway, the size and time of each piece of a reply. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
 | Whoever has the link to a shared chat | That copy, until the link ends; whatever they saved of it for good |
 | Phala or RedPill account service | Credential, account, sign-in checks |
 | Gateway and model hardware | Text of the current request. The operator chooses the machines, among the listed releases |
@@ -261,6 +285,7 @@ We review `tuf-browser` ourselves before launch.
 
 Remaining risks:
 
+- **Sizes and times:** steps and a steady stream make it harder to guess what a chat is about from outside; they do not prevent it. Whoever watches the network at the service still sees the rhythm of a reply on its way from the gateway, and can match it by time with a user's connection.
 - **Web search** gives words of a chat to a company outside verified hardware. Nothing technical binds what it keeps; only a contract does (zero retention). Queries sent close together may show that they come from one person. A malicious page can shape the answer and the next query.
 - **Readers of shared chats** do not check the hardware, and their requests are not sealed. That is given up on purpose: the page stays small, and what travels is ciphertext. The servers in front of the service learn which copy is opened, by which address and when; they learn neither the key nor a word. They could also withhold a copy, but not change one: the page refuses what the link's key does not open. What a reader sees says nothing about whether the sharer changed the text first, and the page says so.
 - **The share page** is served by us, like the web app: a malicious one could send the key in the link away. It holds no key of an account.

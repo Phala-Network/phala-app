@@ -1,22 +1,19 @@
 //! The API inside the sealed channel (`openapi.yaml`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::{
     Json, Router,
-    body::Bytes,
+    body::{self, Bytes},
     extract::{
         DefaultBodyLimit, FromRequest, FromRequestParts, MatchedPath, Path, Query, Request, State,
     },
-    http::{HeaderMap, Method, StatusCode, header, request::Parts},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
-    response::{
-        IntoResponse, Response, Sse,
-        sse::{self, KeepAlive},
-    },
+    response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -26,6 +23,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -48,13 +46,20 @@ use crate::store::{
     NewVault, RECORD_LIMIT, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
-use crate::{App, now_ms};
+use crate::{App, now_ms, sizes};
 
 /// The largest request: a run with images.
 pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
 /// Everything but a run and a blob.
 const SMALL_REQUEST_LIMIT: usize = 4 * 1024 * 1024;
 const WAIT_LIMIT: u64 = 50;
+/// How often a follower of a run is sent a piece, whatever has happened.
+const TICK: Duration = Duration::from_millis(100);
+/// A piece with so many bytes of events is sent, and the next one at once.
+const PIECE: usize = 64 * 1024;
+/// A client that asks for it (`?1`) gets zeros after a blob, and the blob's size.
+const ACCEPT_PADDING: HeaderName = HeaderName::from_static("accept-padding");
+const CONTENT_SIZE: HeaderName = HeaderName::from_static("content-size");
 /// What one request may set or erase.
 const DELETE_DATES: usize = 1000;
 const ERASED_MESSAGES: usize = 1000;
@@ -739,15 +744,17 @@ async fn read_blob(
     State(app): State<App>,
     member: Member,
     Params((chat, blob)): Params<(Uuid, Uuid)>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    let room = |bytes| member.asker.make_room(&app, bytes);
+    let padded = headers.get(ACCEPT_PADDING).is_some_and(|yes| yes == "?1");
+    let sent = |bytes| if padded { sizes::bucket(bytes) } else { bytes };
+    let room = |bytes| member.asker.make_room(&app, sent(bytes));
     let requests = &app.database.requests;
-    let ciphertext = store::read_blob(requests, member.vault.id, chat, blob, room).await?;
-    Ok((
-        [(header::CONTENT_TYPE, "application/octet-stream")],
-        ciphertext,
-    )
-        .into_response())
+    let mut content = store::read_blob(requests, member.vault.id, chat, blob, room).await?;
+    let size = padded.then_some([(CONTENT_SIZE, content.len())]);
+    content.resize(sent(content.len()), 0);
+    let content_type = [(header::CONTENT_TYPE, "application/octet-stream")];
+    Ok((content_type, size, content).into_response())
 }
 
 async fn delete_blob(
@@ -889,9 +896,8 @@ async fn follow_run(
     }
     if let Some(active) = app.registry.get_as(&member.owner, key)? {
         let follower = app.registry.follow(&active)?;
-        return Ok(Sse::new(events(active, follower, query.after))
-            .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
-            .into_response());
+        let events = events(active, follower, query.after);
+        return Ok(event_stream(body::Body::from_stream(events)));
     }
     let run = store::find_run(&app.database.requests, member.vault.id, id)
         .await?
@@ -901,60 +907,75 @@ async fn follow_run(
     };
     let revision = store::reply_revision(&app.database.requests, member.vault.id, &run).await?;
     let error = run.error.map(ErrorKind::from_name);
-    let end = sse_event(&RunEvent {
+    let end = event_text(&RunEvent {
         cursor: query.after + 1,
         at: now_ms(),
         event: end_event(state, error.map(Into::into), revision),
     });
-    Ok(Sse::new(futures_util::stream::iter([end])).into_response())
+    Ok(event_stream(sizes::fill_events(end).into()))
+}
+
+fn event_stream(body: body::Body) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, answer::EVENTS),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+    ];
+    (headers, body).into_response()
 }
 
 fn events(
     run: Arc<ActiveRun>,
     follower: Follower,
     after: usize,
-) -> impl Stream<Item = Result<sse::Event, Infallible>> {
+) -> impl Stream<Item = Result<Bytes, Infallible>> {
     async_stream::stream! {
         let _follower = follower;
-        let mut log = run.log.subscribe();
+        let mut opening = VecDeque::from(run.log.borrow().open(after));
         let mut cursor = after;
-        let opening = log.borrow_and_update().open(after);
-        for event in opening {
-            // The reader may have been slow, and the chat deleted since.
-            if log.borrow().gone() {
-                break;
-            }
-            cursor = event.cursor;
-            yield sse_event(&event);
-        }
+        let mut clock = tokio::time::interval(TICK);
+        clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            let next = log.borrow_and_update().next(cursor);
-            match next {
-                Step::Event(event) => {
-                    cursor = event.cursor;
-                    yield sse_event(&event);
-                }
-                Step::Wait => {
-                    if log.changed().await.is_err() {
-                        return;
+            clock.tick().await;
+            let mut piece = Vec::new();
+            let over = loop {
+                let next = {
+                    let log = run.log.borrow();
+                    // The reader may have been slow, and the chat deleted since.
+                    match opening.pop_front().filter(|_| !log.gone()) {
+                        Some(event) => Step::Event(event),
+                        None => log.next(cursor),
+                    }
+                };
+                match next {
+                    Step::Event(event) => {
+                        cursor = event.cursor;
+                        piece.extend(event_text(&event));
+                        if piece.len() >= PIECE {
+                            yield Ok(sizes::fill_events(std::mem::take(&mut piece)));
+                        }
+                    }
+                    Step::Wait => break false,
+                    Step::Lost | Step::Over => break true,
+                    Step::Gone => {
+                        let event = end_event(EndState::Stopped, None, None);
+                        let cursor = cursor + 1;
+                        piece.extend(event_text(&RunEvent { cursor, at: now_ms(), event }));
+                        break true;
                     }
                 }
-                Step::Lost | Step::Over => return,
-                Step::Gone => {
-                    let event = end_event(EndState::Stopped, None, None);
-                    yield sse_event(&RunEvent { cursor: cursor + 1, at: now_ms(), event });
-                    return;
-                }
+            };
+            yield Ok(sizes::fill_events(piece));
+            if over {
+                return;
             }
         }
     }
 }
 
-fn sse_event(event: &RunEvent) -> Result<sse::Event, Infallible> {
+/// A server-sent event. JSON has no line breaks.
+fn event_text(event: &RunEvent) -> Vec<u8> {
     let data = serde_json::to_string(event).expect("an event serializes");
-    Ok(sse::Event::default()
-        .id(event.cursor.to_string())
-        .data(data))
+    format!("id: {}\ndata: {data}\n\n", event.cursor).into()
 }
 
 #[cfg(test)]
@@ -963,8 +984,59 @@ mod tests {
     use crate::Timing;
     use crate::reply::{Event, ReplyLog};
     use crate::store::{NewRun, RunKind, RunState};
+    use futures_util::StreamExt;
     use http_body_util::BodyExt;
     use sqlx::PgPool;
+
+    /// When a follower gets each piece, and how long it is. After each pause, in
+    /// milliseconds, the model writes such a word. The run ends after three seconds.
+    async fn seen(words: Vec<(u64, &'static str)>) -> Vec<(u128, usize)> {
+        let registry = crate::registry::Registry::default();
+        let allowance = Arc::<Allowance>::default();
+        let log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
+        let room = registry.room(&allowance, 1).unwrap();
+        let run = Arc::new(ActiveRun::new(Owner::alice(), allowance, log, room));
+        let follower = registry.follow(&run).unwrap();
+        let mut stream = Box::pin(events(run.clone(), follower, 0));
+        let began = tokio::time::Instant::now();
+        let written: String = words.iter().map(|(_, word)| *word).collect();
+        let writing = async {
+            for (pause, word) in words {
+                tokio::time::sleep(Duration::from_millis(pause)).await;
+                let text = word.into();
+                run.log.send_modify(|log| log.push(1, Event::Text { text }));
+            }
+            tokio::time::sleep_until(began + Duration::from_millis(2950)).await;
+            let end = end_event(EndState::Done, None, None);
+            run.log.send_modify(|log| log.push(1, end));
+        };
+        let reading = async {
+            let (mut pieces, mut read) = (Vec::new(), String::new());
+            while let Some(Ok(piece)) = stream.next().await {
+                pieces.push((began.elapsed().as_millis(), piece.len()));
+                for line in str::from_utf8(&piece).unwrap().lines() {
+                    if let Some(event) = line.strip_prefix("data: ") {
+                        let event: Value = serde_json::from_str(event).unwrap();
+                        read += event["event"]["text"].as_str().unwrap_or_default();
+                    }
+                }
+            }
+            assert_eq!(read, written);
+            pieces
+        };
+        tokio::join!(writing, reading).1
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_shows_neither_words_nor_their_rhythm() {
+        let every_tick: Vec<_> = (0..=30).map(|tick| (tick * 100, 1024)).collect();
+        assert_eq!(seen(Vec::new()).await, every_tick);
+        assert_eq!(seen(vec![(20, "a "); 100]).await, every_tick);
+        // Long words, and a pause for a search of the web.
+        let mut words = vec![(30, "incomprehensibilities "); 20];
+        words.push((1500, "Found."));
+        assert_eq!(seen(words).await, every_tick);
+    }
 
     #[sqlx::test]
     async fn a_slow_follower_reads_nothing_of_a_chat_deleted_meanwhile(pool: PgPool) {
@@ -987,7 +1059,8 @@ mod tests {
         let mut log = ReplyLog::new(id, 0, "model".into(), None);
         for event in [
             Event::Text {
-                text: "PLANTED".into(),
+                // As much as is sent in one piece.
+                text: "PLANTED".repeat(PIECE / 7),
             },
             Event::Title {
                 title: "PLANTED".into(),
@@ -1005,9 +1078,7 @@ mod tests {
         ));
         app.registry.insert((vault, id), active.clone());
         let follower = app.registry.follow(&active).unwrap();
-        let mut body = Sse::new(events(active.clone(), follower, 0))
-            .into_response()
-            .into_body();
+        let mut body = body::Body::from_stream(events(active.clone(), follower, 0));
         let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
         assert!(first.starts_with(b"id: 1"));
 

@@ -80,6 +80,12 @@ paths:
         again get a sealed `conflict`. A `Date` outside the window gets a sealed 400 of
         problem type `date` with the service's `Date`. A client that corrects its
         clock by it also makes its run ids with the corrected time.
+
+        Zero bytes may follow the Binary HTTP message inside the seal (RFC 9292
+        §3.8). A client adds as many as `fixtures/sizes.json` says for the length of
+        the message, so that its size says little. They do not count for the limits
+        of a request. JSON answers end with spaces for the same reason, and each
+        answer has a field `padding` without a meaning.
       requestBody:
         required: true
         content: {message/ohttp-chunked-req: {}}
@@ -705,9 +711,21 @@ paths:
       operationId: readBlob
       tags: [sealed]
       summary: Read a sealed blob
+      parameters:
+        - name: Accept-Padding
+          in: header
+          description: With `?1` zeros may follow the ciphertext, and `Content-Size` is set.
+          schema: {type: string, const: "?1"}
       responses:
         "200":
           description: The ciphertext.
+          headers:
+            Content-Size:
+              description: >-
+                How many bytes of the content are the ciphertext, if the request asked
+                for padding. An older instance does not set it and adds nothing. Fewer
+                bytes than this are an invalid answer.
+              schema: {type: integer, minimum: 0}
           content: {application/octet-stream: {}}
         default: {$ref: "#/components/responses/Error"}
     delete:
@@ -947,8 +965,9 @@ paths:
         To others it is `notFound`, and so it is after the account key was
         replaced; the reply still arrives with the changes.
 
-        Closing the stream does not affect the run. A comment line is sent after
-        every 15 seconds of silence.
+        Closing the stream does not affect the run. Something is sent every 100 ms,
+        1 KiB or a multiple of it, with all events since the last time or none. A
+        comment fills it, which a client skips.
 
         A **snapshot** is sent at most once, as the first event, and only when text or
         reasoning events lie after `after`: any at all when `after` is 0, two or more

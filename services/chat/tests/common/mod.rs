@@ -4,7 +4,7 @@
 
 pub mod machine;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -656,7 +656,10 @@ type Plain = Pin<Box<dyn AsyncRead + Send>>;
 
 pub struct Answer {
     pub status: u16,
+    pub fields: HashMap<String, String>,
     body: Plain,
+    /// What came with the last event.
+    events: VecDeque<Value>,
 }
 
 impl Answer {
@@ -685,14 +688,15 @@ impl Answer {
 
     /// The next event of a run. A connection that is lost ends them too.
     pub async fn event(&mut self) -> Option<Value> {
-        // The service writes each event, or comment, in one piece.
-        while let Ok(Some(piece)) = self.piece().await {
+        while self.events.is_empty() {
+            // Each piece holds some whole events, or none.
+            let piece = self.piece().await.ok()??;
             let text = String::from_utf8(piece).unwrap();
-            if let Some(data) = text.lines().find_map(|line| line.strip_prefix("data: ")) {
-                return Some(serde_json::from_str(data).unwrap());
-            }
+            let events = text.lines().filter_map(|line| line.strip_prefix("data: "));
+            let events = events.map(|event| serde_json::from_str(event).unwrap());
+            self.events.extend(events);
         }
-        None
+        self.events.pop_front()
     }
 
     pub async fn events(mut self) -> Vec<Value> {
@@ -793,7 +797,13 @@ impl Device {
             .await
     }
 
-    fn message(&self, method: &str, path: &str, body: &[u8], date: SystemTime) -> bhttp::Message {
+    pub fn message(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        date: SystemTime,
+    ) -> bhttp::Message {
         let mut message = bhttp::Message::request(
             method.into(),
             b"https".to_vec(),
@@ -832,12 +842,19 @@ impl Device {
         message
             .write_bhttp(bhttp::Mode::KnownLength, &mut plain)
             .unwrap();
+        self.seal_plain(&plain).await
+    }
+
+    pub async fn seal_plain(
+        &self,
+        plain: &[u8],
+    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
         let written = Written::default();
         let mut request = ohttp::ClientRequest::from_encoded_config(&self.config)
             .unwrap()
             .encapsulate_stream(written.clone())
             .unwrap();
-        request.write_all(&plain).await.unwrap();
+        request.write_all(plain).await.unwrap();
         request.close().await.unwrap();
         let sealed = std::mem::take(&mut *written.0.lock().unwrap());
         (sealed, request)
@@ -867,17 +884,30 @@ impl Device {
         assert_eq!(varint(&mut body).await.unwrap(), 3, "indeterminate length");
         let status = varint(&mut body).await.unwrap() as u16;
         // Header fields: name and value, until an empty name.
+        let mut fields = HashMap::new();
         loop {
-            let name = varint(&mut body).await.unwrap();
-            if name == 0 {
+            let mut texts = [String::new(), String::new()];
+            for text in &mut texts {
+                let length = varint(&mut body).await.unwrap();
+                if length == 0 {
+                    break;
+                }
+                let mut bytes = vec![0; length as usize];
+                body.read_exact(&mut bytes).await.unwrap();
+                *text = String::from_utf8(bytes).unwrap();
+            }
+            let [name, value] = texts;
+            if name.is_empty() {
                 break;
             }
-            let mut skipped = vec![0; name as usize];
-            body.read_exact(&mut skipped).await.unwrap();
-            let mut value = vec![0; varint(&mut body).await.unwrap() as usize];
-            body.read_exact(&mut value).await.unwrap();
+            fields.insert(name, value);
         }
-        Answer { status, body }
+        Answer {
+            status,
+            fields,
+            body,
+            events: VecDeque::new(),
+        }
     }
 
     pub async fn send(&self, method: &str, path: &str, body: &[u8]) -> Answer {

@@ -331,6 +331,19 @@ test("a reply goes on while the page is closed, and another device follows it on
   await expect(reply(back, "Encrypted")).toHaveCount(2);
 });
 
+test("the button to the end of a chat comes far from it, and goes close to it", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "A line.\n\n".repeat(60));
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const transcript = page.getByTestId("transcript");
+  for (const [away, shown] of [[0, 0], [100, 0], [250, 1], [100, 1], [50, 0]]) {
+    await transcript.evaluate((list, left) => { list.scrollTop = list.scrollHeight - list.clientHeight - left; }, away);
+    // It would come or go with the next events of the page.
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(shown);
+  }
+});
+
 test("a new question goes to the other instance while one is drained for an update", async ({ page, request }) => {
   await setUp(page, newUser());
   const sealed = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().includes("ohttp"));

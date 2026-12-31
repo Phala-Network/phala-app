@@ -1,4 +1,4 @@
-import { cleanup, type JSX, keymap, platform, signal, untracked, View, type ViewRef, windowSize } from "nsh";
+import { cleanup, effect, type JSX, keymap, platform, signal, untracked, View, type ViewRef, windowSize } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Segmented, Select, SheetFrame, SheetScroll, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, payerOf } from "./account-store";
@@ -115,6 +115,15 @@ export function ChatSettings(props: ChatSettingsProps) {
     return dates.length ? { date: dayOf(first), count: dates.filter((date) => date === first).length } : undefined;
   };
   const empty = () => !store.conversations().length;
+  /** Whether the links were read since this page opened: another device may have made one. Until then, and when that fails, the way to them stays. */
+  const linksRead = signal(false);
+  effect(() => {
+    if (!shows("data") || !store.links.offer()) return;
+    let left = false;
+    cleanup(() => { left = true; });
+    linksRead.set(false);
+    void untracked(store.links.refresh).then(() => { if (!left) linksRead.set(true); }, () => {});
+  });
   /** That there are none is known only once they were read. */
   const none = (key: "archive.none" | "bin.none") => store.history().state === "ready" ? t(key) : store.history().state === "failed" ? t("list.failed") : undefined;
   /** A button that opens a list, and has the focus again when the settings come back from it. */
@@ -218,8 +227,8 @@ export function ChatSettings(props: ChatSettingsProps) {
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
           <If when={store.links.offer()}>
-            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : store.links.known() && t("share.none")}>
-              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} disabled={store.links.known()?.length === 0} {...opens("links")} />
+            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : linksRead() ? t("share.none") : undefined}>
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} disabled={linksRead() && !store.links.known()?.length} {...opens("links")} />
             </SettingRow>
           </If>
           <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : none("archive.none")}>

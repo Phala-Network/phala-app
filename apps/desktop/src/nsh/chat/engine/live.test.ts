@@ -33,7 +33,7 @@ async function devices(count: number, held: () => Promise<void> | undefined = ()
         const ids = [...news];
         news.clear();
         const heads = await shared.heads();
-        return ids.map((id) => ({ chat: id, head: heads.find((head) => head.chat === id) }));
+        return { changes: ids.map((id) => ({ chat: id, head: heads.find((head) => head.chat === id) })), heard: true };
       },
     };
   };
@@ -118,7 +118,7 @@ test("a list from this device is called behind until the service is heard, or ca
       if (asked++ && reached) return new Promise(() => {});
       await slow;
       if (!reached) throw new Error("Not reached.");
-      return (await shared.heads()).map((head) => ({ chat: head.chat, head }));
+      return { changes: (await shared.heads()).map((head) => ({ chat: head.chat, head })), heard: true };
     } };
     const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
     await engine.load();
@@ -133,6 +133,27 @@ test("a list from this device is called behind until the service is heard, or ca
     expect(Boolean(engine.state().history.unheard)).toBe(!reached);
     engine.dispose();
   }
+});
+
+test("what was done on this device is no word of the service: the list stays behind until that comes", async () => {
+  const shared = plainStorage(memoryValues());
+  for (const record of recordsOf(chat)) await shared.write(record);
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => { answer = resolve; });
+  let asked = 0;
+  const storage: ChatStorage = { ...shared, async changes() {
+    if (++asked === 2) await slow;
+    if (asked > 2) return new Promise(() => {});
+    return { changes: (await shared.heads()).map((head) => ({ chat: head.chat, head })), heard: asked > 1 };
+  } };
+  const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
+  await engine.load();
+  await engine.verify();
+  await until(() => asked > 1);
+  expect(engine.state().history.behind).toBe(true);
+  answer();
+  await until(() => !engine.state().history.behind);
+  engine.dispose();
 });
 
 test("a list that this device cannot open is read from the service, and nothing of it is called unreadable", async () => {

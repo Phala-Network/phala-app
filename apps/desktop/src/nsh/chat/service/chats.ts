@@ -277,6 +277,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   };
   /** Whether this tab has read the list at the service. */
   let asked = false;
+  /** Whether that was told with the changes. */
+  let heard = false;
   /** One after another, as each writes the copy. */
   let pulls = Promise.resolve();
   const sync = (chat?: string) => {
@@ -594,12 +596,19 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     },
     async changes() {
       void deliverAll().catch(() => {});
+      // Before the copy is looked at: another request may read the list meanwhile, and what that brought is told the next time.
+      const since = asked;
       const here = (await cursors()).length ? await news() : [];
-      if (here.length) return here;
-      if (!asked) {
+      if (here.length) {
+        heard ||= since;
+        return { changes: here, heard: since };
+      }
+      if (!heard) {
         // The list was shown as this device had it. What is newer is not waited for.
-        await sync();
-        return news();
+        if (!asked) await sync();
+        const changes = await news();
+        heard = true;
+        return { changes, heard };
       }
       // The answer only says that there is something. Other requests may have brought newer data meanwhile.
       const after = await readTo();
@@ -607,7 +616,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         if (!refusedWith(error, "resync")) throw error;
       });
       await sync();
-      return news();
+      return { changes: await news(), heard };
     },
     sync: () => sync(),
     deliver: deliverAll,

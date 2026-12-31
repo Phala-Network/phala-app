@@ -322,9 +322,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const eachDelivered = async (each: ReturnType<typeof eachChat>) =>
     await each ?? await storage.delivered?.().then(() => undefined, () => new Set<string>());
 
-  /** By what is stored now: another device may have written in a chat. */
+  /** By what `sync` brought: another device may have written in a chat, and what this one had would delete it too early. */
   const setDates = async (days: number | undefined, now: number) => {
-    const dates = (await chatHeads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
+    const dates = (await chatHeads(true)).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
       let head: Head;
       try {
         head = decode<Head>(data);
@@ -445,8 +445,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       let unreadable = 0;
       const here = await storage.heads(true);
       // One that does not open may need what the service has: after a change of the account key every chat does.
-      const behind = here.length > 0 && here.every(({ data }) => data);
-      const stored = behind ? here : await storage.heads();
+      const stored = here.length > 0 && here.every(({ data }) => data) ? here : await storage.heads();
       const waits = await storage.noted?.().catch(() => undefined);
       for (const record of stored) {
         try {
@@ -472,7 +471,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!record.binnedUntil) unreadable += 1;
         }
       }
-      return { conversations, projects: found, unfinished, settings: withChanges(settings), unreadable, behind };
+      return { conversations, projects: found, unfinished, settings: withChanges(settings), unreadable };
     },
 
     /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. `here`: as this device has them. */
@@ -583,13 +582,15 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** Gives every chat its date first, then stores the setting. */
     autoDelete: (days: number | undefined, now: number) => inTurn(async () => {
+      await storage.sync?.();
       await setDates(days, now);
       await putSettings([(theirs) => ({ ...theirs, autoDeleteDays: days })]);
     }),
 
     /** Gives every chat the date that the setting asks for, as it is stored now: what this device had may be switched off since. */
     renewDates: (now: number) => inTurn(async () => {
-      const stored = (await storage.heads()).find(({ chat }) => chat === account);
+      await storage.sync?.();
+      const stored = (await storage.heads(true)).find(({ chat }) => chat === account);
       if (stored) await setDates(decode<ChatSettings>(stored.data).autoDeleteDays, now);
     }),
 

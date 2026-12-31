@@ -101,11 +101,11 @@ export function createChatEngine(options: EngineOptions) {
     const stops = await options.device.keys().catch(() => []);
     for (const key of stops) if (key.startsWith(stopKey)) void cancel(key.slice(stopKey.length));
     try {
-      const { conversations, projects, unfinished, settings, unreadable, behind } = await records.load();
+      const { conversations, projects, unfinished, settings, unreadable } = await records.load();
       // A chat started meanwhile stays.
       const known = new Set(state().conversations.map(({ id }) => id));
       publish({
-        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable, behind: (behind && Boolean(storage.changes)) || undefined },
+        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable, behind: Boolean(storage.changes) || undefined },
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       renewDates();
@@ -139,10 +139,12 @@ export function createChatEngine(options: EngineOptions) {
       }
       try {
         if (!open()) throw new ChatError("network", "There is no channel.");
-        const changes = await storage.changes();
+        const { changes, heard } = await storage.changes();
         attempts = 0;
         records.saveNoted();
         if (changes.length && !lifetime.signal.aborted) await take(changes);
+        // What was done on this device is told before the service is asked.
+        if (!heard) continue;
         listed();
         // Now the list is the service's.
         if (!renewed) renewDates();

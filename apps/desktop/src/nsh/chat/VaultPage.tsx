@@ -1,6 +1,7 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
 import { batch, effect, type InputRef, keymap, platform, setAccessibilityFocus, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
+import { formatDay } from "../../shared/lib/intl";
 import { Button, Disclosure, Field, Icon, icons, isCovered, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
@@ -150,6 +151,10 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
     </If>
   );
   const known = () => props.state.vaults.length > 0;
+  const replaced = () => {
+    const change = props.state.replaced;
+    return change ? [change.at ? t("vault.replacedOn", { date: formatDay(change.at) }) : t("vault.replaced")] : [];
+  };
   /** What the user must have lost to have no way in here. */
   const lost = () => t(!known() ? "vault.lost" : !vault.hasPasskey() && vault.hasCode() ? "vault.lostCode" : vault.hasCode() ? "vault.lostBoth" : "vault.lostPasskey");
   const toLost = () => <Button wide size="md" variant="ghost" label={lost()} ref={ledTo(trail, "lost")} disabled={vault.busy()} onPress={() => go("lost")} />;
@@ -165,7 +170,7 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
     </If>
     <If when={place() === "ways" && known()}>
       <Step icon={icons.lock} title={t("vault.locked")} text={[
-        ...props.state.replaced ? [t("vault.replaced")] : [],
+        ...replaced(),
         t(vault.hasPasskey() ? "vault.lockedPasskey" : vault.hasCode() ? "vault.lockedCode" : "vault.lockedElsewhere"),
       ].join("\n\n")} quiet={trail.from !== undefined || (!vault.hasPasskey() && vault.hasCode() && platform.desktop)}>
         <If when={vault.hasPasskey()} else={

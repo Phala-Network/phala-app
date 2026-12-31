@@ -752,6 +752,18 @@ test("a memory that a reply adds while the list is being edited is still there a
   await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
 });
 
+test.describe("west of UTC", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test("the settings name the day of the recovery code as the user's calendar does", async ({ page }) => {
+    // The sample code is 40 days old: made at 03:00 on January 1 in UTC.
+    await page.clock.setFixedTime("2027-02-10T03:00:00Z");
+    await open(page);
+    await page.keyboard.press("Control+,");
+    await expect(page.getByText("Saved · made on Dec 31, 2026", { exact: true })).toBeVisible();
+  });
+});
+
 test.describe("before the chats", () => {
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   const show = async (page, state) => {

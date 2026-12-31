@@ -1,5 +1,6 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
 import { batch, effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
+import { formatDay } from "../../shared/lib/intl";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { isMobileApp } from "../ui/platform";
@@ -100,6 +101,8 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
 export function CodeSettings(props: { vault: VaultStore; onShow: () => void }) {
   const { vault } = props;
   const missing = () => open(vault)?.codeMissing;
+  /** So that a code that somebody else made on this device is noticed. */
+  const madeAt = () => open(vault)?.vaults.find(({ current }) => current)?.codeMadeAt;
   const replace = async () => {
     if (!await confirmed({ title: t("vault.replaceTitle"), description: t("vault.replaceAbout"), confirm: t("vault.replaceConfirm"), cancel: t("common.cancel") })) return;
     vault.replaceCode();
@@ -109,7 +112,7 @@ export function CodeSettings(props: { vault: VaultStore; onShow: () => void }) {
     // While the service cannot be reached there are no sets, and nothing to change.
     <If when={open(vault)?.vaults.length}>
       <Section title={t("vault.codeLabel")}>
-        <SettingRow wrap last title={t(missing() ? "vault.codeMissing" : "vault.codeThere")} description={t(missing() ? "vault.codeOffer" : "vault.codeLost")}>
+        <SettingRow wrap last title={missing() ? t("vault.codeMissing") : madeAt() ? t("vault.codeThereOn", { date: formatDay(madeAt()!) }) : t("vault.codeThere")} description={t(missing() ? "vault.codeOffer" : "vault.codeLost")}>
           <Button label={t(missing() ? "vault.code" : "vault.replace")} disabled={vault.busy()} onPress={() => missing() ? props.onShow() : void replace()} />
         </SettingRow>
       </Section>

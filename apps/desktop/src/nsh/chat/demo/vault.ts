@@ -8,7 +8,7 @@ import { wait } from "./runs";
 const CODE = "SAMP1-ECODE-N0TRE-A1234-56789A";
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const SETS: readonly ChatSet[] = [
-  { id: "sample-new", createdOn: day(-40), usedOn: day(0), current: false },
+  { id: "sample-new", createdOn: day(-40), usedOn: day(0), current: false, codeMadeAt: Date.now() - 40 * 86_400_000 },
   { id: "sample-old", createdOn: day(-400), usedOn: day(-120), current: false },
 ];
 

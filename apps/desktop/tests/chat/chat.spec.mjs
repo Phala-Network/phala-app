@@ -514,9 +514,9 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(reply(page, "Encrypted")).toHaveCount(2);
 
   // A device with the old key says why it asks for the new code, also after a reload.
-  await expect(before.getByText(/A new recovery code was made on another device/)).toBeVisible();
+  await expect(before.getByText(/A new recovery code was made/)).toBeVisible();
   await before.reload();
-  await expect(before.getByText(/A new recovery code was made on another device/)).toBeVisible();
+  await expect(before.getByText(/A new recovery code was made/)).toBeVisible();
   // It can still read its own copy, and gets nothing new.
   await before.getByRole("button", { name: "Read the copy on this device" }).click();
   await before.getByRole("button", { name: "A title from the model" }).first().click();

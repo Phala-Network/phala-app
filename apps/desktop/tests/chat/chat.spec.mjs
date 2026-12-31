@@ -1640,8 +1640,48 @@ test("a reply whose hardware could not be checked is not called encrypted, and i
   expect(asked).toBeGreaterThan(0);
   back();
   await page.context().setOffline(true);
+  await expect(page.getByText("You are offline.")).toBeVisible();
   await page.context().setOffline(false);
   await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
+test("on a device with a wrong date nothing is sent and no reply is refuted, and the app says to check the date", async ({ page, browser }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  // The certificates of the test's hardware end in 2099. Only the check of a report goes by this clock.
+  const wrong = (at) => at.workers()[0].evaluate(() => { Date.now = () => Date.UTC(2100, 0); });
+  const right = (at) => at.workers()[0].evaluate(() => { Date.now = () => performance.timeOrigin + performance.now(); });
+  await wrong(page);
+  await send(page, "On a wrong date");
+  await reply(page, "Not checked yet").click();
+  await expect(page.getByRole("dialog").getByText("Check this device's date and time, then open the chat again.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await right(page);
+  await page.context().setOffline(true);
+  await expect(page.getByText("You are offline.")).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(reply(page, "Encrypted")).toHaveCount(2);
+
+  // Wrong from the start: before the certificates are there, no clock is asked.
+  const start = (at) => standIn(at, "**/certification/**", async (route) => { await wrong(at); await route.continue(); });
+  const started = await start(page);
+  await page.reload();
+  await expect(page.getByText("Check this device's date and time. Sending is blocked until the check of the hardware passes.")).toBeVisible();
+  await lock(page, "Not verified").click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText("at the date and time it is set to. Check this device's date and time.")).toBeVisible();
+  started();
+  await right(page);
+  await sheet.getByRole("button", { name: "Check again" }).click();
+  await page.keyboard.press("Escape");
+  await expect(encrypted(page)).toBeVisible();
+
+  const other = await newDevice(browser);
+  await start(other);
+  await signIn(other, user);
+  await expect(other.getByText("so nothing was sent. Check this device's date and time.")).toBeVisible();
 });
 
 /** What the list under the lock says of each check. */

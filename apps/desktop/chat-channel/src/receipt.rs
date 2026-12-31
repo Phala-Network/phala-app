@@ -23,7 +23,7 @@ impl Verifier {
     ) -> Result<Option<String>, ChannelError> {
         match self.check_receipt(receipt, report, nonce).await {
             Ok(None) => Ok(None),
-            Ok(Some(unchecked)) => Err(ChannelError::Attestation(unchecked)),
+            Ok(Some(unchecked)) => Err(unchecked),
             Err(reason) => Ok(Some(reason)),
         }
     }
@@ -34,18 +34,19 @@ impl Verifier {
         receipt: &Value,
         report: &[u8],
         nonce: &str,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<ChannelError>, String> {
         if receipt["api_version"] != "aci/1" {
             return Err("the receipt is of another version".to_owned());
         }
         let served_at = receipt["served_at"]
             .as_u64()
             .ok_or("the receipt has no time")?;
-        // The report proved the key when the receipt was signed, and may have expired since.
-        let now = served_at.min(crate::attest::now());
-        let appraisal = self.appraise(report, nonce, now).await?;
+        // The report proved the key when the receipt was signed, and may have expired since:
+        // below. The hardware is checked with the certificates of today, so at today's time.
+        let now = crate::attest::now();
+        let appraisal = self.appraise(report, nonce, now, true).await?;
         let unchecked = unchecked(&appraisal);
-        let mut checks = vec![CheckId::Binding, CheckId::Expiry, CheckId::Provenance];
+        let mut checks = vec![CheckId::Binding, CheckId::Provenance];
         if unchecked.is_none() {
             checks.insert(0, CheckId::Quote);
         }

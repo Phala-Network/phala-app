@@ -19,7 +19,10 @@ struct Gateway {
 
 impl Gateway {
     async fn start() -> Self {
-        let vendor = Vendor::new();
+        Self::of(Vendor::new()).await
+    }
+
+    async fn of(vendor: Vendor) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let collateral = vendor.serve(listener).await.unwrap();
         let key = SigningKey::from_bytes(&[5; 32]);
@@ -138,4 +141,34 @@ async fn without_the_vendors_certificates_a_receipt_stays_open_unless_it_is_wron
     let elsewhere = Vendor::new().root().to_vec();
     let told = gateway.refute_with(&gateway.collateral, &elsewhere, machine, &good);
     assert!(matches!(told.await, Ok(Some(_))));
+}
+
+#[tokio::test]
+async fn certificates_newer_than_the_receipt_prove_it() {
+    let vendor = Vendor::dated("2026-12-01T00:00:00Z", "2099-01-01T00:00:00Z");
+    let gateway = Gateway::of(vendor).await;
+    let receipt = gateway.receipt(json!({ "served_at": 1_780_000_000 }));
+    assert_eq!(gateway.refute(&gateway.machine, &receipt).await, None);
+}
+
+#[tokio::test]
+async fn at_a_time_the_certificates_do_not_hold_a_receipt_stays_open_unless_it_is_wrong() {
+    for (issued, until) in [
+        ("2098-01-01T00:00:00Z", "2099-01-01T00:00:00Z"),
+        ("2026-01-01T00:00:00Z", "2026-01-31T00:00:00Z"),
+    ] {
+        let gateway = Gateway::of(Vendor::dated(issued, until)).await;
+        let (machine, address) = (&gateway.machine, &gateway.collateral);
+        let good = gateway.receipt(json!({}));
+        let open = gateway.refute_with(address, &gateway.root, machine, &good);
+        let open = open.await;
+        assert!(matches!(open, Err(ChannelError::Clock(_))), "{open:?}");
+
+        let mut edited = good.clone();
+        edited["receipt_id"] = "2".into();
+        assert!(gateway.refute(machine, &edited).await.is_some());
+        let elsewhere = Vendor::new().root().to_vec();
+        let told = gateway.refute_with(address, &elsewhere, machine, &good);
+        assert!(matches!(told.await, Ok(Some(_))));
+    }
 }

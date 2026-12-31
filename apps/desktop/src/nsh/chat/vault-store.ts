@@ -79,7 +79,7 @@ export type VaultState =
   /** The service cannot have chats for this account, whatever the sign-in. */
   | { state: "unsupported" }
   /** The service could not be verified. Nothing was sent. */
-  | { state: "failed"; detail: string; /** The check that failed, if it was one of them. */ check?: ChannelCheckId }
+  | { state: "failed"; detail: string; /** The check that failed, if it was one of them, or the time of this device that kept one from passing. */ check?: ChannelCheckId | "clock" }
   /** The service answered for another set of chats than the one unlocked. There is no way on. */
   | { state: "tampered" }
   | { state: "new" }
@@ -271,6 +271,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
     else if (failure instanceof NotVerified) show({ state: "failed", detail: failure.message, check: failure.check });
+    else if (failure instanceof ChatError && failure.kind === "clock") show({ state: "failed", detail: failure.message, check: "clock" });
     else if (failure instanceof ChatError && failure.kind === "accountUnsupported") show({ state: "unsupported" });
     else show({ state: failure instanceof ChatError && failure.kind === "unauthorized" ? "expired" : "unreachable" });
   };

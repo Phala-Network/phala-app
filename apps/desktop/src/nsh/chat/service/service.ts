@@ -128,7 +128,7 @@ export function createService(platform: ServicePlatform, addresses: readonly str
         body: content,
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {
-      if (error instanceof ChatError && ["network", "verification"].includes(error.kind)) lost = true;
+      if (error instanceof ChatError && ["clock", "network", "verification"].includes(error.kind)) lost = true;
       if (error instanceof Unanswered) passOver(origin);
       // The next request may find another instance.
       if (!other && error instanceof ChatError && error.kind === "network") home = undefined;

@@ -146,6 +146,8 @@ export type ChatErrorKind =
   | "contextTooLong"
   /** The channel could not prove the service's identity. Nothing was sent. */
   | "verification"
+  /** The date and time of this device do not fit: the service refuses them, or the certificates of its hardware do not hold then. */
+  | "clock"
   /** The service could not be reached. */
   | "network"
   /** The stream was lost. What it carried may go on at the service. */
@@ -176,6 +178,8 @@ export interface Verification {
   state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "imported";
   /** Why it failed, in words for the user. */
   detail?: string;
+  /** Only the date and time of this device speak against it, so another check may pass. */
+  clock?: boolean;
 }
 
 /** What this device checks before it sends anything, in this order. */

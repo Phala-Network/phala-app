@@ -57,7 +57,7 @@ interface Follower {
 }
 
 /** Failures that say nothing about a run that has started: its events are asked for again. */
-const PASSING: ReadonlySet<ChatErrorKind> = new Set(["network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
+const PASSING: ReadonlySet<ChatErrorKind> = new Set(["clock", "network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
 
 type End = Extract<ReplyEvent, { type: "end" }>;
 
@@ -271,14 +271,14 @@ export function createRuns(options: RunsOptions) {
         const { kind, message } = error;
         wait = error.retryAfter ?? 0;
         // A channel that lost its proof takes no more messages until it passes again.
-        if (kind === "verification") fail(message);
+        if (kind === "verification" || kind === "clock") fail(error);
         if (starting && unconfirmed) {
           if (kind === "conflict" && !conflict) {
             conflict = start = true;
             continue;
           }
           const { turn, before } = unconfirmed;
-          if (kind !== "network" && kind !== "interrupted") {
+          if (kind !== "clock" && kind !== "network" && kind !== "interrupted") {
             // Nothing was started. A reply that was to go on is as it was.
             return settle(run, () => turn.resume ? { ...before, error: { kind, message } } : { ...endReply(before, "error"), error: { kind, message } });
           }

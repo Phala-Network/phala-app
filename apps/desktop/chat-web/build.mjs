@@ -6,7 +6,7 @@
 // adds what was checked to a result and to a refusal, for the protection view.
 // `verifier-padding.patch` hides how long a request is. `verifier-thread.patch` takes the
 // check of a report from outside, as it runs in a worker: report.js, and verifier.js for the page.
-// `verifier-collateral.patch` tells a machine whose certificates could not be fetched from one that is not genuine.
+// `verifier-collateral.patch` tells a machine whose certificates could not be fetched, or do not hold now, from one that is not genuine.
 // The TUF client that reads the signed list of releases comes from npm.
 // Without a lockfile there, the date fixes what npm installs.
 //

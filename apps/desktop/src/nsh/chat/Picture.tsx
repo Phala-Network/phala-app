@@ -4,7 +4,7 @@ import { t } from "./i18n";
 
 /** A picture of a message, cut to one size. `onOpen` shows it as a whole. */
 export function Picture(props: { source: string; name: string; small?: boolean; onOpen?: () => void }) {
-  const size = () => props.small ? { width: 64, height: 64, borderRadius: 12 } : { width: 160, height: 120, borderRadius: 16 };
+  const size = () => props.small ? { width: 64, height: 64, borderRadius: 8 } : { width: 160, height: 120, borderRadius: 8 };
   return (
     <View>
       <Image src={props.source} role="image" accessibilityLabel={props.name} style={{ ...size(), objectFit: "cover" }} />

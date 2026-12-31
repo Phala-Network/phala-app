@@ -558,6 +558,25 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
+for (const { width, height } of [{ width: 844, height: 390 }, { width: 640, height: 400 }]) {
+  test(`with little height a sheet has the whole screen, and its buttons stay in view, at ${width} by ${height} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await page.getByRole("button", { name: /^Model: / }).click();
+    const models = page.getByRole("dialog", { name: "Models" });
+    await expect.poll(() => models.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+    // The keys bring each row into view, though the search scrolls with the list.
+    const rows = models.getByRole("option");
+    for (let step = 1; step < await rows.count(); step++) await page.keyboard.press("ArrowDown");
+    const last = await rows.last().getAttribute("id");
+    await expect(models.locator(`[aria-activedescendant="${last}"]`)).toHaveCount(1);
+    await expect(rows.last()).toBeInViewport({ ratio: 0.95 });
+    await expect(models.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(models).toHaveCount(0);
+  });
+}
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.
@@ -878,9 +897,8 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   const level = (name) => page.getByRole("radio", { name, exact: true });
   await expect(level("Standard")).toBeChecked();
   await expectAccessible(page, "the levels of thinking", POPUP);
-  // From the search field by the keyboard, past the list, which scrolls.
+  // From the search field by the keyboard: in a window this high, the list and what is below it scroll as one.
   await page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" })).focus();
-  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("switch", { name: /^Uncensored/ })).toBeFocused();
   await page.keyboard.press("Tab");

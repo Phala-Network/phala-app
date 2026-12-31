@@ -1,9 +1,10 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
-import { batch, effect, type InputRef, type Signal, signal, Text, View, type JSX } from "nsh";
+import { batch, effect, type InputRef, keymap, platform, setAccessibilityFocus, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { choose } from "../ui/alert";
 import { askSignOut } from "./sign-out";
 import { StartPage } from "./StartPage";
@@ -26,6 +27,7 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
   const signingIn = signal(false);
   /** Kept here, as a code for new chats is shown in between. */
   const place = signal<Place>("ways");
+  const trail: Trail = {};
   const retry = (label: string) => <Button wide size="md" variant="primary" label={label} icon={icons.rotateCw} onPress={vault.retry} />;
   return (
     <StartPage corner={props.corner}>
@@ -59,13 +61,13 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
       </If>
       <If when={is("tampered")}><Step icon={icons.shieldX} title={t("vault.tampered")} text={t("vault.tamperedText")} /></If>
       <If when={is("new")}>
-        <Step icon={icons.lock} title={t("vault.new")} text={t(vault.canPasskey() ? "vault.newPasskey" : "vault.newText")}>
-          <Create vault={vault} withCode={vault.create} />
+        <Step icon={icons.lock} title={t("vault.new")} text={t(vault.canPasskey() ? "vault.newPasskey" : "vault.newText")} quiet={trail.from === "saving"}>
+          <Create vault={vault} trail={trail} withCode={vault.create} />
           <VaultError vault={vault} />
         </Step>
       </If>
-      <If when={is("saveCode")}>{(state) => <SaveCode vault={vault} code={state().code} saveFile={props.saveFile ?? downloadFile} copySecret={props.copySecret} />}</If>
-      <If when={is("locked")}>{(state) => <Locked vault={vault} state={state()} place={place} />}</If>
+      <If when={is("saveCode")}>{(state) => <SaveCode vault={vault} trail={trail} code={state().code} saveFile={props.saveFile ?? downloadFile} copySecret={props.copySecret} />}</If>
+      <If when={is("locked")}>{(state) => <Locked vault={vault} state={state()} place={place} trail={trail} />}</If>
       <If when={is("open")}>
         <Step icon={icons.lockOpen} title={t("vault.passkey")} text={t("vault.passkeyText")}>
           <Button wide size="md" variant="primary" label={t("vault.addPasskey")} loading={vault.busy()} onPress={() => void vault.addPasskey()} />
@@ -85,12 +87,14 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
   );
 }
 
-function Step(props: { icon: IconSource; title: string; text: string; children?: JSX.Element }) {
+/** A step takes the focus when it comes, so that a screen reader and the Tab key start there. `quiet`: something in it takes it. */
+function Step(props: { icon: IconSource; title: string; text: string; quiet?: boolean; children?: JSX.Element }) {
+  const { quiet } = props;
   return (
     <View class="w-full items-center gap-6">
       <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={props.icon} size={22} /></View>
       <View class="items-center gap-2">
-        <Text role="header" class="text-center text-xl font-semibold text-foreground">{props.title}</Text>
+        <Text ref={(title) => { if (!quiet) requestAnimationFrame(() => setAccessibilityFocus(title)); }} role="header" class="text-center text-xl outline-none font-semibold text-foreground">{props.title}</Text>
         <Text class="text-pretty text-center text-sm leading-5 text-muted-foreground">{props.text}</Text>
       </View>
       <View class="w-full gap-3">{props.children}</View>
@@ -98,25 +102,40 @@ function Step(props: { icon: IconSource; title: string; text: string; children?:
   );
 }
 
+/** The step that Back was pressed on: the button that led there has the focus again. */
+type Trail = { from?: Place | "saving" };
+const ledTo = (trail: Trail, ...steps: Trail["from"][]) => (button: ViewRef) => {
+  if (trail.from && steps.includes(trail.from)) requestAnimationFrame(() => { button.focus(); setAccessibilityFocus(button); });
+};
+
+/** One step back: also with Escape, and with the back button of Android. */
+function Back(props: { vault: VaultStore; onPress: () => void }) {
+  const back = () => { if (!props.vault.busy()) props.onPress(); };
+  keymap.bind("escape", back, { when: "always" });
+  if (platform.os === "android") BackHandler.on("press", () => { back(); return true; });
+  return <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={props.vault.busy()} onPress={back} />;
+}
+
 /** A new key: by a passkey where that works, else by a code. */
-function Create(props: { vault: VaultStore; withCode: () => void }) {
-  const { vault } = props;
+function Create(props: { vault: VaultStore; trail: Trail; withCode: () => void }) {
+  const { vault, trail } = props;
+  const withCode = () => { trail.from = undefined; props.withCode(); };
   return (
-    <If when={vault.canPasskey()} else={<Button wide size="md" variant="primary" label={t("vault.create")} disabled={vault.busy()} onPress={props.withCode} />}>
+    <If when={vault.canPasskey()} else={<Button wide size="md" variant="primary" label={t("vault.create")} ref={ledTo(trail, "saving")} disabled={vault.busy()} onPress={withCode} />}>
       <Button wide size="md" variant="primary" label={t("vault.createPasskey")} loading={vault.busy()} onPress={() => void vault.createWithPasskey()} />
-      <Button wide size="md" variant="ghost" label={t("vault.createCode")} disabled={vault.busy()} onPress={props.withCode} />
+      <Button wide size="md" variant="ghost" label={t("vault.createCode")} ref={ledTo(trail, "saving")} disabled={vault.busy()} onPress={withCode} />
     </If>
   );
 }
 
-function SaveCode(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; code: string }) {
+function SaveCode(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; trail: Trail; code: string }) {
   const { vault } = props;
   const kept = signal(false);
   return (
     <Step icon={icons.lock} title={t("vault.code")} text={t("vault.codeText")}>
       <CodeBox code={props.code} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />
       <Button wide size="md" variant={kept() ? "primary" : "outline"} label={codeDone(kept())} loading={vault.busy()} onPress={() => void vault.codeSaved()} />
-      <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={vault.back} />
+      <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={() => { props.trail.from = "saving"; vault.back(); }} />
       <VaultError vault={vault} />
     </Step>
   );
@@ -131,11 +150,11 @@ export const askLoss = () => choose({
 /** Where one is before chats that are locked: the ways to open them, the code to type, what is left without either, and new chats. */
 type Place = "ways" | "code" | "lost" | "begin";
 
-function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signal<Place> }) {
-  const { vault, place } = props;
+function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signal<Place>; trail: Trail }) {
+  const { vault, place, trail } = props;
   // What went wrong on one page is not about the other.
-  const go = (to: Place) => batch(() => { vault.error.set(undefined); place.set(to); });
-  const back = (to: Place) => <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={() => go(to)} />;
+  const go = (to: Place, from?: Place) => batch(() => { trail.from = from; vault.error.set(undefined); place.set(to); });
+  const back = (to: Place) => <Back vault={vault} onPress={() => go(to, place())} />;
   const readCopy = () => (
     <If when={props.state.hasCopy}>
       <Button wide size="md" variant="outline" label={t("vault.readCopy")} disabled={vault.busy()} onPress={() => void vault.readCopy()} />
@@ -144,27 +163,27 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
   const known = () => props.state.vaults.length > 0;
   /** What the user must have lost to have no way in here. */
   const lost = () => t(!known() ? "vault.lost" : !vault.hasPasskey() && vault.hasCode() ? "vault.lostCode" : vault.hasCode() ? "vault.lostBoth" : "vault.lostPasskey");
-  const toLost = () => <Button wide size="md" variant="ghost" label={lost()} disabled={vault.busy()} onPress={() => go("lost")} />;
+  const toLost = () => <Button wide size="md" variant="ghost" label={lost()} ref={ledTo(trail, "lost")} disabled={vault.busy()} onPress={() => go("lost")} />;
   /** Days tell several sets apart, and how long is left where a deletion was asked for. */
   const sets = () => props.state.vaults.length > 1 || props.state.vaults.some(({ deletesOn }) => deletesOn) ? props.state.vaults : [];
   return <>
     <If when={place() === "ways" && !known()}>
-      <Step icon={icons.lock} title={t("vault.missing")} text={t("vault.missingText")}>
+      <Step icon={icons.lock} title={t("vault.missing")} text={t("vault.missingText")} quiet={trail.from === "lost"}>
         <Button wide size="md" variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={vault.retry} />
         {readCopy()}
         {toLost()}
       </Step>
     </If>
     <If when={place() === "ways" && known()}>
-      <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : vault.hasCode() ? "vault.lockedCode" : "vault.lockedElsewhere")}>
+      <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : vault.hasCode() ? "vault.lockedCode" : "vault.lockedElsewhere")} quiet={trail.from !== undefined || (!vault.hasPasskey() && vault.hasCode() && platform.desktop)}>
         <If when={vault.hasPasskey()} else={
           <If when={vault.hasCode()} else={<Button wide size="md" variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={vault.retry} />}>
-            <CodeForm vault={vault} />
+            <CodeForm vault={vault} autoFocus={platform.desktop && trail.from === undefined} />
           </If>
         }>
           <Button wide size="md" variant="primary" label={t("vault.usePasskey")} loading={vault.busy()} onPress={() => void vault.unlockWithPasskey()} />
           <If when={vault.hasCode()}>
-            <Button wide size="md" variant="outline" label={t("vault.useCode")} disabled={vault.busy()} onPress={() => go("code")} />
+            <Button wide size="md" variant="outline" label={t("vault.useCode")} ref={ledTo(trail, "code")} disabled={vault.busy()} onPress={() => go("code")} />
           </If>
         </If>
         <VaultError vault={vault} />
@@ -180,25 +199,26 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
       </Step>
     </If>
     <If when={place() === "code"}>
-      <Step icon={icons.lock} title={t("vault.enterCode")} text={t("vault.lockedCode")}>
-        <CodeForm vault={vault} />
+      <Step icon={icons.lock} title={t("vault.enterCode")} text={t("vault.enterCodeText")} quiet>
+        <CodeForm vault={vault} autoFocus />
         <VaultError vault={vault} />
         {back("ways")}
       </Step>
     </If>
     <If when={place() === "lost"}>
       <Step icon={icons.lock} title={lost()} text={[
-        ...known() ? [t(vault.hasCode() ? "vault.lostWay" : "vault.lostNoCode")] : [], t(props.state.hasCopy ? "vault.lostCopy" : "vault.lostText"),
-      ].join("\n\n")}>
-        <Button wide size="md" variant="primary" label={t("vault.begin")} disabled={vault.busy()} onPress={() => vault.canPasskey() ? go("begin") : void vault.startNew()} />
+        ...known() ? [t(vault.hasCode() ? "vault.lostWay" : "vault.lostNoCode")] : [],
+        sentences(t("vault.lostText"), props.state.hasCopy && t("vault.lostCopy"), t(known() && !vault.hasCode() ? "vault.lostLaterPasskey" : "vault.lostLater")),
+      ].join("\n\n")} quiet={trail.from !== undefined}>
+        <Button wide size="md" variant="primary" label={t("vault.begin")} ref={ledTo(trail, "begin", "saving")} disabled={vault.busy()} onPress={() => vault.canPasskey() ? go("begin") : void vault.startNew()} />
         {back("ways")}
         <VaultError vault={vault} />
         <If when={known()}><View class="pt-6"><ChatSets vault={vault} sets={props.state.vaults} /></View></If>
       </Step>
     </If>
     <If when={place() === "begin"}>
-      <Step icon={icons.lock} title={t("vault.begin")} text={t("vault.newPasskey")}>
-        <Create vault={vault} withCode={vault.startNew} />
+      <Step icon={icons.lock} title={t("vault.begin")} text={t("vault.newPasskey")} quiet={trail.from === "saving"}>
+        <Create vault={vault} trail={trail} withCode={vault.startNew} />
         {back("lost")}
         <VaultError vault={vault} />
       </Step>
@@ -206,7 +226,7 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
   </>;
 }
 
-function CodeForm(props: { vault: VaultStore }) {
+function CodeForm(props: { vault: VaultStore; autoFocus?: boolean }) {
   const { vault } = props;
   const code = signal("");
   let field: InputRef | undefined;
@@ -214,7 +234,7 @@ function CodeForm(props: { vault: VaultStore }) {
   effect(() => { if (codeError(vault)) requestAnimationFrame(() => field?.focus()); });
   const unlock = () => { if (code().trim()) void vault.unlockWithCode(code()); };
   return <>
-    <Field label={t("vault.codeLabel")} value={code()} mono ref={(node) => { field = node; }} error={codeError(vault)} onChange={type} onSubmit={unlock} />
+    <Field label={t("vault.codeLabel")} value={code()} mono autoFocus={props.autoFocus} ref={(node) => { field = node; }} error={codeError(vault)} onChange={type} onSubmit={unlock} />
     <Button wide size="md" variant="primary" label={t("vault.unlock")} loading={vault.busy()} disabled={!code().trim()} onPress={unlock} />
   </>;
 }

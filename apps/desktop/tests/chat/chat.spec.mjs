@@ -1616,7 +1616,7 @@ test("instructions and memories written without a connection hold when the page 
     await expect(instructions(on)).toHaveValue("Be brief.");
     await expect(on.getByRole("switch", { name: "Remember things across chats" })).toBeChecked();
     await on.getByRole("button", { name: "Open: What is remembered" }).click();
-    await expect(entry(on, "Drinks tea.")).toBeVisible();
+    for (const text of ["Drinks tea.", "Has a dog."]) await expect(entry(on, text)).toBeVisible();
     await expect(entry(on, "Has a cat.")).toHaveCount(0);
   };
 
@@ -1626,10 +1626,14 @@ test("instructions and memories written without a connection hold when the page 
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
   await instructions(page).fill("Be brief.");
   await page.getByRole("button", { name: "Open: What is remembered" }).click();
-  for (const text of ["Drinks tea.", "Has a cat."]) {
+  for (const text of ["Drinks tea.", "Has a dog.", "Has a cat."]) {
     await page.getByRole("textbox", { name: "Add to the list" }).fill(text);
     await page.getByRole("button", { name: "Add", exact: true }).last().click();
   }
+  await entry(page, "Has a dog.").click();
+  await expect(entry(page, "Has a dog.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(entry(page, "Has a dog.")).toBeVisible();
   await entry(page, "Has a cat.").click();
   await expect(entry(page, "Has a cat.")).toHaveCount(0);
   await page.getByRole("button", { name: "Done", exact: true }).click();

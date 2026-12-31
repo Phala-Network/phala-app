@@ -962,11 +962,11 @@ async function sharedChat(about: Partial<Conversation> = {}) {
   const copy = sharedCopy(memoryValues(), async () => {});
   const open = async () => {
     const storage = tab(copy);
-    const own: { up: boolean; /** What is sent arrives, and no answer comes. */ mute?: boolean } = { up: true };
+    const own: { up: boolean; send?: (write: () => Promise<void>) => Promise<void> } = { up: true };
     const engine = createChatEngine({
       transport: idleService(), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {},
       storage: {
-        ...storage, write: async (record) => { if (!own.up) throw new Unanswered(); await storage.write(record); if (own.mute) throw new Unanswered(); },
+        ...storage, write: async (record) => { if (!own.up) throw new Unanswered(); await (own.send ?? ((write) => write()))(() => storage.write(record)); },
         heads: async (here) => { if (!own.up && !here) throw new Unanswered(); return storage.heads(here); },
         changes: async () => { if (!own.up) throw new Unanswered(); return storage.changes!(); },
       },
@@ -977,6 +977,10 @@ async function sharedChat(about: Partial<Conversation> = {}) {
   };
   const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext)));
   const settings = () => decode<ChatSettings>(fromUtf8(fromBase64(records.get(VAULT)!.ciphertext)));
+  /** As another device does. */
+  const forgetElsewhere = (memory: string) => settingsElsewhere({
+    memories: settings().memories?.filter(({ id }) => id !== memory), forgotten: { ...settings().forgotten, [memory]: Date.now() },
+  });
   const settingsElsewhere = async (change: Partial<ChatSettings>) => {
     const revision = records.get(VAULT)?.revision ?? 0;
     await elsewhere.write({ chat: VAULT, id: VAULT, revision: revision + 1, data: encode({ instructions: "", ...revision && settings(), ...change }) });
@@ -985,7 +989,7 @@ async function sharedChat(about: Partial<Conversation> = {}) {
   const elsewhereChange = async (change: Partial<Conversation>) => {
     await elsewhere.write({ chat: id(10), id: id(10), revision: records.get(id(10))!.revision + 1, data: encode({ ...stored(), ...change }) });
   };
-  return { open, stored, copy, elsewhereChange, settings, settingsElsewhere };
+  return { open, stored, copy, elsewhereChange, settings, settingsElsewhere, forgetElsewhere };
 }
 
 test("of two names from two tabs the newer one holds, whichever tab reaches the service first", async () => {
@@ -1111,23 +1115,22 @@ test("instructions and memories hold when the app ends before the service has th
 
 test("a memory that another device deleted does not come back from a note of when it was new", async () => {
   for (const reload of [true, false]) {
-    const { open, copy, settings, settingsElsewhere } = await sharedChat();
+    const { open, copy, settings, settingsElsewhere, forgetElsewhere } = await sharedChat();
     await settingsElsewhere({ memories: [memory("old")] });
     const first = await open();
-    first.own.mute = true;
+    // It arrives, and this device is not told.
+    first.own.send = async (write) => { await write(); first.own.up = false; throw new Unanswered(); };
     first.engine.setMemory({ memories: [memory("old"), memory("new")] });
     for (let tries = 0; tries < 100 && memoriesOf(settings()).length < 2; tries++) await new Promise((resolve) => setTimeout(resolve));
-    // It arrived, and this device was not told.
-    first.own.up = false;
     await pause();
     if (reload) first.engine.dispose();
-    await settingsElsewhere({ memories: [] });
+    await forgetElsewhere("new");
     const next = reload ? await open() : first;
-    next.own.mute = false;
+    next.own.send = undefined;
     next.own.up = true;
     await arrived(next);
     await pause();
-    expect([reload, memoriesOf(settings()), memoriesOf(next.engine.state().settings), await copy.keysOf("noted/")]).toEqual([reload, [], [], []]);
+    expect([reload, memoriesOf(settings()), memoriesOf(next.engine.state().settings), await copy.keysOf("noted/")]).toEqual([reload, ["old"], ["old"], []]);
     next.engine.dispose();
   }
 });
@@ -1151,4 +1154,57 @@ test("of the settings changed in two tabs each memory counts by itself, and of t
   expect([memoriesOf(settings()).sort(), settings().instructions, one.engine.state().settings.instructions, await copy.keysOf("noted/")]).toEqual([["b", "one", "other"], "Newer.", "Newer.", []]);
   one.engine.dispose();
   other.engine.dispose();
+});
+
+test("a deleted memory does not come back when the request that added it is sent twice", async () => {
+  const { open, settings, settingsElsewhere, forgetElsewhere } = await sharedChat();
+  await settingsElsewhere({ memories: [memory("old")] });
+  const { engine, own } = await open();
+  own.send = async (write) => {
+    own.send = undefined;
+    await write();
+    await forgetElsewhere("new");
+    // The answer was lost, so the same is sent once more.
+    await write();
+  };
+  engine.setMemory({ memories: [memory("old"), memory("new")] });
+  await arrived({ engine });
+  expect([memoriesOf(settings()), memoriesOf(engine.state().settings)]).toEqual([["old"], ["old"]]);
+  engine.dispose();
+});
+
+test("a memory that a second tab deletes while the first one still sends it stays deleted", async () => {
+  const { open, copy, settings, settingsElsewhere } = await sharedChat();
+  await settingsElsewhere({ memories: [memory("old")] });
+  const one = await open();
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  one.own.send = async (write) => { await held; await write(); };
+  one.engine.setMemory({ memories: [memory("old"), memory("new")] });
+  await pause();
+  const other = await open();
+  expect(memoriesOf(other.engine.state().settings)).toEqual(["old", "new"]);
+  other.engine.setMemory({ memories: [memory("old")] });
+  await arrived(other);
+  go();
+  await arrived(one);
+  await pause();
+  expect([settings(), one.engine.state().settings, other.engine.state().settings].map(memoriesOf)).toEqual([["old"], ["old"], ["old"]]);
+  expect(await copy.keysOf("noted/")).toEqual([]);
+  for (const { engine } of [one, other]) engine.dispose();
+});
+
+test("a memory that an older version sends again after its deletion does not count, and goes with the next change", async () => {
+  const { open, settings, settingsElsewhere } = await sharedChat();
+  await settingsElsewhere({ memories: [memory("a"), memory("b")] });
+  const { engine } = await open();
+  engine.setMemory({ memories: [memory("b")] });
+  await arrived({ engine });
+  await settingsElsewhere({ memories: [memory("a"), memory("b"), memory("c")] });
+  for (let tries = 0; tries < 100 && memoriesOf(engine.state().settings).length < 2; tries++) await pause();
+  expect(memoriesOf(engine.state().settings)).toEqual(["b", "c"]);
+  engine.setInstructions("Be brief.");
+  await arrived({ engine });
+  expect(memoriesOf(settings())).toEqual(["b", "c"]);
+  engine.dispose();
 });

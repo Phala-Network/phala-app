@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeMessage, mergeProject, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, type StoredProject, stillNew, triedAs, withChange, withNote, withSettings } from "./stored";
+import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeMessage, mergeProject, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredProject, withChange, withNote, withSettings } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
@@ -115,14 +115,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     });
     return notes;
   };
-  /** Another device stored these. */
+  /** Known only once they can be read: nobody writes over those of a newer version. */
   const takeSettings = (record: ChatRecord) => {
     settings = decode<ChatSettings>(record.data);
     known(record);
-    const still = stillNew(changes, settings, record.revision);
-    if (encode(still) === encode(changes)) return;
-    changes = still;
-    void noteSettings();
   };
   /** As `giveWay`, for the settings. */
   const giveWaySettings = (): Promise<void> => {
@@ -309,28 +305,23 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   /** Stores what was changed in the settings, and `more`. */
   const putSettings = async (more?: Partial<ChatSettings>) => {
     for (;;) {
+      // Before anything is noted again: another tab may have stored it, or have changed it since.
       await giveWaySettings();
-      const [before, revision] = [changes, (revisions.get(place(account, account)) ?? 0) + 1];
-      if (!Object.keys(before).length && !more) return;
-      // Noted before it is sent: the app may end without an answer.
-      const sent = changes = triedAs(before, revision);
-      if (encode(sent) !== encode(before)) await noteSettings();
-      const record = { chat: account, id: account, revision, data: encode({ ...withSettings(settings, sent), ...more }) };
-      const isSent = (field: string) => field in sent && encode(changes[field as keyof SettingsNote]) === encode(sent[field as keyof SettingsNote]);
+      const sent = changes;
+      const value = { ...withSettings(settings, sent), ...more };
+      const record = { chat: account, id: account, revision: (revisions.get(place(account, account)) ?? 0) + 1, data: encode(value) };
       try {
-        await storage.write(record);
-        settings = decode<ChatSettings>(record.data);
-        known(record);
-        changes = Object.fromEntries(Object.entries(changes).filter(([field]) => !isSent(field)));
+        if (!same(value, settings)) {
+          await storage.write(record);
+          takeSettings(record);
+        }
+        changes = Object.fromEntries((Object.keys(changes) as (keyof SettingsNote)[]).filter((field) => !same(changes[field], sent[field])).map((field) => [field, changes[field]]));
         await noteSettings();
         onSettings(settingsNew());
         return;
       } catch (error) {
         if (!(error instanceof RevisionConflict)) throw error;
-        // This time it did not arrive for sure.
-        changes = Object.fromEntries(Object.entries(changes).map(([field, change]) => [field, isSent(field) ? before[field as keyof SettingsNote] : change]));
         takeSettings(error.current);
-        await noteSettings();
         onSettings(settingsNew());
       }
     }
@@ -523,11 +514,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       }
       for (const record of stored) {
         try {
-          known(record);
           if (record.chat === account) {
             takeSettings(record);
             continue;
           }
+          known(record);
           const head = decode<Head | StoredProject>(record.data);
           if (isProject(head)) {
             projects.set(record.chat, head);

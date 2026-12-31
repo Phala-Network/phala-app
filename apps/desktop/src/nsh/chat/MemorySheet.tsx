@@ -48,9 +48,10 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
     if (memories().length > 1) rows.hold(memory.id);
     else if (platform.desktop) field?.focus();
     change(memories().filter(({ id }) => id !== memory.id));
+    // A deleted id stays deleted, so it comes back as a new one.
     notify(t("memory.deleted", { text: memory.text }), "success", { label: t("common.undo"), onPress: () => {
       if (isFull()) notify(t("memory.full", { count: MAX_MEMORIES }), "danger");
-      else if (!isKnown(memory.text)) change([...memories(), memory]);
+      else if (!isKnown(memory.text)) change([...memories(), { ...memory, id: crypto.randomUUID() }]);
     } });
   };
   // A reply or another device may take the entry away that is being changed.

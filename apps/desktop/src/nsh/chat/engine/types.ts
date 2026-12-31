@@ -344,6 +344,8 @@ export interface ChatSettings {
   /** Later chats may know what the user said in this one. Off when absent. */
   remember?: true;
   memories?: readonly Memory[];
+  /** The ids of deleted memories, and when: one of them in `memories` was sent late, and does not count. */
+  forgotten?: Readonly<Record<string, number>>;
   /** Delete a chat for good this many days after its last message. Never when absent. */
   autoDeleteDays?: number;
 }

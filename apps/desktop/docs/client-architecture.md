@@ -147,9 +147,11 @@ once per backend version.
   offline, possibly days ago, replaces a newer one of another device when it is sent.
   Fields that only the other device changed stay.
   The instructions for all chats, "use memory" and each memory that was added or deleted are noted
-  the same way (`SettingsNote`). A deleted memory stays deleted. A new one that was sent
-  without an answer is given up when it is not there and the settings changed more than once
-  since: it may have arrived and have been deleted on another device.
+  the same way (`SettingsNote`). Memories are joined by id. A deletion leaves the id in
+  the sealed settings for a year (`forgotten`), so a deleted memory does not come back,
+  whichever answer was lost and however many tabs send. An edited memory, and one that "Undo"
+  brings back, is a new one with a new id. Versions before `forgotten` keep the field but
+  add no ids to it.
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
   (`VaultDevice.forget`). The desktop and phone apps delete the copies of all

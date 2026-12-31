@@ -90,7 +90,7 @@ type SetField = typeof SET[number];
 /** The fields of a head that were changed here, and when. `null` took one away. Of `thinking` it has the levels that changed. */
 export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: number } };
 
-const same = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+export const same = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
 const fieldsIn = (note: HeadNote) => SET.filter((field) => note[field]);
 /** Throws for the note of a newer version, so nobody notes over it. */
 const noteIn = <Note extends object = HeadNote>(noted: string | undefined): Partial<Note> => noted ? decode<Note>(noted) : {};
@@ -128,8 +128,8 @@ function joined(noted: Entries, before: Entries, now: Entries): Entries {
 
 const MEMORY = "memory/";
 type MemoryAt = `${typeof MEMORY}${string}`;
-/** A memory that was added, after another one or first, or `null` for one deleted. `tried`: it was sent as this revision, and nobody knows yet whether it arrived. */
-type MemoryNote = { to: Memory | null; after?: string; at: number; tried?: number };
+/** A memory that was added, after another one or first, or `null` for one deleted. */
+type MemoryNote = { to: Memory | null; after?: string; at: number };
 /** What was changed in the settings here, and when. Of the memories it has each one that was added or deleted. */
 export type SettingsNote = {
   readonly instructions?: { to: string; at: number };
@@ -155,11 +155,20 @@ export function withChange(note: SettingsNote, change: Partial<ChatSettings>, be
 /** Two notes of the settings as one. */
 export const bothNotes = (one: SettingsNote, other: SettingsNote) => joined(one, {}, other) as SettingsNote;
 
-/** The settings with the changes that were noted here. */
+/** How long a deleted memory is known as such: longer than a device waits with something that it did not send. */
+const FORGOTTEN = 365 * 24 * 60 * 60_000;
+
+/**
+ * The settings with the changes that were noted here. A deletion leaves the id of the memory, so one that
+ * arrives again, or later than its deletion, does not come back. A version that does not know `forgotten`
+ * keeps it as it is.
+ */
 export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSettings {
   const { instructions, remember } = note;
   const noted = memoriesIn(note);
-  const memories = [...theirs.memories ?? []].filter(({ id }) => note[`${MEMORY}${id}`]?.to !== null);
+  const gone = noted.flatMap((field) => note[field]!.to ? [] : [[field.slice(MEMORY.length), note[field]!.at] as const]);
+  const forgotten = Object.fromEntries(Object.entries({ ...Object.fromEntries(gone), ...theirs.forgotten }).filter(([, at]) => Date.now() - at < FORGOTTEN));
+  const memories = [...theirs.memories ?? []];
   for (const field of noted) {
     const { to, after } = note[field]!;
     if (!to || memories.some(({ id }) => id === to.id)) continue;
@@ -168,30 +177,8 @@ export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSett
   }
   return {
     ...theirs, ...instructions && { instructions: instructions.to }, ...remember && { remember: remember.to ?? undefined },
-    ...noted.length && { memories },
-  };
-}
-
-/** Before it is sent as this revision. */
-export const triedAs = (note: SettingsNote, revision: number): SettingsNote =>
-  ({ ...note, ...Object.fromEntries(memoriesIn(note).filter((field) => note[field]!.to && note[field]!.tried === undefined).map((field) => [field, { ...note[field]!, tried: revision }])) });
-
-/**
- * What of the note still counts now that `theirs` is stored as `revision`: not what it has already. A new
- * memory that was sent as this revision did not arrive if it is not there. One that was sent as an
- * earlier revision may have arrived and have been deleted since, so it is given up: better one is lost
- * than that a deleted one comes back.
- */
-export function stillNew({ instructions, remember, ...memories }: SettingsNote, theirs: ChatSettings, revision: number): SettingsNote {
-  return {
-    ...instructions && instructions.to !== theirs.instructions && { instructions },
-    ...remember && (remember.to ?? undefined) !== theirs.remember && { remember },
-    ...Object.fromEntries(memoriesIn(memories).flatMap((field) => {
-      const { tried, ...change } = memories[field]!;
-      const isThere = Boolean(theirs.memories?.some(({ id }) => MEMORY + id === field));
-      if (isThere === Boolean(change.to) || (tried !== undefined && tried < revision)) return [];
-      return [[field, tried === undefined || tried > revision ? memories[field] : change]];
-    })),
+    ...(theirs.memories || noted.length) && { memories: memories.filter(({ id }) => !(id in forgotten)) },
+    ...(theirs.forgotten || gone.length) && { forgotten },
   };
 }
 

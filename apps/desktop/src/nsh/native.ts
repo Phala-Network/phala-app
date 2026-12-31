@@ -1,6 +1,7 @@
 import { platform as device } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { mainWindow } from "./main-window";
+import { SETTINGS_WINDOW } from "./settings-window";
 import { ServiceError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../shared/backends/create-api";
@@ -21,8 +22,8 @@ function eventStream(onProgress: (event: DownloadEvent) => void): UiTransport["s
   async function next() {
     running = true;
     try {
-      // The app root is an invisible host. Only the workspace window owns focus.
-      const background = Window.get("main")?.state()?.focused === false;
+      // The app root is an invisible host. Only the workspace window and that of the settings own focus.
+      const background = Window.get("main")?.state()?.focused === false && !Window.get(SETTINGS_WINDOW)?.state()?.focused;
       const messages: (Message | { event: "pap://download"; payload: DownloadEvent })[] = JSON.parse(await PapHost.drainEvents(background));
       for (const message of messages) {
         if (message.event === "pap://download") onProgress(message.payload);
@@ -54,7 +55,7 @@ export async function createBackend(): Promise<Backend> {
     await mainWindow.close(
       win,
       () => invoke<boolean>("tray_available"),
-      device.os === "macos" ? (visible) => PapHost.setDockVisible(visible) : undefined,
+      device.os === "macos" && !Window.get(SETTINGS_WINDOW) ? (visible) => PapHost.setDockVisible(visible) : undefined,
     );
   }
   if (await invoke<boolean>("started_at_login") && !mainWindow.requested()) await closeWindow();

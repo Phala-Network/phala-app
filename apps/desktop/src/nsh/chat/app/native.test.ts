@@ -32,6 +32,31 @@ for (const platform of ["ios", "android"] as const) {
   }, 60_000);
 }
 
+for (const platform of ["ios", "android"] as const) {
+  test(`${platform}: the settings are a page, with the way back to the chat`, async () => {
+    const app = await start(platform);
+    await app.type("id:composer", "half a thought");
+    const open = async () => {
+      // The menu they are in is the phone's own.
+      await app.keyboard.press("mod+,");
+      await app.waitFor("text:Custom instructions");
+    };
+    await open();
+    expect(app.shows("role:dialog")).toBe(false);
+    await app.type("label:Custom instructions", "Be brief.");
+    // A list opens over them, and closes to them.
+    await app.press("label:Open: What is remembered");
+    await app.waitFor("role:dialog");
+    await app.back();
+    await app.waitFor("text:Custom instructions");
+    await app.back();
+    expect(app.shows("text:Custom instructions")).toBe(false);
+    expect(app.value("id:composer")).toBe("half a thought");
+    await open();
+    expect(app.value("label:Custom instructions")).toBe("Be brief.");
+  }, 60_000);
+}
+
 test("on its side with the keyboard up, a phone shows the field and not the files above it", async () => {
   const app = await open(ENTRY, { platform: "android", width: 800, height: 393 });
   await app.waitFor("id:composer", { timeout: 20_000 });
@@ -61,6 +86,15 @@ test("a long message in a new chat keeps Send above the keyboard", async () => {
   const send = app.layout("role:button[Send]");
   if (!send) throw new Error("not on screen");
   expect(send.y + send.height).toBeLessThanOrEqual(852 - 336);
+}, 60_000);
+
+test("a long message in large text keeps Send above the edges of a phone's screen", async () => {
+  const app = await open(ENTRY, { platform: "android", width: 411, height: 914, fontScale: 1.5, safeArea: { top: 52, bottom: 24 } });
+  await app.waitFor("id:composer", { timeout: 20_000 });
+  await app.type("id:composer", Array(9).fill("A line.").join("\n"));
+  const send = app.layout("role:button[Send]");
+  if (!send) throw new Error("not on screen");
+  expect(send.y + send.height).toBeLessThanOrEqual(914 - 24);
 }, 60_000);
 
 test("a right click on a desktop opens the system's menu, and Undo brings a chat back", async () => {

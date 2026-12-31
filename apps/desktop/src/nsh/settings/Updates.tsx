@@ -109,8 +109,8 @@ function ChannelRow(): JSX.Element {
 
 const ABOUT: ReadonlyArray<AboutLink> = ["documentation", "github"];
 
-/** The phala-ai command, the settings file, diagnostics and reset. */
-export function Advanced(): JSX.Element {
+/** The phala-ai command, the settings file, diagnostics and reset. `bare`: on a page of its own, where it does not fold. */
+export function Advanced(props: { bare?: boolean }): JSX.Element {
   const ops = operation();
   const locked = () => !backendConnected() || protectionPending() || state().status === "verifying" || agentsView.changing();
   const confirmReset = async () => {
@@ -128,29 +128,34 @@ export function Advanced(): JSX.Element {
     if (confirmed && !locked()) await resetSettings(afterReset);
   };
   const open = signal(false);
-  return <View class="mt-6">
-    <Collapsible open={open()} content={
-      <List>
-        <If when={capabilities.nativeUpdates}><ChannelRow /></If>
-        <If when={capabilities.cliRegistration}><CliCommand /></If>
-        <If when={state().configFiles.configPath}>
-          {(path) => <Row title={t("updates.file")} description={t("updates.fileAbout", { path: path() })}>
-            <Button label={t("updates.copyPath")} onPress={() => void api.copyText(path()).then(() => notify(t("updates.pathCopied")), (error: unknown) => ops.error.set(failure(t("updates.pathFailed"), error)))} />
-            <If when={!isWeb}>
-              <Button label={t("updates.showFolder")} onPress={() => void api.revealSettingsFile().catch((error: unknown) => ops.error.set(failure(t("updates.showFailed"), error)))} />
-            </If>
-          </Row>}
+  const list = () => <List bare={props.bare}>
+    <If when={capabilities.nativeUpdates}><ChannelRow /></If>
+    <If when={capabilities.cliRegistration}><CliCommand /></If>
+    <If when={state().configFiles.configPath}>
+      {(path) => <Row title={t("updates.file")} description={t("updates.fileAbout", { path: path() })}>
+        <Button label={t("updates.copyPath")} onPress={() => void api.copyText(path()).then(() => notify(t("updates.pathCopied")), (error: unknown) => ops.error.set(failure(t("updates.pathFailed"), error)))} />
+        <If when={!isWeb}>
+          <Button label={t("updates.showFolder")} onPress={() => void api.revealSettingsFile().catch((error: unknown) => ops.error.set(failure(t("updates.showFailed"), error)))} />
         </If>
-        <Link action title={ops.busy() ? t("updates.exporting") : t("updates.export")} disabled={ops.busy() || resettingSettings()} onPress={() => void ops.run(() => api.saveDiagnosticsExport())} />
-        <Link action title={resettingSettings() ? t("updates.resetting") : t("updates.reset")} disabled={locked() || ops.busy()} onPress={() => void confirmReset()} />
-      </List>
-    }>
-      <PressTarget expanded={open()} onPress={() => open.set(!open())}
-        class="-ml-3 mb-1 h-(--height-button) pointer-coarse:h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-update) px-3 hover:bg-muted">
-        <Text class={SECTION_TITLE}>{t("updates.advanced")}</Text>
-        <View class={open() ? "rotate-90" : ""}><Icon source={icons.chevronRight} muted /></View>
-      </PressTarget>
-    </Collapsible>
+      </Row>}
+    </If>
+    <Row title={t("updates.export")}>
+      <Button label={t("updates.exportButton")} accessibilityLabel={ops.busy() ? t("updates.exporting") : t("updates.export")} loading={ops.busy()} disabled={ops.busy() || resettingSettings()} onPress={() => void ops.run(() => api.saveDiagnosticsExport())} />
+    </Row>
+    <Row title={t("updates.reset")}>
+      <Button label={t("updates.resetButton")} accessibilityLabel={resettingSettings() ? t("updates.resetting") : t("updates.reset")} loading={resettingSettings()} disabled={locked() || ops.busy()} onPress={() => void confirmReset()} />
+    </Row>
+  </List>;
+  return <View classList={{ "mt-6": !props.bare }}>
+    <If when={!props.bare} else={list()}>
+      <Collapsible open={open()} content={list()}>
+        <PressTarget expanded={open()} onPress={() => open.set(!open())}
+          class="-ml-3 mb-1 h-(--height-button) pointer-coarse:h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-update) px-3 hover:bg-muted">
+          <Text class={SECTION_TITLE}>{t("updates.advanced")}</Text>
+          <View class={open() ? "rotate-90" : ""}><Icon source={icons.chevronRight} muted /></View>
+        </PressTarget>
+      </Collapsible>
+    </If>
     <Notice text={ops.error()} />
   </View>;
 }

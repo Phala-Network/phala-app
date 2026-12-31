@@ -1,6 +1,6 @@
 // The desktop app with Chat over sample data, as a web app in .nsh/home, to try it in a
-// browser and to test it. It is the app's own code: only the platform check of the session
-// says "desktop", and `src/nsh/home/demo` answers in place of the background service.
+// browser and to test it. It is the app's own code: only the platform checks of the session
+// and the settings say "desktop", and `src/nsh/home/demo` answers in place of the background service.
 // `--theme <file>` puts the tokens of another look over those of the app.
 import { spawnSync } from "node:child_process";
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
@@ -23,6 +23,7 @@ const edit = async (file, change) => {
 await rm(app, { recursive: true, force: true });
 await cp(chat, app, { recursive: true, filter: (file) => path.relative(chat, file).split(path.sep)[0] !== ".nsh" });
 await edit("src/nsh/session.ts", (text) => text.replace('isWeb = platform.os === "web"', "isWeb = !platform.os"));
+await edit("src/nsh/chat/SettingsSheet.tsx", (text) => text.replace('isWeb = platform.os === "web"', "isWeb = !platform.os"));
 // A browser has no window, tray or menu bar to set up.
 await edit("src/nsh/shell.tsx", (text) => text.replace("isWeb ? undefined : setupDesktopWindow()", "undefined as ReturnType<typeof setupDesktopWindow> | undefined"));
 await writeFile(path.join(app, "src/nsh/native.ts"), 'export { createBackend } from "./home/demo/service";\n');

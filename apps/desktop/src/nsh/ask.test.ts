@@ -132,3 +132,9 @@ test("signing out closes the window and forgets what was typed in it", async () 
   await app.press("text:Signed out");
   await app.waitUntil(() => !app.windowIds().includes("ask"));
 }, 90_000);
+
+test("Linux shows the shortcuts for GNOME's keys", async () => {
+  const { app } = await start(undefined, "linux");
+  await app.keyboard.press("ctrl+shift+/");
+  await app.waitFor("text:Keyboard shortcuts");
+}, 60_000);

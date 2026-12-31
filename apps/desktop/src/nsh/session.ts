@@ -9,6 +9,7 @@ import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
 import { errorText, t } from "./i18n";
 import { deviceChoice } from "./device-choice";
+import { bringForward, type Place } from "./settings-window";
 
 export { notify };
 export const isWeb = platform.os === "web";
@@ -18,10 +19,12 @@ export type Page = "chat" | typeof appPages[number];
 export const pages: readonly Page[] = appPages;
 /** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. */
 export const lastPage = deviceChoice("page", ["", "chat", "overview", "agents", "usage", "models", "settings"]);
+/** The part of the settings to open them with, where they have parts. */
+export const settingsPane = deviceChoice("settings-pane", ["general", "chat", "connections", "advanced"]);
 /** Whether the sidebar shows the pages of Protection. At first the chats have the room. */
 export const protectionPages = deviceChoice("protection-pages", ["hidden", "shown"]);
 /** Where the user was. The entry calls it before the app is mounted. */
-export const restorePlace = () => Promise.all([lastPage.restore(), protectionPages.restore()]);
+export const restorePlace = () => Promise.all([lastPage.restore(), protectionPages.restore(), settingsPane.restore()]);
 /** Chat is in this build: it opens with a new chat, and the overview is the page of Protection. Called by the entry, before the app is mounted. */
 export function addChat() {
   besideChat = true;
@@ -31,14 +34,15 @@ let besideChat = false;
 export type Destination = Exclude<NavigationTarget, "confirm-stop-all" | "confirm-codex-service-stop">;
 export type Panel = "profiles" | "profile-setup" | "local-api" | "web-ui" | "notifications" | "privacy";
 const currentPage = signal<{ name: Page; usageFilters?: UsageFilters }>({ name: "overview" });
-const currentSection = signal("");
+/** The open panel of each window. None closes that of the other: what is written in it would be lost. */
+const panels = { main: signal(""), settings: signal("") };
 const appState = signal<AppState>(LOADING_STATE);
 const currentAppearance = signal<Appearance | undefined>(undefined);
 export const appearance = () => currentAppearance();
 const connectionStatus = signal<"loading" | "signIn" | "ready" | "failed">("loading");
 export const page = computed(() => currentPage().name);
 export const desktopUsageFilters = () => currentPage().usageFilters;
-export const section = () => currentSection();
+export const section = (place: Place = "main") => panels[place]();
 export const state = () => appState();
 export const backendConnected = computed(() => state().backendConnected !== false);
 export const backendUnavailable = () => !backendConnected() && state().protection.phase !== "starting";
@@ -69,7 +73,7 @@ function readLocation() {
   const route = address.pathname.slice(1);
   batch(() => {
     currentPage.set({ name: pages.find((candidate) => candidate === route) ?? pages[0]! });
-    currentSection.set(address.searchParams.get("section") ?? "");
+    panels.main.set(address.searchParams.get("section") ?? "");
   });
 }
 
@@ -80,14 +84,33 @@ function writePanelAddress(panel: string) {
   UrlScheme.setUrl(address.pathname + address.search + address.hash, { history: panel ? "push" : "replace" });
 }
 
+/** The sheet that shows a panel. */
+export const editorOf = (panel: string) => panel === "profile-setup" ? "profiles" : panel;
+
 // A sheet belongs to the page that opened it, including its filters and scroll position.
-export function setPanel(panel: Panel | "") {
-  if (panel === section()) return;
+export function setPanel(panel: Panel | "", place: Place = "main") {
+  if (panel === section(place)) return;
+  const other = place === "main" ? "settings" : "main";
+  // Two of one editor would overwrite each other. The profiles have one for both of their commands.
+  if (panel && editorOf(panel) === editorOf(section(other))) {
+    void bringForward(other)?.catch(report);
+    return;
+  }
   if (isWeb) writePanelAddress(panel);
-  currentSection.set(panel);
+  panels[place].set(panel);
+}
+
+/** Opens the settings where they are a window and not a page. */
+let openSettingsWindow: (() => void) | undefined;
+export const settingsApart = () => Boolean(openSettingsWindow);
+/** Returns how to have them as a page again. */
+export function setSettingsWindow(open: () => void) {
+  openSettingsWindow = open;
+  return () => { if (openSettingsWindow === open) openSettingsWindow = undefined; };
 }
 
 export function navigate(target: Page, usageFilters?: UsageFilters) {
+  if (target === "settings" && openSettingsWindow) return openSettingsWindow();
   if (target === page()) {
     setPanel("");
     return;
@@ -100,7 +123,7 @@ export function navigate(target: Page, usageFilters?: UsageFilters) {
   }
   if (besideChat) lastPage.set(target);
   batch(() => {
-    currentSection.set("");
+    panels.main.set("");
     currentPage.set({ name: target, usageFilters: isWeb ? undefined : usageFilters });
     notify("");
   });

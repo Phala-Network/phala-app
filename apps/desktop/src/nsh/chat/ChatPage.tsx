@@ -6,7 +6,6 @@ import { announceReply } from "./announce-reply";
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { isUsedUp, usedUpText, useBalanceText } from "./account-usage";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
-import { PayerSheet } from "./Payers";
 import { placeOf } from "./payer-choice";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
@@ -16,7 +15,6 @@ import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Conversation, Project, UserMessage } from "./engine/types";
 import { t } from "./i18n";
-import { MemorySheet } from "./MemorySheet";
 import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
@@ -24,13 +22,11 @@ import type { PreviewItem } from "./preview/find";
 import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
-import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
+import { offerCodeInTime } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
-import { ImportSheet } from "./ImportSheet";
-import { type AppearanceSetting, type SettingsList, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
-import { LinksSheet } from "./share/LinksSheet";
+import { SettingsPage, SettingsPartSheet } from "./SettingsPage";
+import { type AppearanceSetting, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
 import { ShareSheet } from "./share/ShareSheet";
-import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { askSignOut } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
@@ -75,15 +71,12 @@ export function ChatPage(props: {
   const renaming = signal<Conversation | undefined>(undefined);
   const moving = signal<Conversation | undefined>(undefined);
   const sharing = signal<Conversation | undefined>(undefined);
-  const links = signal(false);
   /** The project being changed, or a new one. */
   const project = signal<{ project?: Project } | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
-  const importing = signal(false);
-  const bin = signal(false);
-  const archive = signal(false);
-  const memory = signal(false);
+  /** One of the parts of the settings, in their place or from elsewhere. */
+  const part = signal<SettingsPart | undefined>(undefined);
   const shortcuts = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
@@ -121,7 +114,6 @@ export function ChatPage(props: {
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   // One of the other places was chosen, maybe in the menu.
   effect(() => { if (around?.page()) navigation.menu.set(false); });
-  if (around) cleanup(around.opened({ settings: () => settings.set(true) }));
   cleanup(store.incoming?.(({ text, files }) => {
     endEditing();
     navigation.openChat();
@@ -167,17 +159,28 @@ export function ChatPage(props: {
     const state = props.vault?.state();
     return state?.state === "open" && state.reading;
   };
-  /** The lists that open from the settings, and from elsewhere too. */
-  const lists = { memory, links, archive, bin };
-  /** Where the settings were left for one of them, to come back there. */
+  /** Where the settings were left for a list, to come back there. */
   const place: SettingsPlace = { offset: 0 };
   const forgetPlace = () => { place.offset = 0; place.list = undefined; };
   const closeSettings = () => { forgetPlace(); settings.set(false); };
-  const openList = (list: SettingsList) => { place.list = list; settings.set(false); lists[list].set(true); };
+  const openPart = (chosen: SettingsPart) => {
+    settings.set(false);
+    // The others are not part of a longer look around.
+    if (chosen === "import" || chosen === "code" || chosen === "payer") forgetPlace(); else place.list = chosen;
+    if (chosen === "code") savingCode.set(true); else if (chosen === "payer") paying.set(true); else part.set(chosen);
+  };
   /** A chat was chosen in a list. */
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
-  const closeList = (list: SettingsList) => { lists[list].set(false); if (place.list) settings.set(true); };
-  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any(), links: store.links, onSaveCode: () => savingCode.set(true) });
+  const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
+  const signOut = (saveCode = () => savingCode.set(true)) => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any(), links: store.links, onSaveCode: saveCode });
+  /** The settings where they are not in a dialog: a page on phones, and a part of the settings of an app around the chat. */
+  const settingsPage = () => (
+    <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} onSignOut={signOut}
+      onChosen={() => { settings.set(false); openChosen(); props.show?.(); }} />
+  );
+  if (around) cleanup(around.opened({ settings: settingsPage }));
+  const settingsPaged = () => settings() && isMobileApp && !wide();
+  effect(() => navigation.showSettings(settingsPaged()));
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
   if (props.vault) {
@@ -195,7 +198,7 @@ export function ChatPage(props: {
     <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around?.places} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
       onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
     {around?.foot()}
-    <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(signOut)}
+    <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(() => signOut())}
       onShortcuts={hasKeyboard() ? instead(() => shortcuts.set(true)) : undefined} />
   </>;
 
@@ -261,7 +264,7 @@ export function ChatPage(props: {
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
               quote: (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
-              openMemory: () => memory.set(true),
+              openMemory: () => part.set("memory"),
               preview: opened.set,
               branch: selected().temporary ? undefined : (reply) => {
                 endEditing();
@@ -290,27 +293,23 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} settings={settingsPage} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
       </If>
-      <If when={paying()}><PayerSheet store={props.accounts} account={props.account} onClose={() => paying.set(false)} /></If>
+      <SettingsPartSheet part={paying() ? "payer" : undefined} store={store} accounts={props.accounts} account={props.account} onChosen={openChosen} onClose={() => paying.set(false)} />
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
-      <If when={sharing()}>{(conversation) => <ShareSheet store={store} conversation={conversation()} onLinks={() => { sharing.set(undefined); links.set(true); }} onClose={() => sharing.set(undefined)} />}</If>
-      <If when={links()}><LinksSheet store={store} onClose={() => closeList("links")} /></If>
+      <If when={sharing()}>{(conversation) => <ShareSheet store={store} conversation={conversation()} onLinks={() => { sharing.set(undefined); part.set("links"); }} onClose={() => sharing.set(undefined)} />}</If>
       <If when={project()}>
         {(shown) => (
           <ProjectSheet store={store} project={shown().project} onClose={() => project.set(undefined)}
             onSaved={({ id }) => { if (!shown().project) { endEditing(); store.engine.create({ project: id }); navigation.openChat(); } }} />
         )}
       </If>
-      <If when={memory()}><MemorySheet store={store} onClose={() => closeList("memory")} /></If>
-      <If when={archive()}><ArchiveSheet store={store} onChosen={openChosen} onClose={() => closeList("archive")} /></If>
-      <If when={importing()}><ImportSheet store={store} onClose={() => importing.set(false)} /></If>
-      <If when={bin()}><BinSheet store={store} onChosen={openChosen} onClose={() => closeList("bin")} /></If>
+      <SettingsPartSheet part={part()} store={store} accounts={props.accounts} account={props.account} onChosen={openChosen} onClose={closePart} />
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
@@ -320,9 +319,9 @@ export function ChatPage(props: {
         )}
       </If>
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
-      <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onClose={() => savingCode.set(false)} />}</If>
-      <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { closeSettings(); importing.set(true); }} onSaveCode={() => { closeSettings(); savingCode.set(true); }} onPayer={() => { closeSettings(); paying.set(true); }} onSignOut={signOut} onOpen={openList} place={place} onClose={closeSettings} />
+      <SettingsPartSheet part={savingCode() ? "code" : undefined} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onClose={() => savingCode.set(false)} />
+      <If when={settings() && !settingsPaged()}>
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onSignOut={signOut} onOpen={openPart} place={place} onClose={closeSettings} />
       </If>
     </View>
   );

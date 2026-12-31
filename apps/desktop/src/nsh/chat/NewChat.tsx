@@ -1,5 +1,5 @@
 // A chat before its first message: a greeting and the message box. It is also the home of the app.
-import { keyboardFrame, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { keyboardFrame, safeArea, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button, icons, Rise, StartMark } from "../ui";
 import type { Project } from "./engine/types";
 import { t } from "./i18n";
@@ -11,18 +11,18 @@ const BAR = 48;
 const HEIGHT = 176;
 
 export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; onProject: (project: Project) => void }) {
-  const insets = safeAreaInsets();
   const temporary = () => Boolean(props.store.selected().temporary);
   const project = () => props.store.project();
   const about = () => { const current = project(); return current && projectAbout(current); };
   const plain = () => !temporary() && !project();
-  const free = () => windowSize().height - insets().top - BAR - HEIGHT;
+  // Of the whole screen: `safeAreaInsets()` is 0 at the top below the bar of a page.
+  const free = () => windowSize().height - safeArea().top - BAR - HEIGHT;
   /** A phone on its side with the keyboard up: there is room for the message box alone. */
   const low = () => keyboardFrame().height > 0 && free() < keyboardFrame().height;
   /** How high they are now: the box grows with what is written. */
   const height = signal(HEIGHT);
   /** What the keyboard, or the foot of the screen, leaves above them. */
-  const spare = () => free() + HEIGHT - height() - Math.max(keyboardFrame().height, insets().bottom);
+  const spare = () => free() + HEIGHT - height() - Math.max(keyboardFrame().height, safeArea().bottom);
   // A little above the middle, as the eye wants it. On a phone it is high enough that the
   // keyboard finds it in its place; where there is too little room for that, it makes way.
   const top = () => {

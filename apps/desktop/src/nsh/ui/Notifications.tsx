@@ -1,4 +1,4 @@
-import { cleanup, effect, Overlay, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, context, effect, Overlay, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { toneColor } from "./Display";
@@ -13,7 +13,12 @@ interface NoticeAction {
   onPress: () => void;
 }
 const notice = signal<{ message: string; tone: NoticeTone; action?: NoticeAction } | undefined>(undefined);
-const sheetOpen = signal(false);
+/** The window around what is drawn. Most apps have only the main one. */
+export const NoticeWindow = context("main");
+/** The window the user works in, or did last: a question of the system has the focus for itself. */
+export const windowInUse = signal("main");
+/** The windows with an open sheet. */
+const sheets = signal<readonly string[]>([]);
 /** The height at the bottom of the chat page that a notice must not cover: the message field. */
 export const noticeAbove = signal(0);
 /** Where the focus goes from a notice that is dismissed. */
@@ -26,18 +31,19 @@ export function notify(message: string, tone: NoticeTone = "success", action?: N
   return () => { if (untracked(notice) === shown) notice.set(undefined); };
 }
 
-// Shown once: over the page, or in the open sheet, where a backdrop does not
+// Shown once, in the window in use: over the page, or in the open sheet, where a backdrop does not
 // cover it. There it is a row like any other, so that it covers nothing itself.
 export function Notifications(props: { inSheet?: boolean; /** The page shown has no message field. */ noField?: boolean }) {
+  const place = NoticeWindow();
   if (props.inSheet) {
-    effect(() => untracked(() => sheetOpen.set(true)));
-    cleanup(() => sheetOpen.set(false));
+    effect(() => untracked(() => sheets.set([...sheets(), place])));
+    cleanup(() => sheets.update((open) => open.filter((other) => other !== place)));
   }
   const expanded = signal(false);
   const dismiss = () => notify("");
   /** By one of its buttons, which has the focus. */
-  const close = () => { dismiss(); if (!props.inSheet) noticeField.focus?.(); };
-  const current = () => sheetOpen() === Boolean(props.inSheet) ? notice() : undefined;
+  const close = () => { dismiss(); if (!props.inSheet && place === "main") noticeField.focus?.(); };
+  const current = () => windowInUse() === place && sheets().includes(place) === Boolean(props.inSheet) ? notice() : undefined;
   effect(() => {
     const shown = current();
     if (shown?.tone !== "success" || expanded()) return;

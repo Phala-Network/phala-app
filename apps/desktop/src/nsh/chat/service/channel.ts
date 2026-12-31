@@ -12,6 +12,7 @@ export interface SealedRequest {
 
 export interface SealedReply {
   status: number;
+  /** Without the zeros that `accept-padding` allows after it. */
   body: ReadableStream<Uint8Array>;
 }
 
@@ -115,6 +116,20 @@ export class NotVerified extends ChatError {
 export const unreadableList = (reason: string, unreachable: boolean) => unreachable
   ? new ChatError("network", "The signed list of releases could not be reached.")
   : new NotVerified(`The signed list of releases cannot be used: ${reason}`);
+
+/** An answer's content, when zeros follow it so that its length does not show. `size` is the header `content-size`. chat-channel has the same. */
+export function contentOf(body: ReadableStream<Uint8Array>, size: string): ReadableStream<Uint8Array> {
+  let left = /^\d+$/.test(size) ? Number(size) : Infinity;
+  return body.pipeThrough(new TransformStream({
+    transform(piece, controller) {
+      if (left) controller.enqueue(piece.subarray(0, left));
+      left -= Math.min(left, piece.length);
+    },
+    flush() {
+      if (left) throw channelError({ code: "invalid-response", message: "The answer is not what the service sealed." });
+    },
+  }));
+}
 
 /** What an error of the channel leaves open: whether the request arrived. The web's verifier and the native module name them alike. */
 export function channelError({ code, status, message }: { code?: unknown; status?: unknown; message: string }, proof?: Pick<ChannelProof, "checks">): ChatError {

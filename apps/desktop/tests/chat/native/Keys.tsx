@@ -52,7 +52,7 @@ const check = (what: string, holds: boolean) => { if (!holds) throw new Error(wh
 
 async function run() {
   const platform = nativePlatform(host, nativeReleases(host, service.releases));
-  const newDevice = () => createVaultStore({ account: "phala-test", name: "Test", address: service.address, platform, device: device(), passkeys });
+  const newDevice = () => createVaultStore({ account: "phala-test", name: "Test", address: service.address, platform, device: device(), passkeys, askLoss: async () => undefined });
   const chat = crypto.randomUUID();
 
   const one = newDevice();

@@ -44,7 +44,7 @@ docker run --rm --init --cpus 4 --user "$(id -u):$(id -g)" -e HOME=/tmp "${mount
   cd apps/desktop
   node tests/chat/settings.mjs .nsh/run
   node chat-web/build.mjs --test-root .nsh/run/hardware.json
-  node --test chat-web/release-list.test.mjs
+  node --test chat-web/*.test.mjs
   node scripts/stage-chat.mjs --service .nsh/run/web.json
   (cd .nsh/chat && nsh check . && nsh package . --target web --out ../run/web)
   node scripts/stage-share.mjs .nsh/run/share.json

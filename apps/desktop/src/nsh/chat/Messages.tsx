@@ -1,5 +1,5 @@
-import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
+import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isMobileApp, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -113,12 +113,16 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
 /** Actions that are rarely needed. */
 function More(props: { message: Message; actions: MessageActions }) {
   const sections = (): ActionSection[] => {
-    const { message, actions: { branch, remove, busy } } = props;
+    const { message, actions: { branch, quote, remove, busy } } = props;
+    const text = textOf(message);
     const disabled = busy();
+    const further = [
+      // Elsewhere what is marked can be quoted. In these apps the menu of a selection is the system's.
+      ...isMobileApp && text ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
+      ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
+    ];
     return [
-      ...(message.role === "assistant" && textOf(message) && branch ? [{ actions: [
-        { label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) },
-      ] }] : []),
+      ...further.length ? [{ actions: further }] : [],
       { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, disabled, onSelect: () => remove(message) }] },
     ];
   };
@@ -332,9 +336,8 @@ export function Reply(props: {
   /** The reply whose check has yet to end. */
   const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
   /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
-  const slow = signal(false);
+  const slow = linkedSignal(() => { unchecked(); return false; });
   effect(() => {
-    slow.set(false);
     if (!unchecked()) return;
     const timer = setTimeout(() => slow.set(true), 500);
     return () => clearTimeout(timer);

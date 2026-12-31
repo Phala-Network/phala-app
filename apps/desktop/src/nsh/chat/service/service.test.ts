@@ -24,12 +24,12 @@ function answering(...answers: (SealedReply | ChatError)[]) {
       },
     }),
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
-  return { sent, service: createService(platform, instance, "one") };
+  return { sent, service: createService(platform, [instance], "one") };
 }
 
 /** Machines whose channels keep a proof as the real ones do: for its key, until it is too old. */
 function machines(...listed: string[]) {
-  const world = { now: 0, key: 1, fault: undefined as ChatError | undefined, accepting: listed, proofs: [] as string[] };
+  const world = { now: 0, key: 1, fault: undefined as ChatError | undefined, accepting: listed, down: [] as string[], asked: [] as string[], proofs: [] as string[] };
   const platform = {
     openChannel: (origin: string) => {
       let held: { key: number; until: number } | undefined;
@@ -48,8 +48,12 @@ function machines(...listed: string[]) {
     },
   } as unknown as ServicePlatform;
   const fetched = globalThis.fetch;
-  globalThis.fetch = (async () => new Response(JSON.stringify({ instances: listed.map((url) => ({ url, accepting: world.accepting.includes(url) })) }))) as unknown as typeof fetch;
-  const service = createService(platform, listed[0]!, "one");
+  globalThis.fetch = (async (address: URL) => {
+    world.asked.push(address.hostname);
+    if (world.down.includes(address.origin)) throw new TypeError("refused");
+    return new Response(JSON.stringify({ instances: listed.map((url) => ({ url, accepting: world.accepting.includes(url) })) }));
+  }) as unknown as typeof fetch;
+  const service = createService(platform, listed, "one");
   const check = async (again: boolean) => {
     let at: number | undefined;
     await service.verify(new AbortController().signal, (proof) => { at = proof.at; }, again);
@@ -130,6 +134,46 @@ test("the service proves itself anew when asked to, for another key or machine, 
   expect(await service.leaveDraining()).toBe(true);
   await check(false);
   expect([...world.proofs].sort()).toEqual(["a.example", "b.example"]);
+  end();
+});
+
+test("a machine that is down is passed over, whichever it is, and used again after a while", async () => {
+  const [a, b] = ["https://a.example", "https://b.example"];
+  const clock = Date.now;
+  for (const down of [a, b]) {
+    // Either may be chosen first.
+    for (let count = 0; count < 20; count++) {
+      const { world, ask, check, end } = machines(a, b);
+      world.down = [down];
+      await ask();
+      expect(world.proofs).toEqual([new URL(down === a ? b : a).hostname]);
+      // Once is enough to know it for a while.
+      await check(true);
+      await check(true);
+      expect(world.asked.filter((asked) => asked === new URL(down).hostname).length <= 1).toBe(true);
+      Date.now = () => clock() + 120_000;
+      world.down = [down === a ? b : a];
+      await check(true);
+      Date.now = clock;
+      expect(world.proofs.at(-1)).toBe(new URL(down).hostname);
+      end();
+    }
+  }
+  const { world, service, ask, end } = machines(a, b);
+  world.down = [a, b];
+  await expect(ask()).rejects.toThrow("could not be reached");
+  // Both were passed over, and one is back.
+  world.down = [a];
+  await ask();
+  expect(world.proofs).toEqual(["b.example"]);
+  // It drains, and the only other one is still down.
+  world.accepting = [a];
+  expect(await service.leaveDraining()).toBe(false);
+  // That one is back, and is tried though it was passed over a moment ago.
+  world.down = [];
+  expect(await service.leaveDraining()).toBe(true);
+  await ask();
+  expect(world.proofs).toEqual(["b.example", "a.example"]);
   end();
 });
 

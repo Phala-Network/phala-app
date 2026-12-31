@@ -1,14 +1,16 @@
 // The web app as it is, against the chat service as it is. Every browser context is
 // a device of its own.
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
 const outside = (url) => url.hostname === "127.0.0.1";
-const { service: { address }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
+const { service: { addresses }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 const watch = (context) => {
   context.on("weberror", (event) => errors.push(event.error().message));
@@ -38,6 +40,17 @@ async function standIn(page, address, answer) {
   let on = true;
   await page.route(address, (route) => on ? answer(route) : route.continue());
   return () => { on = false; };
+}
+
+/** For what needs an instance that takes new replies, or closes one to all tests: one at a time, in every browser. */
+async function alone(task) {
+  const lock = path.join(tmpdir(), "chat-instances");
+  while (!await mkdir(lock).then(() => true, () => false)) await new Promise((resolve) => setTimeout(resolve, 100));
+  try {
+    await task();
+  } finally {
+    await rmdir(lock);
+  }
 }
 
 /** Another device of the same user, with nothing on it yet. */
@@ -261,7 +274,7 @@ test("an address opens its chat after signing in, and in another account none", 
 
 test("the network sees neither the message nor the sign-in key", async ({ page }) => {
   const seen = [];
-  page.on("request", (request) => { if (request.url().startsWith(address.replace(/:\d+$/, ""))) seen.push(request); });
+  page.on("request", (request) => { if (request.url().startsWith(addresses[0].replace(/:\d+$/, ""))) seen.push(request); });
   const user = newUser();
   await setUp(page, user);
   await send(page, "A very private sentence");
@@ -324,15 +337,42 @@ test("a new question goes to the other instance while one is drained for an upda
   await send(page, "Hello");
   await expect(reply(page, "Encrypted")).toBeVisible();
   const { origin } = new URL((await sealed).url());
-  expect((await request.put(operator, { data: origin })).ok()).toBe(true);
-  try {
-    await expect.poll(async () => (await (await request.get(`${origin}/v1/instances`)).json()).instances.find(({ url }) => url === origin).accepting, { timeout: 20_000 }).toBe(false);
-    await send(page, "Again");
-    await expect(reply(page, "Encrypted")).toHaveCount(2);
-  } finally {
-    await request.delete(operator, { data: origin });
-  }
+  const accepts = (value) => expect.poll(async () => (await (await request.get(`${origin}/v1/instances`)).json()).instances.find(({ url }) => url === origin).accepting, { timeout: 20_000 }).toBe(value);
+  await alone(async () => {
+    expect((await request.put(operator, { data: origin })).ok()).toBe(true);
+    try {
+      await accepts(false);
+      await send(page, "Again");
+      await expect(reply(page, "Encrypted")).toHaveCount(2);
+    } finally {
+      await request.delete(operator, { data: origin });
+      await accepts(true);
+    }
+  });
 });
+
+for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
+  test(`a fresh page opens and works while the connection to instance ${which} ${how}`, async ({ page, browser }) => {
+    const user = newUser();
+    const code = await setUp(page, user);
+    await send(page, "Before");
+    await expect(reply(page, "Encrypted")).toBeVisible();
+    // What a restart looks like from outside.
+    const other = await newDevice(browser);
+    await other.route(`${addresses[which]}/**`, (route) => which ? route.abort("connectionrefused") : undefined);
+    await signIn(other, user);
+    await unlock(other, code);
+    await expect(encrypted(other)).toBeVisible();
+    await other.getByRole("button", { name: "A title from the model" }).first().click();
+    await alone(async () => {
+      await send(other, "Meanwhile");
+      await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    });
+    await other.reload();
+    await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    await expect(encrypted(other)).toBeVisible();
+  });
+}
 
 test("a request whose connection hangs goes out once more", async ({ page }) => {
   await setUp(page, newUser());

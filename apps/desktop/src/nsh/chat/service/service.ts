@@ -4,6 +4,11 @@ import { ChatError, type ChatErrorKind, type ChannelProof } from "../engine/type
 import { fromUtf8, readAll, utf8 } from "./bytes";
 import { answerTime, type SealedChannel, type SealedReply, type SealedRequest, type ServicePlatform, Unanswered } from "./channel";
 
+/** How long one of several machines has for its first answer in milliseconds, before the next is asked. */
+const FIRST_CONTACT = 5_000;
+/** How long a machine that did not answer is passed over while another is there. */
+const PASSED_OVER = 60_000;
+
 /** Longer than any answer but a stream takes, once its first byte is there. */
 const TIME_LIMIT = 60_000;
 
@@ -59,29 +64,45 @@ export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
 
 export type Service = ReturnType<typeof createService>;
 
-/** `address` is any instance's. It tells which ones there are. Every answer is about `account`, whoever signs in meanwhile. */
-export function createService(platform: ServicePlatform, address: string, account: string) {
+/** The first of `addresses` that answers tells which instances there are. Every answer is about `account`, whoever signs in meanwhile. */
+export function createService(platform: ServicePlatform, addresses: readonly string[], account: string) {
   const channels = new Map<string, SealedChannel>();
   let home: Promise<string> | undefined;
   /** A machine did not answer, or could not be verified, since the last check. */
   let lost = false;
+  /** Machines that did not answer, and until when they are passed over. */
+  const silent = new Map<string, number>();
+  const passOver = (url: string) => void silent.set(new URL(url).origin, Date.now() + PASSED_OVER);
+  const answers = (url: string) => (silent.get(new URL(url).origin) ?? 0) <= Date.now();
 
   /** The list is not trusted: whichever instance is used proves itself first. */
-  const list = (origin: string): Promise<{ url: string; accepting: boolean }[]> => twice(async () => {
+  const list = async (origin: string, patience = answerTime()): Promise<{ url: string; accepting: boolean }[]> => {
     try {
-      const answer = await fetch(new URL("/v1/instances", origin), { credentials: "omit", signal: AbortSignal.timeout(answerTime()) });
+      const answer = await fetch(new URL("/v1/instances", origin), { credentials: "omit", signal: AbortSignal.timeout(patience) });
       const { instances }: { instances: { url: string; accepting: boolean }[] } = await answer.json();
-      return instances.filter(({ url }) => new URL(url).protocol === new URL(address).protocol);
+      silent.delete(new URL(origin).origin);
+      return instances.filter(({ url }) => new URL(url).protocol === new URL(origin).protocol);
     } catch {
+      passOver(origin);
       throw new Unanswered();
     }
-  });
-  const oneOf = (listed: readonly { url: string }[]) => listed[Math.floor(Math.random() * listed.length)]?.url;
+  };
+  /** The first that answers. Only the last one gets the time of a slow connection. */
+  const firstOf = async <T>(urls: readonly string[], ask: (url: string, patience?: number) => Promise<T>): Promise<T> => {
+    const [first, ...others] = [...urls.filter(answers), ...urls.filter((url) => !answers(url))];
+    if (!first) throw new Unanswered();
+    return others.length ? ask(first, FIRST_CONTACT).catch(() => firstOf(others, ask)) : ask(first);
+  };
+  const shuffled = <T>(all: readonly T[]) => all.map((one) => ({ one, at: Math.random() })).sort((a, b) => a.at - b.at).map(({ one }) => one);
   const choose = async (): Promise<string> => {
-    const listed = await list(address);
-    const chosen = oneOf(listed.filter(({ accepting }) => accepting)) ?? oneOf(listed);
-    if (!chosen) throw new ChatError("service", "The service has no instance now.");
-    return chosen;
+    const { from, listed } = await firstOf(addresses, async (url, patience) => ({ from: new URL(url).origin, listed: await list(url, patience) }));
+    if (!listed.length) throw new ChatError("service", "The service has no instance now.");
+    const urls = shuffled(listed).sort((a, b) => Number(b.accepting) - Number(a.accepting)).map(({ url }) => url);
+    // The list also names machines that are down.
+    return firstOf(urls, async (url, patience) => {
+      if (new URL(url).origin !== from) await list(url, patience);
+      return url;
+    });
   };
   const instance = () => home ??= choose().catch((error) => {
     home = undefined;
@@ -108,6 +129,7 @@ export function createService(platform: ServicePlatform, address: string, accoun
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {
       if (error instanceof ChatError && ["network", "verification"].includes(error.kind)) lost = true;
+      if (error instanceof Unanswered) passOver(origin);
       // The next request may find another instance.
       if (!other && error instanceof ChatError && error.kind === "network") home = undefined;
       throw error;
@@ -134,9 +156,10 @@ export function createService(platform: ServicePlatform, address: string, accoun
     /** After a refused run: goes to another instance if this one takes none before its update, which only it knows. False when it stays. */
     async leaveDraining(): Promise<boolean> {
       const from = await instance();
-      const listed = await list(from);
+      const listed = await twice(() => list(from));
       if (listed.find(({ url }) => url === from)?.accepting !== false) return false;
-      const next = oneOf(listed.filter(({ url, accepting }) => url !== from && accepting));
+      const others = shuffled(listed.filter(({ url, accepting }) => url !== from && accepting)).map(({ url }) => url);
+      const next = await firstOf(others, async (url) => { await list(url, FIRST_CONTACT); return url; }).catch(() => undefined);
       if (next) home = Promise.resolve(next);
       return Boolean(next);
     },

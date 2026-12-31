@@ -3,8 +3,7 @@
 # vendor's real root: apps/desktop/tests/chat/machine.sh <settings.json> [browser]
 #
 # The settings are those of scripts/stage-chat.mjs, with the machines' releases in
-# `releases.service`, worked out apart from the machines, and `instances` with the hosts
-# of all of them. The service has to allow http://localhost:8123. CHAT_IMAGE is that of
+# `releases.service`, worked out apart from the machines, and `addresses` with all of them. The service has to allow http://localhost:8123. CHAT_IMAGE is that of
 # run.sh. The desktop app takes the same file: native/desktop.sh.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)

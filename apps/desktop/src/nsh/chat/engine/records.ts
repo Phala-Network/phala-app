@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject } from "./stored";
+import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isChat, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
@@ -181,11 +181,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     return settings;
   };
 
-  /** Every chat, also one this version cannot read. */
+  /** Every chat, also one this version cannot read, but nothing that only takes the place of one. */
   const chatHeads = async () => (await storage.heads()).filter(({ chat, data }) => {
     if (chat === account) return false;
     try {
-      return !isProject(decode<Head | StoredProject>(data));
+      return isChat(decode(data));
     } catch {
       return true;
     }
@@ -279,6 +279,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
             news.projects.push(projectOf(chat, projects.get(chat)!));
             continue;
           }
+          if (!isChat(stored)) continue;
           const base = heads.get(chat);
           if (isNew) heads.set(chat, stored);
           known(head);
@@ -317,6 +318,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
             found.push(projectOf(record.chat, head));
             continue;
           }
+          if (!isChat(head)) continue;
           heads.set(record.chat, head);
           conversations.push(listed(record, head));
           if (head.unfinished) unfinished.push(record.chat);
@@ -511,7 +513,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** Deletes what is in the bin for good, chats this version cannot read included. */
     emptyBin: () => enqueue("bin", async () => {
-      for (const { chat, binnedUntil } of await storage.heads()) if (binnedUntil) await storage.remove(chat);
+      for (const { chat, binnedUntil } of await chatHeads()) if (binnedUntil) await storage.remove(chat);
     }),
 
     /** Deletes a chat, or a project with its files. */

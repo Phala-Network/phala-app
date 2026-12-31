@@ -610,6 +610,50 @@ test("a page of many chats is kept with one write, and the list and a search rea
   expect(count.reads).toBeLessThan(40);
 });
 
+test("a change reads the chats that changed and not the whole list, and no tab misses one that another tab read first", async () => {
+  const { tab, rows, connection } = await devices(Array.from({ length: 40 }, (_, n) => 100 + 2 * n));
+  const values = memoryValues();
+  const lists = { one: 0, two: 0 };
+  const seen = (name: "one" | "two"): SharedValues => {
+    const counted: ManyValues = { ...values, entriesOf: (...prefixes) => { if (prefixes.includes("chat/")) lists[name]++; return values.entriesOf(...prefixes); } };
+    return unshared(counted);
+  };
+  const [one, two, far] = [tab(seen("one")), tab(seen("two")), tab()];
+  for (const chats of [one, two, far]) await chats.heads();
+  const news = async (chats: ChatStorage) => (await chats.changes!()).map(({ chat, head }) => `${chat.slice(-3)} ${head ? `${head.data}${head.binnedUntil ? " in the bin" : ""}` : "gone"}`).sort();
+  const write = (n: number, revision: number, data: string) => far.write({ chat: id(n), id: id(n), revision, data });
+
+  // The first look asks the service, and finds nothing.
+  expect(await news(one)).toEqual([]);
+  lists.one = 0;
+  await write(100, 2, "renamed");
+  await write(200, 1, "new");
+  await far.remove(id(102));
+  while (!rows.get(id(102))!.deleted) await new Promise((resolve) => setTimeout(resolve, 1));
+  expect([await news(one), lists.one]).toEqual([["100 renamed", "102 gone", "200 new"], 0]);
+  // The other tab finds it in the copy.
+  expect(await news(two)).toEqual(["100 renamed", "102 gone", "200 new"]);
+
+  // Now the other one reads first, also one chat alone.
+  await write(100, 3, "again");
+  await write(104, 2, "second");
+  await two.records([id(104)]);
+  expect([await news(two), await news(two)]).toEqual([["104 second"], ["100 again"]]);
+  expect(await news(one)).toEqual(["100 again", "104 second"]);
+  await write(106, 2, "third");
+  await one.records([id(106)]);
+  await two.records([id(106)]);
+  expect([await news(one), await news(two)]).toEqual([["106 third"], ["106 third"]]);
+
+  // What one tab does without a connection, the other shows, and takes back.
+  connection.up = false;
+  await two.bin(id(108));
+  await two.remove(id(110));
+  expect(await news(one)).toEqual(["108 head in the bin", "110 gone"]);
+  await two.restore(id(108));
+  expect(await news(one)).toEqual(["108 head"]);
+});
+
 /** As the files of an app: every way there takes a moment, and what is written goes one after another. */
 function files(): ManyValues {
   const values = memoryValues();

@@ -86,6 +86,8 @@ test("the network sees neither the message nor the sign-in key", async ({ page }
   await expect(reply(page, "Encrypted")).toBeVisible();
   const toService = seen.filter((request) => /instances|ohttp/.test(request.url()));
   expect(toService.length).toBeGreaterThan(5);
+  // Nor how long either is, or what is asked for.
+  expect(new Set(toService.filter((request) => request.method() === "POST").map((request) => request.postDataBuffer().length)).size).toBe(1);
   for (const request of toService) {
     const sent = `${request.url()} ${JSON.stringify(await request.allHeaders())} ${request.postDataBuffer()?.toString("latin1") ?? ""}`;
     for (const secret of ["private sentence", user, "x-access-secret", "/v1/runs", "/v1/vault"]) expect(sent).not.toContain(secret);

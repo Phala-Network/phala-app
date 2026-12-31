@@ -12,7 +12,7 @@ use aci_ohttp::{
 };
 use axum::{
     body::{Body, Bytes},
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
@@ -56,6 +56,8 @@ struct Inside {
     impostor: Machine,
     fault: Mutex<Fault>,
     seen: Mutex<Vec<String>>,
+    /// How large each sealed request was.
+    sizes: Mutex<Vec<usize>>,
 }
 
 pub struct Service {
@@ -85,6 +87,7 @@ impl Service {
             impostor: Machine::running(&Vendor::new(), "service"),
             fault: Mutex::default(),
             seen: Mutex::default(),
+            sizes: Mutex::default(),
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -103,6 +106,10 @@ impl Service {
 
     pub fn set(&self, fault: Fault) {
         *self.inside.fault.lock().unwrap() = fault;
+    }
+
+    pub fn sizes(&self) -> Vec<usize> {
+        self.inside.sizes.lock().unwrap().clone()
     }
 
     /// Each opened request, and what signed it in.
@@ -130,11 +137,22 @@ fn inner(inside: Arc<Inside>) -> Router {
         .route("/hello", get(async || "hello"))
         .route("/long", get(async || long()))
         .route("/endless", get(endless))
+        // Zeros after the content, for whoever asks for them.
+        .route(
+            "/blob/{size}",
+            get(async |Path(size): Path<String>, headers: HeaderMap| {
+                let asked = headers.get("accept-padding").is_some_and(|it| it == "?1");
+                let body = format!("{}{}", long(), "\0".repeat(20_000));
+                let answer = ([("content-size", size), ("padding", "x".repeat(99))], body);
+                asked.then_some(answer).ok_or(StatusCode::NOT_FOUND)
+            }),
+        )
         .with_state(inside)
 }
 
 async fn sealed(State(inside): State<Arc<Inside>>, headers: HeaderMap, body: Bytes) -> Response {
     const KEY_PROBLEM: &str = "https://iana.org/assignments/http-problem-types#ohttp-key";
+    inside.sizes.lock().unwrap().push(body.len());
     let fault = *inside.fault.lock().unwrap();
     if fault == Fault::Silent {
         std::future::pending::<()>().await;

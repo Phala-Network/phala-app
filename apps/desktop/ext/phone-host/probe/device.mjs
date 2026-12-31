@@ -141,6 +141,11 @@ function android(app) {
     },
     /** What the system copied for the app. */
     shared: () => shell(`cd /data/data/${app}/cache && find . -path '*/nsh-shared-files/*' -type f`).split("\n").filter(Boolean),
+    /** A copy that the system made a moment ago, for a run that ended before it read it. */
+    leaveShared() {
+      const copies = `/data/data/${app}/cache/nsh-shared-files`;
+      shell(`mkdir -p ${copies}/left && echo private > ${copies}/left/note.txt && chown -R $(stat -c %u:%g ${path.dirname(copies)}) ${copies} && chcon -R $(stat -c %C ${path.dirname(copies)}) ${copies}`);
+    },
     closeShare: () => shell("input keyevent KEYCODE_BACK"),
     /** Shares with the first app of the sheet. */
     async share() {

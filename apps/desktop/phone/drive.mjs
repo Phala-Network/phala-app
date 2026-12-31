@@ -323,6 +323,14 @@ if (platform === "ios") {
     await shot("shared-files");
     await until(() => phone.shared().length === 0, "the system's copies are left");
   });
+
+  await test("a shared file that a killed run did not read is deleted at the next start", async () => {
+    phone.kill();
+    phone.leaveShared();
+    assert.equal(phone.shared().length, 1);
+    phone.launch();
+    await until(() => phone.shared().length === 0, "the system's copy is left");
+  });
 }
 
 await test("large text", async () => {

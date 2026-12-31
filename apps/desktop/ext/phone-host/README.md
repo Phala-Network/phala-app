@@ -26,7 +26,8 @@ Rules:
   is deleted at the next start. Errors and logs never name it.
 - What other apps share to Phala on an iPhone lies sealed until the app takes it.
   On Android the system hands over a readable copy, in the app's private cache,
-  which is deleted as soon as it is read.
+  which is deleted as soon as it is read, or at the next start if the app was
+  killed before.
 
 The app's id is `com.phala.app` on both phones, in `../../phone/nsh.json`. Test
 builds add `.test` and `.probe`. The names under which keys are stored do not

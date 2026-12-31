@@ -91,7 +91,9 @@ impl PhoneFiles {
         let (exports, inbox) = (exports(), inbox());
         on_disk(move || {
             let exports = exports.map_or(Ok(()), fs::remove_dir_all);
-            let inbox = inbox.map_or(Ok(()), |inbox| remove_left(&inbox, LEFT));
+            // Android's copies are made in this process: an older one is of an earlier run.
+            let age = running().map_or(LEFT, |running| running.min(LEFT));
+            let inbox = inbox.map_or(Ok(()), |inbox| remove_left(&inbox, age));
             found(exports).and(found(inbox))
         })
         .await
@@ -113,6 +115,28 @@ fn inbox() -> Option<PathBuf> {
 #[cfg(not(target_os = "android"))]
 fn inbox() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("Documents/Inbox"))
+}
+
+/// How long the app's process has been running.
+#[cfg(target_os = "android")]
+fn running() -> Option<Duration> {
+    let millis = nsh::with_env(|env| {
+        let now = env
+            .call_static_method("android/os/SystemClock", "elapsedRealtime", "()J", &[])?
+            .j()?;
+        let start = env
+            .call_static_method("android/os/Process", "getStartElapsedRealtime", "()J", &[])?
+            .j()?;
+        Ok(now - start)
+    })
+    .ok()?;
+    u64::try_from(millis).ok().map(Duration::from_millis)
+}
+
+/// The iPhone's copies are made by the system, maybe before the app starts.
+#[cfg(not(target_os = "android"))]
+fn running() -> Option<Duration> {
+    None
 }
 
 fn take(inbox: &Path, path: &Path) -> io::Result<Vec<u8>> {

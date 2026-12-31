@@ -195,8 +195,27 @@ pub async fn upstream() -> Upstream {
             "/v1/models",
             get(async || {
                 let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
-                let ids = ["Quick", "optional", "slow", "unlisted"];
-                Json(json!({ "data": ids.map(entry) }))
+                let mut entries = ["Quick", "optional", "slow", "unlisted"]
+                    .map(entry)
+                    .to_vec();
+                let thinking = [
+                    (
+                        "Curious",
+                        json!({ "mandatory": false, "supported_efforts": ["high", "none"] }),
+                    ),
+                    (
+                        "strayed",
+                        json!({ "mandatory": true, "supported_efforts": ["high", "none"] }),
+                    ),
+                    ("untitled", json!({ "mandatory": false })),
+                    ("noisy", json!({ "mandatory": true })),
+                    (
+                        "broken",
+                        json!({ "mandatory": false, "supported_efforts": "high" }),
+                    ),
+                ];
+                entries.extend(thinking.map(|(id, how)| json!({ "id": id, "reasoning": how })));
+                Json(json!({ "data": entries }))
             }),
         )
         .layer(middleware::from_fn_with_state(upstream.clone(), hear))

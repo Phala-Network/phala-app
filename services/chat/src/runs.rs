@@ -78,6 +78,10 @@ pub async fn start(
     if search && app.search.is_none() {
         return Err(ErrorKind::InvalidRequest.into());
     }
+    if let Some(reasoning) = &request.reasoning {
+        let check = app.gateway.check_reasoning(&credential, &model, reasoning);
+        check.await?;
+    }
 
     let mut writer = Writer::begin(&app.database.requests, vault).await?;
     if let Some(run) = writer.run(id).await? {

@@ -2,15 +2,16 @@
 
 ## Operating an instance
 
-- **Memory:** at least 8 GiB for each machine. The limits of one instance add up to about 6 GiB ([SPEC](../SPEC.md) §1).
+- **Memory:** at least 8 GiB for each machine. The limits of one instance add up to about 6 GiB ([SPEC](../SPEC.md) §1). Phala Cloud's smallest type with that much has 4 CPUs (`tdx.large`). Name the type (`phala deploy -t`): asked for a size that does not exist, the platform picks another without a word. Read the size of every new machine back before going on.
 - **Open files:** the compose must set `nofile: 16384`. The usual default of 1024 is reached by 500 replies with a reader each; below 8192 the service refuses to start.
 - **An empty disk at every start:** the machine is made with `requirements.ephemeral_data_disk` and `manifest_version` `"3"` in its `app-compose.json` (`phala deploy --ephemeral-data-disk`), so that an update inherits nothing from an earlier one. dstack describes both in [cvm-boundaries.md](https://github.com/Dstack-TEE/dstack/blob/v0.6.7/docs/security/cvm-boundaries.md). Two things follow:
   - The database is elsewhere, **never on this machine's disk**: the next start would delete every chat.
   - Each start pulls the images again. If their registry cannot be reached then, the service does not start, so restart one machine at a time. The host of the release list must be reachable too: until the service has read the list, it sends nothing.
-- **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is.
+- **A private image:** log in to its registry in the pre-launch script. The system disk of dstack 0.6 is read-only, so the script first sets `export DOCKER_CONFIG=/tmp/.docker`; without that the login fails and nothing starts. The script and the names of its variables are measured, so they belong to the release.
+- **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is. While old and new instances run side by side, a client may learn of a new feature from a new one (`GET /v1/features`) and use it at an old one, which refuses what it does not know with `invalidRequest`, before anything is started or stored. The same start works once all are new.
 - **Stopping:** only by the platform's graceful shutdown or by an update. Both ask the service to end, and it has 75 s for the replies under way; a longer one is kept up to its last save and marked as interrupted. A hard stop cuts the power: every reply under way breaks off, and what came after its last save is lost.
 
-Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The machines kept their disks; an empty one adds the time to pull the images:
+Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The machines kept their disks. With an empty one, 2 CPUs and 4 GB, a start took 73 s and a restart 85 s, with the images pulled:
 
 | | |
 |---|---|
@@ -19,6 +20,33 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 | The same with replies under way | about 155 s |
 | Start after a shutdown until the service answers | about 55 s |
 | 507 replies at once with a reader each, the most that one instance took | 275 MiB of memory, 2 CPUs |
+
+## Restoring the database
+
+A restore takes every vault back to an earlier moment, and no client can tell that by itself. So:
+
+1. Stop all instances. Nothing may write to the old database or read the new one yet.
+2. Restore. Then, before an instance starts, make every client read everything again:
+
+   ```sql
+   update vaults set seq = seq + 1000000000, purged_seq = seq + 1000000000;
+   ```
+
+   Without it a client that had read further than the restored state would miss what is written next, without a word.
+3. Start the instances.
+
+What people see afterwards:
+
+| | |
+|---|---|
+| Chats and replies from after that moment | Gone from the service. A device drops its copy of them when it reads everything again |
+| Chats, messages and vaults deleted after it | There again, with their content. Whoever deleted them has to do it again: tell them |
+| A vault made after it | Not listed, and `locked`. Its devices keep key and copy and show it as locked. It does not come back |
+| A key replaced after it | The old key, codes and passkeys open the vault again, the new ones do not. Devices with the new key are `locked` and keep it |
+| A vault deleted after it | It opens nowhere without its passkey or recovery code: its devices were told, and dropped the key |
+| Replies under way at that moment | Marked as interrupted |
+
+No device drops a key because of a restore: it does so only on `vaultDeleted` (SPEC §2).
 
 ## A test on real hardware
 
@@ -32,7 +60,7 @@ For a throwaway machine that is deleted afterwards. No production secret, no rea
    ```
 
 2. In `test-compose.yaml`, replace `INSTANCE` (twice, with the machine's public host for port 8080), `COMMIT`, and `GATEWAY_RELEASE` with the `measurements.json` of the release that the gateway runs. If the host is known only after the machine exists, update its compose once. The settings must be in the compose itself, so that they are measured.
-3. Create the machine with TDX, 2 CPUs, 8 GB of memory, dstack OS 0.6.7 or later, `secure_time` on and that compose, plus whatever gives you a shell. Open port 8080; if the machine limits ports with a `port_policy`, keep 8090 in it, which the platform's command line needs. The chat service does not start at boot, because its image is not there yet; the database does.
+3. Create the machine with TDX, 4 CPUs, 8 GB of memory, dstack OS 0.6.7 or later, `secure_time` on and that compose, plus whatever gives you a shell. Open port 8080; if the machine limits ports with a `port_policy`, keep 8090 in it, which the platform's command line needs. The chat service does not start at boot, because its image is not there yet; the database does.
 4. Load the image and start the service on the machine:
 
    ```sh

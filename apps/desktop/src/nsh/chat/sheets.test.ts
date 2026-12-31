@@ -25,6 +25,26 @@ for (const platform of ["android", "ios"] as const) {
   }, 60_000);
 }
 
+test("on an upright iPhone the buttons of a sheet stand above the keyboard, and are back at the foot without it", async () => {
+  const [width, height, keyboard] = [402, 874, 335];
+  const app = await open("./demo/Bare.tsx", { platform: "ios", width, height, safeArea: { top: 62, bottom: 34 } });
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
+  await app.press("label:Open sidebar");
+  await app.press("label:New project");
+  const create = "role:button[Create]";
+  await app.waitFor(create);
+  const foot = () => { const at = app.layout(create)!; return at.y + at.height; };
+  const before = foot();
+  await app.setKeyboardHeight(keyboard);
+  await app.type("label:Name", "The garden");
+  for (const selector of [create, "role:button[Cancel]", "label:Close", "label:Name"]) {
+    const at = app.layout(selector);
+    expect({ selector, clipped: at?.clipped, above: at!.y >= 0 && at!.y + at!.height <= height - keyboard }).toEqual({ selector, clipped: false, above: true });
+  }
+  await app.setKeyboardHeight(0);
+  expect(foot()).toBe(before);
+}, 60_000);
+
 test("the list of models stays open when the keyboard for its search comes on a phone on its side", async () => {
   const app = await open("./demo/Bare.tsx", { platform: "android", width: WIDTH, height: HEIGHT, safeArea: { top: 24, bottom: 16 } });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });

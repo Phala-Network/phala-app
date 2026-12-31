@@ -58,7 +58,8 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
       <SystemSheet open={props.open} presentation={props.full ? "fullScreen" : "pageSheet"} detents={fills() || props.tall ? ["large"] : ["medium", "large"]} grabber={!props.full} accessibilityLabel={props.title} onOpenChange={onOpenChange}
         class={`flex-1 bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${props.full ? "pt-[env(safe-area-inset-top)]" : "pt-3"}`}>
         <Layer />
-        <View class="min-h-0 grow shrink">{props.children}</View>
+        {/* The system lets the keyboard cover the foot of a sheet. */}
+        <View class="min-h-0 grow shrink" style={{ paddingBottom: Math.max(0, keyboardFrame().height - safeArea().bottom) }}>{props.children}</View>
       </SystemSheet>
     );
   }

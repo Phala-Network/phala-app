@@ -884,6 +884,23 @@ test("where a phone's browser leaves one row above its keyboard, a check that fa
   await expect(field).toHaveValue("Hello");
 });
 
+test("a question that is higher than the window opens at its title, and scrolls to its buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  const question = page.getByRole("alertdialog");
+  const cancel = question.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  await page.setViewportSize({ width: 640, height: 130 });
+  await expect(question.getByRole("heading")).toBeInViewport();
+  await expect(cancel).not.toBeInViewport({ ratio: 1 });
+  await page.mouse.move(320, 65);
+  await page.mouse.wheel(0, 400);
+  for (const name of ["Cancel", "Sign out"]) await expect(question.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+});
+
 test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

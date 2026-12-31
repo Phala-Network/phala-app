@@ -1,4 +1,4 @@
-import { signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { AlertDialogAction } from "nsh/base";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -30,24 +30,27 @@ export function Choices(): JSX.Element {
         return (
           <Dialog open role="alertdialog" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
             onOpenChange={({ open }) => { if (!open) asked().answer(); }}
-            class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-popover p-5 shadow-md">
-            <View class="gap-2">
-              <Text role="header" class="text-base font-medium text-foreground">{asked().title}</Text>
-              <Text class="text-sm leading-5 text-muted-foreground">{asked().description}</Text>
-            </View>
-            <If when={asked().actions.length < 2} else={
+            class="m-auto max-h-[94%] w-[94%] max-w-sm overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md">
+            {/* All of it: on a low screen the buttons alone may take more than there is. */}
+            <Scroll class="min-h-0 shrink" contentClass="gap-4 p-5">
               <View class="gap-2">
-                <Each of={asked().actions} key={({ id }) => id}>
-                  {(action) => <Button wide size="md" variant={action().role === "destructive" ? "danger" : "outline"} label={action().label} onPress={() => asked().answer(action().id)} />}
-                </Each>
-                <Button wide size="md" ref={focus} label={asked().cancel} onPress={() => asked().answer()} />
+                <Text role="header" class="text-base font-medium text-foreground">{asked().title}</Text>
+                <Text class="text-sm leading-5 text-muted-foreground">{asked().description}</Text>
               </View>
-            }>
-              <View class="flex-row flex-wrap justify-end gap-2">
-                <Button size="md" ref={(node) => { if (!only() || only()?.role === "destructive") focus(node); }} label={asked().cancel} onPress={() => asked().answer()} />
-                <If when={only()}>{(action) => <Button size="md" ref={(node) => { if (action().role !== "destructive") focus(node); }} variant={action().role === "destructive" ? "danger" : "primary"} label={action().label} onPress={() => asked().answer(action().id)} />}</If>
-              </View>
-            </If>
+              <If when={asked().actions.length < 2} else={
+                <View class="gap-2">
+                  <Each of={asked().actions} key={({ id }) => id}>
+                    {(action) => <Button wide size="md" variant={action().role === "destructive" ? "danger" : "outline"} label={action().label} onPress={() => asked().answer(action().id)} />}
+                  </Each>
+                  <Button wide size="md" ref={focus} label={asked().cancel} onPress={() => asked().answer()} />
+                </View>
+              }>
+                <View class="flex-row flex-wrap justify-end gap-2">
+                  <Button size="md" ref={(node) => { if (!only() || only()?.role === "destructive") focus(node); }} label={asked().cancel} onPress={() => asked().answer()} />
+                  <If when={only()}>{(action) => <Button size="md" ref={(node) => { if (action().role !== "destructive") focus(node); }} variant={action().role === "destructive" ? "danger" : "primary"} label={action().label} onPress={() => asked().answer(action().id)} />}</If>
+                </View>
+              </If>
+            </Scroll>
           </Dialog>
         );
       }}

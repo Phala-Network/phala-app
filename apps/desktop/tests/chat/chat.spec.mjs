@@ -354,7 +354,8 @@ test("the network sees no word of an answer", async ({ page, context }) => {
     const [headers, body] = await Promise.all([answer.allHeaders(), answer.body()]);
     return `${request.method()} ${request.url()}\n${JSON.stringify(headers)}\n${body.toString("latin1")}`;
   };
-  context.on("requestfinished", (request) => { if (addresses.includes(new URL(request.url()).origin)) answers.push(written(request)); });
+  const note = (request) => { if (addresses.includes(new URL(request.url()).origin)) answers.push(written(request)); };
+  context.on("requestfinished", note);
   await setUp(page, newUser());
   await send(page, "About a pelican");
   await expect(page.getByText("You said: About a pelican")).toBeVisible();
@@ -364,6 +365,8 @@ test("the network sees no word of an answer", async ({ page, context }) => {
   await second.goto(page.url());
   await expect(second.getByText("You said: About a pelican")).toBeVisible();
   await expect(encrypted(second)).toBeVisible();
+  // An answer that comes later could not be read to its end before the test is over.
+  context.off("requestfinished", note);
   const seen = await Promise.all(answers);
   expect(seen.filter((one) => one.startsWith("POST")).length).toBeGreaterThan(5);
   for (const words of ["You said", "pelican", "A title from the model"]) expect(findIn(seen, words)).toEqual([]);

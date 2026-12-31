@@ -1,7 +1,11 @@
-// What a web server must send with a build of ours, in the format that Netlify and
-// Cloudflare Pages read from the file `_headers` of the served folder.
+// What a web server must send with a build of ours, in the format that
+// Cloudflare Pages reads from the file `_headers` of the served folder: the rules apply in
+// their order, and `! Name` takes back what one above set.
 
 const FEATURES = ["camera", "display-capture", "geolocation", "microphone", "midi", "payment", "serial", "usb"];
+
+/** What the page may use: nobody anything, but for `features`. */
+export const permissions = (features = {}) => FEATURES.map((name) => `${name}=(${features[name] ?? ""})`).join(", ");
 
 /**
  * `hosts`: the servers the page reaches, as in `capabilities.network.http`.
@@ -15,14 +19,16 @@ export function webHeaders({ hosts, frames = "'none'", features = {}, rules = {}
     `frame-src ${frames}`, "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
   ];
   const newest = { "Cache-Control": "no-cache" };
+  const { "/*": every, ...single } = rules;
   const all = {
-    ...rules,
+    // First, so that a single file can take it back.
     "/*": {
-      "Content-Security-Policy": policy.join("; "), "Permissions-Policy": FEATURES.map((name) => `${name}=(${features[name] ?? ""})`).join(", "),
-      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", ...rules["/*"],
+      "Content-Security-Policy": policy.join("; "), "Permissions-Policy": permissions(features),
+      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", ...every,
     },
+    ...single,
     // They name the files of the newest version.
     "/": newest, "/index.html": newest, "/manifest.webmanifest": newest,
   };
-  return Object.entries(all).map(([place, lines]) => `${place}\n${Object.entries(lines).map(([name, value]) => `  ${name}: ${value}\n`).join("")}`).join("\n");
+  return Object.entries(all).map(([place, lines]) => `${place}\n${Object.entries(lines).map(([name, value]) => value ? `  ${name}: ${value}\n` : `  ${name}\n`).join("")}`).join("\n");
 }

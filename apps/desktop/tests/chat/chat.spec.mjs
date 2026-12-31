@@ -162,6 +162,9 @@ test("the build says what its server has to send", async ({ page }) => {
   expect(headers["content-security-policy"]).toContain("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self';");
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["permissions-policy"]).toContain("camera=()");
+  // Files of the app are framed for previews. The page for shared chats frames nothing.
+  expect(headers["content-security-policy"]).toContain("frame-src 'self' blob:;");
+  expect((await page.request.get(SHARE_PAGE)).headers()["content-security-policy"]).toContain("frame-src 'none';");
   const list = await page.request.get("/list/metadata/timestamp.json");
   expect(list.headers()["cache-control"]).toBe("no-store");
 });

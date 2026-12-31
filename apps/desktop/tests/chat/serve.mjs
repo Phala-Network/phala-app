@@ -12,7 +12,9 @@ const rules = text.split("\n\n").filter(Boolean).map((rule) => {
   const [place, ...lines] = rule.trimEnd().split("\n");
   return { place, headers: lines.map((line) => line.trim().split(/: (.*)/, 2)) };
 });
-const headersFor = (pathname) => Object.fromEntries(rules.filter(({ place }) => place === "/*" || place === pathname).flatMap(({ headers }) => headers));
+// The last one counts, so a line that takes back an earlier one (`! Name`) needs nothing more.
+const headersFor = (pathname) => Object.fromEntries(rules.filter(({ place }) => place.endsWith("*") ? pathname.startsWith(place.slice(0, -1)) : place === pathname)
+  .flatMap(({ headers }) => headers.filter(([name]) => !name.startsWith("!"))));
 // Without a limit for idle connections: a browser may use one just as it is closed, and then lacks a file.
 createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   const { pathname } = new URL(request.url, "http://localhost");

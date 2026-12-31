@@ -10,7 +10,23 @@
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { webHeaders } from "./web-headers.mjs";
+import { permissions, webHeaders } from "./web-headers.mjs";
+
+/** The frames for what a model wrote. Each has a policy of its own, in the file. */
+const FRAMES = ["frame", "run"].map((name) => `src/nsh/chat/preview/${name}.html`);
+
+/** What the server sends with such a file in place of the app's headers. Even opened alone it has no origin, and in Chromium no connection of any kind. */
+async function frameRule(file) {
+  const [, policy] = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(await readFile(path.join(root, file), "utf8"));
+  // A build adds a hash to the name.
+  return [`/assets/${file.replace(/html$/, "*")}`, {
+    "! Content-Security-Policy": "", "! Permissions-Policy": "",
+    "Content-Security-Policy": `${policy}; sandbox allow-scripts; frame-ancestors 'self'`,
+    "Permissions-Policy": permissions(), "Connection-Allowlist": "();webrtc=block", "X-DNS-Prefetch-Control": "off",
+    // A kept copy would have the headers of its time.
+    "Cache-Control": "no-store",
+  }];
+}
 
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.join(root, ".nsh/chat");
@@ -18,7 +34,7 @@ const { values: { service } } = parseArgs({ options: { service: { type: "string"
 await rm(app, { recursive: true, force: true });
 await mkdir(app, { recursive: true });
 const PDFJS = "node_modules/pdfjs-dist";
-for (const source of ["src/nsh", "src/shared", "node_modules/@lobehub/icons-static-svg"]) {
+for (const source of ["src/nsh", "src/shared", "node_modules/@lobehub/icons-static-svg", "node_modules/@mermaid-js/tiny"]) {
   await cp(path.join(root, source), path.join(app, source), {
     recursive: true, filter: (file) => ![".nsh", "tsconfig.json"].includes(path.basename(file)),
   });
@@ -59,10 +75,13 @@ if (service) {
   };
   await writeFile(manifest, JSON.stringify(declared));
   await writeFile(path.join(app, "_headers"), webHeaders({
-    // Firefox saves a file through a frame.
-    hosts: declared.capabilities.network.http, frames: "blob:", features: { microphone: "self" },
-    // An old one would hide that a release was withdrawn.
-    rules: releases.url && { [`${new URL(releases.url).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } },
+    // Firefox saves a file through a frame, and `FRAMES` are files of the app.
+    hosts: declared.capabilities.network.http, frames: "'self' blob:", features: { microphone: "self" },
+    rules: {
+      ...Object.fromEntries(await Promise.all(FRAMES.map(frameRule))),
+      // An old one would hide that a release was withdrawn.
+      ...(releases.url && { [`${new URL(releases.url).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } }),
+    },
   }));
   // Its tests use the demo's samples.
   await rm(path.join(chat, "demo"), { recursive: true });

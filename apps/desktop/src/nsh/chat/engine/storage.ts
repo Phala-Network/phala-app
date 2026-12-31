@@ -88,8 +88,8 @@ export interface ChatStorage {
    * only this app writes does not have it.
    */
   note?(chat: string, join: (noted: string | undefined) => string | undefined): Promise<boolean>;
-  /** What is noted, by chat. */
-  noted?(): Promise<ReadonlyMap<string, string>>;
+  /** What is noted, by chat: of all, or of this one. */
+  noted?(chat?: string): Promise<ReadonlyMap<string, string>>;
   /** An image or the text of a project's file, kept apart from what names it and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;

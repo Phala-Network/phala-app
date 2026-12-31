@@ -652,10 +652,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         if (done !== undefined) return done && !copy.unkept?.(at);
       }
     },
-    async noted() {
+    async noted(only) {
       const found = await step(async (now) => {
         const here = new Set(await chatsIn(now));
-        const all = (await now.entriesOf(NOTED)).map(([key, ciphertext]) => ({ chat: key.slice(NOTED.length), ciphertext }));
+        const all = (await now.entriesOf(NOTED + (only ?? ""))).map(([key, ciphertext]) => ({ chat: key.slice(NOTED.length), ciphertext }));
         // Deleted while this device was away.
         for (const { chat } of all) if (!here.has(chat)) await now.removeItem(NOTED + chat);
         return all.filter(({ chat }) => here.has(chat));

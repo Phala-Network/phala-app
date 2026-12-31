@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { changedIn, decode, decodeMessage, encode, encodeMessage, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject, withNote } from "./stored";
+import { changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject, withNote } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
@@ -91,11 +91,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   let notes: Promise<unknown> = Promise.resolve();
   /** Notes what of the chat's head is not stored, or that all is. */
   const note = (id: string) => {
-    const [base, conversation] = [heads.get(id), find(id)];
-    const head = base && conversation && nextHead(conversation);
-    const now = head ? changedIn(base, head) : {};
+    const at = Date.now();
     notes = notes.then(async () => {
-      const last = noted.get(id);
+      const [base, conversation, last] = [heads.get(id), find(id), noted.get(id)];
+      const head = base && conversation && nextHead(conversation);
+      const now = head ? changedIn(base, head, last?.note ?? {}, at) : {};
       const some = Object.keys(now).length > 0;
       // What did not stay is noted whole again.
       const before = some && !last?.stays ? {} : last?.note ?? {};
@@ -104,6 +104,27 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       if (some) noted.set(id, { note: now, stays });
       else noted.delete(id);
     });
+  };
+  /** Another tab may have changed later what this one noted, or have stored it: then that counts. */
+  const giveWay = (id: string): Promise<void> => {
+    const looked = notes.then(async () => {
+      const mine = noted.get(id);
+      if (!mine?.stays) return;
+      const there = (await storage.noted!(id)).get(id);
+      if (there === encode(mine.note)) return;
+      const kept = (await storage.heads(true)).find(({ chat }) => chat === id);
+      const [base, current] = [heads.get(id), find(id)];
+      if (!kept || !base || !current) return;
+      const stored = kept.revision > (revisions.get(place(id, id)) ?? 0) ? decode<Head>(kept.data) : base;
+      const other = givenWay(mine.note, there, stored, headOf(current));
+      if (!other) return;
+      heads.set(id, stored);
+      if (stored !== base) known(kept);
+      update(id, (conversation) => ({ ...adopt(conversation, mergeHead(base, stored, headOf(conversation))), ...other.set }));
+      noted.set(id, { note: other.note, stays: true });
+    });
+    notes = looked.catch(() => {});
+    return looked.catch(() => {});
   };
 
   /** Repeats the task until it is done, so that what was deleted does not come back. It counts as unsaved until then. */
@@ -207,14 +228,28 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     const conversation = find(id);
     if (!conversation) return;
     for (const message of changed(conversation)) await writeMessage(id, message);
-    // Deleted meanwhile.
-    if (!find(id)) return;
-    const base = heads.get(id);
-    const head = nextHead(conversation);
-    if (!head) return;
-    const stored = await put(id, id, head, encode, (theirs, ours) => mergeHead(base, theirs, ours));
-    heads.set(id, stored);
-    if (stored !== head) update(id, (current) => adopt(current, mergeHead(head, stored, headOf(current))));
+    for (;;) {
+      await giveWay(id);
+      const current = find(id);
+      // Deleted meanwhile.
+      if (!current) return;
+      const head = nextHead(current);
+      if (!head) return;
+      const record = { chat: id, id, revision: (revisions.get(place(id, id)) ?? 0) + 1, data: encode(head) };
+      try {
+        await storage.write(record);
+        known(record);
+        heads.set(id, head);
+        return;
+      } catch (error) {
+        if (!(error instanceof RevisionConflict)) throw error;
+        const base = heads.get(id);
+        const theirs = decode<Head>(error.current.data);
+        known(error.current);
+        heads.set(id, theirs);
+        update(id, (conversation) => adopt(conversation, mergeHead(base, theirs, headOf(conversation))));
+      }
+    }
   };
 
   const writeChat = async (id: string) => {
@@ -313,6 +348,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     return whole;
   };
 
+  /** The note of a newer version is left alone. */
+  const noteOver = (head: Head, own: string) => { try { return withNote(head, own); } catch { return undefined; } };
   const listed = ({ chat, binnedUntil, deleteAt }: ChatHead, head: Head): Conversation =>
     ({ id: chat, ...headOf(head), binnedUntil, deleteAt, messages: [], body: "absent" });
   const projectOf = (id: string, { kind: _, ...project }: StoredProject): Project => ({ id, ...project });
@@ -401,8 +438,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       const here = await storage.heads(true);
       // One that does not open may need what the service has: after a change of the account key every chat does.
       const behind = here.length > 0 && here.every(({ data }) => data);
+      const stored = behind ? here : await storage.heads();
       const waits = await storage.noted?.().catch(() => undefined);
-      for (const record of behind ? here : await storage.heads()) {
+      for (const record of stored) {
         try {
           known(record);
           if (record.chat === account) {
@@ -418,7 +456,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!isChat(head)) continue;
           heads.set(record.chat, head);
           const own = waits?.get(record.chat);
-          const ours = own ? withNote(head, own) : undefined;
+          const ours = own ? noteOver(head, own) : undefined;
           if (ours) noted.set(record.chat, { note: ours.note, stays: true });
           conversations.push(listed(record, ours?.head ?? head));
           if (head.unfinished) unfinished.push(record.chat);
@@ -460,6 +498,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
      */
     start<T extends { created: boolean }>(id: string, replyId: string, send: (store: Omit<TurnStore, "deleteAt">) => Promise<T>): Promise<T> {
       const started = writes.then(async () => {
+        await giveWay(id);
         const conversation = find(id);
         const reply = conversation?.messages.find((message) => message.id === replyId);
         if (!conversation || !reply?.parentId) throw new ChatError("interrupted", "The chat was deleted.");

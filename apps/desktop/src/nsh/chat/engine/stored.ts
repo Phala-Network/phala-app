@@ -84,47 +84,61 @@ export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Hea
   return { ...changes(base ?? theirs, theirs, ours), thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
 }
 
-/** What the user sets of a chat in the list. The rest goes with the messages. */
+/** What the user sets of a chat in the list, and all that is noted of it: nothing that says when it was used or is to be deleted. */
 const SET = ["title", "renamed", "pinned", "archived", "project", "search", "thinking"] as const;
-/** The fields of a head that were changed here. `null` took one away. */
-export type HeadNote = { [Field in typeof SET[number]]?: Head[Field] | null };
+type SetField = typeof SET[number];
+/** The fields of a head that were changed here, and when. `null` took one away. Of `thinking` it has the levels that changed. */
+export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: number } };
 
-const sameValue = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+const same = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+const fieldsIn = (note: HeadNote) => SET.filter((field) => note[field]);
+/** Throws for the note of a newer version, so nobody notes over it. */
+const noteIn = (noted: string | undefined): HeadNote => noted ? decode<HeadNote>(noted) : {};
 
-export function changedIn(base: Head, ours: Head): HeadNote {
-  const changed: HeadNote = Object.fromEntries(SET.filter((field) => !sameValue(base[field], ours[field])).map((field) => [field, ours[field] ?? null]));
-  // One level for each model.
-  if (changed.thinking) changed.thinking = Object.fromEntries(Object.entries(changed.thinking).filter(([model, level]) => base.thinking?.[model] !== level));
-  return changed;
+/** What differs from `base`. What was noted `before` keeps its time, and all else was changed `at` this one. */
+export function changedIn(base: Head, ours: Head, before: HeadNote, at: number): HeadNote {
+  return Object.fromEntries(SET.filter((field) => !same(base[field], ours[field])).map((field) => {
+    const to = field === "thinking" && ours.thinking
+      ? Object.fromEntries(Object.entries(ours.thinking).filter(([model, level]) => base.thinking?.[model] !== level)) : ours[field] ?? null;
+    return [field, same(before[field]?.to, to) && before[field] || { to, at }];
+  }));
 }
 
-const noteIn = (noted: string | undefined): HeadNote => {
-  try {
-    return noted ? decode<HeadNote>(noted) : {};
-  } catch {
-    // A newer version noted it.
-    return {};
-  }
-};
-
-/**
- * `now` in place of what this tab noted `before`. What another tab noted stays, but for the same field
- * the later one counts: so what this tab noted already is not noted again.
- */
+/** `now` in place of what this tab noted `before`. What another tab noted stays, but for the same field the later change counts. */
 export function joinNote(noted: string | undefined, before: HeadNote, now: HeadNote): string | undefined {
-  const same = (field: string, value: unknown, there: HeadNote) => field in there && sameValue(value, there[field as keyof HeadNote]);
-  const all = Object.fromEntries([
-    ...Object.entries(noteIn(noted)).filter(([field, value]) => field in now || !same(field, value, before)),
-    ...Object.entries(now).filter(([field, value]) => !same(field, value, before)),
-  ]);
+  const all: Record<string, { at: number }> = { ...noteIn(noted) };
+  for (const field of fieldsIn(before)) if (!now[field] && same(all[field], before[field])) delete all[field];
+  for (const field of fieldsIn(now)) {
+    if (same(now[field], before[field])) continue;
+    const there = all[field]?.at ?? 0;
+    // One from the future was noted while the clock was wrong.
+    if (there <= now[field]!.at || there > Date.now()) all[field] = now[field]!;
+  }
   return Object.keys(all).length ? encode(all) : undefined;
 }
 
 /** What is stored, with the changes that were noted here. */
-export function withNote(theirs: Head, noted: string): { head: Head; note: HeadNote } {
+export function withNote(theirs: Head, noted: string | undefined): { head: Head; note: HeadNote } {
   const note = noteIn(noted);
-  const set = Object.fromEntries(SET.filter((field) => field in note).map((field) => [field, note[field] ?? undefined]));
-  return { note, head: { ...theirs, ...set, ...note.thinking && { thinking: { ...theirs.thinking, ...note.thinking } } } };
+  const set = Object.fromEntries(fieldsIn(note).map((field) => [field, note[field]!.to ?? undefined]));
+  return { note, head: { ...theirs, ...set, ...note.thinking && { thinking: { ...theirs.thinking, ...note.thinking.to } } } };
+}
+
+/**
+ * For the fields that this tab noted as `mine` and that are not so in the note any more: another tab
+ * changed them later, or they are stored. Tells what they are now, for those that `ours` still has as
+ * noted, and what the note has of the fields of `mine`.
+ */
+export function givenWay(mine: HeadNote, noted: string | undefined, theirs: Head, ours: Head): { set: Partial<Head>; note: HeadNote } | undefined {
+  const { head, note } = withNote(theirs, noted);
+  const lost = fieldsIn(mine).filter((field) => !same(note[field], mine[field]));
+  if (!lost.length) return undefined;
+  const still = lost.filter((field) => field === "thinking"
+    ? Object.entries(mine.thinking?.to ?? {}).every(([model, level]) => ours.thinking?.[model] === level) : same(ours[field], mine[field]!.to));
+  return {
+    set: Object.fromEntries(still.map((field) => [field, head[field]])),
+    note: Object.fromEntries(fieldsIn(mine).filter((field) => note[field]).map((field) => [field, note[field]])),
+  };
 }
 
 function changes<T extends object>(base: T, theirs: T, ours: T): T {

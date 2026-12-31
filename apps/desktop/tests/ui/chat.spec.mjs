@@ -614,6 +614,28 @@ test("a message waits for the file it is sent with, and stays when the file is t
   await expect(field).toHaveValue("");
 });
 
+test("a message sent right after large pictures were chosen waits until they are smaller", async ({ page }) => {
+  await open(page);
+  // As a slow phone: each picture takes a while.
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = async (...given) => { await new Promise((resolve) => setTimeout(resolve, 1500)); return decode(...given); };
+  });
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add images" }).click();
+  const buffer = await page.screenshot();
+  await field.fill("What are these?");
+  await (await chooser).setFiles(["One.png", "Two.png"].map((name) => ({ name, mimeType: "image/png", buffer })));
+  await field.press("Enter");
+  await expect(page.getByRole("region").getByText("Sends as soon as your files are read.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Images" })).toBeVisible();
+  await expect(field).toHaveValue("What are these?");
+  await expect(page.getByText("I received One.png, Two.png.")).toBeVisible({ timeout: 15_000 });
+  await expect(field).toHaveValue("");
+});
+
 test("a sent picture rests in view above its reply, and an empty rest of the page is nothing to go to", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

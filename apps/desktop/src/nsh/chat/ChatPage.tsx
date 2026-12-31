@@ -258,9 +258,11 @@ export function ChatPage(props: {
         <If when={wide() && written()}><Text class="max-w-40 shrink-0 truncate text-sm text-muted-foreground">{current().name}</Text><Icon source={icons.chevronRight} size={12} muted /></If>
       </>}</If>
       <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
-      {isMobileApp && !wide() ? undefined : options()}
+      {optionsLast() ? undefined : options()}
     </View>
   );
+  /** On a phone they are at the end of the bar, where its apps have them. */
+  const optionsLast = () => (isMobileApp || isPhone) && !wide();
   const options = () => (
     <If when={written() && !selected().temporary && !selected().binnedUntil}>
       <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onShare={sharing.set} onFind={() => find?.()} />
@@ -272,7 +274,7 @@ export function ChatPage(props: {
     <If when={wide() && canShare(store, selected())}><Button variant="ghost" label={t("share.action")} icon={icons.link} onPress={() => sharing.set(selected())} /></If>
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
     <If when={!wide() && written()}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
-    {isMobileApp && !wide() ? options() : undefined}
+    {optionsLast() ? options() : undefined}
     <If when={selected().temporary} else={
       <If when={!written()}>
         <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create({ temporary: true })} />

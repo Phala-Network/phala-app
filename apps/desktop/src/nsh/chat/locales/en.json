@@ -144,7 +144,6 @@
   "project.aboutInstructions": "Every reply here follows this project's instructions.",
   "project.aboutFiles": "Every reply here reads this project's files.",
   "project.aboutBoth": "Every reply here follows this project's instructions and reads its files.",
-  "search.recent": "Recent",
   "search.placeholder": "Search titles and messages",
   "search.reading": "Searching… %{count} of %{all} chats",
   "search.part": "Only %{count} of %{all} chats could be searched.",

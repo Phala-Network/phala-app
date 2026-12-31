@@ -58,7 +58,7 @@
   "signOut.title": "Sign out and delete your chats from this device?",
   "signOut.about": "Your chats stay saved with your account. This device deletes its copy, the key to them, and your drafts.",
   "signOut.others": "If you used other accounts here, the copies of their chats are deleted too. They load again when you sign in to those accounts.",
-  "signOut.kept": "The chats of other accounts you used here stay on this device, encrypted, and so do the keys to them. “Sign out of all accounts” deletes them here too. Anything you wrote or deleted there that was not sent yet will be lost. To open them again, you need a recovery code or a passkey of each account.",
+  "signOut.kept": "The chats of other accounts you used here stay on this device, encrypted, and so do the keys to them. “Sign out of all accounts” deletes them here too. Anything you wrote, changed or deleted there that was not sent yet will be lost. To open them again, you need a recovery code or a passkey of each account.",
   "signOut.all": "Sign out of all accounts",
   "signOut.way.code": "To open them again, you need your recovery code or a passkey.",
   "signOut.way.passkey": "Only your passkey opens them again, as you have not saved a recovery code.",

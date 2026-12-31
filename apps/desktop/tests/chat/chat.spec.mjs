@@ -1793,7 +1793,7 @@ test("signing out can take the chats of all accounts off the device, and is aske
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: /^Open sidebar/ }).click();
   await askToSignOut(page, second);
-  await expect(page.getByText(/Some of what you wrote is not sent yet\. It will be lost\.[^]*The chats of other accounts you used here stay on this device[^]*Anything you wrote or deleted there that was not sent yet will be lost/)).toBeVisible();
+  await expect(page.getByText(/Some of what you wrote is not sent yet\. It will be lost\.[^]*The chats of other accounts you used here stay on this device[^]*Anything you wrote, changed or deleted there that was not sent yet will be lost/)).toBeVisible();
   for (const name of ["Sign out", "Sign out of all accounts", "Cancel"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
   const ended = [];
   page.on("response", (response) => { if (response.request().method() === "DELETE" && response.url().endsWith("/redpill/key")) ended.push(response.status()); });

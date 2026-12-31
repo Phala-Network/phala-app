@@ -181,7 +181,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onDone={refocus} />
         <Queue store={store} />
       </If>
-      <View class="gap-1 rounded-(--radius-composer) border border-input bg-card shadow-xs shadow-shadow-composer" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
+      <View class="gap-1 rounded-(--radius-composer) border border-input bg-card" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>

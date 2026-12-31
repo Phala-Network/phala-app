@@ -30,9 +30,9 @@ export function Choices(): JSX.Element {
           // No fade: a question asked again at once would show beside the last one leaving.
           <Dialog open role="alertdialog" animation="none" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
             onOpenChange={({ open }) => { if (!open) asked().answer(); }}
-            class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-card p-5 shadow-md" backdropClass="bg-neutral-950/40">
+            class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-popover p-5 shadow-md" backdropClass="bg-neutral-950/40">
             <View class="gap-2">
-              <Text role="header" class="text-base font-semibold text-foreground">{asked().title}</Text>
+              <Text role="header" class="text-base font-medium text-foreground">{asked().title}</Text>
               <Text class="text-sm leading-5 text-muted-foreground">{asked().description}</Text>
             </View>
             <If when={asked().actions.length === 1} else={

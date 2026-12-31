@@ -66,7 +66,7 @@ export function Models(): JSX.Element {
                     <If when={filter() === "all"}>
                       <View class="flex-row items-center gap-1.5 px-2 pb-1">
                         <Icon source={section().kind.icon} size={14} muted />
-                        <Text role="header" class="text-sm font-semibold text-foreground">{t(section().kind.label)}</Text>
+                        <Text role="header" class="text-sm font-medium text-foreground">{t(section().kind.label)}</Text>
                         <Text class="text-sm text-muted-foreground">{formatCount(section().models.length)}</Text>
                       </View>
                     </If>

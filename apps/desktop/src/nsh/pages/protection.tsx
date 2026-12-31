@@ -15,7 +15,7 @@ export function SessionTime(props: { since: number; prominent?: boolean }) {
   const time = () => elapsed(Math.max(0, Math.floor(now() / 1_000) - props.since));
   return (
     <Text
-      class={props.prominent ? "text-2xl font-semibold text-foreground @max-[340px]/session:text-base @max-[256px]/session:text-sm" : "text-xs text-muted-foreground"}
+      class={props.prominent ? "text-2xl font-semibold tracking-tight text-foreground @max-[340px]/session:text-base @max-[256px]/session:text-sm" : "text-xs text-muted-foreground"}
       style={{ fontVariant: ["tabular-nums"] }}
       accessibilityLabel={t("protection.elapsed", { time: time() })}
     >{time()}</Text>
@@ -39,11 +39,11 @@ export function ProtectionStatus(props: { card?: boolean }) {
           <If when={props.card} else={
             <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
           }>
-            <Text class="text-base font-semibold text-foreground">{t("common.status")}</Text>
+            <Text class="text-base font-medium text-foreground">{t("common.status")}</Text>
           </If>
         </View>
         <If when={props.card}>
-          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
+          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold tracking-tight ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
         </If>
         <If when={props.card && protection().phase === "verificationFailed" && state().reconnecting}><Muted text={t("protection.retrying")} /></If>
         <If when={props.card && verifying() && state().progress}><Muted text={`${serviceText(state().progress ?? "")}…`} /></If>

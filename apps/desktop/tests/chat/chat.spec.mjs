@@ -1032,7 +1032,7 @@ test("who lost the only passkey makes a new code on a device that is still open"
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("tab", { name: "Account", exact: true }).click();
-  await expect(page.getByRole("group", { name: "Settings" }).getByText(/^Saved/)).toBeVisible();
+  await expect(page.getByRole("group", { name: "Settings" }).getByText(/^Saved · made on /)).toBeVisible();
   await expect(page.getByText("Not saved yet")).toHaveCount(0);
 
   await other.getByRole("button", { name: "Use recovery code" }).click();

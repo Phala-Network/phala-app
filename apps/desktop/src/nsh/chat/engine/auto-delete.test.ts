@@ -90,6 +90,32 @@ test("a device whose copy still has the setting that was switched off elsewhere 
   expect([set, (await storage.heads()).some(({ deleteAt }) => deleteAt)]).toEqual([0, false]);
 });
 
+test("dates set from an old copy, as the first request for the list failed, are taken back after the first answer", async () => {
+  const { storage, start } = await saved();
+  const { engine } = await start();
+  await engine.setAutoDelete(30);
+  const before = (await storage.heads()).map((head) => ({ ...head, deleteAt: undefined }));
+  await engine.setAutoDelete(undefined);
+  let answer = () => {};
+  const first = new Promise<void>((resolve) => { answer = resolve; });
+  let answered = false;
+  const { engine: later } = await start({
+    ...storage, heads: async () => answered ? storage.heads() : before,
+    changes: async () => {
+      if (answered) return new Promise(() => {});
+      await first;
+      answered = true;
+      return (await storage.heads()).map((head) => ({ chat: head.chat, head }));
+    },
+  });
+  const dated = async () => (await storage.heads()).filter(({ deleteAt }) => deleteAt).length;
+  expect(await dated()).toBe(2);
+  answer();
+  for (let tries = 0; await dated() && tries < 600; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(await dated()).toBe(0);
+  later.dispose();
+});
+
 test("without the dates there is no setting", async () => {
   const { storage, start } = await saved();
   const { engine } = await start({ ...storage, setDeleteDates: async () => { throw new ChatError("network", "Offline."); } });

@@ -1,4 +1,4 @@
-// Keyboard shortcuts. The keys are those of ChatGPT, so nobody learns new ones.
+// Keyboard shortcuts.
 import { cleanup, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { MenuItem } from "nsh/desktop";
 import { Sheet } from "../ui";
@@ -20,6 +20,11 @@ export interface Commands {
 
 /** As in Gmail. It works while text is selected. */
 export const QUOTE_KEYS = "mod+shift+9";
+
+/** As in LobeHub, but only in the empty message field: Option+R types ® on a Mac. Those of LibreChat for this and for editing, mod+shift+e and mod+shift+i, belong to Firefox and Edge. */
+export const REGENERATE_KEYS = "alt+r";
+/** As in Open WebUI: there, too, where it has nothing else to do. */
+export const EDIT_LAST_KEYS = "up";
 
 const KEYS = {
   search: "mod+k", find: "mod+f", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/", sidebar: "mod+shift+s",
@@ -70,6 +75,8 @@ export const SEND_KEYS = "mod+enter";
 const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: "escape", text: "keys.stop" },
   { keys: KEYS.focusMessage, text: "keys.focus" },
+  { keys: EDIT_LAST_KEYS, text: "keys.editLast" },
+  { keys: REGENERATE_KEYS, text: "keys.regenerate" },
   { keys: KEYS.copyReply, text: "keys.copyReply" },
   { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },

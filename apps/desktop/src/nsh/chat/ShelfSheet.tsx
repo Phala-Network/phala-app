@@ -1,5 +1,5 @@
 import { Text, View, type JSX } from "nsh";
-import { Button, createRows, IconButton, icons, Muted, PressTarget, Sheet } from "../ui";
+import { Button, createRows, IconButton, icons, LIT, Muted, PressTarget, Sheet } from "../ui";
 import { labels } from "../ui/labels";
 import { binDate, deleteForGood, emptyBin, endOffer, restore } from "./dialogs";
 import type { Conversation } from "./engine/types";
@@ -59,7 +59,7 @@ function Shelf(props: ShelfProps & {
           <Each of={props.chats} key={({ id }) => id}>
             {(chat) => (
               <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5 last:border-b-0">
-                <PressTarget ref={rows.ref(() => chat().id)} accessibilityLabel={t("bin.read", { title: chat().title })} onPress={() => open(chat())} class="min-h-9 min-w-0 flex-1 justify-center gap-0.5 rounded-lg py-1">
+                <PressTarget ref={rows.ref(() => chat().id)} accessibilityLabel={t("bin.read", { title: chat().title })} onPress={() => open(chat())} class={`-ml-2 min-h-9 pointer-coarse:min-h-(--touch) min-w-0 flex-1 justify-center gap-0.5 rounded-(--radius-item) px-2 py-1 ${LIT}`}>
                   <Text class="truncate text-sm text-foreground">{chat().title}</Text>
                   <If when={props.detail}>{(detail) => <Text class="text-sm text-muted-foreground">{detail()(chat())}</Text>}</If>
                 </PressTarget>

@@ -3,7 +3,7 @@
 import { colorScheme, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { titleBar } from "nsh/desktop";
-import { Button, Icon, IconButton, icons, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
+import { Button, Icon, IconButton, icons, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { copyItem } from "../clipboard";
 import type { Message } from "../engine/types";
@@ -32,7 +32,7 @@ export function PreviewCards(props: { message: Message; onOpen: (item: PreviewIt
         <Each of={itemsOf(props.message)} key={({ place }) => place}>
           {(item) => (
             <PressTarget accessibilityLabel={t("preview.open", { title: nameOf(item()) })} onPress={() => props.onOpen(item())}
-              class="min-h-(--touch) max-w-full flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-1.5 shadow-xs hover:bg-accent">
+              class={`min-h-(--touch) max-w-full flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-1.5 shadow-xs ${LIT}`}>
               <Icon source={ICON[item().kind]} size={20} muted />
               <View class="min-w-0 shrink">
                 <Text class="truncate text-sm font-medium text-foreground">{nameOf(item())}</Text>

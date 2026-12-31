@@ -16,5 +16,5 @@ export const windowMaterial = signal(false);
 /** Call it before the first page shows. Material asks for 48 dp under a finger, Apple for the 44 pt of the theme. */
 export function applyPlatform() {
   if (platform.os !== "android") return;
-  setTheme({ cssVars: { ...theme.cssVars, theme: { ...theme.cssVars.theme, touch: "48px" } } });
+  setTheme({ cssVars: { ...theme.cssVars, theme: { ...theme.cssVars.theme, touch: "48px", "touch-over": "12px" } } });
 }

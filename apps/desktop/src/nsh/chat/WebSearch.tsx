@@ -1,6 +1,6 @@
 // Web search: turning it on for a chat, and what a reply shows of each one.
 import { Storage, Text, View } from "nsh";
-import { Icon, icons, PressTarget } from "../ui";
+import { Icon, icons, LIT_QUIET, PressTarget } from "../ui";
 import { choose } from "../ui/alert";
 import type { SearchPart } from "./engine/types";
 import { t } from "./i18n";
@@ -32,7 +32,7 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
   return (
     <View class="gap-2">
       <PressTarget disabled={!sent()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
+        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <Icon source={icons.globe} size={14} muted />
         <Text class="min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>

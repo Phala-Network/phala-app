@@ -25,7 +25,7 @@ import { followNotices } from "./reply-notice";
 import { offerCodeInTime } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
 import { SettingsPage, SettingsPartSheet } from "./SettingsPage";
-import { type AppearanceSetting, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
+import { type AppearanceSetting, type ChatPane, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
 import { ShareSheet } from "./share/ShareSheet";
 import { askSignOut } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
@@ -111,6 +111,15 @@ export function ChatPage(props: {
   noticeField.focus = backToMessage;
   cleanup(() => { noticeAbove.set(0); noticeField.focus = undefined; });
   let find: (() => void) | undefined;
+  let editLast: ((back: () => void) => void) | undefined;
+  const retry = (reply: AssistantMessage, wish?: string) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); };
+  const regenerate = () => {
+    const messages = store.messages();
+    const reply = messages.at(-1);
+    // As the button below it, which is not there without its question.
+    if (reply?.role !== "assistant" || reply.erased || store.streaming() || !store.ready() || !messages.some(({ id, erased }) => id === reply.parentId && !erased)) return;
+    retry(reply);
+  };
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   // One of the other places was chosen, maybe in the menu.
   effect(() => { if (around?.page()) navigation.menu.set(false); });
@@ -121,7 +130,7 @@ export function ChatPage(props: {
     void receive(store, { files: [...files], uris: [] });
   }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
-  store.askWindow?.take({ store, sample: props.sample, open: (chat) => { endEditing(); store.engine.select(chat); navigation.openChat(); } });
+  store.askWindow?.take({ store, sample: props.sample, refuses: () => store.expired() || Boolean(usedUp()), open: (chat) => { endEditing(); store.engine.select(chat); navigation.openChat(); } });
   followNotices(store, () => { endEditing(); navigation.openChat(); props.show?.(); });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },
@@ -161,7 +170,7 @@ export function ChatPage(props: {
   };
   /** Where the settings were left for a list, to come back there. */
   const place: SettingsPlace = { offset: 0 };
-  const forgetPlace = () => { place.offset = 0; place.list = undefined; };
+  const forgetPlace = () => { place.pane = undefined; place.offset = 0; place.list = undefined; };
   const closeSettings = () => { forgetPlace(); settings.set(false); };
   const openPart = (chosen: SettingsPart) => {
     settings.set(false);
@@ -174,8 +183,8 @@ export function ChatPage(props: {
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
   const signOut = (saveCode = () => savingCode.set(true)) => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any(), links: store.links, onSaveCode: saveCode });
   /** The settings where they are not in a dialog: a page on phones, and a part of the settings of an app around the chat. */
-  const settingsPage = () => (
-    <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} onSignOut={signOut}
+  const settingsPage = (pane?: ChatPane) => (
+    <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} onSignOut={signOut}
       onChosen={() => { settings.set(false); openChosen(); props.show?.(); }} />
   );
   if (around) cleanup(around.opened({ settings: settingsPage }));
@@ -236,26 +245,28 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
     </Each>
   );
+  /** On a phone the message box of a new chat is where it stays: the first message does not move it. */
+  const atFoot = computed(() => written() || isPhone || windowSize().width < 720);
   // Notices stand over a message box at the foot.
-  effect(() => { if (!written()) noticeAbove.set(0); });
+  effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<NewChat store={store} composer={composer} onProject={(current) => project.set({ project: current })} />}>
+          <If when={written()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onProject={(current) => project.set({ project: current })} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
               sendEdited: (message, text) => { endEditing(); store.engine.edit(message.id, text, store.model()); backToMessage(); },
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
-              retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); },
+              retry,
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],
               rethink: (reply, level) => { endEditing(); store.chooseThinking(level); store.engine.retry(reply.id, store.model()); backToMessage(); },
               chooseModel: choosing.set,
@@ -280,7 +291,7 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
-      <If when={written()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
+      <If when={atFoot()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
           <Icon source={icons.paperclip} size={24} />
@@ -293,7 +304,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} settings={settingsPage} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
@@ -313,7 +324,7 @@ export function ChatPage(props: {
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
-            <ModelList store={store} current={reply().model} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
+            <ModelList store={store} once current={reply().model} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
               onCancel={() => choosing.set(undefined)} onSelect={(id) => { const { id: replyId } = reply(); choosing.set(undefined); endEditing(); store.engine.retry(replyId, id); }} />
           </SheetFrame>
         )}

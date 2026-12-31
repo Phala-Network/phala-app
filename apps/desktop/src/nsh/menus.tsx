@@ -5,7 +5,7 @@ import idleIcon from "../../assets/tray/unprotected.svg";
 import protectedLinuxIcon from "../../assets/tray/protected-linux.png";
 import idleLinuxIcon from "../../assets/tray/unprotected-linux.png";
 import { AuthoredError } from "../shared/lib/error-message";
-import { api, applyState, capabilities, notify, pages, protectionPending, settingsApart, settingsPane, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
+import { api, applyState, capabilities, notify, openPane, pages, protectionPending, settingsApart, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
 import { ask } from "./confirm";
 import type { Chat } from "./shell";
 import { agentsView, setConnection } from "./pages/agents";
@@ -193,7 +193,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
         label: PRODUCT,
         submenu: [
           { role: "about" },
-          checks() && { label: t("menus.checkUpdates"), onSelect: () => { settingsPane.set("advanced"); show("settings"); void checkForUpdates(); } },
+          checks() && { label: t("menus.checkUpdates"), onSelect: () => { openPane("advanced"); show("settings"); void checkForUpdates(); } },
           { type: "separator" },
           { label: t("menus.settings"), shortcut: "mod+,", onSelect: () => show("settings") },
           { type: "separator" },

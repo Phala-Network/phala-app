@@ -976,7 +976,9 @@ Balances, promo credits, the session cost in `status`, and the summary and
 per-request costs in `usage list` show cents from $1 up, such as `$14,022.58`,
 and below $1 up to four significant digits with at least two decimals, such as
 `$0.2146`, `$0.000123` or `$0.50`. The app writes
-the same figures; the CLI always groups digits in English style, while the app
+the same figures, except for the per-request costs in its Usage list, which
+always have four decimals (`<$0.0001` below that) with the exact cost in the
+record's details; the CLI always groups digits in English style, while the app
 follows the system locale.
 
 Usage time filters take Unix seconds or a duration before now, such as `30m`,

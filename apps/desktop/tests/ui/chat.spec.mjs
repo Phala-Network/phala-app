@@ -61,7 +61,7 @@ for (const colorScheme of ["light", "dark"]) {
     await open(page);
     await expect(page.getByRole("button", { name: "Why the orders query is slow", exact: true })).toBeVisible();
     await expectAccessible(page, "a new chat");
-    await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
+    await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
     await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
     await expectAccessible(page, "a chat");
     for (const [screen, keys, role, name] of [
@@ -90,7 +90,7 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
     await page.setViewportSize({ width, height });
     await open(page);
     if (width < 768) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
-    await page.getByRole("button", { name: "Tip calculator", exact: true }).click();
+    await page.getByRole("button", { name: "Tip calculator", exact: true }).click({ force: true });
     await page.getByRole("button", { name: "Open A stamp" }).press("Enter");
     const drawing = page.getByRole(place, { name: "Preview: A stamp" });
     await expect(drawing.frameLocator("iframe").getByRole("img", { name: "A stamp" })).toBeVisible();
@@ -125,6 +125,51 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
   });
 }
 
+test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const chat = page.getByRole("button", { name: "Flat sourdough", exact: true });
+  const options = page.getByRole("button", { name: "Options for Flat sourdough" });
+  await options.click();
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await expect(chat).not.toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Escape");
+  // The edge of the row beside its button.
+  const { x, width, y } = await chat.boundingBox();
+  await page.mouse.click(x + width - 1, y + 1);
+  await expect(chat).toHaveAttribute("aria-current", "page");
+  const field = page.getByRole("textbox", { name: "Message" });
+  await page.getByRole("heading", { name: "Flat sourdough" }).click();
+  await field.evaluate((element) => element.blur());
+  await expect(field).not.toBeFocused();
+  const add = await page.getByRole("button", { name: "Add", exact: true }).boundingBox();
+  await page.mouse.click(add.x + add.width + 60, add.y + add.height / 2);
+  await expect(field).toBeFocused();
+});
+
+test("a finger that rests on a chat opens its menu, and the row is not lit any more after it", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await route(page);
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+  const row = page.getByRole("button", { name: "Tip calculator", exact: true });
+  await expect(row).toBeVisible();
+  // The row around its button, and around what has the hint, is what lights up.
+  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement.parentElement).backgroundColor);
+  const before = await lit();
+  const { x, y } = await row.boundingBox();
+  const touch = await context.newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + 60, y: y + 20 }] });
+  await expect.poll(lit).not.toBe(before);
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeHidden();
+  await expect.poll(lit).toBe(before);
+  await context.close();
+});
+
 test("the keyboard keeps its place when a chat leaves the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -158,11 +203,96 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("a reply whose check has failed says so also while it goes on", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Reply cut off", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Encrypted. About this reply's encryption" })).toBeVisible({ timeout: 20_000 });
+  // The demo has no reply that is both cut off and not verified, so its record is changed.
+  const changed = await page.evaluate(() => {
+    const keys = Object.keys(localStorage).filter((key) => localStorage[key].includes('"truncated":true') && localStorage[key].includes('"verification":{"state":"verified"'));
+    for (const key of keys) localStorage[key] = localStorage[key].replace('"verification":{"state":"verified"', '"verification":{"state":"failed"');
+    return keys.length;
+  });
+  expect(changed).toBe(1);
+  await page.reload();
+  const mark = page.getByRole("button", { name: "Not verified. About this reply's encryption" });
+  await expect(mark).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  const stop = page.getByRole("button", { name: "Stop the reply" });
+  await expect(stop).toBeVisible();
+  // Looked at once, as waiting would also find the mark of the ended reply.
+  expect([await mark.isVisible(), await page.getByRole("button", { name: "Copy reply" }).count(), await stop.isVisible()]).toEqual([true, 0, true]);
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await expect(mark).toBeVisible();
+});
+
+test("what can be done with an older message shows with the pointer or the keyboard at it, and with a reply that is not verified always", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Reply not verified", { exact: true }).click();
+  const copies = page.getByRole("button", { name: "Copy reply" });
+  await expect(copies).toHaveCount(1, { timeout: 20_000 });
+  const opacity = (locator) => locator.evaluate((element) => { let all = 1; for (let each = element; each; each = each.parentElement) all *= Number(getComputedStyle(each).opacity); return all; });
+  const edit = page.getByRole("button", { name: "Edit message" }).first();
+  await page.mouse.move(5, 5);
+  expect([await opacity(copies), await opacity(edit)]).toEqual([1, 0]);
+  await ask(page);
+  await expect(copies).toHaveCount(2, { timeout: 20_000 });
+  const tops = await copies.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().top));
+  const older = copies.nth(tops.indexOf(Math.min(...tops)));
+  await page.mouse.move(5, 5);
+  expect([await opacity(older), await opacity(page.getByRole("button", { name: "Not verified. About this reply's encryption" }).first())]).toEqual([1, 1]);
+  // The demo's next replies are not verified either, so the record of this one is changed.
+  await page.evaluate(() => { for (const key of Object.keys(localStorage)) localStorage[key] = localStorage[key].replaceAll('"verification":{"state":"failed"', '"verification":{"state":"verified"'); });
+  await page.reload();
+  await expect(copies).toHaveCount(2, { timeout: 20_000 });
+  await page.mouse.move(5, 5);
+  expect(await opacity(older)).toBe(0);
+  await older.focus();
+  expect(await opacity(older)).toBe(1);
+  await page.getByRole("textbox", { name: "Message" }).focus();
+  expect(await opacity(older)).toBe(0);
+  await older.hover();
+  expect(await opacity(older)).toBe(1);
+});
+
+test("code stands under its language and a button that copies it", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  await expect(page.getByTestId("transcript").getByText("sql", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Copy code" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("SELECT id, total");
+});
+
+test("the menu of a table shows with the pointer at the table or the keyboard at the menu", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  const menu = page.getByRole("button", { name: "Table options" });
+  await page.mouse.move(5, 5);
+  await expect(menu).toHaveCSS("opacity", "0");
+  await page.getByText("Seq Scan", { exact: true }).hover();
+  await expect(menu).toHaveCSS("opacity", "1");
+  await page.mouse.move(5, 5);
+  await expect(menu).toHaveCSS("opacity", "0");
+  await menu.focus();
+  await expect(menu).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Copy table" })).toBeVisible();
+  await expect(menu).toHaveCSS("opacity", "1");
+});
+
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   await page.keyboard.press("Control+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Chat", exact: true }).click();
   const opener = settings.getByRole("button", { name: "Open: What is remembered" });
   await opener.scrollIntoViewIfNeeded();
   const { y } = await opener.boundingBox();
@@ -188,6 +318,34 @@ test("of 2,000 chats only those near the screen are drawn, and a search reads th
   // This is in what was written, not in a title.
   await page.keyboard.type("usually 4 to 6 hours");
   await expect(page.getByRole("option", { name: /^500 messages/ })).toBeVisible();
+});
+
+test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {
+  await page.setViewportSize({ width: 1052, height: 844 });
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const tabs = settings.getByRole("tab");
+  await expect(tabs).toHaveText(["General", "Account", "Chat", "Data"]);
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await tabs.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(settings.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(settings.getByText("Recovery code")).toBeVisible();
+  await expect(settings.getByRole("radio", { name: "Dark" })).toHaveCount(0);
+
+  // The open part stays when the window gets narrow. Back leads to the list, with the keyboard.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(tabs).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await settings.getByRole("button", { name: "Back to Settings" }).press("Enter");
+  await expect(settings.getByRole("button", { name: "Account", exact: true })).toBeFocused();
+  await settings.getByRole("button", { name: "Data", exact: true }).press("Enter");
+  await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
+  await expect(settings.getByText("Delete all chats")).toBeAttached();
+  // The part stands in the head in place of "Settings".
+  await expect(settings.getByRole("heading").first()).toHaveText("Data");
+  await expect(settings.getByText("Settings", { exact: true })).toHaveCount(0);
 });
 
 test("a theme chosen in the settings colours the page at once", async ({ page }) => {
@@ -280,20 +438,21 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   await page.setViewportSize({ width: 360, height: 800 });
   await open(page);
   await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
-  await page.getByRole("button", { name: "Database for an online shop", exact: true }).click();
+  await page.getByRole("button", { name: "Database for an online shop", exact: true }).click({ force: true });
   /** The part around it that scrolls sideways. */
   const scroller = (inside) => inside.evaluateHandle((node) => {
     while (node && getComputedStyle(node).overflowX !== "auto") node = node.parentElement;
     return node;
   });
-  const box = (handle) => handle.evaluate((node) => ({ right: node.getBoundingClientRect().right, scrolls: node.scrollWidth > node.clientWidth }));
+  const box = (handle) => handle.evaluate((node) => ({ top: node.getBoundingClientRect().top, scrolls: node.scrollWidth > node.clientWidth }));
   await expect(page.getByText("Scroll sideways for more →")).toBeVisible();
   expect((await box(await scroller(page.getByText("Median write latency")))).scrolls).toBe(true);
   // The third column begins on the page: the first two leave room for it.
   expect((await page.getByText("Three regions at once").boundingBox()).x).toBeLessThan(340);
   const code = await box(await scroller(page.getByText("EXPLAIN")));
   expect(code.scrolls).toBe(true);
-  expect(code.right).toBeLessThanOrEqual((await page.getByRole("button", { name: "Copy code" }).boundingBox()).x);
+  const copy = await page.getByRole("button", { name: "Copy code" }).boundingBox();
+  expect(code.top).toBeGreaterThanOrEqual(copy.y + copy.height);
   const formula = await scroller(page.getByLabel(/text\{cost\}/));
   expect(await formula.evaluate((node) => { node.scrollLeft = 9999; return node.scrollLeft; })).toBeGreaterThan(0);
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
@@ -320,7 +479,7 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
     }).toBe(true);
     if (sheet) return;
     const before = await list.boundingBox();
-    await page.getByRole("option", { name: /^Kimi K3\.1 Pro, Best/ }).hover();
+    await page.getByRole("option", { name: /^Kimi K3\.1 Pro, TEE, Best/ }).hover();
     await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
     expect(await list.boundingBox()).toEqual(before);
   });
@@ -401,8 +560,9 @@ test("the details beside the models are all of the model that the pointer or the
   const models = page.getByRole("option");
   const facts = async (name) => {
     // Its name is above the facts.
-    const details = page.locator('[aria-live="polite"]').filter({ has: page.getByText("Maker", { exact: true }) });
-    await expect(details.getByText(name, { exact: true }).first()).toBeVisible();
+    const details = page.getByTestId("model-facts");
+    await expect(details.getByText(name, { exact: true })).toBeVisible();
+    await expect(details.getByText("Secure hardware (TEE)")).toBeVisible();
     return details.innerText();
   };
   await picker.click();
@@ -433,19 +593,55 @@ test("the details beside the models are all of the model that the pointer or the
     await page.keyboard.press("ArrowUp");
     expect(await facts(names[at])).toBe(right[at]);
   }
+  // Without the pointer.
+  await page.keyboard.press("Escape");
+  await page.mouse.move(0, 0);
+  await picker.press("Enter");
+  await expect(models.first()).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  expect(await facts(names[0])).toBe(right[0]);
 });
+
+for (const isMobile of [true, false]) {
+  test(`a tap on a wide screen chooses a model, and only the button in a row opens its details, on a ${isMobile ? "tablet" : "laptop"}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile });
+    const page = await context.newPage();
+    await route(page);
+    await open(page);
+    const picker = page.getByRole("button", { name: /^Model: / });
+    const row = page.getByRole("option", { name: /^GLM 5\.3/ });
+    await picker.tap();
+    if (isMobile) {
+      await row.locator('[data-testid^="about-"]').tap();
+      await expect(row.getByText("Secure hardware (TEE)")).toBeVisible();
+    }
+    // Longer than a pointer rests before the card shows.
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId("model-facts")).toHaveCount(0);
+    await row.getByText("GLM 5.3", { exact: true }).tap();
+    await expect(picker).toHaveAccessibleName(/^Model: GLM 5\.3, TEE/);
+    // A mouse at the same device gets the card, and its press chooses too.
+    await picker.click();
+    await page.getByRole("option", { name: /^Kimi K3\.1 Pro/ }).hover();
+    await expect(page.getByTestId("model-facts").getByText("MoonshotAI")).toBeVisible();
+    await page.getByRole("option", { name: /^Kimi K3\.1 Pro/ }).click();
+    await expect(picker).toHaveAccessibleName(/^Model: Kimi K3\.1 Pro, TEE/);
+    await context.close();
+  });
+}
 
 test("how long a model thinks is chosen below the models, and remembered for that model only", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash", exact: true }).click();
+  await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE", exact: true }).click();
   const level = (name) => page.getByRole("radio", { name, exact: true });
-  await expect(page.getByText("Default: Standard")).toBeVisible();
   await expect(level("Standard")).toBeChecked();
   await expectAccessible(page, "the levels of thinking", POPUP);
   // From the search field by the keyboard, past the list, which scrolls.
   await page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" })).focus();
   await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("switch", { name: /^Uncensored/ })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(level("Standard")).toBeFocused();
   await page.keyboard.press("ArrowRight");
@@ -454,24 +650,95 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   // An open menu is a step in the browser's history. Going back from it would overtake the reload.
   await expect.poll(() => page.evaluate(() => history.state?.nshIndex ?? 0)).toBe(0);
   await page.reload();
-  const chosen = page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, thinking: Longest", exact: true });
+  const chosen = page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE, thinking: Longest", exact: true });
   await chosen.click();
-  await page.getByRole("option", { name: /^Kimi K3\.1 Pro, Best/ }).click();
+  await page.getByRole("option", { name: /^Kimi K3\.1 Pro, TEE, Best/ }).click();
   // Its default is not known, and it always thinks.
-  await page.getByRole("button", { name: "Model: Kimi K3.1 Pro", exact: true }).click();
+  await page.getByRole("button", { name: "Model: Kimi K3.1 Pro, TEE", exact: true }).click();
   await expect(page.getByRole("radio")).toHaveCount(4);
-  await expect(level("Automatic")).toBeChecked();
+  await expect(level("Auto")).toBeChecked();
   await expect(level("Off")).toHaveCount(0);
   await page.getByRole("option", { name: /^Qwen2\.5 7B/ }).click();
-  await page.getByRole("button", { name: "Model: Qwen2.5 7B Instruct", exact: true }).click();
+  await page.getByRole("button", { name: "Model: Qwen2.5 7B Instruct, TEE", exact: true }).click();
   await expect(page.getByRole("option").first()).toBeVisible();
   await expect(page.getByRole("radio")).toHaveCount(0);
+});
+
+test("an uncensored variant is a switch on its model, off until it is asked for, and the search finds it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const picker = page.getByRole("button", { name: /^Model: / });
+  const uncensored = page.getByRole("switch", { name: /^Uncensored/ });
+  const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
+  await picker.click();
+  await expect(page.getByRole("option", { name: /^DeepSeek V4\.1 Flash/ })).toHaveCount(1);
+  await expect(uncensored).not.toBeChecked();
+  await uncensored.click();
+  await expect(uncensored).toBeChecked();
+  await expectAccessible(page, "the switch of an uncensored variant", POPUP);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveAccessibleName(/^Model: DeepSeek V4\.1 Flash Uncensored, TEE/);
+  await expect(picker.getByText(/Uncensored/)).toBeVisible();
+  // It stays with the model that is on already, and goes with the choice of another.
+  await picker.click();
+  await page.getByRole("option", { name: /^DeepSeek V4\.1 Flash/ }).click();
+  await expect(picker).toHaveAccessibleName(/^Model: DeepSeek V4\.1 Flash Uncensored/);
+  await picker.click();
+  await page.getByRole("option", { name: /^Kimi K3\.1 Pro/ }).click();
+  await expect(picker).toHaveAccessibleName(/^Model: Kimi K3\.1 Pro, TEE/);
+  // One without a variant has no switch, and one without its original has a row.
+  await picker.click();
+  await expect(uncensored).toBeVisible();
+  await page.getByRole("option", { name: /^Qwen2\.5 7B/ }).click();
+  await picker.click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(uncensored).toHaveCount(0);
+  // What else finds a row, such as a mark or a note in it, does not ask for the variant.
+  await search.fill("fast");
+  await expect(page.getByRole("option", { name: "DeepSeek V4.1 Flash, TEE, Fast" })).toBeVisible();
+  await search.fill("phala");
+  await expect(page.getByRole("option", { name: /Uncensored$/ })).toHaveCount(1);
+  await search.fill("tee");
+  await search.press("Enter");
+  await expect(picker).toHaveAccessibleName(/^Model: DeepSeek V4\.1 Flash, TEE/);
+  await picker.click();
+  await expect(uncensored).toBeVisible();
+  // The rows say it themselves now, so the switch does not say otherwise.
+  await search.fill("uncensored");
+  await expect(page.getByRole("option")).toHaveCount(5);
+  await expect(uncensored).toHaveCount(0);
+  await search.fill("deepseek");
+  await expect(uncensored).not.toBeChecked();
+  await search.fill("uncensored");
+  await page.getByRole("option", { name: "GLM 5.3, TEE, Uncensored" }).click();
+  await expect(picker).toHaveAccessibleName(/^Model: GLM 5\.3 Uncensored, TEE/);
+});
+
+test("an answer is asked for again from the uncensored variant, which its head names", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await page.getByRole("button", { name: "Regenerate" }).last().click();
+  await page.getByRole("menuitem", { name: /^Another model/ }).click();
+  const uncensored = page.getByRole("switch", { name: /^Uncensored/ });
+  await expect(uncensored).not.toBeChecked();
+  await expect(page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers" })).toBeVisible();
+  const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
+  await search.fill("uncensored");
+  await expect(uncensored).toHaveCount(0);
+  await search.fill("");
+  await uncensored.click();
+  await expect(page.getByRole("option")).toHaveCount(5);
+  await expect(page.getByRole("option", { name: /, TEE, Uncensored$/ })).toHaveCount(5);
+  await expectAccessible(page, "the uncensored models for another answer", POPUP);
+  await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Uncensored" }).click();
+  await expect(page.getByText("Kimi K3.1 Pro Uncensored", { exact: true }).first()).toBeVisible();
 });
 
 test("a reply is asked for again with another level of thinking", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click();
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
   await page.getByRole("button", { name: "Regenerate" }).last().click();
   await page.getByRole("menuitem", { name: "Quick" }).click();
   // It shows once the reply is written.
@@ -479,10 +746,75 @@ test("a reply is asked for again with another level of thinking", async ({ page 
   await expect(page.getByRole("button", { name: /^Model: .*, thinking: Quick$/ })).toBeVisible();
 });
 
+test("on a phone the message box of a new chat is at the foot, where the first message leaves it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  const top = async () => (await box.boundingBox()).y;
+  for (const temporary of [false, true]) {
+    if (temporary) {
+      await page.getByRole("button", { name: "New chat", exact: true }).click();
+      await page.getByRole("button", { name: /temporary/i }).click();
+      await expect(page.getByText("This chat is never saved.", { exact: false })).toBeInViewport();
+    } else await expect(page.getByText("What can I help with?")).toBeInViewport();
+    const before = await top();
+    expect(before).toBeGreaterThan(844 - 150);
+    await ask(page);
+    await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+    expect(await top()).toBe(before);
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect.poll(top).toBeLessThan(844 / 2);
+});
+
+test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  const field = page.getByRole("textbox", { name: "Edit message" });
+  await expect(box).toBeFocused();
+  // Even with the message far out of view.
+  await page.getByTestId("transcript").hover();
+  await page.mouse.wheel(0, -20_000);
+  // With something written, the keys do what they do in any text.
+  await box.fill("A draft");
+  await page.keyboard.press("ArrowUp");
+  await expect(field).toHaveCount(0);
+  await page.keyboard.press("Alt+r");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
+  await box.fill("");
+  await page.keyboard.press("ArrowUp");
+  await expect(field).toBeFocused();
+  await expect(field).not.toHaveValue("");
+  await expect(field).toBeInViewport();
+  // Not while a message is being edited.
+  await page.keyboard.press("Alt+r");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(box).toBeFocused();
+  // Nor behind a dialog.
+  await page.keyboard.press("ControlOrMeta+/");
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  await page.keyboard.press("Alt+r");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Alt+r");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  await expect(box).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Earlier version" })).toBeVisible();
+});
+
 test("on a computer one's own message is edited in its place, and the draft below stays", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
   const draft = page.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Not sent yet");
   const edit = page.getByRole("button", { name: "Edit message" }).first();
@@ -519,7 +851,7 @@ test("on a computer one's own message is edited in its place, and the draft belo
 test("an edit in its place stays while another chat is open, and sending it ends a wish for a reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  const chat = (name) => page.getByRole("button", { name, exact: true }).click();
+  const chat = (name) => page.getByRole("button", { name, exact: true }).click({ force: true });
   await chat("Flat sourdough");
   await page.getByRole("button", { name: "Edit message" }).first().click();
   const field = page.getByRole("textbox", { name: "Edit message" });
@@ -544,9 +876,9 @@ for (const width of [360, 1280]) {
   test(`the models show whole names at ${width} px, a normal one first, and one is found and chosen by the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await open(page);
-    await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash", exact: true }).click();
+    await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE", exact: true }).click();
     const options = page.getByRole("option");
-    await expect(options.first()).toHaveAccessibleName(/^DeepSeek V4\.1 Flash, Fast/);
+    await expect(options.first()).toHaveAccessibleName(/^DeepSeek V4\.1 Flash, TEE, Fast/);
     const cut = await options.evaluateAll((rows) => rows.flatMap((row) => [...row.querySelectorAll("*")])
       .filter((part) => !part.children.length && part.scrollWidth > part.clientWidth + 1).map((part) => part.textContent));
     expect(cut).toEqual([]);
@@ -566,7 +898,7 @@ for (const width of [360, 1280]) {
     await search.fill("long-running agent");
     await expect(options).toHaveCount(1);
     await search.press("Enter");
-    await expect(page.getByRole("button", { name: "Model: GLM 5.3" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Model: GLM 5.3, TEE" })).toBeVisible();
   });
 }
 
@@ -580,12 +912,14 @@ test("a memory that a reply adds while the list is being edited is still there a
   const openList = () => page.getByRole("button", { name: "Open: What is remembered" }).click();
   const list = page.getByRole("textbox", { name: "What is remembered" });
   await openSettings();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
   await page.keyboard.press("Enter");
   await openSettings();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await openList();
   await expect(list).toHaveValue("");
   await list.fill("Has a dog.");
@@ -596,4 +930,82 @@ test("a memory that a reply adds while the list is being edited is still there a
   await expect(list).toHaveCount(0);
   await openList();
   await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
+});
+
+test("the message box keeps its size while somebody dictates, and the keys discard, stop and send", async ({ page }) => {
+  await open(page);
+  /** The smallest element around the field and its buttons. */
+  const box = () => page.getByRole("textbox", { name: "Message" }).locator("xpath=ancestor::*[.//*[@aria-label='Send']][1]").boundingBox();
+  const before = await box();
+  const dictate = async () => {
+    await page.getByRole("button", { name: "Dictate" }).click();
+    await expect(page.getByText("0:01")).toBeVisible();
+  };
+  await dictate();
+  expect(await box()).toEqual(before);
+  await expectAccessible(page, "a recording");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await dictate();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("status", { name: "Transcribing…" })).toBeVisible();
+  expect(await box()).toEqual(before);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(/^This is sample text/);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await dictate();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("This is a sample reply.")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+});
+
+test("the keys that edit the last message and regenerate the reply rest while somebody dictates", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
+  const message = page.getByRole("textbox", { name: "Message" });
+  const edited = page.getByTestId("edited");
+  const press = async () => {
+    await message.press("ArrowUp");
+    await message.press("Alt+r");
+    await expect(page.getByText(/^0:0\d$|^Transcribing…$/).first()).toBeVisible();
+    await expect(edited).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
+  };
+  await page.getByRole("button", { name: "Dictate" }).click();
+  await expect(page.getByText("0:01")).toBeVisible();
+  await press();
+  await page.getByRole("button", { name: "Stop and turn into text" }).click();
+  await press();
+  await expect(message).toHaveValue(/^This is sample text/);
+  await message.fill("");
+  await message.press("ArrowUp");
+  await expect(edited).toBeVisible();
+});
+
+test("the icons of the message box say what they do, and the microphone what becomes of a recording", async ({ page }) => {
+  await open(page);
+  for (const [name, hint] of [["Dictate", /turned into text only inside verified secure hardware/], ["Add", /^Add$/]]) {
+    await page.getByRole("button", { name, exact: true }).hover();
+    const shown = page.getByText(hint).filter({ visible: true });
+    await expect(shown).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await expect(shown).toHaveCount(0);
+  }
+});
+
+test("a chat in the list shows when it last changed, under the pointer and where the keyboard is", async ({ page }) => {
+  await open(page);
+  const chat = (name) => page.getByRole("button", { name, exact: true });
+  const shown = page.getByText(/^\w+ \d+, \d{4} at \d/).filter({ visible: true });
+  // The row takes the pointer for its button.
+  await chat("Flat sourdough").hover({ force: true });
+  await expect(shown).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expect(shown).toHaveCount(0);
+  await chat("Flat sourdough").focus();
+  await page.keyboard.press("Tab");
+  await expect(shown).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await expect(chat("Flat sourdough")).toBeFocused();
+  await expect(shown).toHaveCount(1);
 });

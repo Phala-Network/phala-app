@@ -2,11 +2,12 @@ import { cleanup, computed, linkedSignal, resource, Scroll, signal, Text, UrlSch
 import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/base";
 import type { UsagePage, UsageQuery } from "../shared/contracts";
 import { api, desktopUsageFilters, isWeb, state, webAddress } from "./session";
-import { PICKER, AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, popup, Segmented, Select, Stat, SURFACE } from "./ui";
+import { PICKER, AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, popup, SECTION_TITLE, Segmented, Select, Stat, SURFACE } from "./ui";
 import { protectedShare, type UsageMetric } from "../shared/lib/format";
 import { formatCount, inLanguage } from "../shared/lib/intl";
 import { agentName, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { agentsView } from "./pages/agents";
+import { modelNames } from "./pages/models";
 import { receiptSheet, UsageList } from "./pages/receipt";
 import { UsageChart, UsageChartPlaceholder } from "./pages/usage-chart";
 import { DATE_PRESETS, USAGE_PAGE_SIZES, dayKey, usageDateBounds, usageDateLabel } from "./pages/usage-data";
@@ -141,17 +142,16 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
   };
   return (
     <View class="@container/usage gap-4">
-      <View role="group" accessibilityLabel={t("usage.filters")} class="flex-row flex-wrap items-end gap-2.5">
-        <View class="min-w-[144px] flex-[0.9] @max-[390px]/usage:min-w-full">
-          <Select label={t("common.agent")} renderMark={(id) => <AgentMark compact id={id()} name={agentName(id())} />} value={agentFilter()} onChange={(value) => update({ agent: value })} searchable={agentOptions().length >= 8}
+      <View role="group" accessibilityLabel={t("usage.filters")} class="flex-row flex-wrap items-center gap-2">
+        <View class="max-w-56 @max-[480px]/usage:max-w-none @max-[480px]/usage:basis-[40%] @max-[480px]/usage:grow">
+          <Select inline label={t("common.agent")} renderMark={(id) => <AgentMark compact id={id()} name={agentName(id())} />} value={agentFilter()} onChange={(value) => update({ agent: value })} searchable={agentOptions().length >= 8}
             options={[{ value: "", label: t("usage.allAgents") }, ...agentOptions().map((entry) => ({ value: entry, label: agentName(entry) }))]} />
         </View>
-        <View class="min-w-[180px] flex-[1.25] @max-[390px]/usage:min-w-full">
-          <Select label={t("common.model")} renderMark={(id) => <ModelMark id={id()} />} value={modelFilter()} onChange={(value) => update({ model: value })} searchable={modelOptions().length >= 8}
-            options={[{ value: "", label: t("usage.allModels") }, ...modelOptions().map((entry) => ({ value: entry, label: entry }))]} />
+        <View class="max-w-72 @max-[480px]/usage:max-w-none @max-[480px]/usage:basis-[40%] @max-[480px]/usage:grow">
+          <Select inline label={t("common.model")} renderMark={(id) => <ModelMark id={id()} />} value={modelFilter()} onChange={(value) => update({ model: value })} searchable={modelOptions().length >= 8}
+            options={[{ value: "", label: t("usage.allModels") }, ...modelOptions().map((entry) => ({ value: entry, label: modelNames(state().catalog?.models)(entry) }))]} />
         </View>
-        <View class="gap-3 @max-[500px]/usage:w-full">
-          <Text class="text-sm font-medium text-foreground">{t("usage.time")}</Text>
+        <View class="@max-[480px]/usage:w-full">
           <Popover open={calendarOpen()} align="end" offset={6}
             onOpenChange={({ open }) => {
               if (open) draft.set(customRange());
@@ -194,7 +194,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
       <If when={page()?.summary.requests || restoringChart()}>
         <Card>
           <View class="flex-row flex-wrap items-center justify-between gap-3">
-            <Text role="header" class="text-base font-medium text-foreground">{t("usage.byModel")}</Text>
+            <Text role="header" class={SECTION_TITLE}>{t("usage.byModel")}</Text>
             <Segmented<UsageMetric>
               label={t("usage.metric")}
               value={metric()}

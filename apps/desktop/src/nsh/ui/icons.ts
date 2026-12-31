@@ -20,6 +20,7 @@ import chevronRight from "./icons/chevron-right.svg";
 import chevronUp from "./icons/chevron-up.svg";
 import chevronsUpDown from "./icons/chevrons-up-down.svg";
 import circleStop from "./icons/circle-stop.svg";
+import circleUser from "./icons/circle-user.svg";
 import copy from "./icons/copy.svg";
 import creditCard from "./icons/credit-card.svg";
 import database from "./icons/database.svg";
@@ -69,6 +70,7 @@ import shieldX from "./icons/shield-x.svg";
 import shield from "./icons/shield.svg";
 import split from "./icons/split.svg";
 import squarePen from "./icons/square-pen.svg";
+import stop from "./icons/stop.svg";
 import sun from "./icons/sun.svg";
 import textQuote from "./icons/text-quote.svg";
 import trash from "./icons/trash-2.svg";
@@ -101,6 +103,7 @@ export const icons = {
   chevronUp,
   chevronsUpDown,
   circleStop,
+  circleUser,
   copy,
   creditCard,
   database,
@@ -150,6 +153,7 @@ export const icons = {
   shieldX,
   split,
   squarePen,
+  stop,
   sun,
   textQuote,
   trash,

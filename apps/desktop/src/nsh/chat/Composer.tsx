@@ -1,12 +1,13 @@
-import { announce, cleanup, keyboardFrame, platform, Scroll, signal, Storage, Text, View, type ViewRef, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, createMotion, effect, keyboardFrame, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
-import { DictationBar } from "./DictationBar";
+import { type Dictated, type DictationField, withSpoken } from "./dictation";
+import { DictateButton, DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
-import type { Attachment } from "./engine/types";
+import type { Attachment, Conversation } from "./engine/types";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
@@ -16,6 +17,7 @@ import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
 import { turnSearchOn } from "./WebSearch";
+import { EDIT_LAST_KEYS, REGENERATE_KEYS } from "./shortcuts";
 import type { ComposerDraft } from "./unsent";
 
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
@@ -39,7 +41,13 @@ let queue = Promise.resolve();
 /** Not on the iPhone: there the fade puts the files into a holder without a size, and VoiceOver no longer finds them. */
 const FADE = platform.os === "ios" ? undefined : 24;
 
-const projectSize = (store: ChatStore) => textSizeOf(store.project() ?? { files: [] });
+const projectSize = (store: ChatStore, chat = store.selected()) => textSizeOf(store.projects().find(({ id }) => id === chat.project) ?? { files: [] });
+
+/** The files were cut for the model chosen when they were added. Another may read less. */
+const tooLong = (store: ChatStore, attachments: readonly Attachment[], chat: Conversation) => {
+  const project = projectSize(store, chat);
+  return Boolean(attachments.length || project) && roomFor(attachments, store.modelIn(chat), project) < 0;
+};
 
 /** The cards just added to the draft that is open, until each came into view: the row before one may be full. A draft that is opened stays at its start. */
 const added = new Set<string>();
@@ -108,7 +116,7 @@ export interface MessageField {
 }
 
 /** Writes a new message, or changes `editing`. */
-export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
+export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** From the keyboard, unless something is being edited here. */ onEditLast: () => void; onRegenerate: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   cleanup(() => problems.set([]));
   let input: InputRef | undefined;
@@ -141,12 +149,34 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const queues = () => !props.editing && store.unsent.writing();
   const canSend = () => written() && (props.editing?.queued || queues() || store.ready());
 
+  /** For what is said here: the open chat, or the message that is changed instead, which goes with this field. */
+  const field: DictationField = props.editing ? Symbol("editing") : store.selected().id;
+  const own = () => store.dictations.of((other) => other === field);
+  const dictation = () => own() ?? (typeof field === "symbol" ? undefined
+    : store.dictations.of((other) => typeof other === "string" && store.unsent.together(other, store.selected().id)));
+  let there = true;
+  let dictated = false;
+  effect(() => {
+    if (dictation()) dictated = true;
+    else if (dictated && platform.desktop) requestAnimationFrame(() => { if (there) { input?.focus(); input?.setSelection(text().length); } });
+  });
+  cleanup(() => untracked(() => {
+    there = false;
+    // Another chat is open by now, which may have one of its own.
+    if (typeof field === "symbol") own()?.cancel();
+    else own()?.leave();
+  }));
+
   const send = () => {
+    const spoken = dictation();
+    if (spoken && spoken.state().step !== "failed") return spoken.finish(!props.editing);
     if (!canSend() || (props.editing && !props.editing.queued && store.streaming())) return;
     if (props.editing) props.editing.save(text());
-    else if (!queues()) { if (!store.sendDraft()) return; }
-    else if (store.unsent.enqueueDraft(store.model())) announce(t("queue.added"));
-    else return;
+    else {
+      const gone = store.sendDraft();
+      if (!gone) return;
+      if (gone === "queued") announce(t("queue.added"));
+    }
     problems.set([]);
     // An input method may still be composing: end it, so the field shows the empty draft.
     input?.commitComposition();
@@ -163,16 +193,27 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const dictate = () => {
     // The microphone would hear it.
     store.aloud.stop();
-    void store.dictation.start(land);
+    void store.dictations.start(field, land);
   };
-  const land = (spoken: string, proven: boolean) => {
+  /** Whether the service would take a message of this chat. One that is typed goes all the same, and gets its answer in the chat. */
+  const canGo = (id: string) => {
+    const chat = store.conversations().find((conversation) => conversation.id === id) ?? store.selected();
+    return !store.expired() && !props.usedUp && !tooLong(store, store.unsent.draft(id).attachments, chat);
+  };
+  /** Another chat may be open by now. */
+  const land = ({ text: spoken, proven, send: wanted, full }: Dictated) => {
     if (!spoken) return notify(t("dictation.empty"), "neutral");
-    // Chinese has no spaces between sentences.
-    const value = `${text()}${/[^\s\u3000-\u9fff\uff00-\uffef]$/.test(text()) ? " " : ""}${spoken}`;
-    setText(value);
+    if (typeof field === "symbol") setText(withSpoken(text(), spoken));
+    else {
+      store.unsent.writeDraft((draft) => ({ ...draft, text: withSpoken(draft.text, spoken) }), field);
+      const gone = wanted && proven && canGo(field) && store.sendDraft(field);
+      if (gone === "queued") announce(t("queue.added"));
+      if (gone) return problems.set([]);
+    }
     announce(t("dictation.added"));
     if (!proven) notify(t("dictation.unproven"), "neutral");
-    if (platform.desktop) requestAnimationFrame(() => { input?.focus(); input?.setSelection(value.length); });
+    else if (full) notify(t("dictation.full"), "neutral");
+    else if (wanted) notify(t("dictation.unsent"), "neutral");
   };
   const canSearch = () => store.searches(store.model());
   const searches = () => Boolean(store.selected().search) && canSearch();
@@ -181,9 +222,10 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
+  /** Stop has the place of Send. Once something is written they stand side by side, and only Send is filled. */
   const sending = () => <>
     <If when={store.streaming() && !props.editing?.queued}>
-      <IconButton label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.circleStop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); refocus(); }} />
+      <IconButton primary={!written()} label={store.stopping() ? t("composer.stopping") : t("composer.stop")} icon={icons.stop} disabled={store.stopping()} onPress={() => { store.engine.stop(); Haptics.impact("light"); refocus(); }} />
     </If>
     <If when={!store.streaming() || written()}>
       <IconButton primary label={props.editing?.queued ? t("common.save") : queues() ? t("queue.add") : t("composer.send")} icon={props.editing?.queued ? icons.check : icons.arrowUp} disabled={!canSend()} onPress={send} />
@@ -196,7 +238,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} onDone={refocus} />
         <Queue store={store} />
       </If>
-      <View ref={(view: ViewRef) => box.set(view)} class="gap-1 rounded-(--radius-composer) border border-input bg-card" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
+      {/* Its empty places belong to the field. */}
+      <View ref={(view: ViewRef) => box.set(view)} onPress={() => input?.focus()} focusable={false} accessible={false} class={`cursor-text gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
@@ -204,7 +247,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </View>
         </If>
         <If when={!cramped() && attachments().length + reading().length}>
-          <Scroll horizontal fadingEdgeLength={FADE} keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
+          <Scroll horizontal fadingEdgeLength={FADE} keyboardShouldPersistTaps="handled" class="shrink-0 cursor-default" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
                 <View ref={(view: ViewRef) => showAdded(item().id, view)}>
@@ -227,7 +270,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               value={text()}
               onChange={setText}
               onSubmit={send}
-              onEscape={props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              onEscape={dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              keys={props.editing || text() || dictation() ? undefined : { [EDIT_LAST_KEYS]: props.onEditLast, [REGENERATE_KEYS]: props.onRegenerate }}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {
                   if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
@@ -237,16 +281,16 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               }}
             />
           </View>
-          <If when={cramped()}>{sending()}</If>
+          <If when={cramped() && !dictation()}>{sending()}</If>
         </View>
         <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
         </Each>
-        <If when={!store.dictation.state()} else={<DictationBar dictation={store.dictation} />}>
+        <If when={!dictation()} else={<DictationBar dictation={dictation()!} sends={!props.editing} />}>
         <If when={!cramped()}>
-        <View class="flex-row items-center gap-1">
+        <View class="cursor-default flex-row items-center gap-1" style={dictated ? createMotion({ enter: SWAP }).style : undefined}>
           <If when={!props.editing}>
-            <ActionMenu placement="top" label={t("composer.attach")} class="size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+            <ActionMenu placement="top" label={t("composer.attach")} tooltip={<Hint label={t("composer.attach")} />} class={`size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
               sections={[{ actions: [
                 ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addAttachments(store, () => takeOne(store.takePhoto!)) }] : []),
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
@@ -258,14 +302,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             </ActionMenu>
           </If>
           <If when={searches() && !props.editing}>
-            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }}
-              class="h-(--height-composer) min-w-(--height-composer) pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) bg-success/10 px-2.5 hover:bg-success/20">
+            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={<Hint label={t("webSearch.turnOff")} />} onPress={() => { store.engine.setSearch(false); refocus(); }}
+              class="h-(--height-composer) min-w-(--height-composer) pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) bg-success/10 px-2.5 hover:bg-success/20 active:bg-success/30">
               <Icon source={icons.globe} color={toneColor("success")} />
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
             </PressTarget>
           </If>
           <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} box={box()} /></View>
-          <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>
+          <DictateButton dictations={store.dictations} onPress={dictate} />
           {sending()}
         </View>
         </If>
@@ -301,8 +345,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     if (state === "verified" && store.models().length && !store.selectedModel()) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone") };
     }
-    // The files were cut for the model chosen when they were added. Another may read less.
-    if (state === "verified" && (props.attachments.length || projectSize(store)) && roomFor(props.attachments, store.selectedModel(), projectSize(store)) < 0) {
+    if (state === "verified" && tooLong(store, props.attachments, selected)) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }
     if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };

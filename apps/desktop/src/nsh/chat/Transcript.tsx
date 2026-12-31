@@ -1,7 +1,7 @@
 import { type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
-import { Button, IconButton, icons } from "../ui";
+import { Button, IconButton, icons, isPhone } from "../ui";
 import { compactionBelow } from "./engine/compaction";
-import { versionsOf } from "./engine/tree";
+import { textOf, versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { Remembered } from "./MemorySheet";
@@ -18,6 +18,9 @@ import { Summary } from "./Summary";
 const FOLLOW = 40;
 /** The apps for phones have it in the menu of a selection, which the web cannot extend. */
 const BAR = platform.os !== "ios" && platform.os !== "android";
+/** From how far away the button to the end shows, and how close to it it goes again. */
+const FAR = 200;
+const NEAR = 60;
 /** The room above and below the messages, `py-3`. */
 const PADDING = 12;
 /** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
@@ -52,6 +55,8 @@ export function Transcript(props: {
   onFind: (find: () => void) => void;
   /** The search was closed. */
   onFindEnd: () => void;
+  /** Hands out what edits the last message that was sent. Cancelled, `back` takes the focus. */
+  onEditLast: (edit: (back: () => void) => void) => void;
 }) {
   let list: ListRef | undefined;
   const { places, conversation: { id: conversationId } } = props;
@@ -59,7 +64,9 @@ export function Transcript(props: {
   const place = places.get(conversationId);
   const offset = signal(0);
   const contentHeight = signal(0);
-  const atEnd = () => offset() + height() >= contentHeight() - unused() - FOLLOW;
+  const toEnd = () => contentHeight() - unused() - offset() - height();
+  const atEnd = () => toEnd() <= FOLLOW;
+  const away = signal(false);
   const following = signal(false);
   const height = signal(0);
   /** The heights of the messages laid out so far, without the room kept below the last one. */
@@ -111,6 +118,12 @@ export function Transcript(props: {
     const index = props.messages.findIndex(({ id }) => id === place?.messageId);
     if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
   });
+  effect(() => {
+    const left = toEnd();
+    if (left > FAR) away.set(true);
+    else if (left < NEAR) away.set(false);
+  });
+
   const moving = signal(false);
   let still: ReturnType<typeof setTimeout> | undefined;
   const noteMove = () => {
@@ -160,6 +173,17 @@ export function Transcript(props: {
     // The text itself brings the match into view once its row is there.
     list?.scrollToIndex({ index: props.messages.findIndex((message) => message.id === id), viewOffset: PADDING, animated: false });
   };
+  // Left before the row was there: it does not take the focus when this chat is opened again.
+  cleanup(() => props.edits.entered.set(undefined));
+  props.onEditLast((back) => {
+    const index = props.messages.findLastIndex(({ role, erased }) => role === "user" && !erased);
+    const message = props.messages[index];
+    if (message?.role !== "user" || props.actions.busy() || !props.actions.ready()) return;
+    if (isPhone) return props.actions.edit(message);
+    following.set(false);
+    list?.scrollToIndex({ index, viewOffset: PADDING, animated: false });
+    props.edits.begin(message.id, textOf(message), back);
+  });
   const find = async (text: string) => {
     query.set(text);
     // As a browser does, from what is in view.
@@ -286,7 +310,7 @@ export function Transcript(props: {
           </Overlay>
         )}
       </If>
-      <If when={!atEnd()}>
+      <If when={away()}>
         <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
           <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => { following.set(true); list?.scrollToEnd({ animated: !reduceMotion() }); }} />
         </View>

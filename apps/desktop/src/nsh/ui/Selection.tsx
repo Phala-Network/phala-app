@@ -1,7 +1,9 @@
 import { Text, token, View, type ImageAsset, type JSX } from "nsh";
 import { Radio, RadioGroup, Select as BaseSelect } from "nsh/base";
+import { LIT_QUIET } from "./Button";
 import { CONTROL, CONTROL_TEXT } from "./Field";
 import { BrandMark } from "./Marks";
+import { Hint } from "./Hint";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
 import { popup } from "./motion";
@@ -12,6 +14,8 @@ interface Option<T extends string> {
   label: string;
   icon?: IconSource;
   mark?: ImageAsset;
+  /** More about it, as a tooltip. */
+  hint?: string;
 }
 
 interface SelectionProps<T extends string> {
@@ -22,7 +26,7 @@ interface SelectionProps<T extends string> {
   onChange: (value: T) => void;
 }
 
-export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnly?: boolean; fullWidth?: boolean }): JSX.Element {
+export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnly?: boolean; fullWidth?: boolean; /** Beside its label in a narrow popup. */ dense?: boolean }): JSX.Element {
   return (
     <RadioGroup accessibilityLabel={props.label} class="max-w-full flex-row flex-wrap rounded-(--radius-segmented) bg-segment p-0.5"
       classList={{ "w-full": !!props.fullWidth, "self-start": !props.fullWidth }}>
@@ -30,17 +34,19 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
         {(option) => (
           <Radio
             accessibilityLabel={option().label}
-            tooltip={props.iconOnly ? option().label : undefined}
+            tooltip={props.iconOnly || option().hint ? <Hint label={option().hint ?? option().label} /> : undefined}
             checked={props.value === option().value}
             disabled={props.disabled}
             onChange={() => {
               if (props.value !== option().value) props.onChange(option().value);
             }}
-            class="min-h-7 pointer-coarse:min-h-10 flex-row items-center gap-1.5 justify-center rounded-(--radius-segment) checked:bg-segment-on checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            class="min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 justify-center rounded-(--radius-segment) checked:bg-segment-on checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             classList={{
               "min-w-20 flex-1 px-1": !!props.fullWidth,
-              "px-3": !props.fullWidth,
-              "hover:bg-border": props.value !== option().value,
+              "px-3": !props.fullWidth && !props.dense,
+              "px-2": !!props.dense,
+              "pointer-coarse:min-w-(--touch)": !!props.iconOnly,
+              [LIT_QUIET]: props.value !== option().value,
             }}
           >
             <If when={option().mark}>{(mark) => <BrandMark source={mark()} selected={props.value === option().value} />}</If>
@@ -59,8 +65,8 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
   );
 }
 
-/** The field that opens a list, as high and as white as the fields beside it. */
-export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-card px-3 hover:bg-control-hover`;
+/** The field that opens a list, as high and in the colour of the fields beside it. */
+export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-field px-3 hover:bg-control-hover active:bg-accent-active`;
 
 /** The list of a select, which looks as a `Menu` does: a popup at its field, or a sheet from the bottom on phones. */
 export const PICKER_LIST = {
@@ -69,7 +75,7 @@ export const PICKER_LIST = {
   backdropClass: "bg-neutral-950/40",
   searchClass: `${CONTROL} ${CONTROL_TEXT} border-b border-border px-3 text-popover-foreground placeholder:text-muted-foreground`,
   listClass: "p-1",
-  itemClass: "group min-h-(--height-item) pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-1.5 hover:bg-accent focus:bg-accent",
+  itemClass: "group min-h-(--height-item) pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-1.5 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active",
 } as const;
 
 /** One choice, with a check at its end as in a `Menu`. */
@@ -86,6 +92,8 @@ interface SelectProps extends SelectionProps<string> {
   placeholder?: string;
   /** Fits a toolbar: no label above it, and only as wide as its value. Screen readers still hear the label. */
   compact?: boolean;
+  /** A field among others in a line, whose value says what it is about: no label above it. */
+  inline?: boolean;
   // The trigger stays mounted between selections. Read its current value in the mark's binding.
   renderMark?: (value: () => string) => JSX.Element;
 }
@@ -95,7 +103,7 @@ export function Select(props: SelectProps): JSX.Element {
   const searchable = () => props.searchable ?? props.options.length > 8;
   const trigger = () => (
     // The arrow of a compact one is at the row's end, as switches and buttons are.
-    <View class={props.compact ? `${CONTROL} -mr-3 flex-row items-center gap-2 rounded-(--radius-control) px-3 hover:bg-muted` : PICKER} classList={{ "opacity-50": !!props.disabled }}>
+    <View class={`focus-visible:ring-2 focus-visible:ring-ring ${props.compact ? `${CONTROL} -mr-3 flex-row items-center gap-2 rounded-(--radius-control) px-3 ${LIT_QUIET}` : PICKER}`} classList={{ "opacity-50": !!props.disabled }}>
       <If when={props.value}>{(value) => props.renderMark?.(value)}</If>
       <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "flex-1 pointer-coarse:text-base": !props.compact }}>{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
       <Icon source={icons.chevronDown} muted />
@@ -106,7 +114,7 @@ export function Select(props: SelectProps): JSX.Element {
     const menu = createSystemMenu(() => props.options.map(({ value, label }) => ({ label, checked: value === props.value, onSelect: () => props.onChange(value) })));
     return (
       <View class="min-w-0 gap-3">
-        <If when={!props.compact}><Text class="text-sm font-medium text-foreground">{props.label}</Text></If>
+        <If when={!props.compact && !props.inline}><Text class="text-sm font-medium text-foreground">{props.label}</Text></If>
         <View ref={menu.ref} role="button" focusable disabled={props.disabled} accessibilityLabel={props.label} accessibilityValue={{ text: selected()?.label }} accessibilityState={{ expanded: menu.open() }}
           onPress={() => void menu.show()} class="rounded-(--radius-control) focus-visible:ring-2 focus-visible:ring-ring">
           {trigger()}
@@ -116,7 +124,7 @@ export function Select(props: SelectProps): JSX.Element {
   }
   return (
     <View class="min-w-0 gap-3">
-      <If when={!props.compact}><Text class="text-sm font-medium text-foreground">{props.label}</Text></If>
+      <If when={!props.compact && !props.inline}><Text class="text-sm font-medium text-foreground">{props.label}</Text></If>
       <BaseSelect
         accessibilityLabel={props.label}
         items={props.options.map((option) => ({ value: option.value, title: option.label }))}

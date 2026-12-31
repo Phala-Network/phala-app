@@ -21,6 +21,7 @@ const open = async (page, { app = "home", scene = "home", phase = "", width = 10
 const reload = async (page) => { await page.reload(); await started(page); };
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const box = (page) => page.getByRole("textbox", { name: "Message" });
+/** Its button is for the keyboard; the pointer meets the row around it, so a click is forced through. */
 const place = (page) => page.getByRole("button", { name: /^Protection: / });
 /** The switch on a page of the app, and the same one in the sidebar. */
 const main = (page) => page.getByRole("region").getByRole("switch", { name: "Protection", exact: true });
@@ -39,7 +40,7 @@ test("a new chat has the message box and nothing else to press", async ({ page }
 
 test("Protection governs the agents and the Local API, with all of them and the usage one press away", async ({ page }) => {
   await open(page);
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(page.getByRole("region", { name: "Protection", exact: true })).toBeVisible();
   await expect(page.getByRole("switch", { name: /Claude Code/ })).toBeChecked();
   await expect(button(page, "Copy Endpoint")).toBeEnabled();
@@ -57,32 +58,27 @@ test("Protection governs the agents and the Local API, with all of them and the 
   await expect(beside(page)).toBeHidden();
   await expect(main(page)).not.toBeChecked();
   await page.keyboard.press("Control+Shift+S");
-  await place(page).click();
+  await place(page).click({ force: true });
   await button(page, "View all usage").click();
   await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
   await button(page, "Models").click();
   await expect(page.getByText("Kimi K3.1 Pro")).toBeVisible();
 });
 
-test("the pages of Protection unfold under it, and are put away by the arrow", async ({ page }) => {
+test("the pages of Protection unfold under it, and a second press puts them away", async ({ page }) => {
   await open(page);
-  const arrow = button(page, "Pages of Protection");
   const under = (name) => page.getByRole("button", { name, exact: true });
-  await expect(arrow).toHaveAttribute("aria-expanded", "false");
+  await expect(place(page)).toHaveAttribute("aria-expanded", "false");
   await expect(under("Agents")).toHaveCount(0);
-  // The arrow leaves the chat where it is.
-  await arrow.press("Enter");
-  await expect(under("Models")).toBeVisible();
-  await expect(box(page)).toBeVisible();
-  await arrow.click();
-  await expect(under("Models")).toHaveCount(0);
-  await place(page).click();
-  await expect(arrow).toHaveAttribute("aria-expanded", "true");
+  await place(page).press("Enter");
+  await expect(place(page)).toHaveAttribute("aria-expanded", "true");
   await button(page, "View all agents").click();
   await expect(under("Agents")).toHaveAttribute("aria-current", "page");
   await expect(place(page)).not.toHaveAttribute("aria-current", "page");
-  await arrow.click();
+  // From a page under it the first press leads to its own.
+  await place(page).press("Enter");
   await expect(place(page)).toHaveAttribute("aria-current", "page");
+  await expect(under("Models")).toBeVisible();
   // The account menu leads to the same usage, and the last choice stays on the device.
   await page.getByRole("button", { name: /^Account: / }).click();
   await page.getByRole("menuitem", { name: /^Usage/ }).click();
@@ -90,15 +86,22 @@ test("the pages of Protection unfold under it, and are put away by the arrow", a
   await button(page, "New chat").first().click();
   await reload(page);
   await expect(under("Usage")).toBeVisible();
-  await arrow.click();
+  // The whole row takes the press, also at its arrow and beside the switch, which is apart.
+  const { x, y, height } = await beside(page).boundingBox();
+  await page.mouse.click(x - 12, y + height / 2);
+  await expect(place(page)).toHaveAttribute("aria-current", "page");
+  await expect(beside(page)).toBeChecked();
+  await page.mouse.click(x - 12, y + height / 2);
+  await expect(under("Models")).toHaveCount(0);
+  await button(page, "New chat").first().click();
   await reload(page);
   await expect(box(page)).toBeVisible();
-  await expect(arrow).toHaveAttribute("aria-expanded", "false");
+  await expect(place(page)).toHaveAttribute("aria-expanded", "false");
 });
 
 test("a model's row is one press area with one highlight, up to its edges", async ({ page }) => {
   await open(page, { theme: "dark" });
-  await place(page).click();
+  await place(page).click({ force: true });
   await button(page, "Models").click();
   const row = page.getByRole("table").getByRole("row").filter({ hasText: "GLM 5.3" });
   await expect(row.getByRole("button")).toHaveCount(2); // The details and the copy, neither inside another.
@@ -109,19 +112,35 @@ test("a model's row is one press area with one highlight, up to its edges", asyn
   const plain = await colours();
   for (const [across, down] of [[2, 3], [width / 2, height / 2], [width - 3, height - 3], [60, 18]]) {
     await page.mouse.move(x + across, y + down);
-    await page.mouse.down();
     await expect.poll(async () => (await colours()).flatMap((colour, index) => colour === plain[index] ? [] : [widths[index]])).toEqual([width]);
+    await page.waitForTimeout(300);
+    const hovered = await colours();
+    await page.mouse.down();
+    await expect.poll(async () => (await colours()).flatMap((colour, index) => colour === hovered[index] ? [] : [widths[index]])).toEqual([width]);
     await page.mouse.up();
     await expect(page.getByRole("dialog", { name: "GLM 5.3" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.mouse.move(0, 0);
   }
+  // A press on the button in it is not one on the row.
+  const copy = await row.getByRole("button", { name: /^Copy/ }).boundingBox();
+  await page.mouse.move(copy.x + copy.width / 2, copy.y + copy.height / 2);
+  const ground = async () => (await colours())[widths.findIndex((one, index) => one === width && lit[index] !== plain[index])];
+  await expect.poll(async () => (await colours()).filter((colour, index) => colour !== plain[index]).length).toBe(2);
+  await page.waitForTimeout(300);
+  const lit = await colours();
+  const before = await ground();
+  await page.mouse.down();
+  await page.waitForTimeout(300);
+  expect(await ground()).toBe(before);
+  await page.mouse.up();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("the pages of the usage count what the summary counts", async ({ page }) => {
   await open(page);
-  await place(page).click();
+  await place(page).click({ force: true });
   await button(page, "Usage").click();
   const foot = page.getByRole("status").filter({ hasText: /^\d+–\d+ of \d+$/ });
   const receipts = page.getByRole("button", { name: /View receipt/ });
@@ -142,11 +161,20 @@ test("the switch in the sidebar turns Protection off and on, and leaves the page
   await expect(beside(page)).not.toBeChecked();
   await expect(place(page)).toHaveAccessibleName("Protection: Not protected");
   await expect(box(page)).toBeVisible();
-  await expect(button(page, "Pages of Protection")).toHaveAttribute("aria-expanded", "false");
-  await place(page).click();
+  await expect(place(page)).toHaveAttribute("aria-expanded", "false");
+  await place(page).click({ force: true });
   await expect(main(page)).not.toBeChecked();
   await beside(page).click();
   await expect(main(page)).toBeChecked();
+});
+
+test("a press on the switch of the sidebar while it is off duty does nothing", async ({ page }) => {
+  await open(page, { scene: "stopped" });
+  await expect(beside(page)).toBeDisabled();
+  const { x, y, width, height } = await beside(page).boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(box(page)).toBeVisible();
+  await expect(place(page)).toHaveAttribute("aria-expanded", "false");
 });
 
 // Every state of protection: whether the switch is green, whether it is on, the words under the name, and the mark.
@@ -192,7 +220,7 @@ for (const [phase, [green, on, words, mark]] of Object.entries(STATES)) {
     await expect(place(page)).toHaveAccessibleName(`Protection: ${words || (phase === "protected" ? "Protected" : "Not protected")}`);
     await expect(sidebar.getByRole("img", { name: words || "Needs attention", exact: true })).toHaveCount(mark ? 1 : 0);
     // Its page looks the same.
-    await place(page).click();
+    await place(page).click({ force: true });
     await expect(box(page)).toHaveCount(0);
     await look(main(page));
     if (words) await expect(sidebar.getByText(words, { exact: true })).toBeVisible();
@@ -201,7 +229,7 @@ for (const [phase, [green, on, words, mark]] of Object.entries(STATES)) {
 
 test("an open form stays when a new chat is asked for, which comes when it closes", async ({ page }) => {
   await open(page);
-  await place(page).click();
+  await place(page).click({ force: true });
   await button(page, "Local API settings").click();
   const form = page.getByRole("dialog");
   await expect(form).toBeVisible();
@@ -216,11 +244,11 @@ test("a wish for a reply and a changed queued message survive a look at Protecti
   await open(page);
   const chat = page.getByRole("navigation").getByRole("button", { name: "Flat sourdough", exact: true });
   const away = async () => {
-    await place(page).click();
+    await place(page).click({ force: true });
     await expect(main(page)).toBeVisible();
-    await chat.click();
+    await chat.click({ force: true });
   };
-  await chat.click();
+  await chat.click({ force: true });
   await page.getByRole("button", { name: "Regenerate" }).last().click();
   await page.getByRole("menuitem", { name: "Say what to change…" }).click();
   await box(page).fill("Shorter");
@@ -228,9 +256,9 @@ test("a wish for a reply and a changed queued message survive a look at Protecti
   await expect(page.getByText("Say what the new answer should do differently.", { exact: false })).toBeVisible();
   await expect(box(page)).toHaveValue("Shorter");
   // Another chat has nothing of it.
-  await page.getByRole("navigation").getByRole("button", { name: "The quadratic formula", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
   await expect(box(page)).toHaveValue("");
-  await chat.click();
+  await chat.click({ force: true });
   await expect(box(page)).toHaveValue("");
   // While a reply is written, a message waits.
   await box(page).fill("Write a long story");
@@ -252,7 +280,7 @@ test("a message turns the home into a chat, and New chat brings the home back", 
   await box(page).fill("Hello");
   await page.keyboard.press("Enter");
   await expect(button(page, "Copy reply")).toBeVisible({ timeout: 20_000 });
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(main(page)).toBeVisible();
   await button(page, "New chat").first().click();
   await expect(button(page, "Copy reply")).toHaveCount(0);
@@ -273,7 +301,7 @@ test("the account menu says what is left, in the app on the way to Usage", async
 test("a draft survives a look at Protection", async ({ page }) => {
   await open(page);
   await box(page).fill("Half a thought");
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(main(page)).toBeVisible();
   await button(page, "New chat").first().click();
   await expect(box(page)).toHaveValue("Half a thought");
@@ -281,7 +309,7 @@ test("a draft survives a look at Protection", async ({ page }) => {
 
 test("the app opens with the page that was open last", async ({ page }) => {
   await open(page);
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(main(page)).toBeVisible();
   await reload(page);
   await expect(main(page)).toBeVisible();
@@ -298,7 +326,7 @@ test("what is wrong shows beside a new chat, also without the sidebar, and its p
   }
   await page.keyboard.press("Control+Shift+S");
   await button(page, "Show or hide the sidebar, Protection needs your attention").click();
-  await place(page).click();
+  await place(page).click({ force: true });
   await page.getByRole("button", { name: /Start.*Service/ }).click();
   await expect(place(page)).toHaveAccessibleName("Protection: Protected");
   await expect(main(page)).toBeChecked();
@@ -306,7 +334,7 @@ test("what is wrong shows beside a new chat, also without the sidebar, and its p
 
 test("a failed check is said with its reason, and Protection can be turned off", async ({ page }) => {
   await open(page, { scene: "fault" });
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(page.getByRole("region", { name: "Protection status" })).toContainText("Check did not pass");
   await main(page).click();
   await expect(main(page)).not.toBeChecked();
@@ -315,7 +343,7 @@ test("a failed check is said with its reason, and Protection can be turned off",
 test("who never set the proxy up sees no offer in a new chat, and the first steps on its page", async ({ page }) => {
   await open(page, { scene: "chat" });
   await expect(page.getByText("Add a profile")).toHaveCount(0);
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(page.getByRole("button", { name: /Add Profile/ }).first()).toBeVisible();
 });
 
@@ -336,7 +364,7 @@ test("who updates from the app without Chat lands on Protection and needs no cha
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
   await reload(page);
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(main(page)).toBeChecked();
 });
 
@@ -349,7 +377,12 @@ test("the settings are one page in parts, open with the last one, and lists open
   const part = (name) => page.getByRole("tab", { name, exact: true });
   await openSettings();
   await expect(part("General")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveText(["General", "Account", "Chat", "Data", "Connections", "Advanced"]);
+  // Beside Chat, what a preview shows may be the user's own.
+  const sample = page.getByRole("region", { name: "Settings" }).getByText("Sample data");
+  await expect(sample).toBeVisible();
   await part("Chat").click();
+  await expect(sample).toHaveCount(0);
   await page.getByRole("textbox", { name: "Custom instructions" }).fill("Be brief.");
   await button(page, "Open: What is remembered").click();
   await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
@@ -367,7 +400,7 @@ test("a fresh install starts with the sign-in page, and Protection works without
   await open(page, { scene: "first" });
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
   await expect(main(page)).toBeHidden();
-  await place(page).click();
+  await place(page).click({ force: true });
   await expect(page.getByRole("button", { name: /Add Profile/ }).first()).toBeEnabled();
 });
 
@@ -377,7 +410,7 @@ test("signing out of Chat leaves the sidebar and Protection", async ({ page }) =
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
-  await place(page).click();
+  await place(page).click({ force: true });
   await main(page).click();
   await expect(main(page)).not.toBeChecked();
 });
@@ -390,9 +423,24 @@ test("on a phone the list is a menu, which Escape closes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await button(page, "Open sidebar").click();
-  await menu.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
+  await menu.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
   await expect(menu).toBeHidden();
   await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
+});
+
+test("on a phone a page shows without the menu above it before Chat is open", async ({ page }) => {
+  await open(page, { scene: "first", width: 390 });
+  await page.goto("https://home.test/?scene=first&theme=light&lang=en&page=models");
+  await expect(page.getByRole("region", { name: "Models" })).toBeVisible();
+  expect((await page.getByRole("region", { name: "Models" }).boundingBox()).y).toBe(0);
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await button(page, "Open sidebar").click();
+  await page.getByRole("navigation").getByRole("button", { name: "Models", exact: true }).click();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await button(page, "Open sidebar").click();
+  await page.getByRole("navigation").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
 });
 
 test("the sidebar goes away by key and stays away", async ({ page }) => {
@@ -412,7 +460,7 @@ for (const [app, widths] of [["home", [720, 1052, 1920]], ["chat", [360, 768, 19
       await expect(box(page)).toBeInViewport({ ratio: 1 });
       expect(await overflow(page), `${width}`).toBeLessThanOrEqual(0);
       if (app === "chat") continue;
-      await place(page).click();
+      await place(page).click({ force: true });
       await expect(main(page)).toBeInViewport({ ratio: 1 });
       expect(await overflow(page), `Protection, ${width}`).toBeLessThanOrEqual(0);
       await button(page, "New chat").first().click(); // It would open with Protection again.
@@ -431,7 +479,7 @@ for (const theme of ["light", "dark"]) for (const scene of ["home", "off", "faul
     await open(page, { scene, theme });
     await expect(box(page)).toBeVisible();
     if (scene === "home") await check("a new chat");
-    await place(page).click();
+    await place(page).click({ force: true });
     await expect(box(page)).toHaveCount(0);
     await check(scene);
   });

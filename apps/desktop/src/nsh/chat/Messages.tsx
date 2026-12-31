@@ -1,6 +1,6 @@
 import { type ClipboardItem, computed, effect, type InputRef, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -66,11 +66,14 @@ function Action(props: { ref?: (button: ViewRef) => void; label: string; icon: I
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
   return (
     <ActionMenu label={props.label} sections={props.sections}
-      class="size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      class={`size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}>
       <Icon source={props.icon} />
     </ActionMenu>
   );
 }
+
+/** What can be done with a message, where a pointer or the keyboard is at it. Its place stays. */
+const REVEALED = "opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100 pointer-coarse:opacity-100";
 
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
 const copied = signal("");
@@ -135,10 +138,18 @@ export type Edits = ReturnType<typeof createEdits>;
 
 /** The messages being edited in their place, by id, in all chats: they stay while another one is open. */
 export function createEdits() {
-  const edits = signal<Readonly<Record<string, { before: string; text: string }>>>({});
+  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void }>>>({});
+  const entered = signal<string | undefined>(undefined);
   return {
     text: (id: string) => edits()[id]?.text,
-    begin: (id: string, text: string) => edits.update((all) => ({ ...all, [id]: { before: text, text } })),
+    /** Goes on with what is written there already. `back` takes the focus if it is cancelled. */
+    begin: (id: string, text: string, back?: () => void) => {
+      edits.update((all) => ({ ...all, [id]: { ...(all[id] ?? { before: text, text }), back } }));
+      entered.set(id);
+    },
+    back: (id: string) => edits()[id]?.back,
+    /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
+    entered,
     write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
     end: (id: string) => edits.update(({ [id]: _, ...others }) => others),
     /** Whether something is written that was not sent. */
@@ -149,26 +160,24 @@ export function createEdits() {
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
   const editing = () => props.edits.text(props.message.id) !== undefined;
-  let field: InputRef | undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
     if (isPhone) return props.actions.edit(props.message);
     props.edits.begin(props.message.id, text());
-    // Not by `autoFocus`: scrolled back into view, the field would take the focus again.
-    requestAnimationFrame(() => { field?.focus(); field?.setSelection(text().length); });
   };
   const cancel = () => {
+    const back = props.edits.back(props.message.id);
     props.edits.end(props.message.id);
-    requestAnimationFrame(() => pencil?.focus());
+    requestAnimationFrame(() => back ? back() : pencil?.focus());
   };
   return (
-    <View class="items-end gap-1 py-2">
+    <View class="group/message items-end gap-1 py-2">
       <If when={attachmentsOf(props.message).length}>
         <View class="max-w-full flex-row flex-wrap items-end justify-end gap-2">
           <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} />}</Each>
         </View>
       </If>
-      <If when={!editing()} else={<EditedMessage ref={(input) => { field = input; }} message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
+      <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
       <If when={text()}>
         <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2.5">
           <Each of={passagesOf(text())}>
@@ -186,7 +195,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
           </Each>
         </View>
       </If>
-      <View class="-mr-2 flex-row items-center">
+      <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
@@ -201,8 +210,14 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
 }
 
 /** The field in the place of a message. */
-function EditedMessage(props: { ref: (input: InputRef) => void; message: UserMessage; edits: Edits; actions: MessageActions; onCancel: () => void }) {
+function EditedMessage(props: { message: UserMessage; edits: Edits; actions: MessageActions; onCancel: () => void }) {
+  let field: InputRef | undefined;
   const text = () => props.edits.text(props.message.id) ?? "";
+  effect(() => {
+    if (props.edits.entered() !== props.message.id) return;
+    props.edits.entered.set(undefined);
+    requestAnimationFrame(() => { field?.focus(); field?.setSelection(text().length); });
+  });
   const unreadable = () => props.actions.unreadable(props.message);
   const canSend = () => !props.actions.busy() && props.actions.ready() && !unreadable() && Boolean(text().trim() || attachmentsOf(props.message).length);
   const send = () => {
@@ -212,8 +227,8 @@ function EditedMessage(props: { ref: (input: InputRef) => void; message: UserMes
     props.actions.sendEdited(props.message, edited);
   };
   return (
-    <View class="w-full gap-1 rounded-2xl border border-input bg-card p-1.5 shadow-xs">
-      <MessageInput ref={props.ref} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
+    <View class={`w-full gap-1 rounded-(--radius-composer) ${WRITING} p-1.5`}>
+      <MessageInput ref={field} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
       <If when={unreadable()}><Text role="alert" class="px-3 text-xs leading-4 text-destructive">{t("composer.textOnly")}</Text></If>
       <View class="flex-row justify-end gap-2">
         <Button label={t("common.cancel")} onPress={props.onCancel} />
@@ -285,8 +300,13 @@ export function Reply(props: {
     : props.message.status === "interrupted" ? props.temporary
       ? t("message.temporaryLost")
       : t("message.interrupted") : undefined;
+  /** What the check has found. While the reply is written there is only a failure to tell, of the part it goes on from. */
+  const proof = () => {
+    const found = proofOf(props.message);
+    return streaming() && found?.state !== "failed" ? undefined : found;
+  };
   /** The reply whose check has yet to end. */
-  const unchecked = computed(() => !streaming() && proofOf(props.message)?.state === "verifying" ? props.message.id : undefined);
+  const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
   /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
   const slow = signal(false);
   effect(() => {
@@ -295,8 +315,10 @@ export function Reply(props: {
     const timer = setTimeout(() => slow.set(true), 500);
     return () => clearTimeout(timer);
   });
+  /** The last reply shows what can be done with it, one that is read aloud how to stop that, and one without a proof that it lacks it. */
+  const revealed = () => props.last || reading() || (proof() && proof()?.state !== "verified") ? "" : REVEALED;
   return (
-    <View class="gap-2 py-2">
+    <View class="group/message gap-2 py-2">
       <View class="min-h-8 justify-center">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
@@ -338,20 +360,22 @@ export function Reply(props: {
           </View>
         )}
       </If>
-      <If when={!streaming()}>
-        <View class="-ml-2 flex-row flex-wrap items-center">
-          <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
-          <If when={text()}>
-            <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
-              onPress={() => void copyReply(props.message)} />
+      <If when={!streaming() || proof()}>
+        <View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
+          <If when={!streaming()}>
+            <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
+            <If when={text()}>
+              <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
+                onPress={() => void copyReply(props.message)} />
+            </If>
+            <If when={reading() || (text() && props.aloud.available(props.message))}>
+              <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+                onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
+            </If>
+            <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
+            <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
           </If>
-          <If when={reading() || (text() && props.aloud.available(props.message))}>
-            <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
-              onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
-          </If>
-          <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
-          <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
-          <If when={proofOf(props.message)}>
+          <If when={proof()}>
             {(verification) => (
               <View classList={{ invisible: verification().state === "verifying" && !slow() }}>
                 <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />
@@ -417,7 +441,7 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control)">
+        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>

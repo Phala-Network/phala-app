@@ -6,6 +6,9 @@ import { Label } from "./Display";
 export const CONTROL = "h-(--height-input) pointer-coarse:h-(--touch)";
 export const CONTROL_TEXT = "text-sm pointer-coarse:text-base";
 
+/** The surface of a message: a colour of its own, so the line is quiet, and stronger where one writes. A single field keeps the stronger line, as it also stands on cards and dialogs. */
+export const WRITING = "border border-border bg-field focus-within:border-input";
+
 interface FieldProps {
   label: string;
   value: string;
@@ -23,7 +26,7 @@ export function Field(props: FieldProps) {
     <View class="gap-2">
       <Label text={props.label} />
       <Input
-        class={`w-full rounded-(--radius-control) border border-input bg-card px-3 ${CONTROL} ${CONTROL_TEXT} text-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`}
+        class={`w-full rounded-(--radius-control) border border-input bg-field px-3 ${CONTROL} ${CONTROL_TEXT} text-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`}
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
         value={props.value}
@@ -44,6 +47,6 @@ export function Field(props: FieldProps) {
 export function TextArea(props: Pick<FieldProps, "label" | "value" | "onChange" | "placeholder" | "maxLength"> & { tall?: boolean; onBlur?: () => void }) {
   return (
     <Input multiline accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} maxLength={props.maxLength} onChange={({ value }) => props.onChange(value)} onBlur={() => props.onBlur?.()}
-      class={`${props.tall ? "h-64" : "h-28"} rounded-(--radius-group) border border-input bg-card px-3 py-2 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`} />
+      class={`${props.tall ? "h-64" : "h-28"} rounded-(--radius-group) border border-input bg-field px-3 py-2 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`} />
   );
 }

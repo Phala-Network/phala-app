@@ -2,7 +2,7 @@ import { cleanup, computed, linkedSignal, resource, signal, Text, untracked, Vie
 import type { JSX } from "nsh";
 import { Avatar } from "nsh/base";
 import { api, applyState, capabilities, isWeb, notify, refresh, report, section, state } from "../session";
-import { BrandMark, providerMark, Button, Icon, IconButton, icons, SheetContent, SheetFrame, Field, Label, Muted, Segmented, toneColor, Select, PressTarget } from "../ui";
+import { BrandMark, providerMark, Button, Icon, IconButton, icons, SheetContent, SheetFrame, Field, Label, Muted, Segmented, pressRow, toneColor, Select } from "../ui";
 import {
   DEFAULT_SERVICE_PROVIDER, SERVICE_PROVIDERS,
   type AccountBalanceTarget, type AccountFunding, type AccountLoginDetails, type AppState, type ConfidentialProfile,
@@ -122,25 +122,7 @@ export function Profiles(props: { onClose: () => void }): JSX.Element {
         <If when={state().profiles.length > 0}>
           <List>
             <Each of={state().profiles} key={(profile) => profile.id}>
-              {(profile) => <View class={`min-h-20 flex-row items-center gap-3 border-b border-border px-4 last:border-b-0 ${profile().id === state().activeProfileId ? "bg-muted" : "hover:bg-muted/50"}`}>
-                <PressTarget
-                  class="min-w-0 flex-1 flex-row items-center gap-3 rounded-md py-4"
-                  accessibilityLabel={t("profiles.use", { profile: profile().name })}
-                  selected={profile().id === state().activeProfileId}
-                  disabled={busy()}
-                  onPress={() => select(profile())}
-                >
-                  <If when={providerMark(profile().provider)}>{(mark) => <View class="size-6 items-center justify-center"><BrandMark large source={mark()} /></View>}</If>
-                  <View class="min-w-0 flex-1 gap-0.5">
-                    <Text class="text-sm font-medium text-card-foreground">{profile().name}</Text>
-                    <If when={profileScope(profile())}>{(scope) => <Text class="text-sm text-card-foreground">{scope()}</Text>}</If>
-                    <Text class="text-sm text-muted-foreground">{`${serviceHost(profile().remoteUrl)} · ${profileIsAvailable(profile(), state()) ? t("settings.ready") : connectionRequirement(profile())}`}</Text>
-                    <If when={profile().auth.kind === "oauth" && profile().credentialSaved}><ProfileLeft profile={profile()} /></If>
-                  </View>
-                  <If when={profile().id === state().activeProfileId}><Icon source={icons.check} color={toneColor("success")} /></If>
-                </PressTarget>
-                <IconButton ghost size="sm" icon={icons.pencil} label={t("profiles.editNamed", { profile: profile().name })} disabled={busy()} onPress={() => editing.set({ profileId: profile().id })} />
-              </View>}
+              {(profile) => <ProfileRow profile={profile()} disabled={busy()} onUse={() => select(profile())} onEdit={() => editing.set({ profileId: profile().id })} />}
             </Each>
           </List>
         </If>
@@ -159,6 +141,27 @@ export function Profiles(props: { onClose: () => void }): JSX.Element {
       />}
     </If>
   </SheetFrame>;
+}
+
+function ProfileRow(props: { profile: ConfidentialProfile; disabled: boolean; onUse: () => void; onEdit: () => void }): JSX.Element {
+  const used = () => props.profile.id === state().activeProfileId;
+  const row = pressRow({
+    label: () => t("profiles.use", { profile: props.profile.name }), state: () => ({ selected: used() }), disabled: () => props.disabled, current: used, onPress: () => props.onUse(),
+  });
+  return <View class="border-b border-border last:border-b-0">
+    <View {...row.area} classList={row.look()} class="min-h-20 flex-row items-center gap-3 rounded-(--radius-item) px-4 py-4">
+      <row.Target />
+      <If when={providerMark(props.profile.provider)}>{(mark) => <View class="size-6 items-center justify-center"><BrandMark large source={mark()} /></View>}</If>
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-sm font-medium text-card-foreground">{props.profile.name}</Text>
+        <If when={profileScope(props.profile)}>{(scope) => <Text class="text-sm text-card-foreground">{scope()}</Text>}</If>
+        <Text class="text-sm text-muted-foreground">{`${serviceHost(props.profile.remoteUrl)} · ${profileIsAvailable(props.profile, state()) ? t("settings.ready") : connectionRequirement(props.profile)}`}</Text>
+        <If when={props.profile.auth.kind === "oauth" && props.profile.credentialSaved}><ProfileLeft profile={props.profile} /></If>
+      </View>
+      <If when={used()}><Icon source={icons.check} color={toneColor("success")} /></If>
+      <IconButton ghost size="sm" icon={icons.pencil} label={t("profiles.editNamed", { profile: props.profile.name })} disabled={props.disabled} onPress={() => props.onEdit()} />
+    </View>
+  </View>;
 }
 
 /**

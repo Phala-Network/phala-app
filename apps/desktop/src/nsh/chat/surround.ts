@@ -1,8 +1,11 @@
 // What an app with other pages puts around the chat, so that the list of chats is its only sidebar.
 import { context, type JSX } from "nsh";
+import type { ChatPane } from "./SettingsSheet";
 
 export interface AppPage {
   title: () => string;
+  /** In the head in place of the title. */
+  heading?: () => JSX.Element;
   /** `beside`: the sidebar is in view. */
   trailing: (beside: () => boolean) => JSX.Element;
   view: () => JSX.Element;
@@ -24,7 +27,7 @@ export interface Surround {
   /** Chat shows its sign-in page. Returns how to say that it is gone. */
   signIn: () => () => void;
   /** The chat page is there, and brings the sidebar. Returns how to say that it is gone. */
-  opened: (chat: { settings: () => JSX.Element }) => () => void;
+  opened: (chat: { settings: (pane: ChatPane) => JSX.Element }) => () => void;
 }
 
 /** Absent on the web and on phones, where Chat is the whole app. */

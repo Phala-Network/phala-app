@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
-import { ActionMenu, Button, Icon, icons } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { citeSources, displayMath } from "./engine/markdown";
@@ -71,52 +71,52 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
     <FoundText
       found={props.found}
       selectable
-      renderCodeBlock={props.folds && ((block) => <CodeBlock block={block} folds={props.folds!} />)}
+      renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
       markdown={citeSources(displayMath(props.text), props.sources ?? [])}
       options={{ streaming: props.streaming }}
       streamingCaret={props.streaming ? <Caret /> : undefined}
-      codeBlockActions={[{ id: "copy", label: t("message.copyCode") }]}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{
+        // Closer to their own text than to the one before. NSH gives them twice the room that other chats do.
+        heading: "mt-0 -mb-1.5",
         heading1: "text-xl leading-7",
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
-        // The code ends before the button that lies over it.
-        codeBlockScroll: CODE_SCROLL,
-        codeBlock: "rounded-(--radius-code) border border-border",
-        codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
+        // The gap after a bullet or number is as in other chats: NSH's own is half of it.
+        listMarker: "mr-1.5",
         // A done task is ticked and dim, not struck out as if it were deleted.
-        listItemContent: "no-underline",
-        // Without columns of its own the grid makes all alike. The head's look is on its cells, as its row reaches only over the grid's own.
-        tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-t-0`,
+        listItemContent: "ml-1.5 no-underline",
+        // Without columns of its own the grid makes all alike. Only lines between the rows.
+        tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-l-0 border-t-0`,
         tableHead: "bg-transparent",
-        tableHeaderCell: "border-t border-border bg-muted",
-        table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
+        tableCell: "border-r-0",
+        // For a finger its menu has a line of its own, which is room enough above it.
+        table: `group/table pointer-coarse:-mt-3 ${props.found ? "pointer-coarse:pt-(--touch)" : ""}`,
       }}
     />
   );
 }
 
-const CODE_SCROLL = "mr-10 pointer-coarse:mr-(--touch)";
-
-function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
-  const { code } = props.block;
+/** Code under a line with its language, if it names one, and the button that copies it. */
+function CodeBlock(props: { block: TextViewCodeBlock; /** It is made anew with each change, so a press on its button would be lost. */ writing: boolean; folds?: CodeFolds }) {
+  const { code, language } = props.block;
   const lines = code.split("\n");
-  const long = lines.length > FOLD_OVER;
-  const open = () => props.folds.isOpen(code);
+  const long = Boolean(props.folds) && lines.length > FOLD_OVER;
+  const open = () => !long || Boolean(props.folds?.isOpen(code));
   /** A folded block starts at the line looked for, with a few before it. */
-  const from = () => Math.max(0, Math.min((props.folds.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
-  const colored = signal(untracked(() => !props.folds.moving()));
+  const from = () => Math.max(0, Math.min((props.folds?.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
+  const moving = () => Boolean(props.folds?.moving());
+  const colored = signal(untracked(() => !moving()));
   if (!untracked(colored)) {
     const color = () => colored.set(true);
     uncolored.add(color);
     cleanup(() => uncolored.delete(color));
-    effect(() => { if (!props.folds.moving()) colorNext(() => !untracked(props.folds.moving)); });
+    effect(() => { if (!moving()) colorNext(() => !untracked(moving)); });
   }
   const copied = signal(false);
   const copy = async () => {
@@ -126,25 +126,33 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
   };
   return (
     <View class="gap-2">
-      <TextView
-        selectable
-        document={{ blocks: [{
-          type: "codeBlock", ...props.block, code: long && !open() ? lines.slice(from(), from() + FOLDED).join("\n") : code,
-          language: !colored() || (lines.length > COLORED && open()) ? undefined : props.block.language,
-        }] }}
-        codeBlockActions={[{ id: "copyAll", label: t("message.copyCode") }]}
-        classes={{ codeBlock: "rounded-(--radius-code) border border-border", codeBlockScroll: CODE_SCROLL }}
-        renderCodeBlockAction={() => <Icon source={copied() ? icons.check : icons.copy} size={14} />}
-        onCodeBlockAction={() => void copy()}
-      />
+      <View class="overflow-hidden rounded-(--radius-code) border border-border bg-muted">
+        {/* Over the code, which would take a part of the button from a finger. */}
+        <View class="z-10 flex-row items-center justify-between pl-4 pr-1 pt-1 pointer-coarse:pr-(--touch-over) pointer-coarse:pt-(--touch-over)">
+          <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{language}</Text>
+          <IconButton ghost size="xs" label={copied() ? t("common.copied") : t("message.copyCode")} icon={copied() ? icons.check : icons.copy} disabled={props.writing} onPress={() => void copy()} />
+        </View>
+        <TextView
+          selectable
+          codeBlockLanguageLabel={false}
+          document={{ blocks: [{
+            type: "codeBlock", ...props.block, code: open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
+            language: !colored() || (lines.length > COLORED && open()) ? undefined : language,
+          }] }}
+          classes={{ codeBlock: "rounded-none border-0 bg-transparent" }}
+        />
+      </View>
       <If when={long}>
         <View class="flex-row">
-          <Button size="xs" variant="ghost" icon={open() ? icons.chevronUp : icons.chevronDown} label={open() ? t("message.codeLess") : t("message.codeAll", { count: lines.length })} onPress={() => props.folds.toggle(code)} />
+          <Button size="xs" variant="ghost" icon={open() ? icons.chevronUp : icons.chevronDown} label={open() ? t("message.codeLess") : t("message.codeAll", { count: lines.length })} onPress={() => props.folds?.toggle(code)} />
         </View>
       </If>
     </View>
   );
 }
+
+/** With a mouse, at the end of the head line, between the last title and the edge of the page, where the pointer or the keyboard is at the table. */
+const AT_HEAD = "pointer-fine:absolute pointer-fine:-right-3 pointer-fine:top-full pointer-fine:mt-1.5 pointer-fine:z-10 opacity-0 group-hover/table:opacity-100 focus:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100";
 
 /** Copying gives a table to documents and cells to spreadsheets. */
 function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
@@ -160,7 +168,7 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   return (
     <View class="flex-row items-center justify-end" onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <If when={wide()}><Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("table.wide")}</Text></If>
-      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+      <ActionMenu align="end" label={t("table.options")} class={`${AT_HEAD} size-6 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
         sections={[{ actions: [
           { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },
           ...(props.saveFile ? [{ label: t("table.save"), icon: icons.download, symbol: "square.and.arrow.down", onSelect: () => void save(props.saveFile!) }]

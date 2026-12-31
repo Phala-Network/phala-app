@@ -116,7 +116,7 @@ test("a notice shows once, in the window in use, and stays when that one closes"
   await app.press("label:/^Account: /");
   await app.chooseMenuItem("Settings");
   await inSettings(app);
-  await app.press("text:Chat");
+  await app.press("text:Account");
   await app.press("role:button[Billing]");
   await app.waitFor("role:button[Dismiss]");
   expect(app.count("role:button[Dismiss]")).toBe(1);

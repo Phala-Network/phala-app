@@ -1,7 +1,7 @@
 // The lock of the conversation and of each reply. What it opens is in Protection.tsx.
 import { signal, Text } from "nsh";
 import type { Tone } from "../../shared/contracts";
-import { Icon, icons, PressTarget, toneColor, TONE_TEXT, type IconSource } from "../ui";
+import { Icon, icons, LIT_QUIET, PressTarget, toneColor, TONE_TEXT, type IconSource } from "../ui";
 import type { AssistantMessage, Verification } from "./engine/types";
 import { t } from "./i18n";
 import { ProtectionSheet, ReplyProofSheet } from "./Protection";
@@ -21,7 +21,7 @@ function Lock(props: { verification: Verification; label: string; compact?: bool
   const state = () => STATES[props.verification.state];
   return (
     <PressTarget accessibilityLabel={props.label} onPress={props.onPress}
-      class="min-h-8 pointer-coarse:min-h-(--touch) shrink-0 flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted active:bg-muted">
+      class={`min-h-8 pointer-coarse:min-h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
       <Icon source={state().icon} size={14} color={toneColor(state().tone)} />
       <If when={!props.compact || props.verification.state !== "verified"}>
         <Text class={`text-xs font-medium ${TONE_TEXT[state().tone]}`}>{t(`lock.${props.verification.state}`)}</Text>

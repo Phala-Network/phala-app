@@ -99,6 +99,16 @@ export function hasOutputTokens(model: ModelSummary): boolean {
   return KIND_COLUMNS[model.kind].includes(output);
 }
 
+/** Names models in a list: by name, or by id where two have the same one or the catalog has none. */
+export function modelNames(models: readonly ModelSummary[] = []): (id: string) => string {
+  const names = new Map(models.map((model) => [model.id, displayName(model)]));
+  const seen = [...names.values()];
+  return (id) => {
+    const name = names.get(id);
+    return name && seen.indexOf(name) === seen.lastIndexOf(name) ? name : id;
+  };
+}
+
 /** The service marks TEE models in the name; the TEE badge says it once. */
 export function displayName(model: ModelSummary): string {
   return model.isTee ? model.name.replace(/ \[TEE\]$/, "") : model.name;

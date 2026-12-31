@@ -1,7 +1,7 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
-import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, LeadText, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
+import { Button, providerMark, CardHeader, Divider, Empty, Hint, Icon, IconButton, icons, LeadText, LIT, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
@@ -56,13 +56,13 @@ export function Overview(): JSX.Element {
                 <StateLabel tone={available() ? "success" : "neutral"} text={available() ? t("overview.available") : t("common.unavailable")} />
               </View>
             }
-            action={<IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} />}
+            action={<View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))]"><IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} /></View>}
           />
           <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
         </View>
         <View class={`@container/agents ${SURFACE}`}>
           <CardHeader title={t("common.agents")} action={
-            <Button label={t("common.viewAll")} accessibilityLabel={t("overview.allAgents")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} />
+            <View class="-mr-3"><Button label={t("common.viewAll")} accessibilityLabel={t("overview.allAgents")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} /></View>
           } />
           <View class="min-h-40 grow @max-[340px]/agents:min-h-52">
             <If when={agentsView.access() === "authorized"} else={<AccessNotice />}>
@@ -86,10 +86,10 @@ export function Overview(): JSX.Element {
       </View>
       <View class={`@container/history ${SURFACE} gap-1.5`}>
         <CardHeader title={t("overview.recent")} action={
-          <Button label={t("common.viewAll")} accessibilityLabel={t("overview.allUsage")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("usage")} />
+          <View class="-mr-3"><Button label={t("common.viewAll")} accessibilityLabel={t("overview.allUsage")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("usage")} /></View>
         } />
         {/* Keep the card steady as records arrive. Compact rows need more lines. */}
-        <Scroll class="h-[212px] @max-[720px]/history:h-[252px] @max-[480px]/history:h-[284px]" contentClass="grow">
+        <Scroll class="h-[211px] @max-[720px]/history:h-[252px] @max-[480px]/history:h-[284px]" contentClass="grow">
           <If when={recent().length > 0} else={
             <View class="grow justify-center"><Empty text={recentEmpty()} /></View>
           }>
@@ -223,7 +223,7 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
     <If when={balance()}>
       {(value) => (
         <If when={showsPlan(props.profile, value())} else={
-          <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) }) : undefined}>
+          <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? <Hint label={t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) })} /> : undefined}>
             <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
             }>
@@ -240,7 +240,7 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   );
 }
 
-const LOCAL_ROW = "-mx-2 my-1 min-h-11 flex-row items-center rounded-lg px-2 hover:bg-accent/60 active:bg-accent";
+const LOCAL_ROW = `-mx-2 my-1 min-h-11 flex-row items-center rounded-(--radius-item) px-2 ${LIT}`;
 const LOCAL_FIELDS = "min-w-0 flex-1 flex-row items-center gap-2 @max-[340px]/local:flex-col @max-[340px]/local:items-stretch @max-[340px]/local:gap-1";
 const LOCAL_LABEL = "w-20 text-sm text-muted-foreground @max-[340px]/local:text-xs";
 
@@ -267,7 +267,7 @@ function LocalApiPanel(props: { token?: string; visible: boolean; onToggle: () =
             <Text class={LOCAL_LABEL}>{t("overview.examples")}</Text>
             <Text class="min-w-0 shrink text-sm text-foreground">JavaScript · Python · cURL</Text>
           </View>
-          <View class="size-8 items-center justify-center"><Icon source={icons.chevronRight} size={16} muted /></View>
+          <Icon source={icons.chevronRight} size={16} muted />
         </PressTarget>
       </View>
     </View>
@@ -284,21 +284,19 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
         onPress={() => { if (props.value) props.onCopy(props.value); }}
         class={`grow ${LOCAL_ROW}`}
       >
-        <View class={LOCAL_FIELDS} classList={{ "pr-9": props.masked !== undefined }}>
+        <View class={LOCAL_FIELDS} classList={{ "pr-12 pointer-coarse:pr-14": props.masked !== undefined }}>
           <If when={props.copied} else={<Text class={LOCAL_LABEL}>{props.title}</Text>}>
             <Text role="status" class="w-20 text-sm text-success @max-[340px]/local:text-xs">{t("common.copied")}</Text>
           </If>
           <Text class={`min-w-0 shrink font-mono text-foreground ${props.masked === false ? "text-xs leading-[14px]" : "text-sm"}`}>{shown() ?? t("common.unavailable")}</Text>
         </View>
-        <View class="size-8 items-center justify-center">
-          <If when={props.value}>
-            <Icon source={props.copied ? icons.check : icons.copy} size={16} muted />
-          </If>
-        </View>
+        <If when={props.value}>
+          <Icon source={props.copied ? icons.check : icons.copy} size={16} muted />
+        </If>
       </PressTarget>
       {/* The eye has its own focus target in the space reserved before Copy. */}
       <If when={props.masked !== undefined}>
-        <View class="absolute right-9">{props.children}</View>
+        <View class="absolute right-6">{props.children}</View>
       </If>
     </View>
   );

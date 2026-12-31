@@ -4,6 +4,8 @@ import { computed, signal, Text, token, View, windowSize, type JSX } from "nsh";
 import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
 import type { UsagePage } from "../../shared/contracts";
 import { modelChartData, parseDay, type ChartRow } from "./usage-data";
+import { modelNames } from "./models";
+import { state } from "../session";
 import { t } from "../i18n";
 import { formatUsageValue, type UsageMetric } from "../../shared/lib/format";
 import { formatCompact, formatCompactMoney, inLanguage } from "../../shared/lib/intl";
@@ -25,11 +27,9 @@ function periodLabel(period: string, monthly: boolean): string {
   return date ? (monthly ? shortMonth : shortDay)().format(date) : period;
 }
 
-const axisLabel = (period: string, monthly: boolean) => monthly ? period : period.slice(5);
-
 export function UsageChart(props: { page: UsagePage; metric: UsageMetric; bounds: { start?: Date; end?: Date } }): JSX.Element {
   const hover = signal<number | null>(null);
-  const chart = computed(() => modelChartData(props.page, props.metric, props.bounds));
+  const chart = computed(() => modelChartData(props.page, props.metric, props.bounds, modelNames(state().catalog?.models)));
   const total = (row: ChartRow) => chart().series.reduce((sum, entry) => sum + Number(row[entry.key] ?? 0), 0);
   const shown = () => chart().rows[hover() ?? chart().rows.length - 1];
   const yLabel = (value: number) => props.metric === "cost" ? formatCompactMoney(value) : formatCompact(value);
@@ -61,14 +61,14 @@ export function UsageChart(props: { page: UsagePage; metric: UsageMetric; bounds
           )}
         </Each>
         <PlotAxis placement="left" ticks={4} format={(value) => yLabel(value)} labelClass="w-12 pr-2 text-right text-xs text-muted-foreground" />
-        <PlotAxis ticks={windowSize().width < 520 ? 4 : 7} format={(index) => axisLabel(chart().rows[index]?.period ?? "", chart().monthly)} labelClass="pt-2 text-xs text-muted-foreground" />
+        <PlotAxis ticks={windowSize().width < 520 ? 4 : 7} format={(index) => periodLabel(chart().rows[index]?.period ?? "", chart().monthly)} labelClass="pt-2 text-xs text-muted-foreground" />
       </Plot>
       <If when={chart().series.length > 0}><View class="flex-row flex-wrap gap-x-4 gap-y-2 @max-[480px]/usage:flex-col">
         <Each of={chart().series} key={(entry) => entry.key}>
           {(entry) => (
-            <View class="max-w-full flex-row items-center gap-1.5">
+            <View class="max-w-full flex-row items-center gap-1.5 @max-[480px]/usage:w-full">
               <View class="size-2 rounded-full" style={{ backgroundColor: token(entry().color) }} />
-              <Text class="min-w-0 shrink truncate text-xs text-muted-foreground" tooltip={entry().label}>{entry().label}</Text>
+              <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{entry().label}</Text>
               <If when={shown()}>
                 <Text class="text-xs text-foreground @max-[480px]/usage:ml-auto" style={{ fontVariant: ["tabular-nums"] }}>{formatUsageValue(props.metric, Number(shown()?.[entry().key] ?? 0))}</Text>
               </If>

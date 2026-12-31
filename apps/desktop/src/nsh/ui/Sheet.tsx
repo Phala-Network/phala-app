@@ -84,7 +84,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
           <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
           <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))] flex-row items-center gap-1 pointer-coarse:gap-0">{props.actions}<IconButton ref={focusClose} ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
         </View>
-        <If when={!isCramped() && props.description}>
+        <If when={isCramped() && keyboardFrame().height ? undefined : props.description}>
           <Text class="text-sm text-muted-foreground">{props.description}</Text>
         </If>
       </View>
@@ -112,14 +112,19 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place }): J
 export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Element; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
   // Each reading of a prop builds its elements anew.
   const footer = computed(() => props.footer);
+  /** In place of the title only where a line of its own would take the room of the field. */
+  const overTitle = () => isCramped() && keyboardFrame().height > 0;
+  const beside = () => isCramped() && !overTitle() ? undefined : props.problem;
+  const Problem = (own: { text: string; class: string }) => <Text role="alert" class={`text-sm text-destructive ${own.class}`}>{own.text}</Text>;
   return <>
+    <If when={beside() ? undefined : props.problem}>{(problem) => <Problem text={problem()} class="px-4 pt-2 md:px-5" />}</If>
     <SheetScroll place={props.place}>{props.children}</SheetScroll>
     <If when={footer()}>
-      {/* In the head beside what closes it, as in the full-screen dialogs of Material, where a foot would leave nothing for a field. A problem then stands in place of the title. */}
-      <View class={isCramped() ? `absolute top-1 right-14 flex-row items-center justify-end gap-2 bg-popover ${props.problem ? "left-4 md:left-5" : "pl-2"}`
+      {/* In the head beside what closes it, as in the full-screen dialogs of Material, where a foot would leave nothing for a field. */}
+      <View class={isCramped() ? `absolute top-1 right-14 flex-row items-start justify-end gap-2 bg-popover ${beside() ? "left-4 md:left-5" : "pl-2"}`
         : `flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5 ${isLow() ? "py-1.5" : "py-3"}`}>
         {/* Beside the button, and not in the content, which may be scrolled away. */}
-        <If when={props.problem}>{(problem) => <Text role="alert" class="min-w-0 flex-1 basis-60 text-sm text-destructive">{problem()}</Text>}</If>
+        <If when={beside()}>{(problem) => <Problem text={problem()} class="min-w-0 flex-1 basis-60 self-center" />}</If>
         <View class="max-w-full flex-row flex-wrap items-center justify-end gap-2">{footer()}</View>
       </View>
     </If>

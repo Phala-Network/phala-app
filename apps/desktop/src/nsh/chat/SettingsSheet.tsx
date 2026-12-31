@@ -1,4 +1,4 @@
-import { cleanup, effect, type JSX, keymap, platform, signal, untracked, View, type ViewRef, windowSize } from "nsh";
+import { cleanup, effect, type JSX, keymap, platform, signal, Text, untracked, View, type ViewRef, windowSize } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Segmented, Select, SheetFrame, SheetScroll, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, payerOf } from "./account-store";
@@ -212,7 +212,6 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           {AskSetting && <AskSetting />}
-          <If when={store.dictations.available()}><SettingRow title={t("dictation.title")} description={aboutDictation(store.dictations)} /></If>
           <If when={store.aloud.offered()}>
             <SettingRow title={t("aloud.start")} description={t("aloud.about")}>
               <Select compact label={t("aloud.speed")} value={readingSpeed.value()} options={SPEEDS.map((value) => ({ value, label: `${value}×` }))} onChange={readingSpeed.set} />
@@ -236,6 +235,8 @@ export function ChatSettings(props: ChatSettingsProps) {
           <SettingRow title={t("settings.textSize")} last>
             <Select compact label={t("settings.textSize")} value={textSize.value()} options={TEXT_SIZES.map((value) => ({ value, label: t(`settings.textSize.${value}`) }))} onChange={textSize.set} />
           </SettingRow>
+          {/* Nothing to set, but a phone has no tip at the button that says it. */}
+          <If when={store.dictations.available()}><Text class="py-2 text-sm leading-5 text-muted-foreground">{t("common.pair", { name: t("dictation.title"), value: aboutDictation(store.dictations) })}</Text></If>
         </Section>
       </If>
       <If when={shows("data")}>

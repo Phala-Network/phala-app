@@ -628,7 +628,7 @@ test("the settings say where a reply is read and how fast, and Escape stops it a
   const openSettings = async () => {
     await page.keyboard.press("Control+Comma");
     await settings.getByRole("tab", { name: "Chat" }).or(settings.getByRole("button", { name: "Chat" })).first().click();
-    await expect(settings.getByText("Dictation", { exact: true })).toBeVisible();
+    await expect(settings.getByText(/^Dictation: /)).toBeVisible();
   };
   await openSettings();
   await expect(speed).toHaveCount(0);

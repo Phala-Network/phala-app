@@ -315,6 +315,88 @@ async fn a_reply_says_how_the_model_finished(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_model_thinks_as_long_as_the_user_chose(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let features = device.get("/v1/features").await.json().await;
+    assert_eq!(features["reasoning"], json!({}));
+    let start = |model: &str, reasoning: Value| {
+        json!({ "model": model, "search": true, "reasoning": reasoning,
+            "messages": [{ "role": "user", "content": "tides" }] })
+    };
+
+    // Every call of a run that searches has it, and a call without a choice has none.
+    let cases = [
+        ("curious", json!({ "effort": "high" }), 4),
+        ("curious", json!({ "effort": "none" }), 4),
+        ("strayed", json!({ "effort": "high" }), 1),
+        ("untitled", json!({ "enabled": true }), 1),
+        ("untitled", json!({ "enabled": false }), 1),
+        ("slow", Value::Null, 1),
+    ];
+    for (model, reasoning, calls) in cases {
+        let run = Uuid::now_v7();
+        let started = device.put_run(run, &start(model, reasoning.clone())).await;
+        assert_eq!(started.status, 201, "{model} {reasoning}");
+        assert_eq!(device.ended(run).await["state"], "done");
+        let replies = std::mem::take(&mut upstream.calls.lock().unwrap().replies);
+        let sent: Vec<_> = replies
+            .iter()
+            .map(|call| call["reasoning"].clone())
+            .collect();
+        assert_eq!(sent, vec![reasoning; calls]);
+        assert!(
+            replies
+                .iter()
+                .all(|call| call.get("reasoning") != Some(&Value::Null))
+        );
+    }
+
+    // What the model does not offer starts nothing.
+    let cases = [
+        (
+            "curious",
+            json!({ "effort": "low" }),
+            "reasoningUnsupported",
+        ),
+        (
+            "curious",
+            json!({ "enabled": false }),
+            "reasoningUnsupported",
+        ),
+        (
+            "strayed",
+            json!({ "effort": "none" }),
+            "reasoningUnsupported",
+        ),
+        (
+            "untitled",
+            json!({ "effort": "high" }),
+            "reasoningUnsupported",
+        ),
+        ("noisy", json!({ "enabled": false }), "reasoningUnsupported"),
+        ("broken", json!({ "enabled": true }), "reasoningUnsupported"),
+        ("quick", json!({ "enabled": true }), "reasoningUnsupported"),
+        ("unlisted", json!({ "enabled": true }), "modelUnavailable"),
+        (
+            "curious",
+            json!({ "effort": "high", "enabled": true }),
+            "invalidRequest",
+        ),
+        ("curious", json!({ "max_tokens": 9 }), "invalidRequest"),
+        ("curious", json!({}), "invalidRequest"),
+    ];
+    for (model, reasoning, kind) in cases {
+        let run = Uuid::now_v7();
+        let refused = device.put_run(run, &start(model, reasoning.clone())).await;
+        assert_eq!(refused.status, 400);
+        let refused = refused.json().await;
+        assert_eq!(refused["error"]["kind"], kind, "{model} {reasoning}");
+        assert_eq!(device.get(&format!("/v1/runs/{run}")).await.status, 404);
+    }
+    assert!(upstream.calls.lock().unwrap().replies.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);

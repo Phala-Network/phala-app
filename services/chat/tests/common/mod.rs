@@ -195,8 +195,27 @@ pub async fn upstream() -> Upstream {
             "/v1/models",
             get(async || {
                 let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
-                let ids = ["Quick", "optional", "slow", "unlisted"];
-                Json(json!({ "data": ids.map(entry) }))
+                let mut entries = ["Quick", "optional", "slow", "unlisted"]
+                    .map(entry)
+                    .to_vec();
+                let thinking = [
+                    (
+                        "Curious",
+                        json!({ "mandatory": false, "supported_efforts": ["high", "none"] }),
+                    ),
+                    (
+                        "strayed",
+                        json!({ "mandatory": true, "supported_efforts": ["high", "none"] }),
+                    ),
+                    ("untitled", json!({ "mandatory": false })),
+                    ("noisy", json!({ "mandatory": true })),
+                    (
+                        "broken",
+                        json!({ "mandatory": false, "supported_efforts": "high" }),
+                    ),
+                ];
+                entries.extend(thinking.map(|(id, how)| json!({ "id": id, "reasoning": how })));
+                Json(json!({ "data": entries }))
             }),
         )
         .layer(middleware::from_fn_with_state(upstream.clone(), hear))
@@ -498,6 +517,8 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
 
 // --- Instances ---
 
+pub const SHARE_PAGE: &str = "https://share.example.com";
+
 pub fn quick_timing() -> Timing {
     Timing {
         lease: Duration::from_secs(2),
@@ -554,6 +575,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             per_day: 50,
         }),
         origins: Vec::new(),
+        share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,
     }
 }

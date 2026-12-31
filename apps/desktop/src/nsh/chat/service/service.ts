@@ -156,7 +156,7 @@ export interface VaultService {
 
 const unasked = () => Promise.reject(new Unanswered());
 /** For chats that are read from the device's copy alone: nothing is asked. */
-export const copyOnly: VaultService = { open: unasked, send: unasked, ask: unasked };
+export const copyOnly: Service = { open: unasked, send: unasked, ask: unasked, leaveDraining: unasked, verify: unasked };
 
 /** Calls `onShutOut` when the service does not take the secret any more. */
 export function inVault(service: Service, secret: Promise<string>, onShutOut: () => void): VaultService {

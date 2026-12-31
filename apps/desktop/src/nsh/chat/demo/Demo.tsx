@@ -10,7 +10,7 @@ import type { AppearanceSetting } from "../SettingsSheet";
 import { type ChatHost, createChatStore } from "../store";
 import { lastSelected, rememberSelected } from "../tab";
 import { VaultPage } from "../VaultPage";
-import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleStorage } from "./mock";
+import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleShares, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
 import { samples } from "./samples";
 import { type SampleVaultState, sampleVault } from "./vault";
@@ -78,6 +78,7 @@ function Chat(props: {
     device: Storage,
     transport,
     storage,
+    shares: sampleShares(),
     selected: lastSelected(),
     model: props.model,
     onModelChange: props.onModel,

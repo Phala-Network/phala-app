@@ -88,6 +88,8 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
     async writeKey(account, key, raw) {
       held.set(account, key);
       await tracked(open, keep(account, key, raw));
+      // The app has one window with chats, so nobody else writes.
+      return true;
     },
     async removeKey(account) {
       held.delete(account);

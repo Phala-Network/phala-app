@@ -37,6 +37,7 @@ import globe from "./icons/globe.svg";
 import image from "./icons/image.svg";
 import info from "./icons/info.svg";
 import layoutGrid from "./icons/layout-grid.svg";
+import link from "./icons/link.svg";
 import listChecks from "./icons/list-checks.svg";
 import loaderCircle from "./icons/loader-circle.svg";
 import lockOpen from "./icons/lock-open.svg";
@@ -117,6 +118,7 @@ export const icons = {
   info,
   keyboard,
   layoutGrid,
+  link,
   listChecks,
   listMinus,
   listPlus,

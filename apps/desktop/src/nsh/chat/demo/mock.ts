@@ -3,6 +3,8 @@ import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainSto
 import { encode, recordsOf, type StoredProject } from "../engine/stored";
 import type { AssistantMessage, Attachment, ChatModel, Conversation, Message, UserMessage } from "../engine/types";
 import { t } from "../i18n";
+import type { SharedLink, Shares } from "../service/shares";
+import { newSecret, shareId } from "../share/link";
 import { wait } from "./runs";
 import { type Sample, samples } from "./samples";
 
@@ -160,5 +162,20 @@ function versions(id: string, at: number): Conversation {
       replied(`${id}-2-reply`, `${id}-2`, at, samples.announcementShort, KIMI),
       replied(`${id}-2-again`, `${id}-2`, at + 1, samples.announcementWarm, KIMI),
     ],
+  };
+}
+
+/** Links in memory, which lead nowhere. */
+export function sampleShares(): Shares {
+  let links: SharedLink[] = [];
+  return {
+    list: async () => links,
+    async create(chat, _copy, expiresAt) {
+      const secret = newSecret();
+      links = [{ id: await shareId(secret), chat, secret, createdAt: Date.now(), expiresAt, removed: false }, ...links];
+      return secret;
+    },
+    async end(id) { links = links.filter((link) => link.id !== id); },
+    async endAll() { links = []; },
   };
 }

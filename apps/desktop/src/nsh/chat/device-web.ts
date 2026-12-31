@@ -73,7 +73,14 @@ const DRAFTS_KEY = "drafts key";
 
 export const vaultDevice: VaultDevice = {
   readKey: async (account) => done<AccountKey | undefined>((await store(database(databaseOf(account)), "keys", "readonly")).get(ACCOUNT_KEY)),
-  writeKey: async (account, key) => void await done((await store(database(databaseOf(account)), "keys", "readwrite")).put(key, ACCOUNT_KEY)),
+  async writeKey(account, key, _raw, instead) {
+    // One transaction, so that no other tab writes between the look and the writing.
+    const keys = await store(database(databaseOf(account)), "keys", "readwrite");
+    const kept: AccountKey | undefined = await done(keys.get(ACCOUNT_KEY));
+    if (kept && kept.vault !== key.vault && kept.vault !== instead) return false;
+    await done(keys.put(key, ACCOUNT_KEY));
+    return true;
+  },
   removeKey: async (account) => done((await store(database(databaseOf(account)), "keys", "readwrite")).delete(ACCOUNT_KEY)),
   openCopy: (account, vault) => valuesOf(databaseOf(account), `copy/${vault}/`),
   openDrafts: async (account, vault) => sealedStorage(plainStorage(valuesOf(databaseOf(account), `drafts/${vault}/`)), await sealingKey(databaseOf(account), DRAFTS_KEY)),

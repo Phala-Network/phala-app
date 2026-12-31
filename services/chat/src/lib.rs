@@ -28,6 +28,7 @@ mod routes;
 mod runs;
 mod search;
 mod server;
+mod shares;
 mod store;
 mod title;
 mod transcription;
@@ -82,6 +83,8 @@ pub struct Config {
     pub search: Option<SearchConfig>,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
+    /// The web origin of the page that reads shared chats. Without one there are none.
+    pub share_page: Option<HeaderValue>,
     pub timing: Timing,
 }
 
@@ -150,6 +153,8 @@ struct State {
     registry: registry::Registry,
     /// What answers on their way may hold.
     answers: allowances::Budget,
+    share_page: Option<HeaderValue>,
+    readers: shares::Readers,
     /// Vaults that changed, on any instance.
     changed: broadcast::Sender<Uuid>,
     stage: Mutex<Stage>,
@@ -204,6 +209,8 @@ impl App {
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
+            share_page: None,
+            readers: shares::Readers::default(),
             changed: broadcast::channel(1).0,
             stage: Mutex::new(Stage::Open),
         }))
@@ -262,6 +269,8 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
+        share_page: config.share_page,
+        readers: shares::Readers::default(),
         changed: broadcast::channel(1024).0,
         stage: Mutex::new(Stage::Open),
         database,

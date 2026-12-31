@@ -4,6 +4,7 @@ import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "
 import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
 import { t } from "./i18n";
+import { choose } from "../ui/alert";
 import { askSignOut } from "./sign-out";
 import { StartPage } from "./StartPage";
 import { downloadFile } from "./save-file";
@@ -117,6 +118,12 @@ function SaveCode(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: Va
     </Step>
   );
 }
+
+/** Before the key to the chats of this device's copy is replaced. */
+export const askLoss = () => choose({
+  title: t("vault.loseTitle"), description: t("vault.loseAbout"), cancel: t("common.cancel"),
+  answers: [{ id: "read" as const, label: t("vault.readCopy") }, { id: "replace" as const, label: t("vault.lose"), destructive: true }],
+});
 
 function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
   const { vault } = props;

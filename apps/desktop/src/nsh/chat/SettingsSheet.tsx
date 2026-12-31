@@ -20,7 +20,7 @@ import type { ChatStore } from "./store";
 import type { VaultStore } from "./vault-store";
 import { VaultSettings } from "./VaultSettings";
 
-export type Appearance = "system" | "light" | "dark";
+type Appearance = "system" | "light" | "dark";
 
 /** The app's look, which the host app keeps. */
 export interface AppearanceSetting {
@@ -35,7 +35,7 @@ const ICONS = { general: icons.settings, account: icons.circleUser, chat: icons.
 export const CHAT_PANES: readonly Pane<ChatPane>[] = PARTS.map((name) => ({ name, title: () => t(`settings.${name}`), icon: ICONS[name] }));
 
 /** The lists that open from the settings. */
-export type SettingsList = "memory" | "links" | "archive" | "bin";
+type SettingsList = "memory" | "links" | "archive" | "bin";
 /** The open part of the settings, how far it is scrolled, and the list opened last. */
 export interface SettingsPlace { pane?: ChatPane; offset: number; list?: SettingsList }
 /** Everything that opens from the settings. */

@@ -1041,7 +1041,7 @@ test("neither the account key nor the recovery code ever leaves a device", async
   devices.push(await record(other.context()));
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText(/You said: .*lantern. First/)).toBeVisible();
   await send(other, "Second");
   await expect(reply(other, "Encrypted")).toHaveCount(2);
@@ -1063,6 +1063,7 @@ test("neither the account key nor the recovery code ever leaves a device", async
   // Here a new code, with a new key behind it, and signed out and in again by passkey.
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   expect(await recoveryCode(page)).not.toBe(code);

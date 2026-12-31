@@ -378,6 +378,12 @@ fn offline_removal_queues_cleanup_and_uncommitted_retirement_preserves_active_ke
         Some("old-secret")
     );
 
+    // Nor does the chat end it for the profile.
+    let ended = runtime.end_chat_key(ServiceProvider::Redpill, "old-secret");
+    executor.block_on(ended).unwrap();
+    let snapshot = runtime.settings.snapshot().unwrap();
+    assert!(snapshot.holds_key("old-secret") && !snapshot.holds_key("another"));
+
     // Removing the profile offline deletes its key and queues the revocation.
     executor
         .block_on(runtime.delete_profile("profile-test".into()))

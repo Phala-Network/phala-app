@@ -7,7 +7,7 @@ import type { SealedValues } from "./device-native";
 import { choosePayer, payerId } from "./payer-choice";
 
 /** The desktop app's side of it. */
-type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "cancelAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]>;
+type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]>;
 
 interface Kept {
   account: Account;
@@ -34,6 +34,7 @@ function factsOf(balance: AccountBalance | null, funding: Funding | undefined): 
 
 export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountService {
   let kept: Kept | undefined;
+  let cancelling: Promise<void> | undefined;
   /** By the id of the payer. Read from the provider, and never stored. */
   const facts = new Map<string, PayerFacts>();
   const shown = (): Account | undefined => kept && {
@@ -44,11 +45,16 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
     if (!account) throw new Error("Nobody is signed in.");
     return account;
   };
+  /** The keys have changed by now, so it is shown in any case. */
   const save = async (next: Kept) => {
     kept = next;
-    // Without a key store the user signs in again with the next start.
-    if ((await files.open(PLACE)).state === "keyMissing") await files.clear(PLACE);
-    if ((await files.open(PLACE)).state === "ready") await files.set(PLACE, ACCOUNT, JSON.stringify(kept));
+    try {
+      // Without a key store the user signs in again with the next start.
+      if ((await files.open(PLACE)).state === "keyMissing") await files.clear(PLACE);
+      if ((await files.open(PLACE)).state === "ready") await files.set(PLACE, ACCOUNT, JSON.stringify(kept));
+    } catch (failure) {
+      console.error(failure);
+    }
   };
   const change = async (make: (account: Account) => Partial<Account>): Promise<Account> => {
     if (kept) await save({ ...kept, account: { ...kept.account, ...make(kept.account) } });
@@ -71,8 +77,13 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
     async signIn(provider, signal, choose, adding) {
       const { label, presetUrl } = SERVICE_PROVIDERS[provider];
       const profile: ConfidentialProfileInput = { id: "chat", name: label, provider, remoteUrl: presetUrl ?? "" };
+      // The app has one sign-in at a time, and the one before may still leave a key to end.
+      await cancelling;
       const { id } = await api.beginAccountLogin(profile);
+      const cancel = () => (cancelling = api.cancel(id).catch(console.error));
+      signal.addEventListener("abort", cancel, { once: true });
       try {
+        signal.throwIfAborted();
         let details: AccountLoginDetails | null = null;
         while (!details) {
           await pause();
@@ -89,10 +100,10 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         if (provider === "redpill") {
           const left = await api.getAccountBalance({ kind: "login", id }).catch(() => null);
           // Only who has a plan is told how much of it is used.
-          const chosen = await choosePayer({ workspaces, hasPlan: left != null && left.usedPercent !== null }, same?.account, choose, adding);
+          const chosen = await choosePayer({ workspaces, hasPlan: left ? left.usedPercent !== null : undefined }, same?.account, choose, adding);
           signal.throwIfAborted();
           if (!chosen) {
-            await api.cancelAccountLogin(id);
+            await cancel();
             return undefined;
           }
           payer = { id: chosen.id, workspace: chosen.workspace, funding: chosen.funding };
@@ -101,14 +112,17 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
           const funding = auth.funding ?? undefined;
           payer = { id: payerId(auth.scope?.workspaceSlug ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
         }
-        await api.finish({ id, account: person.id, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
+        const used = await api.finish({ id, account: person.id, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
+        if (!used) return undefined;
         const slug = provider === "phala" ? auth.scope?.workspaceSlug : auth.scope?.organizationSlug;
         const others = same?.account.payers.filter((other) => other.id !== payer.id) ?? [];
         if (!same) facts.clear();
         await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
       } catch (error) {
-        await api.cancelAccountLogin(id).catch(() => undefined);
+        await cancel();
         throw error;
+      } finally {
+        signal.removeEventListener("abort", cancel);
       }
       return shown();
     },
@@ -121,7 +135,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         await api.removePayer(id);
         return change(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) }));
       },
-      end: async () => await api.endKeys() ?? undefined,
+      end: () => api.endKeys(),
       async refresh() {
         await Promise.all(kept?.account.payers.map(async ({ id, funding }) => {
           // Old numbers are worse than none.
@@ -137,7 +151,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       const done = await Promise.allSettled([files.clear(PLACE), api.signOut()]);
       const failed = done.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
-      return done[1].status === "fulfilled" ? done[1].value ?? undefined : undefined;
+      return done[1].status === "fulfilled" ? done[1].value : [];
     },
     async openBilling() {
       if (kept) await api.openTopUp(kept.account.provider, kept.billing[kept.account.paying]);

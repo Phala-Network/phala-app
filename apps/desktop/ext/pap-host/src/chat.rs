@@ -1,7 +1,7 @@
 //! What the chat needs of the desktop: where its secrets are kept, and its
 //! sign-in, with keys of its own apart from the profiles.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chat_host::{Credential, SealedValues};
 use desktop_core::{
@@ -12,6 +12,7 @@ use desktop_core::{
 };
 use keyring_core::CredentialStore;
 use serde_json::Value;
+use tokio::sync::RwLock;
 
 use crate::field;
 
@@ -42,23 +43,63 @@ fn credential_store() -> Option<Arc<CredentialStore>> {
     }
 }
 
-/// Takes the key of a sign-in that the user finished in the browser.
-pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Result<(), CallError> {
+/// A sign-in goes alone: a provider can give the key again that it is just asked to end.
+static KEYS: RwLock<()> = RwLock::const_new(());
+/// The sign-in that the user cancelled last.
+static CANCELLED: Mutex<String> = Mutex::new(String::new());
+
+/// Takes the key of a sign-in that the user finished in the browser into use. When the user
+/// cancelled it, or something fails, nothing changes, and `end_keys` ends the new key.
+pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Result<bool, CallError> {
     let request = rpc::FinishChatLogin {
         id: field(params, "id")?,
         profile: field(params, "profile")?,
         workspace_id: field(params, "workspaceId")?,
         funding: field(params, "funding")?,
     };
-    let account = field(params, "account")?;
+    let id = request.id.clone();
+    let account: String = field(params, "account")?;
     let payer = field(params, "payer")?;
-    let provider = request.profile.provider;
-    let token = ui_api::call(client, request).await?;
+    let issuer = issuer(request.profile.provider)?.to_owned();
+    let _alone = KEYS.write().await;
+    let made = ui_api::call(client, request).await?;
     let credential = Credential {
-        issuer: issuer(provider)?.to_owned(),
-        token: token.into(),
+        issuer,
+        token: made.key.into(),
     };
-    blocking(move || chat_host::keep_sign_in(account, payer, credential)).await?;
+    let person = format!("{}-{}", credential.issuer, made.account_id);
+    let used = blocking(move || {
+        let used = if !made.active {
+            Err("This sign-in is no longer active. Sign in again.".to_owned())
+        } else if account != person {
+            Err("The sign-in is another person's.".to_owned())
+        } else if *CANCELLED.lock().unwrap_or_else(PoisonError::into_inner) == id {
+            Ok(false)
+        } else {
+            chat_host::keep_sign_in(account, payer, credential.clone()).map(|()| true)
+        };
+        if used != Ok(true) {
+            chat_host::give_up_key(credential)?;
+        }
+        used
+    });
+    Ok(used.await?)
+}
+
+/// Comes too late when the key is in use already.
+pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Result<(), CallError> {
+    let id: String = field(params, "id")?;
+    CANCELLED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone_from(&id);
+    if let Some((provider, key)) = ui_api::call(client, rpc::CancelChatLogin { id }).await? {
+        let credential = Credential {
+            issuer: issuer(provider)?.to_owned(),
+            token: key.into(),
+        };
+        blocking(move || chat_host::give_up_key(credential)).await?;
+    }
     Ok(())
 }
 
@@ -93,21 +134,30 @@ pub(crate) async fn balance(
 
 /// Ends the given-up keys that no reply can be using. What fails is tried again
 /// with the next start, and its provider comes back the first time.
-pub(crate) async fn end_keys(client: &impl Backend) -> Result<Option<ServiceProvider>, CallError> {
-    let mut left = None;
+pub(crate) async fn end_keys(client: &impl Backend) -> Result<Vec<ServiceProvider>, CallError> {
+    let mut left = Vec::new();
     for credential in blocking(|| Ok(chat_host::keys_to_end())).await? {
-        let issuer = credential.issuer.clone();
+        let _keys = KEYS.read().await;
+        let provider = provider(&credential.issuer);
         let ended = end_key(client, &credential).await;
-        if blocking(move || chat_host::key_ended(&credential, ended)).await? {
-            left = Some(provider(&issuer));
+        if blocking(move || chat_host::key_ended(&credential, ended)).await?
+            && !left.contains(&provider)
+        {
+            left.push(provider);
         }
     }
     Ok(left)
 }
 
-async fn end_key(client: &impl Backend, Credential { issuer, token }: &Credential) -> bool {
-    let provider = provider(issuer);
-    let key = token.to_string();
+/// One that is in use again since it was given up stays.
+async fn end_key(client: &impl Backend, credential: &Credential) -> bool {
+    let one = credential.clone();
+    match blocking(move || chat_host::holds_key(&one)).await {
+        Ok(false) => {}
+        held => return held.is_ok(),
+    }
+    let provider = provider(&credential.issuer);
+    let key = credential.token.to_string();
     let ended = ui_api::call(client, rpc::EndChatKey { provider, key }).await;
     if ended.is_err() {
         tracing::warn!("A key of the chat could not be ended at its provider");
@@ -115,17 +165,22 @@ async fn end_key(client: &impl Backend, Credential { issuer, token }: &Credentia
     ended.is_ok()
 }
 
-/// The user is out in any case. Tells the provider where a key may still work.
-pub(crate) async fn sign_out(client: &impl Backend) -> Result<Option<ServiceProvider>, CallError> {
+/// The user is out in any case. Tells the providers where a key may still work.
+pub(crate) async fn sign_out(client: &impl Backend) -> Result<Vec<ServiceProvider>, CallError> {
     let mut ending = tokio::task::JoinSet::new();
-    for credential in blocking(chat_host::forget_sign_in).await? {
+    let left = blocking(chat_host::forget_sign_in).await?;
+    let _keys = KEYS.read().await;
+    for credential in left {
         let client = client.clone();
         ending.spawn(async move {
             let ended = end_key(&client, &credential).await;
             (!ended).then(|| provider(&credential.issuer))
         });
     }
-    Ok(ending.join_all().await.into_iter().flatten().next())
+    let mut left: Vec<_> = ending.join_all().await.into_iter().flatten().collect();
+    left.sort_by_key(|provider| *provider as u8);
+    left.dedup();
+    Ok(left)
 }
 
 fn provider(issuer: &str) -> ServiceProvider {
@@ -147,9 +202,110 @@ fn issuer(provider: ServiceProvider) -> Result<&'static str, String> {
 #[cfg(test)]
 mod tests {
     use chat_host::{Opened, KEY_SERVICE};
+    use desktop_core::protocol::Command;
+    use serde_json::json;
     use sha2::{Digest, Sha256};
 
     use super::*;
+
+    /// Makes the keys that a sign-in is named after: `<key>:<user>`.
+    #[derive(Clone, Default)]
+    struct Runtime {
+        ended: Arc<Mutex<Vec<String>>>,
+        refuses: bool,
+        /// Makes no key before this lets it.
+        gate: Arc<tokio::sync::RwLock<()>>,
+    }
+
+    impl Backend for Runtime {
+        async fn execute(&self, command: Command) -> Result<Value, CallError> {
+            match command {
+                Command::FinishChatLogin { id, .. } => {
+                    let _open = self.gate.read().await;
+                    let (key, user) = id.split_once(':').unwrap();
+                    Ok(json!({ "key": key, "accountId": user, "active": true }))
+                }
+                // The answer with the key was on its way.
+                Command::CancelChatLogin { id } => Ok(match id.strip_prefix("late:") {
+                    Some(key) => json!(["phala", key]),
+                    None => Value::Null,
+                }),
+                Command::EndChatKey { .. } if self.refuses => {
+                    Err(CallError::Local("The provider is away.".to_owned()))
+                }
+                Command::EndChatKey { key, .. } => {
+                    self.ended.lock().unwrap().push(key);
+                    Ok(Value::Null)
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    /// One for all: the sign-in is the app's.
+    #[test]
+    fn a_sign_in_that_does_not_count_changes_nothing_and_its_key_ends() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(sign_ins());
+    }
+
+    async fn sign_ins() {
+        let login = |provider: &str, id: &str, payer: &str| {
+            json!({
+                "id": id, "account": format!("{provider}-1"), "payer": payer,
+                "profile": { "id": "chat", "name": "", "provider": provider, "remoteUrl": "" },
+            })
+        };
+        let runtime = Runtime::default();
+        let ended = || std::mem::take(&mut *runtime.ended.lock().unwrap());
+        let first = login("redpill", "first:1", "1/credits");
+        assert!(finish_login(&runtime, &first).await.unwrap());
+
+        // Cancelled while the key was being made.
+        let cancelled = async |id: &'static str, payer: &'static str| {
+            let closed = runtime.gate.write().await;
+            let (client, params) = (runtime.clone(), login("redpill", id, payer));
+            let finishing = tokio::spawn(async move { finish_login(&client, &params).await });
+            tokio::task::yield_now().await;
+            cancel_login(&runtime, &json!({ "id": id })).await.unwrap();
+            drop(closed);
+            finishing.await.unwrap().unwrap()
+        };
+        assert!(!cancelled("second:1", "2/credits").await);
+        assert_eq!(payers().await.unwrap(), ["1/credits"]);
+        assert!(end_keys(&runtime).await.unwrap().is_empty());
+        assert_eq!(ended(), ["second"]);
+        // The provider gave the key again that is in use.
+        assert!(!cancelled("first:1", "1/credits").await);
+        assert!(end_keys(&runtime).await.unwrap().is_empty());
+        assert!(ended().is_empty());
+
+        // The page names another person than the one who signed in.
+        let other = login("redpill", "third:2", "1/credits");
+        assert!(finish_login(&runtime, &other).await.is_err());
+        let other = login("phala", "fourth:2", "team/credits");
+        assert!(finish_login(&runtime, &other).await.is_err());
+        assert_eq!(payers().await.unwrap(), ["1/credits"]);
+        let away = Runtime {
+            refuses: true,
+            ..runtime.clone()
+        };
+        let both = [ServiceProvider::Redpill, ServiceProvider::Phala];
+        assert_eq!(end_keys(&away).await.unwrap(), both);
+        assert!(end_keys(&away).await.unwrap().is_empty());
+        assert!(end_keys(&runtime).await.unwrap().is_empty());
+        assert_eq!(ended(), ["third", "fourth"]);
+
+        assert!(sign_out(&runtime).await.unwrap().is_empty());
+        assert_eq!(ended(), ["first"]);
+        // A sign-in was still open, and its key comes after the sign-out.
+        let late = json!({ "id": "late:fifth" });
+        cancel_login(&runtime, &late).await.unwrap();
+        assert_eq!(end_keys(&away).await.unwrap(), [ServiceProvider::Phala]);
+        assert!(end_keys(&runtime).await.unwrap().is_empty());
+        assert_eq!(ended(), ["fifth"]);
+        assert!(payers().await.unwrap().is_empty());
+    }
 
     /// The system's own store, with a throwaway account that is gone after it:
     /// `cargo test --lib -- --ignored system_credential_store`. For CI and

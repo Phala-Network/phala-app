@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import type { Account } from "./account-store";
+import { type Account, createAccountStore } from "./account-store";
 import type { SealedValues } from "./device-native";
 import { nativeSignIn } from "./sign-in-native";
 
@@ -14,16 +14,26 @@ function device() {
     remove: async (_, key) => saved.delete(key),
     clear: async () => saved.clear(),
   };
-  const state = { user: "1", held: [] as string[], cancelled: 0 };
+  /** `making` goes on while the key is made, and `inUse` while the page does not know yet that it is. */
+  const state = { user: "1", held: [] as string[], cancelled: 0, making: async () => {}, inUse: async () => {} };
+  let given = "";
   const api = {
     beginAccountLogin: async () => ({ id: "login", url: "", userCode: null }),
     pollAccountLogin: async () => ({
       auth: { kind: "oauth", accountId: state.user, accountName: "Alex", scope: { organizationSlug: "alex" } },
       workspaces: [{ id: 1, name: "Default", isDefault: true }, { id: 2, name: "Studio", isDefault: false }],
     }),
-    cancelAccountLogin: async () => void state.cancelled++,
+    cancel: async () => { state.cancelled++; given = "cancelled"; },
+    endKeys: async () => [],
     getAccountBalance: async () => ({ usedPercent: 0 }),
-    finish: async ({ payer, account }: { payer: string; account: string }) => { state.held = [payer, ...account === "redpill-1" ? state.held.filter((id) => id !== payer) : []]; },
+    finish: async ({ payer, account }: { payer: string; account: string }) => {
+      given = "";
+      await state.making();
+      if (given === "cancelled") return false;
+      state.held = [payer, ...account === "redpill-1" ? state.held.filter((id) => id !== payer) : []];
+      await state.inUse();
+      return true;
+    },
     payers: async () => state.held,
     usePayer: async (id: string) => { state.held = [id, ...state.held.filter((other) => other !== id)]; },
     removePayer: async (id: string) => { state.held = state.held.filter((other) => other !== id); },
@@ -73,7 +83,35 @@ test("another person who signs in while adding gets nothing of the one before", 
 test("the sign-in ends also when the device cannot delete what it kept of it, and that is told", async () => {
   let ended = 0;
   const files = { clear: async () => { throw new Error("The file is in use."); } } as Partial<SealedValues> as SealedValues;
-  const api = { signOut: async () => { ended++; return null; } } as Partial<Api> as Api;
+  const api = { signOut: async () => { ended++; return []; } } as Partial<Api> as Api;
   await expect(nativeSignIn(api, files).signOut()).rejects.toThrow("in use");
   expect(ended).toBe(1);
+});
+
+test("cancelling while a key is made changes nothing, and where it comes too late the page shows what pays", async () => {
+  const { state, start } = device();
+  const service = start();
+  await service.signIn("redpill", signal, async () => "1/credits");
+  const store = createAccountStore(service, { forget: async () => {} });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+  await settled();
+
+  state.user = "2";
+  state.making = async () => { store.cancel(); };
+  const adding = store.signIn("redpill", {});
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  // The question comes first.
+  store.choosing()?.answer("2/credits");
+  expect(await adding).toBe(false);
+  expect(store.account()?.id).toBe("redpill-1");
+  expect(state.held).toEqual(["1/credits"]);
+
+  state.making = async () => {};
+  state.inUse = async () => { store.cancel(); };
+  const late = store.signIn("redpill", {});
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  store.choosing()?.answer("2/credits");
+  expect(await late).toBe(true);
+  expect(store.account()).toMatchObject({ id: "redpill-2", paying: "2/credits" });
+  expect(state.held).toEqual(["2/credits"]);
 });

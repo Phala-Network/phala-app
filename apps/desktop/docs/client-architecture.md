@@ -132,8 +132,14 @@ once per backend version.
   person who comes back is a change of account. The app never pays from the balance
   by itself. A key that is given up ends at the provider at once, or 31 minutes after
   it last paid, when no reply can be using it, and on signing out always at once.
-  On the desktop it has ended when the provider refuses it. Where that fails the app
+  On the desktop a key of Phala has ended when its account request refuses it, and one
+  of RedPill when the request to end it succeeds. Where that fails the app
   says so once, with a button to the provider's keys page, and tries again.
+  RedPill gives the same key again for the same person, workspace, payment and
+  installation, as long as it works. So a key that any way to pay or a profile has is
+  never ended, no key ends while one is made, and the chat is an installation of its
+  own beside the profiles. A cancelled sign-in changes nothing, and a key that still
+  comes for it ends. Browser tabs tell each other of every change (`BroadcastChannel`).
 - `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers`
   beside their app: what its server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like

@@ -4,8 +4,9 @@ pub(super) async fn phala(
     client: Client,
     device: String,
     interval: u64,
+    making: &Making,
 ) -> Result<Credential, Error> {
-    phala_at(client, device, interval, PHALA_API).await
+    phala_at(client, device, interval, making, PHALA_API).await
 }
 
 /// Polls Phala's device authorization (RFC 8628). Its endpoints take JSON and
@@ -18,10 +19,14 @@ pub(super) async fn phala_at(
     client: Client,
     device: String,
     mut interval: u64,
+    making: &Making,
     base: &str,
 ) -> Result<Credential, Error> {
     loop {
-        tokio::time::sleep(Duration::from_secs(interval)).await;
+        tokio::select! {
+            () = making.stop.cancelled() => return Err("The sign-in was cancelled.".into()),
+            () = tokio::time::sleep(Duration::from_secs(interval)) => {}
+        }
         let (status, data) = request_json(client.post(desktop_core::endpoint(base, &["api", "v1", "auth", "device", "token"])?)
             .json(&json!({"device_code":device,"client_id":"private-ai-proxy","grant_type":"urn:ietf:params:oauth:grant-type:device_code"}))).await?;
         if !status.is_success() {
@@ -36,6 +41,7 @@ pub(super) async fn phala_at(
             }
         }
         let key = desktop_core::config::validate_api_key(&string(&data, "access_token")?)?;
+        making.key.get_or_init(|| key.clone());
         let metadata = response(
             client
                 .get(desktop_core::endpoint(

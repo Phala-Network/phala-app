@@ -91,6 +91,7 @@ export async function createBackend(): Promise<Backend> {
     readPdf: (file, room) => PapHost.readPdf(file, room),
     chatSignIn: {
       finish: (login) => invoke("chat_sign_in", login),
+      cancel: (id) => invoke("chat_cancel_sign_in", { id }),
       payers: () => invoke("chat_payers"),
       usePayer: (payer) => invoke("chat_use_payer", { payer }),
       removePayer: (payer) => invoke("chat_remove_payer", { payer }),

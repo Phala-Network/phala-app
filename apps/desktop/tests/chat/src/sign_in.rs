@@ -227,7 +227,7 @@ fn redpill_user(keys: &Keys, headers: &HeaderMap) -> Option<String> {
 
 async fn redpill_account(State(keys): State<Keys>, headers: HeaderMap) -> Response {
     let Some(user) = redpill_user(&keys, &headers) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return StatusCode::FORBIDDEN.into_response();
     };
     let mut workspaces = vec![json!({ "id": 1, "name": "Default", "is_default": true })];
     if user.starts_with("team") {
@@ -243,7 +243,7 @@ async fn redpill_account(State(keys): State<Keys>, headers: HeaderMap) -> Respon
 /// The plan is told whatever the key pays with.
 async fn redpill_balance(State(keys): State<Keys>, headers: HeaderMap) -> Response {
     let Some(user) = redpill_user(&keys, &headers) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return StatusCode::FORBIDDEN.into_response();
     };
     let used = plan(&user);
     Json(json!({
@@ -267,11 +267,20 @@ async fn redpill_key(
     ) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let key = new_key(user, &workspace.to_string(), funding);
-    keys.pending
-        .lock()
-        .unwrap()
-        .insert(key.clone(), request["installation_id"].to_string());
+    // The same request gets the same key as long as it works.
+    let installation = request["installation_id"].to_string();
+    let way = format!("sk-{user}.{workspace}.{funding}.");
+    let before = [&keys.live, &keys.pending].into_iter().find_map(|keys| {
+        let keys = keys.lock().unwrap();
+        let mut same = keys.iter().filter(|(_, browser)| **browser == installation);
+        same.find_map(|(key, _)| key.starts_with(&way).then(|| key.clone()))
+    });
+    let key = before.unwrap_or_else(|| {
+        let key = new_key(user, &workspace.to_string(), funding);
+        let mut pending = keys.pending.lock().unwrap();
+        pending.insert(key.clone(), installation);
+        key
+    });
     Json(json!({ "api_key": key, "account_id": user, "workspace_id": workspace, "funding": funding }))
         .into_response()
 }
@@ -288,10 +297,13 @@ async fn redpill_activate(State(keys): State<Keys>, headers: HeaderMap) -> Statu
 }
 
 async fn redpill_revoke(State(keys): State<Keys>, headers: HeaderMap) -> StatusCode {
-    match bearer(&headers) {
-        Some(key) if keys.remove(key) => StatusCode::NO_CONTENT,
-        _ => StatusCode::UNAUTHORIZED,
-    }
+    let Some(key) = bearer(&headers) else {
+        return StatusCode::UNAUTHORIZED;
+    };
+    keys.remove(key);
+    keys.pending.lock().unwrap().remove(key);
+    // Also for one that it does not know.
+    StatusCode::NO_CONTENT
 }
 
 async fn phala_self(State(keys): State<Keys>, headers: HeaderMap) -> Response {

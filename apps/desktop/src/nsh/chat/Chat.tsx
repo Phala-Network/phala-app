@@ -2,7 +2,7 @@
 import { signal, Storage, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { notify } from "../ui/Notifications";
-import { type Account, type AccountService, createAccountStore, type AccountStore } from "./account-store";
+import { type Account, type AccountProvider, type AccountService, createAccountStore, type AccountStore } from "./account-store";
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
 import { STOPS } from "./engine/engine";
@@ -70,15 +70,25 @@ function Unlocked(props: Shown & { accounts: AccountStore; account: Account; mod
 
 export function Chat(props: Shown) {
   const { device } = props.setup;
+  const tellKeysLeft = ([provider, ...others]: readonly AccountProvider[]) => {
+    if (!provider) return;
+    const [first, second] = [provider, ...others].map((one) => SERVICE_PROVIDERS[one].label);
+    notify(second ? t("signOut.keysLeft", { first, second }) : t("signOut.keyLeft", { provider: first }), "danger", {
+      label: t("signOut.openKeys"),
+      onPress: () => {
+        void props.setup.accounts.openKeys(provider).catch(console.error);
+        // Each has a page of its own.
+        tellKeysLeft(others);
+      },
+    });
+  };
   const accounts = createAccountStore(props.setup.accounts, {
     async forget(account) {
       await Promise.all([device.forget(account), forgetNotes()]);
     },
     clearsAllCopies: device.clearsAllCopies,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
-    onKeyLeft: (provider) => notify(t("signOut.keyLeft", { provider: SERVICE_PROVIDERS[provider].label }), "danger", {
-      label: t("signOut.openKeys"), onPress: () => void props.setup.accounts.openKeys(provider).catch(console.error),
-    }),
+    onKeysLeft: tellKeysLeft,
   });
   const model = signal<string | undefined>(undefined);
   void Storage.getItem(MODEL).catch(() => null).then((saved) => model.set(saved ?? ""));

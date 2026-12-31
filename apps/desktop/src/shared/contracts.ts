@@ -81,18 +81,21 @@ export interface DesktopApi {
   readPdf: ((file: Uint8Array, room: number) => Promise<string>) | undefined;
   /** The chat's own keys, one for each way to pay, which stay on the native side; desktop only. */
   chatSignIn: {
-    /** Takes the key of an account login that was authorized into use, for the requests of this account alone. */
-    finish(login: { id: string; account: string; payer: string; profile: ConfidentialProfileInput; workspaceId?: number; funding?: AccountFunding }): Promise<void>;
+    /** Takes the key of an account login that was authorized into use, for the requests of this account alone.
+        False when the login was cancelled first: then nothing has changed. */
+    finish(login: { id: string; account: string; payer: string; profile: ConfidentialProfileInput; workspaceId?: number; funding?: AccountFunding }): Promise<boolean>;
+    /** Cancels an account login, until its key is in use. A key that was made ends with `endKeys`. */
+    cancel(id: string): Promise<void>;
     /** Those that have a key, and first the one that pays. */
     payers(): Promise<string[]>;
     usePayer(payer: string): Promise<void>;
     /** Not the one that pays. */
     removePayer(payer: string): Promise<void>;
     balance(payer: string): Promise<AccountBalance | null>;
-    /** Ends the given-up keys that no reply can be using, and tells the provider that could not, the first time. */
-    endKeys(): Promise<Exclude<ServiceProvider, "custom"> | null>;
-    /** Tells the provider where a key may still work. */
-    signOut(): Promise<Exclude<ServiceProvider, "custom"> | null>;
+    /** Ends the given-up keys that no reply can be using, and tells the providers that could not, the first time. */
+    endKeys(): Promise<Exclude<ServiceProvider, "custom">[]>;
+    /** Tells the providers where a key may still work. */
+    signOut(): Promise<Exclude<ServiceProvider, "custom">[]>;
   } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;

@@ -762,6 +762,73 @@ test("Phala: a way to pay is chosen on its page, and signing out ends every key"
   await expect.poll(() => answers).toEqual([200, 200]);
 });
 
+test("RedPill: a key that the provider gives again stays in use, and ends once", async ({ page }) => {
+  const [first, second] = [newUser(), newUser()];
+  const given = [];
+  const ended = [];
+  page.on("response", async (response) => {
+    const request = response.request();
+    if (!response.url().endsWith("/redpill/key")) return;
+    if (request.method() === "POST") given.push((await response.json()).api_key);
+    if (request.method() === "DELETE") ended.push(request.headers().authorization.replace("Bearer ", ""));
+  });
+  const switchTo = async (from, to) => {
+    await accountMenu(page, from);
+    await page.getByText("Switch account").click();
+    await page.getByRole("button", { name: "Continue with RedPill" }).click();
+    await agree(page, to);
+  };
+  await setUp(page, first);
+  await switchTo(first, second);
+  await firstChats(page);
+  await switchTo(second, first);
+  await expect(encrypted(page)).toBeVisible();
+  await expect.poll(() => given.length).toBe(3);
+  expect(given[2]).toBe(given[0]);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 1 credits")).toBeVisible();
+  // It was given up with the first account, and is in use again: nothing else of it is left to end.
+  await askToSignOut(page, first);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await expect.poll(() => [...ended].sort()).toEqual([given[0], given[1]].sort());
+});
+
+test("RedPill: a plan that cannot be read is no reason to take the balance", async ({ page }) => {
+  await standIn(page, "**/redpill/balance", (route) => route.fulfill({ status: 503, json: {}, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
+  await signIn(page, newUser("team"));
+  await expect(page.getByRole("button", { name: "Default · Balance" })).toBeVisible();
+  await page.getByRole("button", { name: "Default · Plan" }).click();
+  await firstChats(page);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 1 subscription")).toBeVisible();
+});
+
+test("another tab pays with the new choice and shows it, also while the provider does not answer", async ({ page, context }) => {
+  const user = newUser("team");
+  await setUp(page, user, "Phala", { workspace: "studio", funding: "subscription" });
+  await paidBy(page, user, "Studio");
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, user, { workspace: "workspace", funding: "credits" });
+  await expect(encrypted(page)).toBeVisible();
+  const tab = await context.newPage();
+  await tab.goto("/");
+  await expect(encrypted(tab)).toBeVisible();
+  await standIn(tab, "**/phala/self", () => {});
+
+  await paidBy(page, user, "Workspace");
+  await page.getByRole("radio", { name: /^Studio, / }).click();
+  await page.getByRole("button", { name: "Remove: Workspace, Balance" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("radio")).toHaveCount(1);
+
+  await paidBy(tab, user, "Studio");
+  await expect(tab.getByRole("radio")).toHaveCount(1);
+  await closeSheet(tab);
+  await send(tab, "Who pays?");
+  await expect(tab.getByText("You said: studio subscription")).toBeVisible();
+});
+
 test("a key that the provider does not delete is told, with the way to its keys page, and the user is out", async ({ page }) => {
   const user = newUser();
   await setUp(page, user, "Phala");

@@ -57,8 +57,11 @@ export interface AccountService {
   restore(): Promise<Account | undefined>;
   /** Ends a sign-in for which the page went away. */
   comeBack?(choose: ChoosePayer): Promise<Account | undefined>;
-  /** Signs in in the browser. Another person than before is a change of account, also while adding. */
+  /** Signs in in the browser. Another person than before is a change of account, also while adding.
+      An account comes back exactly when the new sign-in is in use, also after an abort that came too late. */
   signIn(provider: AccountProvider, signal: AbortSignal, choose: ChoosePayer, adding?: Adding): Promise<Account | undefined>;
+  /** Calls back when another tab changed the sign-in, with what it is now. Returns how to end it. */
+  onChange?(notice: (account: Account | undefined) => void): () => void;
   /** Absent where an account has one way to pay. */
   payers?: {
     /** From the next message on. */
@@ -67,12 +70,12 @@ export interface AccountService {
     remove(id: string): Promise<Account>;
     /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is tried again
         with the next start, and its provider comes back the first time. */
-    end(): Promise<AccountProvider | undefined>;
+    end(): Promise<readonly AccountProvider[]>;
     /** Asks the provider what is left. */
     refresh(): Promise<Account | undefined>;
   };
-  /** Forgets the sign-in here, then ends it at the provider: that comes back if a key may still work there. */
-  signOut(): Promise<AccountProvider | undefined>;
+  /** Forgets the sign-in here, then ends it at the providers: those come back where a key may still work. */
+  signOut(): Promise<readonly AccountProvider[]>;
   /** Another tab signed out: forgets it here too, and nothing else. */
   leave?(): void;
   /** Opens the provider's page for adding credit. */
@@ -92,8 +95,8 @@ export interface AccountDevice {
   clearsAllCopies?: boolean;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
-  /** The provider could not delete a key that this device gave up. */
-  onKeyLeft?(provider: AccountProvider): void;
+  /** These could not delete a key that this device gave up. There is at least one. */
+  onKeysLeft?(providers: readonly AccountProvider[]): void;
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;
@@ -113,6 +116,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     service.leave?.();
     account.set(undefined);
   }) ?? (() => {}));
+  cleanup(service.onChange?.((next) => { if (!leaving()) account.set(next); }) ?? (() => {}));
 
   /** The question which way to pay to add, and how to answer it. */
   const choosing = signal<{ options: readonly PayerPlace[]; answer: (id?: string) => void } | undefined>(undefined);
@@ -126,7 +130,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
 
   const endKeys = async () => {
     const left = await service.payers?.end().catch((failure) => { console.error(failure); return undefined; });
-    if (left) device.onKeyLeft?.(left);
+    if (left?.length) device.onKeysLeft?.(left);
   };
   let ending: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(ending));
@@ -172,11 +176,9 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       waiting.set(provider);
       try {
         const next = await service.signIn(provider, signal, choose, adding);
-        if (signal.aborted) return false;
-        waiting.set(undefined);
+        if (!signal.aborted) waiting.set(undefined);
         if (!next) return false;
         account.set(next);
-        gaveUpKeys();
         void refresh();
         return true;
       } catch {
@@ -185,6 +187,9 @@ export function createAccountStore(service: AccountService, device: AccountDevic
           error.set("signIn.failed");
         }
         return false;
+      } finally {
+        // A key that was made for nothing is one too.
+        gaveUpKeys();
       }
     },
 
@@ -200,11 +205,12 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     async signOut() {
       const left = account();
       if (!left || leaving()) return;
+      cancel();
       // Takes the chats off the page first, so that nothing is written meanwhile.
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
       const kept = await device.forget(left.id).then(() => false, failed);
-      const signedIn = await service.signOut().then((provider) => { if (provider) device.onKeyLeft?.(provider); return false; }, failed);
+      const signedIn = await service.signOut().then((providers) => { if (providers.length) device.onKeysLeft?.(providers); return false; }, failed);
       batch(() => {
         account.set(undefined);
         leaving.set(false);

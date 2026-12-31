@@ -527,9 +527,8 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
             #[cfg(any(windows, target_os = "macos"))]
             update::install_at_quit(host.0).await;
         }
-        "chat_sign_in" => {
-            chat::finish_login(&client, &params).await?;
-        }
+        "chat_sign_in" => return Ok(json!(chat::finish_login(&client, &params).await?)),
+        "chat_cancel_sign_in" => chat::cancel_login(&client, &params).await?,
         "chat_payers" => return Ok(json!(chat::payers().await?)),
         "chat_use_payer" => chat::use_payer(&params).await?,
         "chat_remove_payer" => chat::remove_payer(&params).await?,

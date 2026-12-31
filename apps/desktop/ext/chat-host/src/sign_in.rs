@@ -46,7 +46,8 @@ struct Dropped {
 }
 
 /// The account, as the app names it, with a key for each way to pay that the user approved.
-#[derive(Clone, Serialize, Deserialize)]
+/// It has no name while nobody is signed in and keys are left to be ended.
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Kept {
     account: String,
     held: Vec<Held>,
@@ -59,6 +60,11 @@ impl Kept {
     fn of(&self, payer: &str) -> Option<&Credential> {
         let held = self.held.iter().find(|held| held.payer == payer);
         held.map(|held| &held.credential)
+    }
+
+    fn holds(&self, key: &Credential) -> bool {
+        let mut held = self.held.iter();
+        held.any(|held| *held.credential.token == *key.token)
     }
 
     /// The one that pays now may do so for a reply on its way.
@@ -136,9 +142,17 @@ fn sign_in() -> Result<Kept, SignIn> {
 }
 
 /// Without a key store it stays until the app ends.
-fn keep(next: Kept) -> Result<(), String> {
-    let kept = serde_json::to_string(&next).map_err(|error| error.to_string())?;
+fn keep(mut next: Kept) -> Result<(), String> {
+    // A provider can give a key again. In use it is not given up any more.
+    let dropped = std::mem::take(&mut next.dropped).into_iter();
+    next.dropped = dropped.filter(|one| !next.holds(&one.credential)).collect();
+    save(&next)?;
     hold(Some(next));
+    Ok(())
+}
+
+fn save(kept: &Kept) -> Result<(), String> {
+    let kept = serde_json::to_string(kept).map_err(|error| error.to_string())?;
     let Some(values) = values()? else {
         return Ok(());
     };
@@ -154,6 +168,15 @@ fn keep(next: Kept) -> Result<(), String> {
     Ok(())
 }
 
+/// The sign-in now, or none, to be changed. Its keys cannot be ended without being read.
+fn sign_in_or_none() -> Result<Kept, String> {
+    match sign_in() {
+        Ok(kept) => Ok(kept),
+        Err(SignIn::Locked) => Err("The sign-in before cannot be read now.".to_owned()),
+        Err(_) => Ok(Kept::default()),
+    }
+}
+
 fn change(make: impl FnOnce(&mut Kept) -> Result<(), String>) -> Result<(), String> {
     let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut kept = sign_in().map_err(|_| "The sign-in cannot be read now.")?;
@@ -165,17 +188,7 @@ fn change(make: impl FnOnce(&mut Kept) -> Result<(), String>) -> Result<(), Stri
 /// account keeps the keys of its other ways to pay.
 pub fn keep_sign_in(account: String, payer: String, credential: Credential) -> Result<(), String> {
     let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = match sign_in() {
-        Ok(kept) => kept,
-        // Its keys cannot be ended at the provider without being read.
-        Err(SignIn::Locked) => return Err("The sign-in before cannot be read now.".to_owned()),
-        Err(_) => Kept {
-            account: account.clone(),
-            held: Vec::new(),
-            paying: String::new(),
-            dropped: Vec::new(),
-        },
-    };
+    let mut kept = sign_in_or_none()?;
     let same = kept.account == account;
     kept.retain(|held| same && held.payer != payer);
     kept.account = account;
@@ -186,6 +199,30 @@ pub fn keep_sign_in(account: String, payer: String, credential: Credential) -> R
         until: 0,
     });
     keep(kept)
+}
+
+/// Gives up a key that was made and is not taken into use, unless it was here before.
+pub fn give_up_key(credential: Credential) -> Result<(), String> {
+    let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = sign_in_or_none()?;
+    let mut dropped = kept.dropped.iter();
+    if kept.holds(&credential) || dropped.any(|one| *one.credential.token == *credential.token) {
+        return Ok(());
+    }
+    kept.dropped.push(Dropped {
+        credential,
+        after: 0,
+        told: false,
+    });
+    let saved = save(&kept);
+    // To be ended it does not need to be saved.
+    hold(Some(kept));
+    saved
+}
+
+/// Whether a key is in use here.
+pub fn holds_key(key: &Credential) -> Result<bool, String> {
+    Ok(sign_in_or_none()?.holds(key))
 }
 
 /// The ways to pay that have a key here, and first the one that pays.
@@ -339,11 +376,59 @@ mod tests {
         assert_eq!(tokens(keys_to_end()), ["fourth"]);
         key_ended(&credential("fourth"), true).unwrap();
 
+        // RedPill gives the same key again as long as it works. It is in use, and nothing ends it.
+        add("one", "plan", "first");
+        change(|kept| {
+            kept.dropped.iter_mut().for_each(|one| one.after = 0);
+            Ok(())
+        })
+        .unwrap();
+        assert!(keys_to_end().is_empty());
+        // Also when it was given up before, for the balance or for another person.
+        add("one", "balance", "fifth");
+        use_payer("plan".to_owned()).unwrap();
+        remove_payer("balance").unwrap();
+        add("one", "balance", "fifth");
+        use_payer("plan".to_owned()).unwrap();
+        change(|kept| {
+            kept.held.iter_mut().for_each(|held| held.until = 0);
+            kept.dropped.iter_mut().for_each(|one| one.after = 0);
+            Ok(())
+        })
+        .unwrap();
+        assert!(keys_to_end().is_empty());
+        // Two ways to pay that have one key: it stays as long as one of them does.
+        add("one", "studio", "fifth");
+        use_payer("plan".to_owned()).unwrap();
+        remove_payer("studio").unwrap();
+        change(|kept| {
+            kept.dropped.iter_mut().for_each(|one| one.after = 0);
+            Ok(())
+        })
+        .unwrap();
+        assert!(keys_to_end().is_empty());
+        assert_eq!(payer_credential("balance").unwrap().token.as_str(), "fifth");
+        // One that was made for nothing ends at once, but not one that is in use.
+        give_up_key(credential("first")).unwrap();
+        give_up_key(credential("sixth")).unwrap();
+        assert_eq!(tokens(keys_to_end()), ["sixth"]);
+        key_ended(&credential("sixth"), true).unwrap();
+        remove_payer("balance").unwrap();
+        key_ended(&credential("fifth"), true).unwrap();
+
         // The page of the first account is still there for a moment.
         add("two", "plan", "third");
         assert_eq!(token("one"), None);
         assert_eq!(token("two").as_deref(), Some("third"));
         assert_eq!(tokens(forget_sign_in().unwrap()), ["third", "first"]);
         assert_eq!(token("two"), None);
+
+        // What could not be saved is not in use.
+        add("one", "plan", "first");
+        crate::keep_values_with(|| Err("The disk is full.".to_owned()));
+        let before = token("one");
+        let kept = keep_sign_in("one".to_owned(), "plan".to_owned(), credential("seventh"));
+        assert!(kept.is_err());
+        assert_eq!(token("one"), before);
     }
 }

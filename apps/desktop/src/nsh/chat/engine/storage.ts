@@ -53,6 +53,12 @@ export class RevisionConflict extends Error {
   }
 }
 
+export interface HeadNews {
+  changes: HeadChange[];
+  /** With these the list is as the service had it. Otherwise they are only what was done on this device. */
+  heard: boolean;
+}
+
 /**
  * Where one account's chats and settings are kept between sessions. The data is
  * what the user wrote, so an implementation that keeps it anywhere but in
@@ -63,10 +69,12 @@ export interface ChatStorage {
   heads(here?: boolean): Promise<ChatHead[]>;
   /**
    * Waits for a change of any head, whoever made it, and tells how each is now.
-   * Returns none when nothing changed for a while. Storage that only this app
-   * writes does not have it.
+   * Returns none when nothing changed for a while, and the first time as soon as
+   * the service was heard. Storage that only this app writes does not have it.
    */
-  changes?(): Promise<HeadChange[]>;
+  changes?(): Promise<HeadNews>;
+  /** Brings the list here to what the service has. Rejects when that cannot be asked, where `heads` would do with what is here. */
+  sync?(): Promise<void>;
   /** Sends what was deleted or restored without a connection. `changes` does too, but one that waits already would do it late. */
   deliver?(): Promise<void>;
   /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. */

@@ -1143,34 +1143,55 @@ for (const width of [360, 1280]) {
   });
 }
 
-test("a memory that a reply adds while the list is being edited is still there after saving", async ({ page }) => {
+test("what is remembered is a list: entries are added, changed, deleted and brought back, beside what a reply adds", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   const openSettings = async () => {
     await page.getByRole("button", { name: /^Account: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
+    await page.getByRole("tab", { name: "Chat", exact: true }).click();
   };
-  const openList = () => page.getByRole("button", { name: "Open: What is remembered" }).click();
-  const list = page.getByRole("textbox", { name: "What is remembered" });
+  const sheet = page.getByRole("dialog", { name: "What is remembered" });
+  const entries = () => sheet.getByRole("button", { name: /^Edit: / }).evaluateAll((all) => all.map((button) => button.getAttribute("aria-label").slice(6)));
   await openSettings();
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
   await page.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
   await page.keyboard.press("Enter");
   await openSettings();
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await openList();
-  await expect(list).toHaveValue("");
-  await list.fill("Has a dog.");
-  // Below the reply, behind the sheet.
-  await expect(page.getByText("Remembered: Lives in Lisbon.")).toBeAttached({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  // The sheet that closes is there for a moment more, with what was written in it.
-  await expect(list).toHaveCount(0);
-  await openList();
-  await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
+  await page.getByRole("button", { name: "Open: What is remembered" }).click();
+  const field = sheet.getByRole("textbox", { name: "Add to the list" });
+  await field.fill("Has a  dog.");
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  // The reply adds its own meanwhile.
+  await expect.poll(entries, { timeout: 30_000 }).toEqual(["Lives in Lisbon.", "Has a dog."]);
+  await field.fill("Has a dog.");
+  await expect(sheet.getByRole("alert")).toHaveText("This is already in the list.");
+  await expect(sheet.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+  await field.fill("");
+  await expectAccessible(page, "what is remembered");
+
+  await sheet.getByRole("button", { name: "Edit: Has a dog." }).click();
+  const entry = sheet.getByRole("textbox", { name: "Edit: Has a dog." });
+  await expect(entry).toBeFocused();
+  await entry.fill("Has two dogs.");
+  await sheet.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(entries).toEqual(["Lives in Lisbon.", "Has two dogs."]);
+  await expect(sheet.getByRole("button", { name: "Edit: Has two dogs." })).toBeFocused();
+
+  await sheet.getByRole("button", { name: "Delete: Lives in Lisbon." }).click();
+  await expect.poll(entries).toEqual(["Has two dogs."]);
+  await sheet.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(entries).toEqual(["Lives in Lisbon.", "Has two dogs."]);
+
+  // Written, but not added yet.
+  await field.fill("Likes tea.");
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole("button", { name: "Open: What is remembered" }).click();
+  await expect.poll(entries).toEqual(["Likes tea.", "Lives in Lisbon.", "Has two dogs."]);
 });
 
 test("the message box keeps its size while somebody dictates, and the keys discard, stop and send", async ({ page }) => {

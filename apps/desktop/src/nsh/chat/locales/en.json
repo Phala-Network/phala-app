@@ -75,7 +75,7 @@
   "signOut.saveCode": "Save recovery code",
   "signOut.endLinks.one": "Turn off 1 shared link",
   "signOut.endLinks.other": "Turn off %{count} shared links",
-  "signOut.linksStay": "If you leave them on, anyone who has the link can open it until it expires.",
+  "signOut.linksStay": "Without this, anyone who has a link can open it until it expires.",
   "signOut.all.one": "Also sign out of 1 other account on this device",
   "signOut.all.other": "Also sign out of %{count} other accounts on this device",
   "signOut.allStay": "The chats there stay on this device, encrypted, and so do the keys to them.",

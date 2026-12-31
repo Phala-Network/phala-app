@@ -1,4 +1,4 @@
-import { signal, Text, View, type JSX } from "nsh";
+import { computed, effect, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import type { ModelKind, ModelSummary } from "../shared/contracts";
 import { state } from "./session";
@@ -11,6 +11,9 @@ import { countText, t } from "./i18n";
 
 type Filter = ModelKind | "all";
 
+/** About a screen of rows. */
+const ROWS_AT_ONCE = 15;
+
 /** The verified catalog by kind, with search, prices and each model's details. */
 export function Models(): JSX.Element {
   const selected = signal<Filter>("all");
@@ -20,11 +23,24 @@ export function Models(): JSX.Element {
   const models = () => state().catalog?.models ?? [];
   const kinds = () => MODEL_KINDS.filter((kind) => models().some((model) => model.kind === kind.value));
   const filter = (): Filter => kinds().some((kind) => kind.value === selected()) ? selected() : "all";
-  const shown = () => models().filter((model) => (filter() === "all" || model.kind === filter()) && modelMatches(model, search()));
   // One table per kind, in the tabs' order, so a column's prices share a unit.
-  const sections = () => kinds().flatMap((kind) => {
-    const listed = shown().filter((model) => model.kind === kind.value);
-    return listed.length ? [{ kind, models: listed, columns: modelColumns(kind.value, listed) }] : [];
+  const sections = computed(() => kinds().map((kind) => {
+    const listed = models().filter((model) => model.kind === kind.value);
+    return { kind, models: listed, columns: modelColumns(kind.value, listed) };
+  }));
+  const shown = computed(() => new Set(models().filter((model) => (filter() === "all" || model.kind === filter()) && modelMatches(model, search())).map(({ id }) => id)));
+  const shownIn = (section: { models: ModelSummary[] }) => section.models.filter(({ id }) => shown().has(id)).length;
+  // The page answers while a long catalog is drawn: some rows in each frame, those asked for first.
+  // Every row then stays, and the filter only hides it, so that the browser finds all of them.
+  const drawn = signal<ReadonlySet<string>>(new Set());
+  effect(() => {
+    const waiting = sections().flatMap((section) => section.models).filter(({ id }) => !drawn().has(id));
+    if (!waiting.length) return;
+    const next = [...waiting.filter(({ id }) => shown().has(id)), ...waiting.filter(({ id }) => !shown().has(id))].slice(0, ROWS_AT_ONCE);
+    const draw = () => drawn.set(new Set([...drawn(), ...next.map(({ id }) => id)]));
+    if (!drawn().size) return draw();
+    const frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
   });
   const description = () => state().catalog
     ? `${countText("models.count", models().length)} · ${state().status === "verified" ? t("models.verifiedService") : t("models.lastCatalog")}`
@@ -58,25 +74,26 @@ export function Models(): JSX.Element {
           </View>
         </If>
         <If when={models().length > 0} else={<Empty text={t("models.empty")} />}>
-          <If when={shown().length > 0} else={<Empty text={t("models.noMatch")}><Button label={t("models.clearSearch")} onPress={() => search.set("")} /></Empty>}>
-            <View class="gap-5">
-              <Each of={sections()} key={(section) => section.kind.value}>
-                {(section) => (
-                  <View class="gap-1">
-                    <If when={filter() === "all"}>
-                      <View class="flex-row items-center gap-1.5 px-2 pb-1">
-                        <Icon source={section().kind.icon} size={14} muted />
-                        <Text role="header" class="text-sm font-medium text-foreground">{t(section().kind.label)}</Text>
-                        <Text class="text-sm text-muted-foreground">{formatCount(section().models.length)}</Text>
-                      </View>
-                    </If>
-                    <ModelTable label={t(section().kind.label)} models={section().models} columns={section().columns}
-                      isCopied={isCopied} onCopy={(id) => void copy(id)} onOpen={details.set} />
-                  </View>
-                )}
-              </Each>
-            </View>
+          <If when={shown().size === 0}>
+            <Empty text={t("models.noMatch")}><Button label={t("models.clearSearch")} onPress={() => search.set("")} /></Empty>
           </If>
+          <View class="gap-5" classList={{ hidden: shown().size === 0 }}>
+            <Each of={sections()} key={(section) => section.kind.value}>
+              {(section) => (
+                <View class="gap-1" classList={{ hidden: shownIn(section()) === 0 }}>
+                  <If when={filter() === "all"}>
+                    <View class="flex-row items-center gap-1.5 px-2 pb-1">
+                      <Icon source={section().kind.icon} size={14} muted />
+                      <Text role="header" class="text-sm font-medium text-foreground">{t(section().kind.label)}</Text>
+                      <Text class="text-sm text-muted-foreground">{formatCount(shownIn(section()))}</Text>
+                    </View>
+                  </If>
+                  <ModelTable label={t(section().kind.label)} models={section().models.filter(({ id }) => drawn().has(id))} isShown={(id) => shown().has(id)} columns={section().columns}
+                    isCopied={isCopied} onCopy={(id) => void copy(id)} onOpen={details.set} />
+                </View>
+              )}
+            </Each>
+          </View>
         </If>
       </Card>
       <If when={details()}>

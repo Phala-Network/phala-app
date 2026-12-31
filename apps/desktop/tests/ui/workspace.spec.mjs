@@ -325,6 +325,32 @@ test("changing pages resets scroll and keeps every model filter reachable on a p
   await expect(page).toHaveURL("https://pap.test/settings");
 });
 
+test("a long catalog is drawn whole, and what a search leaves out is neither found nor focused", async ({ page }) => {
+  const models = Array.from({ length: 100 }, (_, at) => ({
+    id: `example/model-${at}`, name: `Model ${at}`, kind: at % 2 ? "chat" : "image", isTee: false, uncensored: false,
+    inputModalities: ["text"], outputModalities: ["text"], capabilities: [], supportedEndpoints: [],
+  }));
+  await serveApp(page, { catalog: { revision: "one", fetchedAt: 1, models, removed: [] } });
+  await page.setViewportSize({ width: 1052, height: 844 });
+  await page.goto("https://pap.test/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const rows = page.getByRole("row").filter({ hasText: "example/" });
+  const find = (text) => page.evaluate((text) => { getSelection().removeAllRanges(); return window.find(text); }, text);
+  await expect(rows).toHaveCount(100);
+  expect(await find("example/model-98")).toBe(true);
+  const search = page.getByRole("textbox", { name: "Search models" });
+  await search.fill("model 97");
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByRole("table")).toHaveCount(1);
+  expect(await find("example/model-98")).toBe(false);
+  await search.press("Tab");
+  await expect(page.getByRole("button", { name: "Model 97. View details" })).toBeFocused();
+  await search.fill("nothing");
+  await expect(page.getByRole("table")).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(rows).toHaveCount(100);
+});
+
 test("long model names keep badges together and leave the ID and price columns aligned", async ({ page }) => {
   const models = [
     ["phala/deepseek-v4.1-flash-1214-uncensored", "Phala: DeepSeek V4.1 Flash 1214 Uncensored"],

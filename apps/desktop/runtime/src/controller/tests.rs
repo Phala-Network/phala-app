@@ -320,6 +320,49 @@ fn completed_authorization_is_staged_until_explicit_save_and_bound_to_its_provid
     });
 }
 
+/// Every sign-in makes a new key of Phala, and only this app knows it.
+#[test]
+fn a_cancelled_sign_in_hands_over_its_key_unless_a_profile_uses_it() {
+    use crate::account_login::PendingLogin;
+    use desktop_core::account::LoginPresentation;
+    use desktop_core::contracts::ServiceProvider;
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(&executor, directory.path());
+    executor.block_on(async {
+        let login = || {
+            let profile = ConfidentialProfileInput {
+                id: "profile-test".into(),
+                name: "Phala".into(),
+                provider: ServiceProvider::Phala,
+                remote_url: String::new(),
+            };
+            let presentation = LoginPresentation {
+                id: "login-test".into(),
+                url: String::new(),
+                user_code: None,
+            };
+            // The account could not be read after the key was made.
+            let worker = tokio::spawn(async { Err("No account.".into()) });
+            let pending = PendingLogin::new(presentation, profile, worker);
+            pending.making.key.set("new-secret".into()).unwrap();
+            Some(pending)
+        };
+        let mut slot = login();
+        let given_up = runtime.give_up(&mut slot).await.unwrap().unwrap();
+        assert!(slot.is_none());
+        assert_eq!(
+            given_up.unused_key().await,
+            Some((ServiceProvider::Phala, "new-secret".into()))
+        );
+
+        let mut slot = login();
+        slot.as_mut().unwrap().mark_saved();
+        let given_up = runtime.give_up(&mut slot).await.unwrap().unwrap();
+        assert_eq!(given_up.unused_key().await, None);
+    });
+}
+
 #[test]
 fn offline_removal_queues_cleanup_and_uncommitted_retirement_preserves_active_key() {
     use desktop_core::contracts::{ProfileAuth, ServiceProvider};
@@ -379,7 +422,7 @@ fn offline_removal_queues_cleanup_and_uncommitted_retirement_preserves_active_ke
     );
 
     // Nor does the chat end it for the profile.
-    let ended = runtime.end_chat_key(ServiceProvider::Redpill, "old-secret");
+    let ended = runtime.end_key(ServiceProvider::Redpill, "old-secret");
     executor.block_on(ended).unwrap();
     let snapshot = runtime.settings.snapshot().unwrap();
     assert!(snapshot.holds_key("old-secret") && !snapshot.holds_key("another"));

@@ -198,8 +198,8 @@ impl Drop for LoginState {
 
 /// What is known of a sign-in of Phala while it goes on: what comes after the key can fail.
 #[derive(Clone, Default)]
-struct Making {
-    key: Arc<OnceLock<String>>,
+pub(crate) struct Making {
+    pub(crate) key: Arc<OnceLock<String>>,
     /// Asks no more. A request on its way still gets its answer, which can be the key.
     stop: CancellationToken,
 }
@@ -210,7 +210,7 @@ pub(crate) struct PendingLogin {
     state: LoginState,
     deadline: Instant,
     saved: bool,
-    making: Making,
+    pub(crate) making: Making,
 }
 
 impl PendingLogin {
@@ -342,7 +342,7 @@ impl PendingLogin {
     /// for `credential`.
     pub async fn unused_key(mut self) -> Option<(ServiceProvider, String)> {
         let provider = self.profile.provider;
-        if provider != ServiceProvider::Phala {
+        if self.saved || provider != ServiceProvider::Phala {
             return None;
         }
         self.making.stop.cancel();

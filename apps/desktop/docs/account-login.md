@@ -46,12 +46,14 @@ required. The API rechecks workspace access during issuance.
 ## Stable credentials and saving
 
 Phala uses ordinary inference keys. Each authorization creates a new key named
-with its `client_id`. There is no activation, remote cancellation, automatic key
-expiry or installation binding. Cancelling login, replacing a key or removing a
-profile only discards local credentials; unused keys must be managed in the Phala
-dashboard. The keys of the chat are different: the runtime
-ends them with `POST /oauth/revoke` and then checks that `/private_ai/self` refuses
-them, because an older server gives the same answer without ending them. New keys do not inherit the previous key's budget.
+with its `client_id`. There is no activation, automatic key expiry or
+installation binding. Cancelling a login, or starting it again, ends the key that
+was made for it, once and in the background; replacing the key of a profile or
+removing one only discards the local credential, and such a key must be managed in
+the Phala dashboard. The keys of the chat are ended too, and tried again after a
+failure. The runtime ends a key with `POST /oauth/revoke` and then checks that
+`/private_ai/self` refuses it, because an older server gives the same answer
+without ending it. New keys do not inherit the previous key's budget.
 
 RedPill device profiles derive an installation UUID from the local installation
 (the owner-only `installation-id` file, written once and atomically) and

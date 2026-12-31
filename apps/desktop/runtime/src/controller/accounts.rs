@@ -26,10 +26,37 @@ impl DesktopRuntime {
             .map_err(|_| "Account sign-in is no longer active.".into())
     }
 
-    pub(super) async fn cancel_pending(&self, pending: &mut PendingLogin) -> Result<(), Error> {
+    /// Takes the sign-in out of the slot. Its caller has to end the key that was made for it.
+    pub(super) async fn give_up(
+        &self,
+        slot: &mut Option<PendingLogin>,
+    ) -> Result<Option<PendingLogin>, Error> {
+        let Some(pending) = slot.as_mut() else {
+            return Ok(None);
+        };
         let key = self.load_profile_key(pending.profile_id())?;
         pending.protect_saved_key(key.as_deref()).await;
-        pending.cancel().await
+        pending.cancel().await?;
+        Ok(slot.take())
+    }
+
+    async fn cancel_pending(
+        self: &Arc<Self>,
+        slot: &mut Option<PendingLogin>,
+    ) -> Result<(), Error> {
+        let Some(pending) = self.give_up(slot).await? else {
+            return Ok(());
+        };
+        let runtime = self.clone();
+        // Its key may still be on the way. Nobody waits for that.
+        tokio::spawn(async move {
+            if let Some((provider, key)) = pending.unused_key().await {
+                if runtime.end_key(provider, &key).await.is_err() {
+                    tracing::warn!("The key of a cancelled sign-in could not be ended");
+                }
+            }
+        });
+        Ok(())
     }
 
     pub async fn begin_account_login(
@@ -41,15 +68,15 @@ impl DesktopRuntime {
                 "Account: An account operation is in progress. Finish it before signing in again.",
             )
         })?;
-        if let Some(pending) = slot.as_mut() {
-            if pending.is_active() && pending.profile_id() != profile.id {
-                return Err(Error::account(
-                    "Account: Another sign-in is open. Finish or cancel it in the other window.",
-                ));
-            }
-            self.cancel_pending(pending).await?;
+        if slot
+            .as_ref()
+            .is_some_and(|pending| pending.is_active() && pending.profile_id() != profile.id)
+        {
+            return Err(Error::account(
+                "Account: Another sign-in is open. Finish or cancel it in the other window.",
+            ));
         }
-        *slot = None;
+        self.cancel_pending(&mut slot).await?;
         let pending = crate::account_login::begin(profile).await?;
         let presentation = pending.presentation.clone();
         *slot = Some(pending);
@@ -206,7 +233,8 @@ impl DesktopRuntime {
         pending.unused_key().await
     }
 
-    pub async fn end_chat_key(&self, provider: ServiceProvider, key: &str) -> Result<(), Error> {
+    /// Ends a key at its provider, unless a profile uses it.
+    pub async fn end_key(&self, provider: ServiceProvider, key: &str) -> Result<(), Error> {
         let snapshot = self.settings.cleanup_snapshot()?;
         let snapshot = snapshot.ok_or("The profiles cannot be read now.")?;
         if snapshot.holds_key(key) {
@@ -289,14 +317,13 @@ impl DesktopRuntime {
         }
     }
 
-    pub async fn cancel_account_login(&self, id: String) -> Result<(), Error> {
+    pub async fn cancel_account_login(self: &Arc<Self>, id: String) -> Result<(), Error> {
         let mut slot = self.account_login.lock().await;
-        if let Some(pending) = slot
-            .as_mut()
-            .filter(|pending| pending.presentation.id == id)
+        if slot
+            .as_ref()
+            .is_some_and(|pending| pending.presentation.id == id)
         {
-            self.cancel_pending(pending).await?;
-            *slot = None;
+            self.cancel_pending(&mut slot).await?;
         }
         Ok(())
     }

@@ -81,7 +81,7 @@ pub(crate) async fn dispatch(
             crate::account_login::account_balance(&provider, &key).await,
         ),
         Command::EndChatKey { provider, key } => {
-            respond::<rpc::EndChatKey, _>(runtime.end_chat_key(provider, &key).await)
+            respond::<rpc::EndChatKey, _>(runtime.end_key(provider, &key).await)
         }
         Command::ActivateProfile { profile_id } => {
             respond_state::<rpc::ActivateProfile, _>(runtime.activate_profile(profile_id))

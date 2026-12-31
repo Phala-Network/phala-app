@@ -221,6 +221,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               ref={input}
               autoFocus={platform.desktop || Boolean(props.editing)}
               label={t("composer.message")}
+              placeholder={props.editing || store.messages().length || store.selected().body ? undefined : t("composer.askAnything")}
               testID="composer"
               maxLines={cramped() ? 1 : 7}
               value={text()}

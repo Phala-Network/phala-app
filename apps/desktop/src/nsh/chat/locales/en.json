@@ -402,6 +402,7 @@
   "auto.confirm": "Delete old chats",
   "auto.failed": "The time could not be set for every chat. Check your connection and try again.",
   "composer.message": "Message",
+  "composer.askAnything": "Ask anything",
   "composer.editing": "Editing a message. The earlier version stays.",
   "composer.cancelEditing": "Cancel editing",
   "composer.attach": "Add",

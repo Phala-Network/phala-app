@@ -402,6 +402,7 @@
   "auto.confirm": "删除旧聊天",
   "auto.failed": "未能为所有聊天设置时间。请检查网络连接后重试。",
   "composer.message": "输入消息",
+  "composer.askAnything": "有问题，尽管问",
   "composer.editing": "正在编辑消息，原版本会保留。",
   "composer.cancelEditing": "取消编辑",
   "composer.attach": "添加",

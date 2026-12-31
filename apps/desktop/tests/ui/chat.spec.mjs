@@ -58,6 +58,17 @@ test("a source number says its page and address to the pointer and the keyboard,
   expect(elsewhere).toEqual([]);
 });
 
+test("an empty message field invites to ask in a new chat, and is called the same in every chat", async ({ page }) => {
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(message).toHaveAttribute("placeholder", "Ask anything");
+  await message.fill("What is new?");
+  await message.press("Enter");
+  await expect(message).toHaveAttribute("placeholder", "Message");
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect(message).toHaveAttribute("placeholder", "Ask anything");
+});
+
 test("tabs opened at the same moment on a first visit all show the sample chats", async ({ context }) => {
   const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
   await Promise.all(tabs.map(route));

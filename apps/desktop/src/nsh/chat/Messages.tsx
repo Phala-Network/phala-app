@@ -1,6 +1,6 @@
 import { type ClipboardItem, computed, type InputRef, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -212,7 +212,7 @@ function EditedMessage(props: { ref: (input: InputRef) => void; message: UserMes
     props.actions.sendEdited(props.message, edited);
   };
   return (
-    <View class="w-full gap-1 rounded-2xl border border-input bg-card p-1.5 shadow-xs">
+    <View class={`w-full gap-1 rounded-(--radius-composer) ${WRITING} p-1.5`}>
       <MessageInput ref={props.ref} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
       <If when={unreadable()}><Text role="alert" class="px-3 text-xs leading-4 text-destructive">{t("composer.textOnly")}</Text></If>
       <View class="flex-row justify-end gap-2">

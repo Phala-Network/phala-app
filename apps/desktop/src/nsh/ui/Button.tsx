@@ -20,7 +20,7 @@ const VARIANT: Record<ButtonVariant, string> = {
   danger: "bg-destructive/10 hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
   outline: "border-control-border bg-control hover:bg-control-hover active:bg-accent-active shadow-xs shadow-shadow-control",
   link: "",
-  ghost: "hover:bg-muted dark:hover:bg-muted/50 active:bg-accent-active",
+  ghost: "hover:bg-muted active:bg-accent-active",
 };
 
 const LABEL: Record<ButtonVariant, string> = {

@@ -1,7 +1,7 @@
 import { announce, cleanup, keyboardFrame, platform, Scroll, signal, Storage, Text, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { DictationBar } from "./DictationBar";
@@ -193,7 +193,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} onDone={refocus} />
         <Queue store={store} />
       </If>
-      <View ref={(view: ViewRef) => box.set(view)} class="gap-1 rounded-(--radius-composer) border border-input bg-card" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
+      <View ref={(view: ViewRef) => box.set(view)} class={`gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>

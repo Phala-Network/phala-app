@@ -4,8 +4,8 @@ import { ModelTable } from "./pages/ModelTable";
 import { modelColumns } from "./pages/models";
 import { Window } from "nsh/desktop";
 import {
-  Badge, BrandMark, Button, Card, CardHeader, Detail, Divider, Empty, Field, IconButton, icons, Label,
-  Muted, providerMark, Section, Segmented, Select, Sheet, StateLabel, Stat, Switch, Value,
+  BrandMark, Button, Card, CardHeader, Detail, Divider, Empty, Field, IconButton, icons, Label,
+  Muted, providerMark, Section, Segmented, Select, Sheet, StateLabel, Stat, Switch, Value, TeeMark,
 } from "./ui";
 
 const example: ModelSummary = {
@@ -70,7 +70,7 @@ function Preview() {
           </View>
         </Card>
         <Card>
-          <CardHeader title="Status" adornment={<Badge text="TEE" />} />
+          <CardHeader title="Status" adornment={<TeeMark />} />
           <View class="flex-row flex-wrap gap-2">
             <StateLabel tone="success" text="Protected" />
             <StateLabel tone="neutral" text="Inactive" />

@@ -62,8 +62,8 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
   );
 }
 
-/** The field that opens a list, as high and as white as the fields beside it. */
-export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-card px-3 hover:bg-control-hover`;
+/** The field that opens a list, as high and in the colour of the fields beside it. */
+export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-field px-3 hover:bg-control-hover`;
 
 /** The list of a select, which looks as a `Menu` does: a popup at its field, or a sheet from the bottom on phones. */
 export const PICKER_LIST = {

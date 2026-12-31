@@ -20,8 +20,9 @@ export interface Reading {
 export interface ComposerDraft {
   text: string;
   attachments: readonly Attachment[];
-  /** They do not hold up the message: what is read after it was sent waits for the next one. */
   reading: readonly Reading[];
+  /** The chat it was sent to while files were still being read. It goes there by itself once they are, unless the user changes it before. */
+  goesTo?: string;
 }
 
 /** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. */
@@ -167,7 +168,7 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     batch(() => found.forEach(({ queue, ...draft }, key) => {
       queues.update((all) => ({ ...all, [key]: [...queue, ...all[key] ?? []] }));
       // What was typed before this was read comes after it.
-      changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed) }));
+      changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed), goesTo: undefined }));
     }));
     // Nobody may be looking, and then only now it is known which replies are waited for.
     engine.reconnect();
@@ -192,8 +193,18 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     draft: (chat?: string) => drafts()[place(chat)] ?? NO_DRAFT,
     writeDraft(update: (draft: ComposerDraft) => ComposerDraft, chat?: string) {
       written = true;
-      changeDraft(place(chat), update);
+      changeDraft(place(chat), (draft) => {
+        const next = update(draft);
+        const isSame = next.text === draft.text && next.attachments === draft.attachments && next.reading === draft.reading;
+        return isSame ? next : { ...next, goesTo: undefined };
+      });
     },
+    /** Sends the draft once its files are read: `whole` names the chat then. */
+    sendWhenRead: (chat: string) => changeDraft(place(chat), (draft) => ({ ...draft, goesTo: chat })),
+    /** The draft stays, also when its files are read. */
+    holdBack: (chat: string) => drafts.update((all) => Object.fromEntries(Object.entries(all).map(([key, draft]) => [key, draft.goesTo === chat ? { ...draft, goesTo: undefined } : draft]))),
+    /** The chats whose draft waits no longer: its files are read, or the user left the new chat that it was written in, which ends that chat. */
+    whole: () => Object.entries(drafts()).flatMap(([key, { goesTo, reading }]) => goesTo && (!reading.length || (key === NEW && !conversationOf(goesTo))) ? [goesTo] : []),
     /** Whether anything here has not reached a chat yet. */
     any: () => Object.values(sending).some(({ length }) => length) || Object.values(queues()).some(({ length }) => length)
       || Object.values(drafts()).some(({ text, attachments }) => text.trim() || attachments.length),
@@ -206,12 +217,11 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));
       if (key !== undefined) changeDraft(key, update);
     },
-    /** Sends the draft and empties the field. The draft itself is kept until its chat has stored the message. Files still being read stay with the chat. */
+    /** Sends the draft and empties the field. The draft itself is kept until its chat has stored the message. */
     sendDraft: (model: string, chat = state().selectedId) => batch(() => {
       const from = place(chat);
-      const { reading, ...draft } = drafts()[from] ?? NO_DRAFT;
-      if (!send(from, chat, draft, model)) return false;
-      drafts.update(({ [from]: _sent, ...others }) => ({ ...others, [chat]: { ...NO_DRAFT, reading } }));
+      if (!send(from, chat, drafts()[from] ?? NO_DRAFT, model)) return false;
+      drafts.update(({ [from]: _sent, ...others }) => ({ ...others, [chat]: NO_DRAFT }));
       keep(from);
       return true;
     }),
@@ -246,10 +256,10 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     /** Puts the draft at the end of the queue. */
     enqueueDraft: (model: string, chat?: string) => batch(() => {
       const to = place(chat);
-      const { reading, text, attachments } = drafts()[to] ?? NO_DRAFT;
+      const { text, attachments } = drafts()[to] ?? NO_DRAFT;
       if (!text.trim() && !attachments.length) return false;
       changeQueue(to, (all) => [...all, { id: crypto.randomUUID(), text, attachments, model }]);
-      changeDraft(to, () => ({ ...NO_DRAFT, reading }));
+      changeDraft(to, () => NO_DRAFT);
       return true;
     }),
     changeQueued: (id: string, text: string) => changeQueue(place(), (all) => all.map((item) => item.id === id ? { ...item, text } : item)),

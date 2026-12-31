@@ -113,7 +113,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
           const funding = auth.funding ?? undefined;
           payer = { id: payerId(auth.scope?.workspaceSlug ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
         }
-        const used = await api.finish({ id, account: person.id, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
+        const used = await api.finish({ id, account: person.id, name: auth.accountName ?? undefined, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
         if (!used) return undefined;
         const slug = provider === "phala" ? auth.scope?.workspaceSlug : auth.scope?.organizationSlug;
         const others = same?.account.payers.filter((other) => other.id !== payer.id) ?? [];
@@ -136,7 +136,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         await api.removePayer(id);
         return change(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) }));
       },
-      end: async (tell) => tell((await api.endKeys()).map((provider) => ({ provider }))),
+      end: async (tell) => tell(await api.endKeys()),
       async refresh() {
         await Promise.all(kept?.account.payers.map(async ({ id, funding }) => {
           // Old numbers are worse than none.
@@ -152,7 +152,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       const done = await Promise.allSettled([files.clear(PLACE), api.signOut()]);
       const failed = done.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
-      if (done[1].status === "fulfilled") tell(done[1].value.map((provider) => ({ provider })));
+      if (done[1].status === "fulfilled") tell(done[1].value);
     },
     async openBilling() {
       if (kept) await api.openTopUp(kept.account.provider, kept.billing[kept.account.paying]);

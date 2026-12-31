@@ -34,10 +34,20 @@ struct Held {
     until: u64,
 }
 
-/// A key that is not used any more, until its provider has deleted it.
+/// A key that is not used any more.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GivenUp {
+    pub credential: Credential,
+    /// The account's name, where it is known. Only to be shown, never for a log.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Kept until its provider has deleted it.
 #[derive(Clone, Serialize, Deserialize)]
 struct Dropped {
-    credential: Credential,
+    #[serde(flatten)]
+    key: GivenUp,
     /// When no reply can be using it any more, in seconds.
     after: u64,
     /// The user knows that it could not be ended.
@@ -50,6 +60,9 @@ struct Dropped {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Kept {
     account: String,
+    /// As the user sees it. Sign-ins of older versions have none.
+    #[serde(default)]
+    name: Option<String>,
     held: Vec<Held>,
     paying: String,
     #[serde(default)]
@@ -83,7 +96,10 @@ impl Kept {
         self.held = held;
         self.dropped
             .extend(left.into_iter().map(|held: Held| Dropped {
-                credential: held.credential,
+                key: GivenUp {
+                    credential: held.credential,
+                    name: self.name.clone(),
+                },
                 after: held.until,
                 told: false,
             }));
@@ -151,7 +167,7 @@ fn sign_in() -> Result<Kept, SignIn> {
 fn keep(mut next: Kept) -> Result<(), String> {
     // A provider can give a key again. In use it is not given up any more.
     let dropped = std::mem::take(&mut next.dropped).into_iter();
-    next.dropped = dropped.filter(|one| !next.holds(&one.credential)).collect();
+    next.dropped = dropped.filter(|one| !next.holds(&one.key.credential)).collect();
     save(&next)?;
     hold(Some(next));
     Ok(())
@@ -191,13 +207,19 @@ fn change(make: impl FnOnce(&mut Kept) -> Result<(), String>) -> Result<(), Stri
 }
 
 /// Takes the key of a sign-in that the user finished into use, for this account alone. The same
-/// account keeps the keys of its other ways to pay.
-pub fn keep_sign_in(account: String, payer: String, credential: Credential) -> Result<(), String> {
+/// account keeps the keys of its other ways to pay. `name` is what the user knows the account by.
+pub fn keep_sign_in(
+    account: String,
+    name: Option<String>,
+    payer: String,
+    credential: Credential,
+) -> Result<(), String> {
     let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut kept = sign_in_or_none()?;
     let same = kept.account == account;
     kept.retain(|held| same && held.payer != payer);
     kept.account = account;
+    kept.name = name;
     kept.paying.clone_from(&payer);
     kept.held.push(Held {
         payer,
@@ -208,22 +230,23 @@ pub fn keep_sign_in(account: String, payer: String, credential: Credential) -> R
 }
 
 /// Gives up a key that was made and is not taken into use, unless it was here before.
-pub fn give_up_key(credential: Credential) -> Result<(), String> {
+pub fn give_up_key(key: GivenUp) -> Result<(), String> {
     let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
     let Ok(mut kept) = sign_in_or_none() else {
         unread().push(Dropped {
-            credential,
+            key,
             after: 0,
             told: false,
         });
         return Ok(());
     };
     let mut dropped = kept.dropped.iter();
-    if kept.holds(&credential) || dropped.any(|one| *one.credential.token == *credential.token) {
+    let token = &key.credential.token;
+    if kept.holds(&key.credential) || dropped.any(|one| *one.key.credential.token == **token) {
         return Ok(());
     }
     kept.dropped.push(Dropped {
-        credential,
+        key,
         after: 0,
         told: false,
     });
@@ -277,17 +300,17 @@ pub fn remove_payer(payer: &str) -> Result<(), String> {
 }
 
 /// The given-up keys that no reply can be using any more.
-pub fn keys_to_end() -> Vec<Credential> {
+pub fn keys_to_end() -> Vec<GivenUp> {
     let mut dropped = sign_in().map_or_else(|_| Vec::new(), |kept| kept.dropped);
     dropped.extend(unread().iter().cloned());
     let due = dropped.into_iter().filter(|one| one.after <= now());
-    due.map(|one| one.credential).collect()
+    due.map(|one| one.key).collect()
 }
 
 /// Forgets a given-up key that its provider has deleted. Of another one it tells
 /// whether the user does not know yet that it is left.
 pub fn key_ended(key: &Credential, ended: bool) -> Result<bool, String> {
-    let this = |one: &Dropped| *one.credential.token == *key.token;
+    let this = |one: &Dropped| *one.key.credential.token == *key.token;
     let mut news = false;
     let mut update = |dropped: &mut Vec<Dropped>| {
         dropped.retain(|one| !(ended && this(one)));
@@ -309,24 +332,53 @@ pub fn key_ended(key: &Credential, ended: bool) -> Result<bool, String> {
     Ok(news)
 }
 
-/// Signs out on this device, and tells every key there was.
-pub fn forget_sign_in() -> Result<Vec<Credential>, String> {
+/// Signs out on this device, and tells every key there was. They stay given up until
+/// `forget_keys`, so that the next start ends them if the app ends before.
+pub fn forget_sign_in() -> Result<Vec<GivenUp>, String> {
     let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
-    let left = sign_in().map_or_else(
-        |_| Vec::new(),
-        |kept| {
-            let held = kept.held.into_iter().map(|held| held.credential);
-            held.chain(kept.dropped.into_iter().map(|one| one.credential))
-                .collect()
-        },
-    );
-    hold(None);
-    if let Some(values) = values()? {
-        values
-            .clear(PLACE)
-            .map_err(|error| format!("The sign-in could not be deleted: {error}"))?;
+    let mut next = Kept::default();
+    if let Ok(mut kept) = sign_in() {
+        kept.retain(|_| false);
+        next.dropped = kept.dropped;
+        for one in &mut next.dropped {
+            one.after = 0;
+            one.told = false;
+        }
+    }
+    let left = next.dropped.iter().map(|one| one.key.clone()).collect();
+    if next.dropped.is_empty() || save(&next).is_err() {
+        // What cannot be noted goes at once.
+        hold(None);
+        clear()?;
+    } else {
+        hold(Some(next));
     }
     Ok(left)
+}
+
+/// Forgets given-up keys, whether their providers have deleted them or not.
+pub fn forget_keys(keys: &[GivenUp]) -> Result<(), String> {
+    let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Ok(mut kept) = sign_in() else {
+        return Ok(());
+    };
+    kept.dropped.retain(|one| {
+        let mut keys = keys.iter();
+        !keys.any(|key| *key.credential.token == *one.key.credential.token)
+    });
+    if kept.held.is_empty() && kept.dropped.is_empty() {
+        hold(None);
+        return clear();
+    }
+    keep(kept)
+}
+
+fn clear() -> Result<(), String> {
+    let Some(values) = values()? else {
+        return Ok(());
+    };
+    let failed = |error| format!("The sign-in could not be deleted: {error}");
+    values.clear(PLACE).map_err(failed)
 }
 
 #[cfg(not(feature = "test-root"))]
@@ -352,14 +404,19 @@ mod tests {
             token: token.to_owned().into(),
         };
         let add = |account: &str, payer: &str, token: &str| {
-            keep_sign_in(account.to_owned(), payer.to_owned(), credential(token)).unwrap();
+            let name = Some(format!("Name of {account}"));
+            keep_sign_in(account.to_owned(), name, payer.to_owned(), credential(token)).unwrap();
+        };
+        let made = |token: &str| GivenUp {
+            credential: credential(token),
+            name: None,
         };
         let token = |account| match sign_in_of(account) {
             SignIn::In(credential) => Some(credential.token.to_string()),
             _ => None,
         };
-        let tokens = |credentials: Vec<Credential>| -> Vec<_> {
-            let tokens = credentials.iter().map(|one| one.token.to_string());
+        let tokens = |keys: Vec<GivenUp>| -> Vec<_> {
+            let tokens = keys.iter().map(|one| one.credential.token.to_string());
             tokens.collect()
         };
         add("one", "plan", "first");
@@ -432,8 +489,8 @@ mod tests {
         assert!(keys_to_end().is_empty());
         assert_eq!(payer_credential("balance").unwrap().token.as_str(), "fifth");
         // One that was made for nothing ends at once, but not one that is in use.
-        give_up_key(credential("first")).unwrap();
-        give_up_key(credential("sixth")).unwrap();
+        give_up_key(made("first")).unwrap();
+        give_up_key(made("sixth")).unwrap();
         assert_eq!(tokens(keys_to_end()), ["sixth"]);
         key_ended(&credential("sixth"), true).unwrap();
         remove_payer("balance").unwrap();
@@ -443,26 +500,54 @@ mod tests {
         add("two", "plan", "third");
         assert_eq!(token("one"), None);
         assert_eq!(token("two").as_deref(), Some("third"));
-        assert_eq!(tokens(forget_sign_in().unwrap()), ["third", "first"]);
+        let left = forget_sign_in().unwrap();
+        let mut named: Vec<_> = left
+            .iter()
+            .map(|one| (one.credential.token.to_string(), one.name.clone().unwrap()))
+            .collect();
+        named.sort();
+        let name = |token: &str, name: &str| (token.to_owned(), name.to_owned());
+        assert_eq!(
+            named,
+            [name("first", "Name of one"), name("third", "Name of two")]
+        );
         assert_eq!(token("two"), None);
+        assert!(payers().unwrap().is_empty());
+        // The app may end before the providers have answered: the next start still has them, by name.
+        assert_eq!(keys_to_end().len(), 2);
+        assert!(keys_to_end().iter().all(|one| one.name.is_some()));
+        forget_keys(&left).unwrap();
+        assert!(keys_to_end().is_empty());
 
         // What could not be saved is not in use.
         add("one", "plan", "first");
         crate::keep_values_with(|| Err("The disk is full.".to_owned()));
         let before = token("one");
-        let kept = keep_sign_in("one".to_owned(), "plan".to_owned(), credential("seventh"));
+        let kept = keep_sign_in("one".to_owned(), None, "plan".to_owned(), credential("seventh"));
         assert!(kept.is_err());
         assert_eq!(token("one"), before);
 
         // The key store is locked: a key that comes now is told, and not ended before it is
         // known whether it is in use.
         hold(None);
-        give_up_key(credential("eighth")).unwrap();
+        give_up_key(made("eighth")).unwrap();
         assert!(holds_key(&credential("eighth")).is_err());
         assert_eq!(tokens(keys_to_end()), ["eighth"]);
         assert!(key_ended(&credential("eighth"), false).unwrap());
         assert!(!key_ended(&credential("eighth"), false).unwrap());
         assert!(!key_ended(&credential("eighth"), true).unwrap());
         assert!(keys_to_end().is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_of_an_older_version_is_read_and_has_no_name() {
+        let key = r#"{"issuer":"phala","token":"one"}"#;
+        let kept: Kept = serde_json::from_str(&format!(
+            r#"{{"account":"a","held":[{{"payer":"p","credential":{key}}}],"paying":"p","dropped":[{{"credential":{key},"after":7,"told":true}}]}}"#
+        ))
+        .unwrap();
+        assert!(kept.name.is_none() && kept.dropped[0].key.name.is_none());
+        assert_eq!(kept.dropped[0].key.credential.token.as_str(), "one");
+        assert!(kept.dropped[0].told);
     }
 }

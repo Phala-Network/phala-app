@@ -48,13 +48,13 @@ impl PhoneProbe {
                 issuer: "phala".to_owned(),
                 token: token.into(),
             };
-            chat_host::keep_sign_in("probe".to_owned(), "probe".to_owned(), credential)
+            chat_host::keep_sign_in("probe".to_owned(), None, "probe".to_owned(), credential)
         })
         .await
     }
 
     pub async fn sign_out() -> Result<(), String> {
-        aside(|| chat_host::forget_sign_in().map(drop)).await
+        aside(|| chat_host::forget_keys(&chat_host::forget_sign_in()?)).await
     }
 }
 

@@ -4,9 +4,9 @@ import type { Source } from "./types";
 const FENCE = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*(`{3,}(?!`|.*`)|~{3,})/;
 
 /** Changes each line that is not code. */
-function outsideCode(markdown: string, change: (line: string) => string): string {
+function outsideCode(markdown: string, change: (line: string, last: boolean) => string): string {
   let fence = "";
-  return markdown.split("\n").map((line) => {
+  return markdown.split("\n").map((line, index, lines) => {
     const mark = FENCE.exec(line)?.[1];
     if (fence) {
       if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
@@ -16,7 +16,7 @@ function outsideCode(markdown: string, change: (line: string) => string): string
       fence = mark;
       return line;
     }
-    return change(line);
+    return change(line, index === lines.length - 1);
   }).join("\n");
 }
 
@@ -46,6 +46,24 @@ export function displayMath(markdown: string): string {
   return outsideCode(markdown, (line) => {
     const formula = /^( *)\$\$(?!\$)(.+?)\$\$\s*$/.exec(line);
     return formula && !formula[2]!.includes("$$") ? `${formula[1]}$$\n${formula[1]}${formula[2]!.trim()}\n${formula[1]}$$` : line;
+  });
+}
+
+/**
+ * While a reply is written, NSH shows a formula whose end is yet to come, but not one that begins with a number,
+ * which could be a price: the reader would see its TeX. This closes it once it is told from a price, as Streamdown
+ * does (`inlineKatex`), and holds back what could still be either.
+ */
+export function openFormula(markdown: string): string {
+  return outsideCode(markdown, (line, last) => {
+    if (!last) return line;
+    // Code within the line and the formulas that are closed, blanked out so that the places stay.
+    const open = line.replace(/`+[^`]*`+|(?<![\\$])\$[^\s$](?:[^$]*[^\s$\\])?\$(?!\d)/g, (closed) => " ".repeat(closed.length));
+    const from = /(?<![\\$`])\$(?:\d[^$`]*)?$/.exec(open)?.index;
+    if (from === undefined) return line;
+    const formula = line.slice(from + 1);
+    if (/^[\d\s.,+\-*/()<>]*\\?$/.test(formula)) return line.slice(0, from);
+    return /[\\^_=]|^[\d.]+(?![kmbt])[a-z](?![a-z])/i.test(formula) ? `${line.replace(/[\s\\]+$/, "")}$` : line;
   });
 }
 

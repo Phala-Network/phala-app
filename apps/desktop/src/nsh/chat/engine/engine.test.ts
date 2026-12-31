@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService, proof } from "./fake-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
-import { displayMath } from "./markdown";
+import { displayMath, openFormula } from "./markdown";
 import { sseData } from "./sse";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { decode, recordsOf } from "./stored";
@@ -831,3 +831,21 @@ test("the catalog's text models are listed with their limits", () => {
   ] })).toEqual([{ id: "a", name: "A", fullName: "A", maker: "Maker", description: undefined, uncensored: false, price: { input: 0.3, output: 1.2 }, acceptsImages: true, takesTools: true, contextLength: 100, maxOutput: undefined },
   { id: "c", name: "C", fullName: "C", maker: undefined, description: undefined, uncensored: true, price: undefined, acceptsImages: false, takesTools: false, contextLength: undefined, maxOutput: undefined }]);
 });
+
+const OPEN_FORMULAS: Record<string, string> = {
+  "A price stays: $5 per month": "A price stays: $5 per month",
+  "Two prices: $5 and $6 now": "Two prices: $5 and $6 now",
+  "A price: $5M in all": "A price: $5M in all",
+  "Not told yet: $5": "Not told yet: ",
+  "Not told yet: $3 \\": "Not told yet: ",
+  "Check: $3 \\cdot 2": "Check: $3 \\cdot 2$",
+  "得到$3^2 ": "得到$3^2$",
+  "Closed: $3 \\cdot 2$": "Closed: $3 \\cdot 2$",
+  "Then $x = 1$ and $2x": "Then $x = 1$ and $2x$",
+  "Code: `$3 \\cdot": "Code: `$3 \\cdot",
+  "```\n$3 \\cdot": "```\n$3 \\cdot",
+  "Over: $3 \\cdot 2\nNext": "Over: $3 \\cdot 2\nNext",
+};
+for (const [written, shown] of Object.entries(OPEN_FORMULAS)) {
+  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(openFormula(written)).toBe(shown); });
+}

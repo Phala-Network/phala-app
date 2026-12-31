@@ -77,12 +77,12 @@ export const isChosen = (agent: AgentStatus) => agentsView.pending()[agent.id] ?
 export const connect = (agent: AgentStatus, connected: boolean) => { if (!agentsView.locked()) void setConnection(agent, connected); };
 const installed = () => agentsView.agents().filter((agent) => agent.installed);
 
-/** The coding tools in use, and one to add. Their page has them all. */
+/** The agents in use, and one to add. Their page has them all. */
 export const tools = {
   fact() {
     const count = installed().filter(isChosen).length;
-    // While protection is off they are on their own accounts, so not connected.
-    return count ? t(on() ? "home.connected" : "home.chosen", { count }) : t("home.noneConnected");
+    // While protection is off they are on their own accounts.
+    return count ? t(on() ? "agents.connectedCount" : "home.inactive", { count }) : t("agents.notConnected");
   },
   next: () => installed().find((agent) => !isChosen(agent) && !agent.error),
   shown: () => installed().filter(isChosen).slice(0, tools.next() ? TOOLS - 1 : TOOLS),
@@ -95,7 +95,7 @@ export function localApi() {
   const client = clientKeyView();
   const token = () => client.key() || undefined;
   return {
-    fact: () => t(on() && state().proxyUrl ? "home.ready" : "common.unavailable"),
+    fact: () => t(on() && state().proxyUrl ? "overview.available" : "common.unavailable"),
     address: () => state().proxyUrl,
     addressShown: () => state().proxyUrl?.replace("http://", ""),
     token,
@@ -123,7 +123,7 @@ function sessionFacts(): { requests: string; cost: string } | undefined {
 /** For a profile that says nothing of what is left: what this session used. */
 export function sessionUsage(): UsageFacts {
   const session = sessionFacts();
-  return session ? { fact: t("home.requests", { count: session.requests }), session: t("home.sessionCost", { cost: session.cost }) } : { fact: "—", session: t("home.noRequests") };
+  return session ? { fact: t("home.requests", { count: session.requests }), session: t("home.sessionCost", { cost: session.cost }) } : { fact: "—", session: t("overview.noRequests") };
 }
 
 /** The profile that can say what is left, if there is one. */
@@ -149,7 +149,7 @@ export function paidUsage(paid: () => ConfidentialProfile): () => UsageFacts {
   return () => {
     const known = left();
     const session = sessionFacts();
-    return known ? { ...known, session: session ? t("home.session", { count: session.requests, cost: session.cost }) : t("home.noRequests") } : sessionUsage();
+    return known ? { ...known, session: session ? t("home.session", { count: session.requests, cost: session.cost }) : t("overview.noRequests") } : sessionUsage();
   };
 }
 

@@ -30,7 +30,7 @@ async function open(page) {
 
 /** An idea fills the message box, and Enter sends it. */
 async function ask(page) {
-  await page.getByRole("group", { name: "Ideas" }).getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+  await page.getByRole("group", { name: "Suggestions" }).getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
   await page.keyboard.press("Enter");
 }

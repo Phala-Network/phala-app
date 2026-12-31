@@ -21,7 +21,7 @@ export function ToolsPages(props: { sidebar: number; usageCache: UsageCache }) {
   return (
     <View class="min-h-0 flex-1">
       <View class="pt-4" style={{ paddingLeft: inset(), paddingRight: inset() }}>
-        <Segmented label={t("home.tools")} value={shown()} options={TABS.map((value) => ({ value, label: t(value === "agents" ? "common.agents" : `page.${value}`) }))} onChange={choose} />
+        <Segmented label={t("page.agents")} value={shown()} options={TABS.map((value) => ({ value, label: t(value === "agents" ? "common.agents" : `page.${value}`) }))} onChange={choose} />
       </View>
       <If when={shown() === "agents"}><PageContent inset={inset()}><Agents /></PageContent></If>
       <If when={shown() === "usage"}><PageContent inset={inset()}><Usage cache={props.usageCache} /></PageContent></If>

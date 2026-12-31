@@ -22,12 +22,12 @@ const overflow = (page) => page.evaluate(() => document.documentElement.scrollWi
 test("the app opens with the message box and everything of the proxy in sight", async ({ page }) => {
   await open(page);
   await expect(box(page)).toBeFocused();
-  for (const name of ["Tool protection", "Coding tools", "For other apps", "Usage"]) await expect(card(page, name)).toBeInViewport({ ratio: 1 });
+  for (const name of ["Protection", "Agents", "Local API", "Usage"]) await expect(card(page, name)).toBeInViewport({ ratio: 1 });
   await expect(card(page, "Usage")).toContainText("62% left");
-  await expect(card(page, "Coding tools")).toContainText("2 connected");
-  await card(page, "Tool protection").getByRole("switch").click();
-  await expect(card(page, "Tool protection")).toContainText("Chat stays encrypted");
-  await expect(card(page, "For other apps")).toContainText("Unavailable");
+  await expect(card(page, "Agents")).toContainText("2 connected");
+  await card(page, "Protection").getByRole("switch").click();
+  await expect(card(page, "Protection")).toContainText("Chat stays encrypted");
+  await expect(card(page, "Local API")).toContainText("Unavailable");
 });
 
 test("a message turns the home into the chat, and New chat brings the home back", async ({ page }) => {
@@ -38,8 +38,8 @@ test("a message turns the home into the chat, and New chat brings the home back"
   await page.keyboard.press("Enter");
   await expect(button(page, "Copy reply")).toBeVisible({ timeout: 20_000 });
   await expect(card(page, "Usage")).toHaveCount(0);
-  await page.getByRole("button", { name: /^Coding tools: / }).click();
-  await expect(page.getByRole("region", { name: "Coding tools" })).toBeVisible();
+  await page.getByRole("button", { name: /^Agents: / }).click();
+  await expect(page.getByRole("region", { name: "Agents" })).toBeVisible();
   await button(page, "New chat").first().click();
   await expect(card(page, "Usage")).toBeVisible();
   await expect(box(page)).toBeFocused();
@@ -48,8 +48,8 @@ test("a message turns the home into the chat, and New chat brings the home back"
 test("a draft survives a look at the tools", async ({ page }) => {
   await open(page);
   await box(page).fill("Half a thought");
-  await card(page, "Coding tools").getByRole("button", { name: "Coding tools", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Coding tools" })).toBeVisible();
+  await card(page, "Agents").getByRole("button", { name: "Agents", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Agents" })).toBeVisible();
   await button(page, "New chat").first().click();
   await expect(box(page)).toHaveValue("Half a thought");
 });
@@ -69,36 +69,36 @@ test("a temporary chat and a project's chat have no cards", async ({ page }) => 
 test("what is wrong comes first, with the way out", async ({ page }) => {
   await open(page, { scene: "fault" });
   await expect(page.getByRole("alert").filter({ hasText: "Verification failed" })).toBeVisible();
-  await expect(card(page, "For other apps")).toContainText("Unavailable");
+  await expect(card(page, "Local API")).toContainText("Unavailable");
   await open(page, { scene: "stopped" });
   await page.getByRole("button", { name: /Start.*Service/ }).click();
-  await expect(card(page, "Tool protection")).toContainText("On");
+  await expect(card(page, "Protection")).toContainText("Protected");
 });
 
 test("without a tool there is one offer and no switch", async ({ page }) => {
   await open(page, { scene: "idle" });
   await expect(card(page, "Usage")).toContainText("62% left");
   await expect(page.getByRole("switch")).toHaveCount(0);
-  await expect(button(page, "Turn on for other apps")).toBeVisible();
+  await expect(button(page, "Start protection")).toBeVisible();
   await button(page, "Connect Claude Code").click();
-  await expect(card(page, "Coding tools").getByRole("switch", { name: /Claude Code/ })).toBeChecked();
+  await expect(card(page, "Agents").getByRole("switch", { name: /Claude Code/ })).toBeChecked();
 });
 
 test("who only chats can put the offer away for good", async ({ page }) => {
   await open(page, { scene: "chat" });
   await button(page, "Not now").click();
-  await expect(card(page, "Ideas")).toBeVisible();
+  await expect(card(page, "Suggestions")).toBeVisible();
   await page.reload();
-  await expect(card(page, "Ideas")).toBeVisible();
+  await expect(card(page, "Suggestions")).toBeVisible();
   await expect(button(page, "Not now")).toHaveCount(0);
 });
 
 test("a proxy user who is not signed in to Chat keeps everything", async ({ page }) => {
   await open(page, { scene: "old" });
-  await expect(card(page, "Tool protection").getByRole("switch")).toBeChecked();
-  await expect(card(page, "For other apps")).toContainText("Ready");
-  await page.getByRole("button", { name: /^Coding tools: / }).click();
-  await expect(page.getByRole("region", { name: "Coding tools" })).toBeVisible();
+  await expect(card(page, "Protection").getByRole("switch")).toBeChecked();
+  await expect(card(page, "Local API")).toContainText("Available");
+  await page.getByRole("button", { name: /^Agents: / }).click();
+  await expect(page.getByRole("region", { name: "Agents" })).toBeVisible();
   await page.getByRole("radio", { name: "Usage" }).or(page.getByRole("tab", { name: "Usage" })).or(button(page, "Usage")).first().click();
   await expect(page.getByRole("region", { name: "Usage" }).or(page.getByRole("heading", { name: "Usage" })).first()).toBeVisible();
 });
@@ -108,19 +108,19 @@ test("an idea fills the box and sends nothing; chats to go on with show where th
   await button(page, "Show me the quadratic formula with an example").click();
   await expect(box(page)).toHaveValue("Show me the quadratic formula with an example");
   await expect(box(page)).toBeFocused();
-  await expect(card(page, "Continue")).toHaveCount(0);
+  await expect(card(page, "Recents")).toHaveCount(0);
   await button(page, "Show or hide the sidebar").click();
-  await expect(card(page, "Continue")).toBeVisible();
+  await expect(card(page, "Recents")).toBeVisible();
 });
 
 test("on a phone the list is a menu, which Escape closes", async ({ page }) => {
   await open(page, { app: "chat", width: 390 });
   const menu = page.getByRole("dialog", { name: "Chats" });
-  await button(page, "Open the menu").click();
+  await button(page, "Open sidebar").click();
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
-  await button(page, "Open the menu").click();
+  await button(page, "Open sidebar").click();
   await menu.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
   await expect(menu).toBeHidden();
   await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();

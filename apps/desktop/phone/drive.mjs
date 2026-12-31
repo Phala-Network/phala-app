@@ -23,7 +23,7 @@ const { find, see, press, hold } = phone;
 const CHAT = "Launch announcement";
 /** The list is a side menu. */
 async function toList() {
-  await press(/^Open the menu/);
+  await press(/^Open sidebar/);
   await see("Search chats");
 }
 const failures = [];

@@ -1,4 +1,4 @@
-// The app with Chat: one sidebar, with "Coding tools" above the chats, and a new chat as the
+// The app with Chat: one sidebar, with Agents above the chats, and a new chat as the
 // home, with the proxy's cards under the message box. All that is particular to this
 // arrangement (variant A) is in this file; the parts it places are in Cards.tsx and ToolsPages.tsx.
 import { effect, signal, Text, untracked, View, windowSize, type JSX } from "nsh";

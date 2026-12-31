@@ -39,7 +39,7 @@ export const state = () => appState();
 export const backendConnected = computed(() => state().backendConnected !== false);
 export const backendUnavailable = () => !backendConnected() && state().protection.phase !== "starting";
 export const status = () => connectionStatus();
-export const titleOf = (page: Page) => t(besideChat && page === "overview" ? "page.home" : besideChat && page === "agents" ? "home.tools" : `page.${page}`);
+export const titleOf = (page: Page) => t(besideChat && page === "overview" ? "page.home" : `page.${page}`);
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;

@@ -239,6 +239,7 @@ test("the key to a copy is replaced by that of other chats only when the user sa
   const unlock = async (answer: "replace" | "read" | undefined) => {
     answers.push(answer);
     const done = store.unlockWithCode(code);
+    (await next("/v1/vaults"))(200, others);
     (await next("/v1/vault"))(200, { id: SECOND });
     await done;
   };

@@ -791,6 +791,11 @@ test("who lost the only passkey makes a new code on a device that is still open"
   const code = await recoveryCode(page);
   await page.getByRole("button", { name: CODE_KEPT }).click();
   await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+  await declinePasskey(page);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page.getByRole("group", { name: "Settings" }).getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not saved yet")).toHaveCount(0);
 
   await other.getByRole("button", { name: "Use recovery code" }).click();
   await unlock(other, code);

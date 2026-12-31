@@ -433,7 +433,10 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (isNew) {
         renewing = true;
         try {
-          const opened = await unlocked(await replaceKey(service, key, raw, [wrap], chats!.wrapFor), raw);
+          const next = await replaceKey(service, key, raw, [wrap], chats!.wrapFor);
+          // The code is the only way in now, whatever the last list said.
+          vaults = vaults.map((vault) => vault.id === next.vault ? { ...vault, keyVersion: next.version, wraps: [wrap] } : vault);
+          const opened = await unlocked(next, raw);
           replacing = false;
           if (!opened && !isReading()) await check();
         } catch (failure) {

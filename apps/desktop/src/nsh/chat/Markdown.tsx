@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, signal, Text, untracked, View, type JSX } from "nsh";
+import { cleanup, Clipboard, effect, platform, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
@@ -39,6 +39,14 @@ const colorNext = (resting: () => boolean) => {
   });
 };
 
+/**
+ * In a browser NSH reads the rules of a language when it first colors it, all at
+ * once: half a second for TypeScript, and seconds on a slow phone. So a language
+ * that is new here gets its colors once the reply has ended, not while its text flows.
+ */
+const languages = new Set<string>();
+const RESTED = 400;
+
 /** Which long code blocks of a reply are shown whole. */
 export interface CodeFolds {
   /** Whether the page moves now. */
@@ -71,7 +79,7 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
     <FoundText
       found={props.found}
       selectable
-      renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
+      renderCodeBlock={(block) => <CodeBlock block={block} flowing={props.streaming} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
@@ -100,21 +108,28 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
 }
 
 /** Code under a line with its language, if it names one, and the button that copies it. */
-function CodeBlock(props: { block: TextViewCodeBlock; /** It is made anew with each change, so a press on its button would be lost. */ writing: boolean; folds?: CodeFolds }) {
+function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is being written. */ flowing: boolean; /** It is made anew with each change, so a press on its button would be lost. */ writing: boolean; folds?: CodeFolds }) {
   const { code, language } = props.block;
   const lines = code.split("\n");
   const long = Boolean(props.folds) && lines.length > FOLD_OVER;
   const open = () => !long || Boolean(props.folds?.isOpen(code));
   /** A folded block starts at the line looked for, with a few before it. */
   const from = () => Math.max(0, Math.min((props.folds?.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
-  const moving = () => Boolean(props.folds?.moving());
+  const isNew = platform.os === "web" && Boolean(language) && !languages.has(language!);
+  const moving = () => Boolean(props.folds?.moving()) || (isNew && props.flowing);
   const colored = signal(untracked(() => !moving()));
   if (!untracked(colored)) {
     const color = () => colored.set(true);
     uncolored.add(color);
     cleanup(() => uncolored.delete(color));
-    effect(() => { if (!moving()) colorNext(() => !untracked(moving)); });
+    effect(() => {
+      if (moving()) return;
+      const rested = setTimeout(() => colorNext(() => !untracked(moving)), isNew ? RESTED : 0);
+      cleanup(() => clearTimeout(rested));
+    });
   }
+  const shown = () => !colored() || (lines.length > COLORED && open()) ? undefined : language;
+  effect(() => { const name = shown(); if (name) languages.add(name); });
   const copied = signal(false);
   const copy = async () => {
     await Clipboard.writeText(code);
@@ -133,7 +148,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; /** It is made anew with e
           codeBlockLanguageLabel={false}
           document={{ blocks: [{
             type: "codeBlock", ...props.block, code: open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
-            language: !colored() || (lines.length > COLORED && open()) ? undefined : language,
+            language: shown(),
           }] }}
           classes={{ codeBlock: "rounded-none border-0 bg-transparent" }}
         />

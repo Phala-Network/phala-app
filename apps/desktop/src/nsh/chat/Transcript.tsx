@@ -21,6 +21,8 @@ const BAR = platform.os !== "ios" && platform.os !== "android";
 /** From how far away the button to the end shows, and how close to it it goes again. */
 const FAR = 200;
 const NEAR = 60;
+/** How quickly the page goes after the end: most of the way in this many ms. */
+const GLIDE = 80;
 /** The room above and below the messages, `py-3`. */
 const PADDING = 12;
 /** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
@@ -116,6 +118,40 @@ export function Transcript(props: {
     const index = props.messages.findIndex(({ id }) => id === place?.messageId);
     if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
   });
+  /**
+   * NSH follows the end in one step for each new line. This goes there evenly, as
+   * use-stick-to-bottom (MIT) does, and lets go while a finger holds the page.
+   */
+  let held = false;
+  let frame = 0;
+  let gone = 0;
+  let then = 0;
+  const glide = () => untracked(() => {
+    frame = 0;
+    if (!following() || held) return;
+    const now = performance.now();
+    const end = Math.max(0, contentHeight() - height());
+    const gap = end - gone;
+    gone = gap < 1 || reduceMotion() ? end : gone + gap * (1 - Math.exp((then - now) / GLIDE));
+    then = now;
+    list?.scrollToOffset({ offset: gone, animated: false });
+    if (gone !== end) frame = requestAnimationFrame(glide);
+  });
+  const follow = () => {
+    if (frame || !untracked(following)) return;
+    gone = untracked(offset);
+    then = performance.now();
+    frame = requestAnimationFrame(glide);
+  };
+  effect(() => {
+    // What moves the end.
+    contentHeight();
+    height();
+    if (following()) follow();
+  });
+  const hold = () => { held = true; };
+  const release = () => { held = false; follow(); };
+  cleanup(() => cancelAnimationFrame(frame));
   effect(() => {
     const left = toEnd();
     if (left > FAR) away.set(true);
@@ -227,9 +263,12 @@ export function Transcript(props: {
           keyExtractor={(message) => message.id}
           estimatedItemSize={160}
           initialScrollAtEnd
-          maintainVisibleContentPosition={following() ? { autoscrollToBottomThreshold: FOLLOW } : undefined}
           keyboardDismissMode="interactive"
-          scrollEventThrottle={100}
+          // The reader's own scrolling has to be seen before the next step of the glide.
+          scrollEventThrottle={following() ? 0 : 100}
+          onWheel={({ delta }) => { if (delta.y < 0) following.set(false); }}
+          onScrollDragStart={hold}
+          onScrollDragEnd={release}
           onLayout={({ bounds }) => height.set(bounds.size.height)}
           onContentSizeChange={({ size }) => contentHeight.set(size.height)}
           onScroll={({ offset: { y } }) => {
@@ -237,7 +276,8 @@ export function Transcript(props: {
             if (y < offset() - 1) following.set(false);
             offset.set(y);
             noteMove();
-            void keepPlace();
+            if (following()) places.delete(conversationId);
+            else void keepPlace();
             marked.set(undefined);
           }}
           accessibilityLabel={t("message.list")}
@@ -297,9 +337,9 @@ export function Transcript(props: {
           </Overlay>
         )}
       </If>
-      <If when={away()}>
+      <If when={away() && !following()}>
         <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
-          <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => { following.set(true); list?.scrollToEnd({ animated: !reduceMotion() }); }} />
+          <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => following.set(true)} />
         </View>
       </If>
     </View>

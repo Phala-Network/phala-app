@@ -1,4 +1,4 @@
-import { type ClipboardItem, computed, effect, type InputRef, signal, Text, View, type ViewRef } from "nsh";
+import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -19,6 +19,7 @@ import type { PreviewItem } from "./preview/find";
 import { PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
+import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import { WebSearch } from "./WebSearch";
 
@@ -241,6 +242,9 @@ export function createUnfolded() {
 /** Whether its earlier messages are being summarised. */
 export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
 
+/** A reply shown so soon after it was asked for was asked for here. */
+const NEW = 2000;
+
 export function Reply(props: {
   message: AssistantMessage;
   version: Version;
@@ -276,6 +280,13 @@ export function Reply(props: {
   const reading = () => props.aloud.isReading(props.message.id);
   const parts = () => props.message.parts;
   const sources = computed(() => sourcesOf(props.message));
+  let there: { id: string; parts: number } | undefined;
+  /** Whether a part begins in front of the reader: any of a new reply, and of another one those that were not there from the start. */
+  const fresh = (index: number) => untracked(() => {
+    const { id, createdAt } = props.message;
+    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts().length };
+    return index >= there.parts;
+  });
   /** The model has yet to write its first words, or reads what a search found. */
   const thinking = () => {
     const last = parts().at(-1);
@@ -311,7 +322,7 @@ export function Reply(props: {
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
       </Each>
       <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
@@ -408,13 +419,14 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
+  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
   return (
-    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={value()} sources={props.sources} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
-      {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
+    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
+      {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );
 }
@@ -423,7 +435,7 @@ function Note(props: { text: string }) {
   return <Text class="text-xs text-muted-foreground">{props.text}</Text>;
 }
 
-function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean; onToggle: () => void }) {
+function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now. */ text: string; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
     return props.active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
@@ -437,7 +449,7 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
       </PressTarget>
       <If when={props.open}>
         <View class="border-l-2 border-border pl-3">
-          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.part.text}</Text>
+          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
         </View>
       </If>
     </View>

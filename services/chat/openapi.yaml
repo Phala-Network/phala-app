@@ -805,7 +805,7 @@ paths:
       summary: The sealed copy, for whoever knows its id
       description: >-
         The one content served outside the sealed channel: it is ciphertext, and its key
-        is only in the link. Web pages get it at the origin of `shares.page` alone. The
+        is in the link. Web pages get it at the origin of `shares.page` alone. The
         answer is never cached. A service without `shares.page` does not have it. `HEAD`
         is refused with 405.
       responses:

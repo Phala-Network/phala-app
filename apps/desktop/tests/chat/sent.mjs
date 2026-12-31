@@ -32,13 +32,15 @@ export async function record(context) {
   await context.exposeFunction("sentNote", (kind, data, name) => void notes.push({ kind, name, data: Buffer.from(data, "base64").toString("latin1") }));
   await context.addInitScript(listen);
   await context.addInitScript(listenToSeals);
+  /** Each request as it leaves. */
+  const outer = () => Promise.all(requests.map(async (request) =>
+    `${request.url()}\n${JSON.stringify(await request.allHeaders().catch(() => request.headers()))}\n${request.postDataBuffer()?.toString("latin1") ?? ""}`));
   return {
     notes,
-    /** Each request as it leaves and as the service opens it, and what is sealed in them. */
+    outer,
+    /** The same, as the service opens it, and what is sealed in them. */
     async all() {
-      const outer = await Promise.all(requests.map(async (request) =>
-        `${request.url()}\n${JSON.stringify(await request.allHeaders().catch(() => request.headers()))}\n${request.postDataBuffer()?.toString("latin1") ?? ""}`));
-      return [...outer, ...requestsOf(notes), ...notes.filter(({ kind }) => kind === "content").map(({ data }) => data)];
+      return [...await outer(), ...requestsOf(notes), ...notes.filter(({ kind }) => kind === "content").map(({ data }) => data)];
     },
   };
 }

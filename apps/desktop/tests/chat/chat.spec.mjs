@@ -5,14 +5,14 @@ import { mkdir, readFile, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { dataOf, problems } from "./leaks.ts";
+import { dataOf, findIn, problems, requestsOf } from "./leaks.ts";
 import { record } from "./sent.mjs";
 import { agree, CODE_KEPT, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, startNewChats, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
 const outside = (url) => url.hostname === "127.0.0.1";
-const { service: { addresses }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
+const { service: { addresses }, operator, impostors } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 const watch = (context) => {
   context.on("weberror", (event) => errors.push(event.error().message));
@@ -304,6 +304,28 @@ test("the network sees neither the message nor the sign-in key", async ({ page }
     const sent = `${request.url()} ${JSON.stringify(await request.allHeaders())} ${request.postDataBuffer()?.toString("latin1") ?? ""}`;
     for (const secret of ["private sentence", user, "x-access-secret", "/v1/runs", "/v1/vault"]) expect(sent).not.toContain(secret);
   }
+});
+
+test("the network sees no word of an answer", async ({ page, context }) => {
+  const answers = [];
+  const written = async (request) => {
+    const answer = await request.response();
+    const [headers, body] = await Promise.all([answer.allHeaders(), answer.body()]);
+    return `${request.method()} ${request.url()}\n${JSON.stringify(headers)}\n${body.toString("latin1")}`;
+  };
+  context.on("requestfinished", (request) => { if (addresses.includes(new URL(request.url()).origin)) answers.push(written(request)); });
+  await setUp(page, newUser());
+  await send(page, "About a pelican");
+  await expect(page.getByText("You said: About a pelican")).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  // Once as it was written, and once more as it was stored.
+  await Promise.all(answers);
+  await page.reload();
+  await expect(page.getByText("You said: About a pelican")).toBeVisible();
+  await expect(encrypted(page)).toBeVisible();
+  const seen = await Promise.all(answers);
+  expect(seen.filter((one) => one.startsWith("POST")).length).toBeGreaterThan(5);
+  for (const words of ["You said", "pelican", "A title from the model"]) expect(findIn(seen, words)).toEqual([]);
 });
 
 test("a reply goes on while the page is closed, and another device follows it on the other instance", async ({ page, browser }) => {
@@ -1038,6 +1060,94 @@ test("the lock of a conversation says Encrypted only once the check has passed",
   expect(await said()).not.toContain("Encrypted");
 });
 
+/** What the list under the lock says of each check. */
+async function listed(page) {
+  await page.getByRole("button", { name: /About this conversation's encryption$/ }).click();
+  const sheet = page.getByRole("dialog", { name: "How your chat is protected" });
+  const [, text] = (await sheet.textContent()).split("What was checked");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  return ["Genuine secure hardware", "Published software", "A key only that hardware holds", "The models' hardware"].map((check) =>
+    /Checked by this device|Checked by the service|Failed|Checking…|Not checked/.exec(text.slice(text.indexOf(check)))[0]);
+}
+const lock = (page, state) => page.getByRole("button", { name: `${state}. About this conversation` });
+
+for (const [check, who, atStart, reason, results] of [
+  ["hardware", "on hardware that its maker did not sign for", "This is not genuine secure hardware, so nothing was sent.", "The service could not prove that it runs on genuine secure hardware.", ["Failed", "Not checked", "Not checked", "Not checked"]],
+  ["key", "with another key than its hardware", "The encryption key does not belong to the secure hardware, so nothing was sent.", "The encryption key does not belong to the checked hardware.", ["Checked by this device", "Checked by this device", "Failed", "Not checked"]],
+]) {
+  test(`a service ${who} gets nothing, and the app says that this check failed`, async ({ page, context, browser }) => {
+    const user = newUser();
+    const device = await record(context);
+    const impostor = (at) => standIn(at, "**/ohttp-gateway", async (route) => route.fulfill({ response: await route.fetch({ url: `${impostors[check]}/.well-known/ohttp-gateway` }) }));
+    await setUp(page, user);
+    await send(page, "Before");
+    await expect(reply(page, "Encrypted")).toBeVisible();
+
+    // The page that trusts the real service is gone before the other one is there.
+    const address = page.url();
+    await page.route("**/empty", (route) => route.fulfill({ contentType: "text/html", body: "" }));
+    await page.goto("/empty");
+    const before = device.notes.length;
+    const leaves = await impostor(page);
+    await page.goto(address);
+    await expect(lock(page, "Not verified")).toBeVisible();
+    await composer(page).fill("For the real one alone");
+    await composer(page).press("Enter");
+    await page.waitForTimeout(1000);
+    expect(await listed(page)).toEqual(results);
+    // It could open what it got: the question for its proof, and nothing with it.
+    const requests = requestsOf(device.notes.slice(before));
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) expect(request).toContain("/v1/aci/attestation?nonce=");
+    for (const words of ["For the real one", user, "authorization", "x-access-secret"]) expect(findIn(requests, words)).toEqual([]);
+
+    await lock(page, "Not verified").click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("Sending is blocked")).toBeVisible();
+    await expect(sheet.getByText(reason)).toBeVisible();
+    leaves();
+    await sheet.getByRole("button", { name: "Check again" }).click();
+    await page.keyboard.press("Escape");
+    await expect(encrypted(page)).toBeVisible();
+
+    // The same where no chat is open yet.
+    const other = await newDevice(browser);
+    await impostor(other);
+    await signIn(other, user);
+    await expect(other.getByText(atStart)).toBeVisible();
+  });
+}
+
+test("the list under the lock shows no check as passed that failed or was not made", async ({ page }) => {
+  await setUp(page, newUser());
+  const device = "Checked by this device", none = "Not checked";
+  expect(await listed(page)).toEqual([device, device, device, "Checked by the service"]);
+
+  const connects = await standIn(page, "**/ohttp-gateway", (route) => route.abort());
+  await page.reload();
+  await expect(lock(page, "Not connected")).toBeVisible();
+  expect(await listed(page)).toEqual([none, none, none, none]);
+
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  await standIn(page, "**/ohttp-gateway", async (route) => {
+    await held;
+    await route.continue();
+  });
+  connects();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(lock(page, "Verifying")).toBeVisible();
+  expect(await listed(page)).toEqual(["Checking…", none, none, none]);
+  answer();
+  await expect(encrypted(page)).toBeVisible();
+
+  await withdraw(page);
+  await page.reload();
+  await expect(lock(page, "Not verified")).toBeVisible();
+  expect(await listed(page)).toEqual([device, "Failed", device, none]);
+});
+
 test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Slow");
@@ -1142,7 +1252,6 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   const code = await setUp(page, user);
   await send(page, "Before");
   await expect(reply(page, "Encrypted")).toBeVisible();
-  const accounts = () => page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name).filter((name) => name !== "phala-chat-device"));
   expect(await accounts()).toHaveLength(1);
   const tab = await context.newPage();
   await tab.goto("/");
@@ -1668,20 +1777,13 @@ test("whoever has the link reads the copy without an account, until it is turned
   await expect(reply(page, "Encrypted")).toHaveCount(2);
 
   const reader = await newDevice(browser);
-  const asked = [];
-  reader.on("request", (request) => asked.push(request));
   const opened = await reader.goto(link);
   expect(opened.headers()["x-robots-tag"]).toContain("noindex");
   await expect(reader).toHaveTitle("Shared chat · Phala");
-  await expect(reader.getByText("Someone shared this copy. It is encrypted, and the key is only in the link. Nobody has checked that the text is unchanged.")).toBeVisible();
+  await expect(reader.getByText("Someone shared this copy. It is encrypted, and the key is in the link. Nobody has checked that the text is unchanged.")).toBeVisible();
   await expect(reader.getByText("You said: Shared words")).toBeVisible();
   await expect(reader.getByText("Written later")).toHaveCount(0);
   await expect(reader.getByText("Encrypted.", { exact: false })).toHaveCount(0);
-  // The network gets the id alone: neither the key nor a word of the chat.
-  const secret = new URL(link).hash.slice(2);
-  const outside = asked.filter((request) => !request.url().startsWith(SHARE_PAGE) && /^https?:/.test(request.url()));
-  expect(outside.map((request) => [request.method(), new URL(request.url()).pathname.replace(/[0-9a-f-]{36}/, "id")])).toEqual([["GET", "/v1/shares/id/content"]]);
-  for (const request of asked) expect(`${request.url().split("#")[0]} ${JSON.stringify(await request.allHeaders())} ${request.postData() ?? ""}`).not.toContain(secret);
   await reader.reload();
   await expect(reader.getByText("You said: Shared words")).toBeVisible();
 
@@ -1702,6 +1804,60 @@ test("whoever has the link reads the copy without an account, until it is turned
   // The same tab takes another link.
   await reader.goto(link.slice(0, -1));
   await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+});
+
+/** A chat with one message, its link, and what the service opened from the moment of sharing on. The device was recorded from its start. */
+async function shareRecorded(page, device, text) {
+  await setUp(page, newUser());
+  await send(page, text);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const before = device.notes.length;
+  const link = await shareChat(page);
+  const requests = requestsOf(device.notes.slice(before));
+  const ids = requests.flatMap((request) => /\/v1\/shares\/([0-9a-f-]{36})\?/.exec(request)?.[1] ?? []);
+  expect(ids).toHaveLength(1);
+  return { link, requests, id: ids[0], secret: Buffer.from(new URL(link).hash.slice(2), "base64url").toString("latin1") };
+}
+
+test("a device that shares sends neither the link's secret nor a readable word of the copy", async ({ page, context }) => {
+  const device = await record(context);
+  const { secret, requests } = await shareRecorded(page, device, "About a pelican");
+  // Once, and nothing with it, it is sealed with the chat's key for the user's other devices.
+  const sent = await device.all();
+  expect(sent.filter((one) => one === secret)).toHaveLength(1);
+  expect(findIn(sent.filter((one) => one !== secret), secret)).toEqual([]);
+
+  const [copy, ...more] = dataOf(device.notes, "content").filter((content) => content.includes('"sharedAt"'));
+  expect(more).toEqual([]);
+  for (const words of ["pelican", "A title from the model", '"sharedAt"']) {
+    expect(copy).toContain(words);
+    expect(findIn([...requests, ...await device.outer()], words)).toEqual([]);
+  }
+});
+
+test("the page that opens a link sends the id alone", async ({ page, context, browser }) => {
+  const { link, id, secret } = await shareRecorded(page, await record(context), "About a pelican");
+  const reader = await newDevice(browser);
+  const asked = [];
+  const sockets = [];
+  reader.context().on("request", (one) => asked.push(one));
+  reader.on("websocket", (socket) => sockets.push(socket.url()));
+  await reader.goto(link);
+  await expect(reader.getByText("You said: About a pelican")).toBeVisible();
+  // Half a link is told from a whole one without a question.
+  await reader.goto(link.slice(0, -1));
+  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+
+  const toNetwork = asked.filter((one) => /^https?:/.test(one.url()));
+  const parts = toNetwork.map((one) => ({ method: one.method(), address: one.url().split("#")[0], body: one.postData() }));
+  const [ours, others] = [true, false].map((own) => parts.filter(({ address }) => address.startsWith(`${SHARE_PAGE}/`) === own));
+  expect(others).toEqual([{ method: "GET", address: expect.any(String), body: null }]);
+  expect(addresses.map((address) => `${address}/v1/shares/${id}/content`)).toContain(others[0].address);
+  // The page's own files, by their names.
+  for (const { method, address, body } of ours) expect([method, new URL(address).search, body]).toEqual(["GET", "", null]);
+  expect(sockets).toEqual([]);
+  const sent = await Promise.all(toNetwork.map(async (one) => `${one.url().split("#")[0]}\n${JSON.stringify(await one.allHeaders())}`));
+  for (const words of [secret, "pelican"]) expect(findIn(sent, words)).toEqual([]);
 });
 
 test("a chat that goes takes its links with it, and signing out offers to end them", async ({ page, browser }) => {

@@ -11,8 +11,8 @@ publish = false
 name = "chat_service"
 
 [features]
-# For the tests and the local example alone: a gateway whose quote no hardware
-# signed. Cannot be built without debug assertions.
+# For the tests alone: a gateway whose quote no hardware signed.
+# Cannot be built without debug assertions.
 stand-ins = []
 
 [dependencies]

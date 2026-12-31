@@ -159,7 +159,7 @@ export function createAsking(options: AskingOptions) {
 
   /** Whether a new run may start here. While one is still open, its stream is tried again instead. */
   const free = (id: string) => {
-    if (find(id)?.binnedUntil) return false;
+    if (find(id)?.binnedUntil || find(id)?.behind) return false;
     if (streaming(id)) {
       reconnect();
       return false;

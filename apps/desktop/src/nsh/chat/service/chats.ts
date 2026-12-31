@@ -47,6 +47,10 @@ export const deletionsWaiting = async (copy: ManyValues): Promise<number> => (aw
 
 /** In place of a chat's id, all chats with all their records. */
 const ALL = "all";
+// Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
+const cursorAt = (chat = "") => `cursor/${chat}`;
+/** Whether the list was read into this copy before, so that it can be shown from there. */
+export const hasList = async (copy: ManyValues): Promise<boolean> => (await copy.getItems([cursorAt(), cursorAt(ALL)])).some((cursor) => cursor !== null);
 /** How many deletions are sent at the same time. */
 const DELIVERIES = 4;
 /** How many dates the service takes at once. */
@@ -109,14 +113,17 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const { send, ask } = service;
 
   // --- The copy ---
-  // Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
-  const cursorAt = (chat = "") => `cursor/${chat}`;
   const chatAt = (chat: string) => `chat/${chat}`;
   const recordAt = (chat: string, id = "") => `record/${chat}/${id}`;
   const blobAt = (chat: string, id = "") => `blob/${chat}/${id}`;
   /** Does it in one transaction, with one way there for all that it writes. */
   const step = <T>(work: (now: ManyValues) => Promise<T>): Promise<T> => copy.together((now) => staged(now, work));
+  /** The chats that this tab changed in the copy since it last told of changes. */
+  let touched = new Set<string>();
+  /** How far the list was read when this tab told of all of it, or read on itself. Nothing if another tab did meanwhile. */
+  let covered: number | undefined;
   const forget = async (chat: string, from: ManyValues) => {
+    touched.add(chat);
     keys.delete(chat);
     for (const key of [cursorAt(chat), chatAt(chat), ...await from.keysOf(recordAt(chat), blobAt(chat))]) await from.removeItem(key);
   };
@@ -133,6 +140,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const here = await keptChat(id, to);
     if (here ? seq < (here.seq ?? 0) : seq > 0 && seq <= await readTo(undefined, to)) return Boolean(here);
     if ((await waitingOf(to, id))?.to === "remove") return false;
+    touched.add(id);
     await to.setItem(chatAt(id), JSON.stringify({ seq, wrapped_key, key_version, binned_until, delete_at }));
     return true;
   };
@@ -145,6 +153,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const kept = async (chat: string, id: string, from: KeyValues = copy) => recordIn(await from.getItem(recordAt(chat, id)));
   /** A page of changes may be older than what this device wrote meanwhile. */
   const keep = async (chat: string, { id, revision, ciphertext }: Sealed, to: KeyValues) => {
+    if (id === chat) touched.add(chat);
     if (((await kept(chat, id, to))?.revision ?? 0) < revision) await to.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
   };
   /** Keeps what this device wrote, or was told in place of it, while the chat is here. */
@@ -162,6 +171,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const take = async (page: Changes, to: ManyValues) => {
     // At once what the following asks for one by one.
     const chats = new Set([...page.chats.map(({ id }) => id), ...page.records.map((record) => record.chat_id)]);
+    for (const chat of chats) touched.add(chat);
     await to.getItems([...[...chats].flatMap((chat) => [chatAt(chat), WAITING + chat]), ...page.records.map((record) => recordAt(record.chat_id, record.id))]);
     const gone = new Set<string>();
     for (const changed of page.chats) {
@@ -235,6 +245,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         for (const one of instead ?? [page]) await take(one, now);
         if (chat && !page.more) await tidy(chat, now);
         await now.setItem(cursorAt(chat), String(after));
+        if (!chat || chat === ALL) covered = !instead && covered !== undefined && from <= covered ? Math.max(covered, after) : undefined;
         return true;
       });
       if (instead) keys.clear();
@@ -248,10 +259,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       from = after;
     }
   };
+  /** Whether this tab has read the list at the service. */
+  let asked = false;
   /** One after another, as each writes the copy. */
   let pulls = Promise.resolve();
   const sync = (chat?: string) => {
-    const pulled = pulls.then(() => pull(chat));
+    const pulled = pulls.then(() => pull(chat)).then(() => { asked ||= !chat || chat === ALL; });
     pulls = pulled.catch(() => {});
     return pulled;
   };
@@ -346,8 +359,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     record: ReturnType<typeof recordIn>;
     waiting: Waiting | undefined;
   }
-  const heads = async (now: ManyValues): Promise<KeptHead[]> => {
-    const [chats, notes] = await Promise.all([now.entriesOf(chatAt("")), now.entriesOf(WAITING)]);
+  /** Of all chats, or of these. */
+  const heads = async (now: ManyValues, only?: readonly string[]): Promise<KeptHead[]> => {
+    const [chats, notes] = await Promise.all([
+      only ? now.getItems(only.map(chatAt)).then((kept) => only.flatMap((chat, at): [string, string][] => kept[at] ? [[chatAt(chat), kept[at]]] : [])) : now.entriesOf(chatAt("")),
+      now.entriesOf(WAITING),
+    ]);
     const waiting = new Map(notes.map(([key, note]): [string, Waiting] => [key.slice(WAITING.length), JSON.parse(note)]));
     const ids = chats.map(([key]) => key.slice(chatAt("").length));
     const records = await now.getItems(ids.map((chat) => recordAt(chat, chat)));
@@ -451,30 +468,56 @@ export function vaultChats({ service, key: account, cipher, copy }: {
 
   /** What this tab last told of each chat. */
   let told: Map<string, string> | undefined;
+  /** The chats that had a note then. Another tab may have made it, or taken it back. */
+  let noted: readonly string[] = [];
   const stateOf = ({ about, record, waiting }: KeptHead) => JSON.stringify([about, record?.revision, waiting?.to]);
+  /** The chats that may not be as this tab last told them, of `only` these if those are all that can have changed. */
+  const lookForNews = async (now: ManyValues): Promise<{ found: KeptHead[]; only?: readonly string[] }> => {
+    const cursor = await readTo(undefined, now);
+    const notes = (await now.keysOf(WAITING)).map((key) => key.slice(WAITING.length));
+    const only = told && covered === cursor ? [...new Set([...touched, ...noted, ...notes])] : undefined;
+    // From here on they are told of, or all are looked at again.
+    touched = new Set();
+    noted = notes;
+    covered = undefined;
+    const found = await heads(now, only);
+    covered = cursor;
+    return { found, only };
+  };
   /** What is not as this tab last told it, whoever changed it. */
   const news = async (): Promise<HeadChange[]> => {
-    const found = await look(undefined, heads);
-    const here = new Map(found.map((one) => [one.chat, stateOf(one)]));
+    const { found, only } = await look(undefined, lookForNews);
     const before = told ?? new Map<string, string>();
+    const here = new Map(found.map((one) => [one.chat, stateOf(one)]));
+    const gone = (only ?? [...before.keys()]).filter((chat) => before.has(chat) && !here.has(chat));
     const changed = await Promise.all(found.filter((one) => before.get(one.chat) !== here.get(one.chat)).map(async (one) => ({ chat: one.chat, head: await headOf(one) })));
+    told = only ? new Map([...before, ...here]) : here;
+    for (const chat of gone) told.delete(chat);
     // One just made gets its first record in a moment.
-    for (const { chat, head } of changed) if (!head) here.delete(chat);
-    told = here;
-    return [...changed.filter(({ head }) => head), ...[...before.keys()].filter((chat) => !found.some((one) => one.chat === chat)).map((chat) => ({ chat, head: undefined }))];
+    for (const { chat, head } of changed) if (!head) told.delete(chat);
+    return [...changed.filter(({ head }) => head), ...gone.map((chat) => ({ chat, head: undefined }))];
   };
 
   return {
     async heads(here) {
       if (!here) await syncIfPossible();
-      const found = here ? await step(heads) : await look(undefined, heads);
-      told ??= new Map(found.map((one) => [one.chat, stateOf(one)]));
+      const first = !told;
+      const at = first ? (now: ManyValues) => lookForNews(now).then(({ found }) => found) : heads;
+      const found = here ? await step(at) : await look(undefined, at);
+      if (first && !told) told = new Map(found.map((one) => [one.chat, stateOf(one)]));
+      // Somebody else asked at the same moment, and what is told from now on follows on theirs.
+      else if (first) covered = undefined;
       return (await Promise.all(found.map(headOf))).filter((head) => head !== undefined);
     },
     async changes() {
       void deliverAll().catch(() => {});
       const here = (await cursors()).length ? await news() : [];
       if (here.length) return here;
+      if (!asked) {
+        // The list was shown as this device had it. What is newer is not waited for.
+        await sync();
+        return news();
+      }
       // The answer only says that there is something. Other requests may have brought newer data meanwhile.
       const after = await readTo();
       await send({ method: "GET", path: `${changesAfter(after)}&wait=${WAIT}` }).catch((error) => {
@@ -483,10 +526,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await sync();
       return news();
     },
-    async records(chats, known = () => 0) {
+    async records(chats, known = () => 0, here) {
       // Not with a request for each.
       const asked = chats.length === 1 ? chats[0] : ALL;
-      await syncIfPossible(asked);
+      if (!here) await syncIfPossible(asked);
+      else if (!(await cursors(asked)).length) return [];
       const found = await look(asked, async (now) => ({ abouts: await now.getItems(chats.map(chatAt)), records: await now.entriesOf(...chats.map((chat) => recordAt(chat))) }));
       const abouts = new Map(chats.map((chat, at) => { const about = found.abouts[at]; return [chat, about ? JSON.parse(about) : undefined]; }));
       return Promise.all(found.records.flatMap(([key, value]) => {

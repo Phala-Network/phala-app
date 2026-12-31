@@ -1,12 +1,12 @@
 // What the start does when the service does not take the sign-in, or somebody signs in to another account.
-import { mount } from "nsh";
+import { effect, mount } from "nsh";
 import { expect, test } from "nsh/test";
 import { memoryValues, plainStorage } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import type { SealedReply, ServicePlatform } from "./service/channel";
 import { type AccountKey, holdKey, type KeyWrap, newAccountKey } from "./service/keys";
 import { newRecoveryCode, wrapWithCode } from "./service/recovery";
-import { createVaultStore, type VaultDevice, type VaultStore } from "./vault-store";
+import { createVaultStore, type VaultDevice, type VaultState, type VaultStore } from "./vault-store";
 
 const ADDRESS = "https://chat.example";
 
@@ -96,11 +96,13 @@ test("a request under way while somebody signs in to another account takes nothi
 const FIRST = "01941a00-0000-7000-8000-000000000001";
 const SECOND = "01941a00-0000-7000-8000-000000000002";
 
-/** A device that keeps what is written, and a service whose answers the test gives one by one. */
-async function byHand() {
+/** A device that keeps what is written, and a service whose answers the test gives one by one. `read`: the device has read the list of its chats before. */
+async function byHand({ read = false } = {}) {
   const keyOf = (vault: string, version = 1) => holdKey(newAccountKey(), { vault, version });
   let kept: AccountKey | undefined = await keyOf(FIRST);
+  /** The vault of each session that was shown. */
   const opened: string[] = [];
+  const sessions = new Set<object>();
   /** What the user says when asked about the loss, and what was kept at each question. */
   const answers: ("replace" | "read" | undefined)[] = [];
   const questions: (string | undefined)[] = [];
@@ -125,7 +127,11 @@ async function byHand() {
       return true;
     },
     removeKey: async () => { kept = undefined; },
-    openCopy: (_account, vault) => { opened.push(vault); return memoryValues(); },
+    openCopy: () => {
+      const copy = memoryValues();
+      if (read) void copy.setItem("cursor/", "1");
+      return copy;
+    },
     openDrafts: async () => plainStorage(memoryValues()),
   } as Partial<VaultDevice> as VaultDevice;
   const real = globalThis.fetch;
@@ -133,6 +139,12 @@ async function byHand() {
   let store!: VaultStore;
   const leave = mount(() => {
     store = createVaultStore({ account: "one", name: "One", addresses: [ADDRESS], platform, device, askLoss: async () => { questions.push(vaultNow()); return answers.shift(); } });
+    effect(() => {
+      const state = store.state();
+      if (state.state !== "open" || sessions.has(state.session)) return;
+      sessions.add(state.session);
+      opened.push(state.session.vault);
+    });
     return null;
   });
   const until = async (done: () => unknown) => {
@@ -187,6 +199,43 @@ test("only the newest check acts, and none deletes a key that was written meanwh
   await until(() => store.state().state === "open");
   expect(vault()).toBe(FIRST);
   end();
+});
+
+test("chats that this device has read show before the service answers, and stay when it does", async () => {
+  const { store, next, list, until, opened, end } = await byHand({ read: true });
+  await until(() => store.state().state === "open");
+  const state = () => store.state() as Extract<VaultState, { state: "open" }>;
+  expect([state().vaults, state().codeMissing]).toEqual([[], false]);
+  // What needs the service waits until it is known what the service has.
+  void store.readWays();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => state().vaults.length);
+  expect([state().codeMissing, store.busy(), opened]).toEqual([true, true, [FIRST]]);
+  (await next("/v1/vaults"))(200, list(FIRST));
+  await until(() => !store.busy());
+  expect(opened).toEqual([FIRST]);
+  end();
+});
+
+test("chats that were shown go from the page when the service says that they are locked or deleted, or cannot be verified", async () => {
+  for (const [status, value, state, key] of [[401, LOCKED, "locked", FIRST], [410, deleted(FIRST), "new", undefined], [200, { id: SECOND }, "tampered", FIRST]] as const) {
+    const { store, next, list, vault, until, opened, end } = await byHand({ read: true });
+    await until(() => store.state().state === "open");
+    (await next("/v1/vaults"))(200, list(SECOND));
+    (await next("/v1/vault"))(status, value);
+    if (state !== "tampered") {
+      // Asked once more, with the chats gone already.
+      const again = await next("/v1/vaults");
+      expect(store.state().state).toBe("checking");
+      again(200, list(...state === "new" ? [] : [SECOND]));
+      (await next("/v1/vault"))(status, value);
+    }
+    if (state === "new") (await next("/v1/vaults"))(200, list());
+    await until(() => store.state().state === state);
+    expect([vault(), opened]).toEqual([key, [FIRST]]);
+    end();
+  }
 });
 
 test("a check under way at sign-out opens and deletes nothing any more", async () => {

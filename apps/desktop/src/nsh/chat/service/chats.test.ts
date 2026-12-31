@@ -570,6 +570,28 @@ test("a step reads what it wrote, writes all of it at once at its end with the l
   expect([await values.getItem("cursor/"), written.length]).toEqual(["3", 1]);
 });
 
+test("the list shows as this device has it while the service is slow, and what is newer comes with the first look for changes", async () => {
+  const { tab, connection } = await devices([100, 102]);
+  const copy = unshared(memoryValues());
+  await tab(copy).heads();
+  await tab().write({ chat: id(104), id: id(104), revision: 1, data: "head" });
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => { answer = resolve; });
+  const paths: string[] = [];
+  connection.answer = (_, path) => { paths.push(path); return slow; };
+  const chats = tab(copy);
+  expect((await chats.heads(true)).map(({ chat }) => chat)).toEqual([id(100), id(102)]);
+  // A chat that was not opened here yet has nothing to show, and one that was does.
+  expect(await chats.records([id(100)], undefined, true)).toEqual([]);
+  const news = chats.changes!();
+  answer();
+  expect((await news).map(({ chat }) => chat)).toEqual([id(104)]);
+  expect(paths.length).toBe(1);
+  await chats.records([id(100)]);
+  expect((await chats.records([id(100)], undefined, true)).length).toBe(2);
+  expect(paths.length).toBe(2);
+});
+
 test("a page of many chats is kept with one write, and the list and a search read them with a few", async () => {
   const { tab } = await devices(Array.from({ length: 40 }, (_, n) => 100 + 2 * n));
   const count = { reads: 0, writes: 0 };
@@ -586,6 +608,50 @@ test("a page of many chats is kept with one write, and the list and a search rea
   expect((await here.records(Array.from({ length: 40 }, (_, n) => id(100 + 2 * n)))).length).toBe(80);
   expect(count.writes).toBe(2);
   expect(count.reads).toBeLessThan(40);
+});
+
+test("a change reads the chats that changed and not the whole list, and no tab misses one that another tab read first", async () => {
+  const { tab, rows, connection } = await devices(Array.from({ length: 40 }, (_, n) => 100 + 2 * n));
+  const values = memoryValues();
+  const lists = { one: 0, two: 0 };
+  const seen = (name: "one" | "two"): SharedValues => {
+    const counted: ManyValues = { ...values, entriesOf: (...prefixes) => { if (prefixes.includes("chat/")) lists[name]++; return values.entriesOf(...prefixes); } };
+    return unshared(counted);
+  };
+  const [one, two, far] = [tab(seen("one")), tab(seen("two")), tab()];
+  for (const chats of [one, two, far]) await chats.heads();
+  const news = async (chats: ChatStorage) => (await chats.changes!()).map(({ chat, head }) => `${chat.slice(-3)} ${head ? `${head.data}${head.binnedUntil ? " in the bin" : ""}` : "gone"}`).sort();
+  const write = (n: number, revision: number, data: string) => far.write({ chat: id(n), id: id(n), revision, data });
+
+  // The first look asks the service, and finds nothing.
+  expect(await news(one)).toEqual([]);
+  lists.one = 0;
+  await write(100, 2, "renamed");
+  await write(200, 1, "new");
+  await far.remove(id(102));
+  while (!rows.get(id(102))!.deleted) await new Promise((resolve) => setTimeout(resolve, 1));
+  expect([await news(one), lists.one]).toEqual([["100 renamed", "102 gone", "200 new"], 0]);
+  // The other tab finds it in the copy.
+  expect(await news(two)).toEqual(["100 renamed", "102 gone", "200 new"]);
+
+  // Now the other one reads first, also one chat alone.
+  await write(100, 3, "again");
+  await write(104, 2, "second");
+  await two.records([id(104)]);
+  expect([await news(two), await news(two)]).toEqual([["104 second"], ["100 again"]]);
+  expect(await news(one)).toEqual(["100 again", "104 second"]);
+  await write(106, 2, "third");
+  await one.records([id(106)]);
+  await two.records([id(106)]);
+  expect([await news(one), await news(two)]).toEqual([["106 third"], ["106 third"]]);
+
+  // What one tab does without a connection, the other shows, and takes back.
+  connection.up = false;
+  await two.bin(id(108));
+  await two.remove(id(110));
+  expect(await news(one)).toEqual(["108 head in the bin", "110 gone"]);
+  await two.restore(id(108));
+  expect(await news(one)).toEqual(["108 head"]);
 });
 
 /** As the files of an app: every way there takes a moment, and what is written goes one after another. */

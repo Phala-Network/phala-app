@@ -241,7 +241,7 @@ export function createChatStore(options: ChatStoreOptions) {
   });
 
   const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
-  const readyIn = (chat: Conversation) => open() && !chat.body && !chat.binnedUntil && Boolean(modelIn(chat));
+  const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
   const ready = computed(() => readyIn(selected()));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 

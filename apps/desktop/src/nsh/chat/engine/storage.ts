@@ -67,8 +67,8 @@ export interface ChatStorage {
    * writes does not have it.
    */
   changes?(): Promise<HeadChange[]>;
-  /** Every record of these chats. Those with no newer revision than the known one may be left out. */
-  records(chats: readonly string[], known?: (id: string) => number): Promise<ChatRecord[]>;
+  /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. */
+  records(chats: readonly string[], known?: (id: string) => number, here?: boolean): Promise<ChatRecord[]>;
   /**
    * How far this device has read the changes of a chat, by the service's count.
    * Asked before `records`, it says that whatever was deleted up to there is not among them.

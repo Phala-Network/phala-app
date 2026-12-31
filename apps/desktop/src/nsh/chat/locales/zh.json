@@ -135,6 +135,8 @@
   "project.aboutBoth": "这里的每条回复都会遵守项目的指令，并读取项目的文件。",
   "search.recent": "最近",
   "search.placeholder": "搜索标题和消息",
+  "search.reading": "正在搜索… %{count} / %{all} 个聊天",
+  "search.part": "%{all} 个聊天中只搜索了 %{count} 个。",
   "search.none": "没有匹配的聊天。",
   "models.loading": "正在读取模型…",
   "models.none": "没有模型",

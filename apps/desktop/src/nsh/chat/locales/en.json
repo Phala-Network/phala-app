@@ -135,6 +135,8 @@
   "project.aboutBoth": "Every reply here follows this project's instructions and reads its files.",
   "search.recent": "Recent",
   "search.placeholder": "Search titles and messages",
+  "search.reading": "Searching… %{count} of %{all} chats",
+  "search.part": "Only %{count} of %{all} chats could be searched.",
   "search.none": "No chats match your search.",
   "models.loading": "Loading models…",
   "models.none": "No models",

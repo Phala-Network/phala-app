@@ -890,9 +890,18 @@ test("a search finds what was written on another device, and what it found can b
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
+  await expect(other.getByRole("navigation").getByRole("button", { name: "A title from the model", exact: true })).toHaveCount(2);
+  const held = [];
+  const release = await standIn(other, "**/ohttp-gateway", (route) => { held.push(route); });
   await other.getByRole("button", { name: "Search chats" }).click();
   await other.getByPlaceholder("Search titles and messages").fill("heron");
+  await expect(other.getByText("Searching… 0 of 2 chats")).toBeVisible();
+  await expect(other.getByText("No chats match your search.")).toHaveCount(0);
+  release();
+  await Promise.all(held.map((route) => route.continue()));
   const message = /, The heron waits$/;
+  await expect(other.getByRole("option", { name: message })).toBeVisible();
+  await expect(other.getByText(/^Searching/)).toHaveCount(0);
   await other.getByRole("option", { name: message }).click();
   await expect(other.getByLabel("You: The heron waits")).toBeVisible();
   await other.getByRole("button", { name: "More actions" }).first().click();

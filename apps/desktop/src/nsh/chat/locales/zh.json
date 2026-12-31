@@ -736,6 +736,7 @@
   "vault.lockedCode": "输入恢复码，即可在此设备上打开。",
   "vault.lockedPasskey": "使用通行密钥，即可在此设备上打开。",
   "vault.lockedElsewhere": "只有通行密钥能打开它们，但它在这里无法使用。请在可以使用该密钥的设备上打开“设置”，保存你的恢复码，然后在这里使用它。",
+  "vault.replaced": "另一台设备上生成了新的恢复码，因此旧恢复码、之前的通行密钥和本设备都无法再打开这些聊天。如果不是你本人操作，请在账号中退出所有其他登录。",
   "vault.usePasskey": "使用通行密钥",
   "vault.useCode": "使用恢复码",
   "vault.enterCode": "输入你的恢复码",

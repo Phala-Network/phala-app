@@ -84,7 +84,7 @@ export type VaultState =
   /** Shown once. Nothing exists at the service yet. */
   | { state: "saveCode"; code: string }
   /** `hasCopy`: the device still has a key and its copy, which can be read. `vaults` is empty when the service does not know those chats. */
-  | { state: "locked"; vaults: readonly ChatSet[]; hasCopy: boolean }
+  | { state: "locked"; vaults: readonly ChatSet[]; hasCopy: boolean; /** This device's key was replaced: a new recovery code was made elsewhere. */ replaced?: true }
   | {
     state: "open";
     session: ChatSession;
@@ -159,6 +159,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
 
   /** The device keeps a key, whether or not the service knows its vault. */
   let hasKey = false;
+  /** The service has a newer key to that vault. */
+  let replaced: true | undefined;
   /** How many checks began or were overtaken by chats that opened. Only the newest may act. */
   let checks = 0;
 
@@ -171,7 +173,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
   const showLocked = () => {
     // A late refusal of the chats before is no news.
     chats = undefined;
-    show(vaults.length || hasKey ? { state: "locked", vaults: setsOf(), hasCopy: hasKey } : { state: "new" });
+    show(vaults.length || hasKey ? { state: "locked", vaults: setsOf(), hasCopy: hasKey, ...replaced && { replaced } } : { state: "new" });
   };
 
   const lacksCode = (vault: string) => vaults.some(({ id, wraps }) => id === vault && !wraps.some(({ kind }) => kind === "recovery"));
@@ -280,6 +282,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       const listed = await listVaults(service);
       if (over()) return;
       ({ vaults, sharing } = listed);
+      replaced = vaults.some(({ id, keyVersion }) => id === key?.vault && keyVersion > key.version) || undefined;
       const standing = key && await standingOf(service, key);
       if (over()) return;
       if (standing === "open") return open(key!);

@@ -513,7 +513,11 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await send(page, "After");
   await expect(reply(page, "Encrypted")).toHaveCount(2);
 
-  // A device with the old key can still read its own copy, and gets nothing new.
+  // A device with the old key says why it asks for the new code, also after a reload.
+  await expect(before.getByText(/A new recovery code was made on another device/)).toBeVisible();
+  await before.reload();
+  await expect(before.getByText(/A new recovery code was made on another device/)).toBeVisible();
+  // It can still read its own copy, and gets nothing new.
   await before.getByRole("button", { name: "Read the copy on this device" }).click();
   await before.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(before.getByText("You said: Before")).toBeVisible();
@@ -538,6 +542,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await other.getByRole("textbox", { name: "Recovery code" }).fill(old);
   await other.getByRole("button", { name: "Unlock" }).click();
   await expect(other.getByText("This code opens none of your chats.")).toBeVisible();
+  await expect(other.getByText(/A new recovery code was made/)).toHaveCount(0);
   await unlock(other, code);
   await other.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(other.getByText("You said: Before")).toBeVisible();

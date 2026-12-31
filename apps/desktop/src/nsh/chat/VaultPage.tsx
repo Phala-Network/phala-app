@@ -164,7 +164,10 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
       </Step>
     </If>
     <If when={place() === "ways" && known()}>
-      <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : vault.hasCode() ? "vault.lockedCode" : "vault.lockedElsewhere")} quiet={trail.from !== undefined || (!vault.hasPasskey() && vault.hasCode() && platform.desktop)}>
+      <Step icon={icons.lock} title={t("vault.locked")} text={[
+        ...props.state.replaced ? [t("vault.replaced")] : [],
+        t(vault.hasPasskey() ? "vault.lockedPasskey" : vault.hasCode() ? "vault.lockedCode" : "vault.lockedElsewhere"),
+      ].join("\n\n")} quiet={trail.from !== undefined || (!vault.hasPasskey() && vault.hasCode() && platform.desktop)}>
         <If when={vault.hasPasskey()} else={
           <If when={vault.hasCode()} else={<Button wide size="md" variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={vault.retry} />}>
             <CodeForm vault={vault} autoFocus={platform.desktop && trail.from === undefined} />

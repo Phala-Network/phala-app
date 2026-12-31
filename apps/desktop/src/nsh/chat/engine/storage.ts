@@ -186,8 +186,19 @@ export async function staged<T>(values: ManyValues, work: (values: ManyValues) =
   return result;
 }
 
-/** Of an app, whose windows are one program: nobody else writes. */
-export const unshared = (values: ManyValues): SharedValues => ({ ...values, together: (work) => work(values), alone: (_chat, work) => work() });
+/** Of an app, whose windows are one program: nobody else writes, but its own steps still take turns, as in a browser. */
+export function unshared(values: ManyValues): SharedValues {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    ...values,
+    together(work) {
+      const done = last.then(() => work(values));
+      last = done.catch(() => {});
+      return done;
+    },
+    alone: (_chat, work) => work(),
+  };
+}
 
 /** How long the bin keeps a chat. The service decides it. */
 export const BIN = 30 * 24 * 60 * 60 * 1000;

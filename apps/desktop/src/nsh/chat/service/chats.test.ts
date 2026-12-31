@@ -1,6 +1,6 @@
 // The device's copy of the chats: what is asked of the service, and when.
 import { expect, test } from "nsh/test";
-import { type ChatStorage, type ManyValues, memoryValues, type SharedValues, staged } from "../engine/storage";
+import { type ChatStorage, type ManyValues, memoryValues, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
 import { idleService } from "../engine/fake-service";
 import { recordsOf } from "../engine/stored";
@@ -586,4 +586,49 @@ test("a page of many chats is kept with one write, and the list and a search rea
   expect((await here.records(Array.from({ length: 40 }, (_, n) => id(100 + 2 * n)))).length).toBe(80);
   expect(count.writes).toBe(2);
   expect(count.reads).toBeLessThan(40);
+});
+
+/** As the files of an app: every way there takes a moment, and what is written goes one after another. */
+function files(): ManyValues {
+  const values = memoryValues();
+  const moment = (ms = 1) => new Promise((resolve) => setTimeout(resolve, ms));
+  return {
+    getItem: (key) => moment().then(() => values.getItem(key)), setItem: (key, value) => moment().then(() => values.setItem(key, value)),
+    removeItem: (key) => moment().then(() => values.removeItem(key)), keys: () => moment().then(() => values.keys()),
+    getItems: (keys) => moment().then(() => values.getItems(keys)), keysOf: (...prefixes) => moment().then(() => values.keysOf(...prefixes)),
+    entriesOf: (...prefixes) => moment().then(() => values.entriesOf(...prefixes)),
+    write: async (changes) => { for (const change of changes) { await moment(0.2); await values.write([change]); } },
+  };
+}
+
+test("in an app, what is deleted while a search still keeps what it read does not come back", async () => {
+  const chats = Array.from({ length: 20 }, (_, n) => 100 + 2 * n);
+  const left = await Promise.all(Array.from({ length: 16 }, async (_, moment) => {
+    const { tab, connection } = await devices(chats);
+    const copy = files();
+    const here = tab(unshared(copy));
+    await here.heads();
+    const search = here.records(chats.map(id)).catch(() => []);
+    await new Promise((resolve) => setTimeout(resolve, 2 * moment));
+    connection.up = false;
+    await here.remove(id(100));
+    await search;
+    return (await copy.keys()).filter((key) => key.includes(id(100)));
+  }));
+  expect(left).toEqual(left.map(() => [`waiting/${id(100)}`]));
+});
+
+test("in an app, a chat deleted for good right after it went into the bin is deleted, whenever the answer to the bin comes", async () => {
+  const deleted = await Promise.all(Array.from({ length: 12 }, async (_, moment) => {
+    const { tab, rows } = await devices([10, 20]);
+    const here = tab(unshared(files()));
+    await here.heads();
+    await here.bin(id(10));
+    await new Promise((resolve) => setTimeout(resolve, moment));
+    await here.remove(id(10));
+    await pause();
+    await pause();
+    return rows.get(id(10))!.deleted;
+  }));
+  expect(deleted).toEqual(deleted.map(() => true));
 });

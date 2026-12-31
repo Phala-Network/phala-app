@@ -3,7 +3,7 @@ file with them.
 
 # NSH
 
-`src/lib.rs` tells the kinds of code as nsh-base 0.10.0 does, by its `syntax.rs` and
+`src/lib.rs` tells the kinds of code as nsh-base 0.12.0 does, by its `syntax.rs` and
 `text_view/highlight.rs`. Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
 
 # syntect 5.3.0
@@ -122,7 +122,7 @@ authorization of the copyright holder.
 
 # two-face 0.4.5
 
-The rules, `nsh-syntaxes.bin` of NSH 0.10.0, are its `syntaxes-fancy-newlines.bin`.
+The rules, `nsh-syntaxes.bin` of NSH 0.12.0, are its `syntaxes-fancy-newlines.bin`.
 The rest of this file is its own list of their authors' licenses.
 
 MIT License

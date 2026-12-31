@@ -10,6 +10,10 @@ phone/share/build.sh .nsh/phone   # for iPhone: its share extension
 nsh package .nsh/phone --target ios-simulator
 ```
 
+This is the demo, with sample data. `node scripts/stage-phone.mjs --service <settings.json>`
+puts the app with the real sign-in and service in `.nsh/phone-service`; the settings
+are those of `scripts/stage-chat.mjs`, without `signIn`.
+
 The app's id is `com.phala.app`, here in `nsh.json` only. The staged test build
 adds `.test`, so that it never takes the real app's place.
 

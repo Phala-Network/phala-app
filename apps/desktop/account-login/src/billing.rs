@@ -18,8 +18,8 @@ pub async fn account_balance(
     secret: &str,
 ) -> Result<Option<AccountBalance>, Error> {
     let url = match provider {
-        ServiceProvider::Phala => "https://cloud-api.phala.com/api/v1/private_ai/self",
-        ServiceProvider::Redpill => "https://service.redpill.ai/api/oauth/balance",
+        ServiceProvider::Phala => endpoint(phala_at().0, &["api", "v1", "private_ai", "self"])?,
+        ServiceProvider::Redpill => endpoint("https://service.redpill.ai/api/oauth/balance", &[])?,
         ServiceProvider::Custom => {
             return Err("Balance is only available for Phala and RedPill accounts".into())
         }

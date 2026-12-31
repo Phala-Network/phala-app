@@ -1,12 +1,35 @@
 use super::*;
 
 pub(super) fn client() -> Result<Client, Error> {
-    Client::builder()
+    builder()?
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(35))
         .build()
         .map_err(|_| "Cannot initialize account sign-in".into())
+}
+
+/// The system's certificates and the process's crypto provider.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn builder() -> Result<reqwest::ClientBuilder, Error> {
+    Ok(Client::builder())
+}
+
+/// A phone's app has no provider of the process, and Android gives its certificates only
+/// through Java. So it is as in the sealed channel: `chat-channel/src/channel.rs`.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn builder() -> Result<reqwest::ClientBuilder, Error> {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "Cannot initialize account sign-in")?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Client::builder().use_preconfigured_tls(tls))
 }
 
 pub(super) enum RequestError {

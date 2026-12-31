@@ -45,6 +45,14 @@ pub(crate) fn values() -> Result<SealedValues, String> {
     }))
 }
 
+/// A folder of the app that no backup has.
+pub(crate) fn folder(name: &str) -> io::Result<PathBuf> {
+    let Folders { data, .. } = FOLDERS.get().ok_or(io::ErrorKind::NotFound)?;
+    let folder = data.join(name);
+    keep_out_of_backups(&folder)?;
+    Ok(folder)
+}
+
 /// A backup would have the chats without their key, which stays on this phone.
 /// Android's `allowBackup` covers the whole app.
 fn keep_out_of_backups(folder: &Path) -> io::Result<()> {

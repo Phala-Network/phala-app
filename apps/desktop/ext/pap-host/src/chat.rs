@@ -131,20 +131,13 @@ fn credential(issuer: &str, key: String) -> Credential {
     }
 }
 
-fn provider(issuer: &str) -> ServiceProvider {
-    match issuer {
-        "phala" => ServiceProvider::Phala,
-        _ => ServiceProvider::Redpill,
-    }
+fn issuer(provider: ServiceProvider) -> Result<&'static str, String> {
+    let issuer = provider.issuer();
+    issuer.ok_or_else(|| "The chat needs an account of Phala or RedPill.".into())
 }
 
-/// The service's name for who gave the key.
-fn issuer(provider: ServiceProvider) -> Result<&'static str, String> {
-    match provider {
-        ServiceProvider::Phala => Ok("phala"),
-        ServiceProvider::Redpill => Ok("redpill"),
-        ServiceProvider::Custom => Err("The chat needs an account of Phala or RedPill.".into()),
-    }
+fn provider(issuer: &str) -> ServiceProvider {
+    ServiceProvider::of_issuer(issuer).unwrap_or(ServiceProvider::Redpill)
 }
 
 #[cfg(test)]

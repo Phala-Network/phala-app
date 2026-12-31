@@ -12,6 +12,7 @@ dependencies = [
  "httpdate",
  "oauth2",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -20,6 +21,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

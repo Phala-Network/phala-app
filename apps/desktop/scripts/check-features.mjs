@@ -14,10 +14,13 @@ const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|downloa
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
   : /^(src\/nsh\/chat|node_modules\/(katex|pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
-const STAGED = /^\.nsh\/(chat|phone|share)\//;
+const STAGED = /^\.nsh\/(chat|phone|phone-service|share)\//;
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 
 execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: "ignore" });
+const service = path.join(root, ".nsh/phone-service.json");
+await writeFile(service, JSON.stringify({ addresses: ["https://chat.example.com"], releases: { service: [], gateway: [] } }));
+execFileSync(process.execPath, ["scripts/stage-phone.mjs", "--service", service], { cwd: root, stdio: "ignore" });
 const sample = path.join(root, ".nsh/share.json");
 await writeFile(sample, JSON.stringify({ services: ["https://chat.example.com"] }));
 execFileSync(process.execPath, ["scripts/stage-share.mjs", sample], { cwd: root, stdio: "ignore" });

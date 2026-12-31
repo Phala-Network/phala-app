@@ -197,37 +197,19 @@ impl DesktopRuntime {
         funding: Option<AccountFunding>,
     ) -> Result<ChatKey, Error> {
         let mut slot = self.account_login.lock().await;
-        let pending = slot
-            .as_mut()
-            .ok_or(Error::refused(Text::AccountSignInEnded))?;
-        let details = pending
-            .poll(&id)
-            .await?
-            .ok_or(Error::refused(Text::AccountSignInUnfinished))?;
-        let ProfileAuth::OAuth { account_id, .. } = details.auth else {
-            return Err("The sign-in gave no account.".into());
-        };
-        let profile = as_kept(profile)?;
-        let made = pending.credential(
+        let issued = account_login::finish(
+            &mut slot,
             &id,
-            &profile,
+            &as_kept(profile)?,
             || installation_id(CHAT_INSTALLATION),
             workspace_id,
             funding,
-            None,
-        );
-        // Signing out waits for it. RedPill ends a key by itself that nobody activates.
-        let key = tokio::time::timeout(std::time::Duration::from_secs(10), made)
-            .await
-            .map_err(|_| Error::refused(Text::AccountTimedOut))??
-            .key;
-        // From here on the chat has it, and ends it if it is of no use.
-        *slot = None;
-        let active = account_login::keep_key(profile.provider, &key).await;
+        )
+        .await?;
         Ok(ChatKey {
-            key,
-            account_id,
-            active: active.is_ok(),
+            key: issued.key,
+            account_id: issued.account_id,
+            active: issued.active,
         })
     }
 

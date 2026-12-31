@@ -59,7 +59,8 @@ const chat = path.join(app, "src/nsh/chat");
 if (service) {
   const settings = JSON.parse(await readFile(service, "utf8"));
   // The page may reach nothing else: the service, the list of releases, the sign-ins, and the certificates that the verifier checks the hardware with.
-  const { addresses, releases, signIn } = settings;
+  // The apps for phones have a sign-in of their own.
+  const { addresses, releases, signIn = {} } = settings;
   if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service.");
   const reached = [...addresses, ...(releases.url ? [releases.url] : []), ...Object.values(signIn).flatMap(({ token, account, key, balance, revoke }) => [token, account, key, balance, revoke].filter(Boolean))];
   const manifest = path.join(app, "nsh.json");

@@ -1,13 +1,17 @@
-// Sign-in in the desktop app: the browser flow of its profiles, with keys of the
+// Sign-in in the apps for desktop and phones, in the browser and with keys of the
 // chat's own. No key ever comes here: `ext/chat-host/src/account.rs`.
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
-import { ServiceError } from "../../shared/lib/error-message";
 import { type Account, type AccountService, AnswerLost, type Funding, type PayerFacts, type PayerPlace } from "./account-store";
 import type { SealedValues } from "./device-native";
 import { choosePayer, payerId } from "./payer-choice";
 
-/** The desktop app's side of it. */
-type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]>;
+/** The app's side of it. */
+export type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]> & {
+  /** Whether this error of it says that a key was made that never came. */
+  answerLost(error: unknown): boolean;
+  /** Shows the provider's page, where beginning does not do that yet. */
+  openPage?(url: string): void;
+};
 
 interface Kept {
   account: Account;
@@ -79,14 +83,14 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       const profile: ConfidentialProfileInput = { id: "chat", name: label, provider, remoteUrl: presetUrl ?? "" };
       // The app has one sign-in at a time, and the one before may still leave a key to end.
       await cancelling;
-      const { id, userCode } = await api.beginAccountLogin(profile);
+      const { id, url, userCode } = await api.beginAccountLogin(profile);
       // RedPill's page takes the code from its address and never shows it.
       if (userCode && provider === "phala") showCode?.(userCode);
+      api.openPage?.(url);
       let cancelled: Promise<void> | undefined;
       let answerLost = false;
-      const isLost = (error: unknown) => error instanceof ServiceError && error.code?.code === "accountAnswerLost";
       // Once: it lasts until a key that is still on its way is there to be ended.
-      const cancel = () => (cancelling = cancelled ??= api.cancel(id).catch((error) => { answerLost = isLost(error); console.error(error); }));
+      const cancel = () => (cancelling = cancelled ??= api.cancel(id).catch((error) => { answerLost = api.answerLost(error); console.error(error); }));
       signal.addEventListener("abort", cancel, { once: true });
       try {
         signal.throwIfAborted();
@@ -126,7 +130,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
       } catch (error) {
         await cancel();
-        if (answerLost || isLost(error)) throw new AnswerLost("Phala made a key that never came here.");
+        if (answerLost || api.answerLost(error)) throw new AnswerLost("Phala made a key that never came here.");
         throw error;
       } finally {
         signal.removeEventListener("abort", cancel);

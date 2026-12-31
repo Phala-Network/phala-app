@@ -15,6 +15,7 @@ mod lock;
 mod probe;
 #[cfg(any(target_os = "ios", test))]
 mod shared;
+mod sign_in;
 
 #[native_module("phone-host")]
 fn module(registry: &mut Registry) {
@@ -23,7 +24,8 @@ fn module(registry: &mut Registry) {
         .setup(key_store::find_folders)
         .module::<clipboard::PhoneClipboard>()
         .module::<files::PhoneFiles>()
-        .module::<lock::PhoneLock>();
+        .module::<lock::PhoneLock>()
+        .module::<sign_in::PhoneSignIn>();
     #[cfg(feature = "mock-service")]
     registry.module::<probe::PhoneProbe>();
 }

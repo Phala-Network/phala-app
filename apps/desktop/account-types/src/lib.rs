@@ -26,6 +26,21 @@ impl ServiceProvider {
         }
     }
 
+    /// The chat service's name for who gave a key.
+    pub const fn issuer(self) -> Option<&'static str> {
+        match self {
+            Self::Phala => Some("phala"),
+            Self::Redpill => Some("redpill"),
+            Self::Custom => None,
+        }
+    }
+
+    pub fn of_issuer(issuer: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|one| one.issuer() == Some(issuer))
+    }
+
     pub const fn preset_url(self) -> Option<&'static str> {
         match self {
             Self::Phala => Some("https://rapid.inference.phala.com"),

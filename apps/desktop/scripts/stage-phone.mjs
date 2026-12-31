@@ -1,12 +1,16 @@
 // The phone app in .nsh/phone and the device test's in .nsh/probe: the shared Chat
 // staged as for the web, with their own entry, settings and native modules. Both are
 // test builds, beside the real app on a phone: `phone/nsh.json` has the one id that they extend.
+// Alone the phone app is the demo. With --service <file>, the settings of a service as for
+// stage-chat.mjs, it is Chat with that service in .nsh/phone-service, and nothing of the demo is in it.
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { parseArgs } from "node:util";
 import "./stage-chat.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const module = path.join(root, "ext/phone-host");
+const { values: { service } } = parseArgs({ options: { service: { type: "string" } } });
 const { id } = JSON.parse(await readFile(path.join(root, "phone/nsh.json"), "utf8"));
 
 /** Stages the app in `source` as `name`. */
@@ -21,8 +25,16 @@ async function stage(name, source, build, files) {
   console.log(app);
 }
 
+const name = service ? "phone-service" : "phone";
 const phone = path.join(root, "phone"), probe = path.join(module, "probe");
-await stage("phone", phone, "test", [path.join(phone, "App.tsx"), path.join(phone, "icon")]);
-await stage("probe", probe, "probe", [
-  path.join(probe, "App.tsx"), path.join(probe, ".cargo"), path.join(root, "../../services/chat/fixtures/sealed.json"),
-]);
+await stage(name, phone, "test", [path.join(phone, "App.tsx"), path.join(phone, "icon")]);
+const app = path.join(root, ".nsh", name);
+for (const file of ["host.ts", ...service ? ["service.tsx", "sign-in.ts"] : []]) await cp(path.join(phone, file), path.join(app, "src/phone", file));
+if (service) {
+  const { addresses, releases } = JSON.parse(await readFile(service, "utf8"));
+  await writeFile(path.join(app, "App.tsx"), `import { startWithService } from "./src/phone/service";\nawait startWithService(${JSON.stringify({ addresses, releases })});\n`);
+} else {
+  await stage("probe", probe, "probe", [
+    path.join(probe, "App.tsx"), path.join(probe, ".cargo"), path.join(root, "../../services/chat/fixtures/sealed.json"),
+  ]);
+}

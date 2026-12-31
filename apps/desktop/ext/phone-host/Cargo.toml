@@ -10,14 +10,17 @@ publish = false
 
 [features]
 # The test helpers, and trust in the mock service's test hardware. No release build compiles it.
-mock-service = ["chat-host/test-root"]
+mock-service = ["account-login/test-support", "chat-host/test-root"]
 
 [dependencies]
 nsh-core = "=0.10.0"
+account-login = { path = "../../account-login" }
+account-types = { path = "../../account-types" }
 chat-channel = { path = "../../chat-channel" }
 chat-host = { path = "../chat-host" }
 keyring-core = "1"
 nsh-extra = { version = "=0.10.0", default-features = false, features = ["share"] }
+private-fs = { path = "../../private-fs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync"] }
@@ -35,7 +38,6 @@ apple-native-keyring-store = { version = "1", features = ["protected"] }
 block2 = "0.6"
 hpke = { version = "0.14", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
 nsh-platform-ios = "=0.10.0"
-private-fs = { path = "../../private-fs" }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
@@ -58,7 +60,6 @@ base64 = "0.23"
 futures-util = "0.3"
 hex = "0.4"
 hpke = { version = "0.14", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
-private-fs = { path = "../../private-fs" }
 test-hardware = { path = "../../test-hardware" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
 tower = { version = "0.5", features = ["util"] }

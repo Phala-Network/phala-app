@@ -39,6 +39,7 @@ function device(changed: Partial<Api> = {}) {
     usePayer: async (id: string) => { state.held = [id, ...state.held.filter((other) => other !== id)]; },
     removePayer: async (id: string) => { state.held = state.held.filter((other) => other !== id); },
     balance: async () => ({ balanceUsd: "12.40", planName: "Pro", usedPercent: 62, resetsAt: "2027-01-04T00:00:00Z" }),
+    answerLost: (error: unknown) => error instanceof ServiceError && error.code?.code === "accountAnswerLost",
     ...changed,
   } as unknown as Api;
   return { state, start: () => nativeSignIn(api, files) };

@@ -1,5 +1,6 @@
 // The desktop app with the real chat service: Chat first, then the pages of
 // `App.tsx`. scripts/chat-entry.mjs writes the entry that calls it.
+import { ServiceError } from "../shared/lib/error-message";
 import { askEntry, askWindow } from "./chat/AskWindow";
 import { Chat } from "./chat/Chat";
 import { deviceValues, nativeVaultDevice } from "./chat/device-native";
@@ -27,7 +28,7 @@ export async function startWithService({ addresses, releases }: { addresses: rea
     if (!chatSignIn) throw new Error("The chat needs the desktop app.");
     return {
       addresses, platform, device,
-      accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
+      accounts: nativeSignIn({ ...api, ...chatSignIn, answerLost: (error) => error instanceof ServiceError && error.code?.code === "accountAnswerLost" }, values),
       host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };

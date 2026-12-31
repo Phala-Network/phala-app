@@ -42,6 +42,8 @@ const VERIFICATION_ORIGIN: &str = "https://accounts.redpill.ai";
 const KEY_URL: &str = "https://service.redpill.ai/api/oauth/key";
 const ACCOUNT_URL: &str = "https://service.redpill.ai/api/oauth/account";
 pub const PHALA_API: &str = "https://cloud-api.phala.com";
+/// Where Phala sends the user to approve the sign-in.
+const PHALA_PAGE: &str = "https://cloud.phala.com";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Clone)]
@@ -231,7 +233,7 @@ impl PendingLogin {
             deadline: Instant::now() + LOGIN_TIMEOUT,
             saved: false,
             making: Making::default(),
-            phala: PHALA_API.into(),
+            phala: phala_at().0.into(),
         }
     }
 
@@ -440,6 +442,56 @@ async fn end_at(
     ended.then_some(()).ok_or_else(failed)
 }
 
+/// A key that the app keeps itself, in no profile.
+pub struct Issued {
+    pub key: String,
+    pub account_id: String,
+    /// Whether the provider still takes it.
+    pub active: bool,
+}
+
+/// Makes the key of an approved sign-in, which leaves `slot` with it: from then on the app has
+/// the key, and ends it if it is of no use.
+pub async fn finish(
+    slot: &mut Option<PendingLogin>,
+    id: &str,
+    profile: &ConfidentialProfileInput,
+    installation: impl FnOnce() -> Result<Uuid, Error>,
+    workspace_id: Option<i64>,
+    funding: Option<AccountFunding>,
+) -> Result<Issued, Error> {
+    let pending = slot.as_mut().ok_or(Error::Refused(Reason::SignInEnded))?;
+    let details = pending
+        .poll(id)
+        .await?
+        .ok_or(Error::Refused(Reason::SignInUnfinished))?;
+    let ProfileAuth::OAuth { account_id, .. } = details.auth else {
+        return Err("The sign-in gave no account.".into());
+    };
+    let made = pending.credential(id, profile, installation, workspace_id, funding, None);
+    // Signing out waits for it. RedPill ends a key by itself that nobody activates.
+    let key = timeout(Duration::from_secs(10), made)
+        .await
+        .map_err(|_| Error::Refused(Reason::TimedOut))??
+        .key;
+    *slot = None;
+    let active = keep_key(profile.provider, &key).await.is_ok();
+    Ok(Issued {
+        key,
+        account_id,
+        active,
+    })
+}
+
+/// Phala's API, and the origin of its approval page.
+pub fn phala_at() -> (&'static str, &'static str) {
+    #[cfg(feature = "test-support")]
+    if let Some(base) = test_support::PHALA.get() {
+        return (base, base);
+    }
+    (PHALA_API, PHALA_PAGE)
+}
+
 /// `app` is the app's name at Phala, whose approval page and list of keys show it.
 pub async fn begin(
     profile: ConfidentialProfileInput,
@@ -451,12 +503,10 @@ pub async fn begin(
     let (url, user_code, worker) = match profile.provider {
         ServiceProvider::Phala => {
             let requested = SystemTime::now();
+            let (api, page) = phala_at();
             let data = response(
                 client
-                    .post(endpoint(
-                        PHALA_API,
-                        &["api", "v1", "auth", "device", "code"],
-                    )?)
+                    .post(endpoint(api, &["api", "v1", "auth", "device", "code"])?)
                     .json(&json!({"client_id":app, "scope":"redpill:api-key"})),
             )
             .await?;
@@ -467,12 +517,12 @@ pub async fn begin(
                 .and_then(Value::as_str)
                 .or_else(|| data.get("verification_uri").and_then(Value::as_str))
                 .ok_or("Missing verification URL")?;
-            let url = trusted_url(url, "https://cloud.phala.com")?.to_string();
+            let url = trusted_url(url, page)?.to_string();
             let expires = requested + Duration::from_secs(seconds(&data, "expires_in", 900)?);
             let interval = seconds(&data, "interval", 30)?;
             let making = making.clone();
             let worker = tokio::spawn(async move {
-                phala(client, app, device, interval, expires, &making, PHALA_API)
+                phala(client, app, device, interval, expires, &making, api)
                     .await
                     .map(Authorization::Inference)
             });
@@ -525,6 +575,9 @@ pub async fn begin(
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
+
+    /// Where the stand-in for Phala is, for all that this process asks of Phala.
+    pub static PHALA: OnceLock<String> = OnceLock::new();
 
     pub fn valid() -> SystemTime {
         SystemTime::now() + Duration::from_secs(900)

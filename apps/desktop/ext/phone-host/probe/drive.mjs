@@ -140,12 +140,13 @@ try {
     // Apple's file system may give the name with its characters taken apart.
     assert.ok(offered.normalize("NFC").endsWith("/private 计划.md"), offered);
     await phone.closeShare();
-    assert.equal((await step("closed")).ok, true);
+    assert.equal((await step("closed")).certain, false);
     assert.ok(!phone.exports().includes(offered));
 
     await shareSheet("shared");
     await phone.share();
-    assert.equal((await step("shared")).ok, true);
+    // Android does not tell what came of it.
+    assert.equal((await step("shared")).certain, platform === "ios");
     // iPhone waits for the target. On Android the chosen app may not have read it yet.
     assert.equal(phone.exports().length, platform === "ios" ? 0 : 1);
   });

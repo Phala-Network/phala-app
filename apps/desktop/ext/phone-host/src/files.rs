@@ -38,8 +38,9 @@ pub struct PhoneFiles;
 #[module]
 impl PhoneFiles {
     /// Offers `content` as a file called `name` in the phone's share sheet.
-    /// Closing the sheet is not an error.
-    pub async fn share(name: String, content: String) -> Result<(), JsError> {
+    /// Whether it was shared for certain: closing the sheet is no error, and
+    /// Android tells only which app the user chose, not what came of it.
+    pub async fn share(name: String, content: String) -> Result<bool, JsError> {
         let exports = exports().ok_or_else(not_shared)?;
         let folder = exports.join(Uuid::new_v4().to_string());
         let written = {
@@ -51,15 +52,15 @@ impl PhoneFiles {
             Ok(path) => show(ShareRequest::new().file(path)).await.ok(),
             Err(_) => None,
         };
-        // Android says "shared" when the user chose an app, which reads the
-        // file later. `clean` deletes that one at the next start.
-        let in_use = cfg!(target_os = "android")
-            && matches!(&shared, Some(outcome) if outcome.action == ShareAction::Shared);
+        let chosen = matches!(&shared, Some(outcome) if outcome.action == ShareAction::Shared);
+        // On Android the chosen app reads the file later. `clean` deletes that
+        // one at the next start.
+        let in_use = cfg!(target_os = "android") && chosen;
         if !in_use {
             // What cannot be deleted now is deleted at the next start.
             let _ = on_disk(move || fs::remove_dir_all(folder)).await;
         }
-        shared.map(drop).ok_or_else(not_shared)
+        shared.map(|_| chosen && !in_use).ok_or_else(not_shared)
     }
 
     /// Reads a file another app shared to this one, and deletes the copy that

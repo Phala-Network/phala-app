@@ -418,7 +418,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
         }
         "save_file" => {
             let dialog = SaveDialog::new().file_name(field::<String>(&params, "name")?);
-            save(dialog, field(&params, "content")?).await?
+            return Ok(json!(save(dialog, field(&params, "content")?).await?));
         }
         "select_profile_backup" => {
             let dialog = OpenDialog::files()
@@ -476,7 +476,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                         .title(title)
                         .file_name(file)
                         .filter(FileFilter::new("JSON", ["json"]));
-                    save(dialog, value.as_str().ok_or(FAILED)?.to_owned()).await?
+                    save(dialog, value.as_str().ok_or(FAILED)?.to_owned()).await?;
                 }
                 "stop_all_and_quit" => {
                     clipboard::release();
@@ -498,23 +498,24 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
     }
     Ok(Value::Null)
 }
-/// Writes where the user chooses. NSH's `writeFile` stops at 8 MiB.
-async fn save(dialog: SaveDialog, content: String) -> Result<(), Message> {
-    if let Some(path) = pick_save_path(dialog)
+/// Writes where the user chooses, and tells whether they did. NSH's `writeFile` stops at 8 MiB.
+async fn save(dialog: SaveDialog, content: String) -> Result<bool, Message> {
+    let Some(path) = pick_save_path(dialog)
         .await
         .map_err(|_| "Cannot open save panel")?
-    {
-        runtime()?
-            .spawn_blocking(move || {
-                let mut output = std::fs::File::create(path)?;
-                output.write_all(content.as_bytes())?;
-                output.sync_all()
-            })
-            .await
-            .map_err(|_| FAILED)?
-            .map_err(|_| Text::FileNotSaved)?;
-    }
-    Ok(())
+    else {
+        return Ok(false);
+    };
+    runtime()?
+        .spawn_blocking(move || {
+            let mut output = std::fs::File::create(path)?;
+            output.write_all(content.as_bytes())?;
+            output.sync_all()
+        })
+        .await
+        .map_err(|_| FAILED)?
+        .map_err(|_| Text::FileNotSaved)?;
+    Ok(true)
 }
 
 async fn execute(name: &str, params: Value) -> Result<Value, CallError> {

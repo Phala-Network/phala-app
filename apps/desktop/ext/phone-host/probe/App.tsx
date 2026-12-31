@@ -148,7 +148,7 @@ async function files() {
   await attempt("badName", async () => { await shareFile("../private.md", "private words"); return {}; });
   for (const step of ["closed", "shared"]) {
     report("sharing", { file: step });
-    await attempt(step, async () => { await shareFile("private 计划.md", "# private words"); return {}; });
+    await attempt(step, async () => ({ certain: await shareFile("private 计划.md", "# private words") }));
   }
 }
 

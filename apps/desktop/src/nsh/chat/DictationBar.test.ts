@@ -9,7 +9,7 @@ async function start(platform: "macos" | "linux" = "macos") {
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   return app;
 }
-const record = async (app: App, button = "label:Dictate") => { await app.press(button); await app.waitFor("text:/^\\d:\\d\\d$/"); };
+const record = async (app: App, button = "label:Dictate") => { await app.waitFor(button, { timeout: 20_000 }); await app.press(button); await app.waitFor("text:/^\\d:\\d\\d$/"); };
 const show = async (app: App, state: string) => { await app.press("role:button[Demo]"); await app.press(`text:${state}`); };
 const holds = (app: App, text: string) => app.waitUntil(() => app.value(FIELD) === text, { timeout: 20_000 });
 const inChat = (app: App, text: string) => app.waitFor(`id:transcript >> text:${text}`, { timeout: 20_000 });
@@ -92,6 +92,25 @@ test("another chat does not get what was said: it is sent, or stays, where it wa
   expect(app.value(FIELD)).toBe("");
   await app.press(CHAT);
   await inChat(app, `${SAID} ${SAID}`);
+}, 150_000);
+
+test("leaving a chat ends its recording, also for a chat where one failed", async () => {
+  const app = await start();
+  const FAILED = "label:Flat sourdough";
+  const CHAT = "label:Why the orders query is slow";
+  await show(app, "Out of credit");
+  await inChat(app, "Show me the quadratic formula with an example");
+  await app.press(FAILED);
+  await record(app);
+  await app.press(STOP);
+  await app.waitFor("text:Try again", { timeout: 20_000 });
+  await show(app, "Everything works");
+  await app.press(CHAT);
+  await record(app);
+  await app.press(FAILED);
+  await app.waitFor("text:Try again");
+  await app.press(CHAT);
+  await holds(app, SAID);
 }, 150_000);
 
 test("the small window asks what was said", async () => {

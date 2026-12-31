@@ -148,7 +148,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
 
   /** For what is said here: the open chat, or the message that is changed instead, which goes with this field. */
   const field: DictationField = props.editing ? Symbol("editing") : store.selected().id;
-  const dictation = () => store.dictations.of((other) => other === field || (!props.editing && typeof other === "string" && store.unsent.together(other, store.selected().id)));
+  const own = () => store.dictations.of((other) => other === field);
+  const dictation = () => own() ?? (typeof field === "symbol" ? undefined
+    : store.dictations.of((other) => typeof other === "string" && store.unsent.together(other, store.selected().id)));
   let there = true;
   let dictated = false;
   effect(() => {
@@ -157,8 +159,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   });
   cleanup(() => untracked(() => {
     there = false;
-    if (typeof field === "symbol") dictation()?.cancel();
-    else dictation()?.leave();
+    // Another chat is open by now, which may have one of its own.
+    if (typeof field === "symbol") own()?.cancel();
+    else own()?.leave();
   }));
 
   const send = () => {

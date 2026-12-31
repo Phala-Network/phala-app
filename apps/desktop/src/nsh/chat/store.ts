@@ -102,6 +102,8 @@ export function createChatStore(options: ChatStoreOptions) {
     searches: (model) => untracked(() => searches(model)),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
+    // What was written for them and not sent goes with them.
+    onGone: (chats) => unsent.forget(chats),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
@@ -307,17 +309,6 @@ export function createChatStore(options: ChatStoreOptions) {
       if (!open() || !models().some(({ id }) => id === asked)) return undefined;
       const id = chat?.id ?? engine.add();
       return unsent.sendTo(id, question, asked) ? id : undefined;
-    },
-    /** Deletes a chat for good, and what was written for it and not sent. */
-    remove(id: string) {
-      engine.remove(id);
-      unsent.forget([id]);
-    },
-    /** Deletes the chats in the bin for good. */
-    emptyBin() {
-      const ids = state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id);
-      unsent.forget(ids);
-      return engine.emptyBin();
     },
     /** Puts all chats into the bin. What was written and not sent goes for good. */
     binAll() {

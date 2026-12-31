@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
 import { fakeService, idleService } from "./engine/fake-service";
-import { memoryStorage, memoryValues } from "./engine/storage";
+import { type HeadChange, memoryStorage, memoryValues } from "./engine/storage";
 import { ChatError, type Features, type Turn } from "./engine/types";
 import { chatModels } from "./engine/wire";
 import { createChatStore } from "./store";
@@ -82,4 +82,18 @@ test("the models are still loading when an earlier reading of them ends first", 
   answers[1]!(models);
   await settle();
   expect([store.listing(), store.models().length]).toEqual([false, 1]);
+});
+
+test("what is written for a chat goes with it when another device deletes it", async () => {
+  let tell = (_changes: HeadChange[]) => {};
+  const storage = { ...memoryStorage(), changes: () => new Promise<HeadChange[]>((resolve) => { tell = resolve; }) };
+  const store = createChatStore({ account: "account", storage, device: memoryValues(), online: () => true, transport: fakeService({ chats: storage, answer: () => ({}) }).transport });
+  await settle();
+  store.engine.send({ text: "Hi" }, "m");
+  await settle();
+  const { id } = store.selected();
+  store.unsent.writeDraft((draft) => ({ ...draft, text: "Not sent" }));
+  tell([{ chat: id, head: undefined }]);
+  await settle();
+  expect([store.selected().id === id, store.unsent.any()]).toEqual([false, false]);
 });

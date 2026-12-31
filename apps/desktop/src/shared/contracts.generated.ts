@@ -200,7 +200,11 @@ export type ConfidentialProfileInput = { id: string, name: string, provider: Ser
 export type AccountWorkspace = { id: number, name: string, isDefault: boolean, };
 export type AccountLoginDetails = { auth: ProfileAuth, workspaces: Array<AccountWorkspace>, };
 export type AccountFunding = "credits" | "subscription";
-export type AccountBalance = { balanceUsd: string | null, canTopUp: boolean, organizationId: string | null, grantedUsd: string | null, scope: AccountScope, usedPercent: number | null, resetsAt: string | null, planName: string | null, subscriptionInactive: boolean, };
+export type AccountBalance = { balanceUsd: string | null, canTopUp: boolean, organizationId: string | null, grantedUsd: string | null, scope: AccountScope, usedPercent: number | null, resetsAt: string | null, planName: string | null, subscriptionInactive: boolean,
+/**
+ * What the key pays with, where the provider says it.
+ */
+funding: AccountFunding | null, overflowToCredits: boolean | null, };
 export type AccountBalanceTarget = { "kind": "login", id: string, } | { "kind": "profile", profileId: string, };
 export type LoginPresentation = { id: string, url: string, userCode: string | null, };
 export type StartConfig = { remoteUrl: string, };

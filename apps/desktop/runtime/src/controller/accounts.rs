@@ -158,13 +158,14 @@ impl DesktopRuntime {
         id: String,
         profile: ConfidentialProfileInput,
         workspace_id: Option<i64>,
+        funding: Option<AccountFunding>,
     ) -> Result<String, Error> {
         let mut slot = self.account_login.lock().await;
         let pending = slot
             .as_mut()
             .ok_or("Account sign-in is no longer active.")?;
         let credential = pending
-            .credential(&id, &profile, workspace_id, None, None)
+            .credential(&id, &profile, workspace_id, funding, None)
             .await?;
         crate::account_login::keep_key(profile.provider, &credential.key).await?;
         pending.mark_saved();

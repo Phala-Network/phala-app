@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 
 const long = { timeout: 30_000 };
 
-test("signs in with the browser flow, sends, switches the account and back, and signs out", async () => {
+test("signs in with the browser flow, sends, switches what pays, the account and back, and signs out", async () => {
   const app = await open("./App.tsx", { platform: "linux", width: 1200, height: 800, network: "live" });
   await app.waitFor("role:button[Continue with Phala]", long);
   await app.press("role:button[Continue with Phala]");
@@ -18,6 +18,20 @@ test("signs in with the browser flow, sends, switches the account and back, and 
   await app.waitFor("text:You said: Hello from the desktop", long);
   // On real hardware the gateway is a stand-in, which nothing proves.
   await app.waitFor("label:/^(Encrypted|Not verified|Not proven)\\. About this reply/", long);
+  // Another way to pay, and back to the first without the browser.
+  await app.press("label:/^Account: /");
+  await app.press("text:Paid by");
+  await app.waitFor("label:Test, Balance $12.40", long);
+  await app.press("role:button[Add another…]");
+  await app.waitFor("text:You said: Hello from the desktop", long);
+  await app.press("label:/^Account: /");
+  await app.press("text:Paid by");
+  await app.waitFor("label:Studio, Balance $12.40", long);
+  await app.press("label:Test, Balance $12.40");
+  await app.press("label:Close");
+  await app.type("id:composer", "Paid by the first");
+  await app.press("role:button[Send]");
+  await app.waitFor("text:You said: Paid by the first", long);
   // To somebody else, while a reply is on its way: that takes nothing from the first one.
   const switchAccount = async () => {
     await app.press("label:/^Account: /");

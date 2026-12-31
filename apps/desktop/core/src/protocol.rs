@@ -199,7 +199,10 @@ commands! {
         id: String,
         profile: ConfidentialProfileInput,
         workspace_id: Option<i64>,
+        funding: Option<AccountFunding>,
     } -> String;
+    /// What is left to pay with one of the chat's keys.
+    GetChatBalance { provider: ServiceProvider, key: String } -> Option<AccountBalance>;
     /// Ends that key at the provider.
     EndChatKey { provider: ServiceProvider, key: String } -> ();
     ActivateProfile { profile_id: String } -> AppStateWire;

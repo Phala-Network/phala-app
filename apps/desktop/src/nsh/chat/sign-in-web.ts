@@ -6,6 +6,7 @@ import { host } from "nsh";
 import { type Account, type AccountProvider, type AccountService, type Adding, type ChoosePayer, type Funding, type PayerFacts, type PayerPlace } from "./account-store";
 import type { ChatStorage } from "./engine/storage";
 import { ChatError } from "./engine/types";
+import { choosePayer, payerId } from "./payer-choice";
 import { randomBytes, toBase64Url, utf8 } from "./service/bytes";
 import type { Credential } from "./service/platform-web";
 
@@ -87,7 +88,6 @@ async function ask(address: string, init: RequestInit): Promise<Response> {
 const answer = async (address: string, init: RequestInit): Promise<any> => (await ask(address, init)).json();
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
-const idOf = (place: string, funding?: Funding) => `${place}/${funding ?? ""}`;
 
 function installation(): string {
   const known = localStorage.getItem(INSTALLATION);
@@ -195,7 +195,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     const funding = fundingOf(data.funding);
     return {
       person: { id: `phala-${user.id ?? user.username}`, provider: "phala", name: user.username, email: user.email },
-      held: { id: idOf(workspace.slug, funding), workspace: workspace.name, funding, place: workspace.slug, key: token },
+      held: { id: payerId(workspace.slug, funding), workspace: workspace.name, funding, place: workspace.slug, key: token },
     };
   };
   const redpill = async (token: string, choose: ChoosePayer, adding?: Adding): Promise<{ person: Person; held: Held } | undefined> => {
@@ -203,19 +203,12 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     const [found, money] = await Promise.all([answer(account, { headers: bearer(token) }), answer(balance, { headers: bearer(token) }).catch(() => ({}))]);
     const person: Person = { id: `redpill-${found.user_id}`, provider: "redpill", name: found.user_name };
     const workspaces: { id: number; name: string; is_default: boolean }[] = found.workspaces;
-    // Only who has a plan is told how much of it is used. It pays in every workspace.
-    const fundings: readonly Funding[] = numberOf(money.used_percent) === undefined ? ["credits"] : ["subscription", "credits"];
-    const all = [...workspaces].sort((one, other) => Number(other.is_default) - Number(one.is_default))
-      .flatMap(({ id, name }) => fundings.map((funding) => ({ id: idOf(String(id), funding), workspace: name, funding, place: String(id) })));
-    if (!all.length) throw new Error("This account has no workspace.");
-    const same = kept?.person.id === person.id ? kept : undefined;
-    const paying = same?.held.find(({ id }) => id === same.paying);
-    // Signing in again is for what paid before. A replaced key would end a reply that runs, so what is held is not offered.
-    const wanted = paying && (adding ? adding.funding && idOf(paying.place, adding.funding) : paying.id);
-    const options = same && adding ? all.filter(({ id }) => !same.held.some((held) => held.id === id)) : all;
-    const only = options.length === 1 && !(same && adding) ? options[0]?.id : undefined;
-    const picked = options.find(({ id }) => id === wanted)?.id ?? only ?? await choose(options);
-    const chosen = options.find(({ id }) => id === picked);
+    const same = kept?.person.id === person.id ? { payers: kept.held, paying: kept.paying } : undefined;
+    const chosen = await choosePayer({
+      workspaces: workspaces.map(({ id, name, is_default }) => ({ id, name, isDefault: is_default })),
+      // Only who has a plan is told how much of it is used.
+      hasPlan: numberOf(money.used_percent) !== undefined,
+    }, same, choose, adding);
     if (!chosen) return undefined;
     const { api_key } = await answer(key, {
       method: "POST", headers: { ...bearer(token), "content-type": "application/json" },

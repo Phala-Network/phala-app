@@ -84,6 +84,17 @@ fn billing_permissions_hide_denied_balances_and_bind_links_to_the_organization()
         .unwrap(),
         "https://cloud.phala.com/phala-research/billing"
     );
+    let plan = parse_account_balance(&ServiceProvider::Phala, StatusCode::OK,
+        &json!({"workspace":{"name":"Research","slug":"phala-research"},"credits":{"balance":"2","granted_balance":"0"},
+            "funding":"subscription","overflow_to_credits":false,"used_percent":62,"resets_at":"2027-01-04T00:00:00Z","plan_name":"Pro"})
+    ).unwrap().unwrap();
+    assert_eq!(plan.funding, Some(AccountFunding::Subscription));
+    assert_eq!(
+        (plan.used_percent, plan.plan_name.as_deref()),
+        (Some(62), Some("Pro"))
+    );
+    assert_eq!(plan.resets_at.as_deref(), Some("2027-01-04T00:00:00Z"));
+    assert_eq!((phala.funding, phala.used_percent), (None, None));
     assert!(!balance.can_top_up);
     assert_eq!(
         organization_url(Some("research-team")).unwrap(),
@@ -633,7 +644,7 @@ async fn phala_mock(
             "/api/v1/private_ai/self",
             get(|headers: HeaderMap| async move {
                 assert_eq!(headers["authorization"], "Bearer sk-test-credential");
-                Json(json!({"user":{"username":"alice"},"workspace":{"name":"Research","slug":"research-team"}}))
+                Json(json!({"user":{"id":"usr_1","username":"alice"},"funding":"credits","workspace":{"name":"Research","slug":"research-team"}}))
             }),
         );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -652,7 +663,7 @@ async fn phala_polling_uses_the_device_authorization_contract() {
         .unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert!(
-        matches!(credential.auth, ProfileAuth::OAuth { ref account_id, .. } if account_id == "alice")
+        matches!(credential.auth, ProfileAuth::OAuth { ref account_id, funding: Some(AccountFunding::Credits), .. } if account_id == "usr_1")
     );
 }
 

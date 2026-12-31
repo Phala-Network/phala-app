@@ -349,7 +349,8 @@ pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(),
     }
 }
 
-/// One that is gone already is fine.
+/// One that is gone already is fine. Phala has no request for a key of its
+/// device flow: that one stays until the user deletes it in the dashboard.
 pub(crate) async fn end_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
     transition_credential(&provider, key, "revoke")
         .await

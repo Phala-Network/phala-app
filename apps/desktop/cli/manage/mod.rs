@@ -1654,6 +1654,8 @@ mod tests {
             resets_at: Some("2026-12-07T08:00:00.000Z".into()),
             plan_name: Some("Pro".into()),
             subscription_inactive: false,
+            funding: None,
+            overflow_to_credits: None,
         };
         let output = profile_value(&profile, Some(balance.clone())).unwrap();
         assert_eq!(output["planName"], "Pro");

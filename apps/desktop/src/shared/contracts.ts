@@ -1,6 +1,7 @@
 // Backend DTOs and constants are generated from Rust; this file adds renderer-only shapes.
 import type {
   AboutLink,
+  AccountBalance,
   Appearance,
   ConfidentialProfileInput,
   AccountBalanceTarget,
@@ -78,10 +79,16 @@ export interface DesktopApi {
   saveFile: ((name: string, content: string) => Promise<void>) | undefined;
   /** The pages of a PDF as JSON, for `documents/pdf-native.ts`; desktop only. */
   readPdf: ((file: Uint8Array, room: number) => Promise<string>) | undefined;
-  /** The chat's own key, which stays on the native side; desktop only. */
+  /** The chat's own keys, one for each way to pay, which stay on the native side; desktop only. */
   chatSignIn: {
-    /** Takes the key of an account login that was authorized, for the requests of this account alone. */
-    finish(id: string, account: string, profile: ConfidentialProfileInput, workspaceId?: number): Promise<void>;
+    /** Takes the key of an account login that was authorized into use, for the requests of this account alone. */
+    finish(login: { id: string; account: string; payer: string; profile: ConfidentialProfileInput; workspaceId?: number; funding?: AccountFunding }): Promise<void>;
+    /** Those that have a key, and first the one that pays. */
+    payers(): Promise<string[]>;
+    usePayer(payer: string): Promise<void>;
+    /** Not the one that pays. */
+    removePayer(payer: string): Promise<void>;
+    balance(payer: string): Promise<AccountBalance | null>;
     signOut(): Promise<void>;
   } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;

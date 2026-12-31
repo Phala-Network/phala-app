@@ -51,51 +51,49 @@ pub(super) fn parse_account_balance(
     if !status.is_success() {
         return Err(account_error(status, data));
     }
-    match provider {
+    let plan = AccountBalance {
+        balance_usd: None,
+        can_top_up: true,
+        organization_id: None,
+        granted_usd: None,
+        scope: AccountScope::default(),
+        used_percent: data
+            .get("used_percent")
+            .and_then(Value::as_u64)
+            .filter(|percent| *percent <= 100)
+            .map(|percent| percent as u8),
+        resets_at: data
+            .get("resets_at")
+            .and_then(Value::as_str)
+            .and_then(desktop_core::account::subscription_reset_at)
+            .map(str::to_owned),
+        plan_name: string(data, "plan_name").ok(),
+        subscription_inactive: data["subscription_inactive"] == true,
+        funding: serde_json::from_value(data["funding"].clone()).ok(),
+        overflow_to_credits: data["overflow_to_credits"].as_bool(),
+    };
+    Ok(Some(match provider {
         ServiceProvider::Phala => {
             let credits = data.get("credits").ok_or("Missing balance response")?;
-            Ok(Some(AccountBalance {
+            let workspace = data.get("workspace").ok_or("Missing workspace")?;
+            AccountBalance {
                 balance_usd: Some(amount(credits, "balance")?),
-                can_top_up: true,
-                organization_id: None,
                 granted_usd: Some(amount(credits, "granted_balance")?),
-                used_percent: None,
-                resets_at: None,
-                plan_name: None,
-                subscription_inactive: false,
                 scope: AccountScope {
-                    workspace_slug: Some(string(
-                        data.get("workspace").ok_or("Missing workspace")?,
-                        "slug",
-                    )?),
-                    workspace: Some(string(
-                        data.get("workspace").ok_or("Missing workspace")?,
-                        "name",
-                    )?),
+                    workspace_slug: Some(string(workspace, "slug")?),
+                    workspace: Some(string(workspace, "name")?),
                     ..AccountScope::default()
                 },
-            }))
+                ..plan
+            }
         }
-        _ => Ok(Some(AccountBalance {
+        _ => AccountBalance {
             balance_usd: Some(amount(data, "balance_usd")?),
             can_top_up: data
                 .get("can_top_up")
                 .and_then(Value::as_bool)
                 .ok_or("Invalid billing permissions response")?,
             organization_id: Some(string(data, "organization_id")?),
-            granted_usd: None,
-            used_percent: data
-                .get("used_percent")
-                .and_then(Value::as_u64)
-                .filter(|percent| *percent <= 100)
-                .map(|percent| percent as u8),
-            resets_at: data
-                .get("resets_at")
-                .and_then(Value::as_str)
-                .and_then(desktop_core::account::subscription_reset_at)
-                .map(str::to_owned),
-            plan_name: string(data, "plan_name").ok(),
-            subscription_inactive: false,
             scope: AccountScope {
                 organization_id: Some(string(data, "organization_id")?),
                 organization_slug: Some(string(data, "organization_slug")?),
@@ -107,8 +105,9 @@ pub(super) fn parse_account_balance(
                 workspace_slug: None,
                 workspace_id: data.get("workspace_id").and_then(Value::as_i64),
             },
-        })),
-    }
+            ..plan
+        },
+    }))
 }
 
 pub(crate) async fn key_usage(
@@ -181,5 +180,7 @@ pub(super) fn parse_key_usage(data: &Value) -> Option<AccountBalance> {
         resets_at,
         plan_name,
         subscription_inactive,
+        funding: None,
+        overflow_to_credits: None,
     })
 }

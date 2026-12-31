@@ -1,8 +1,11 @@
-//! The sign-in of the chat: a key of its own. It is sealed like the chat's other
-//! secrets, and never goes to TypeScript. Everything here may wait for the
+//! The sign-in of the chat: keys of its own, one for each way to pay. They are
+//! sealed like the chat's other secrets, and never go to TypeScript. Everything here may wait for the
 //! system's key store.
 
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use chat_channel::Credential;
 use serde::{Deserialize, Serialize};
@@ -14,35 +17,83 @@ pub(crate) const PLACE: &str = "chat sign-in";
 const CREDENTIAL: &str = "credential";
 
 /// The sign-in of this app now.
-pub enum SignIn {
+pub(crate) enum SignIn {
     In(Credential),
     Out,
     /// The system's key store does not give it now. Trying again may help.
     Locked,
 }
 
-/// A sign-in and the account it is for, as the app names it.
+/// A key, and what it pays with, as the app names that.
+#[derive(Clone, Serialize, Deserialize)]
+struct Held {
+    payer: String,
+    credential: Credential,
+}
+
+/// A key that is not used any more, until its provider has deleted it.
+#[derive(Clone, Serialize, Deserialize)]
+struct Dropped {
+    credential: Credential,
+    /// When no reply can be using it any more, in seconds.
+    after: u64,
+}
+
+/// The account, as the app names it, with a key for each way to pay that the user approved.
 #[derive(Clone, Serialize, Deserialize)]
 struct Kept {
     account: String,
-    credential: Credential,
+    held: Vec<Held>,
+    paying: String,
+    #[serde(default)]
+    dropped: Vec<Dropped>,
+}
+
+impl Kept {
+    fn of(&self, payer: &str) -> Option<&Credential> {
+        let held = self.held.iter().find(|held| held.payer == payer);
+        held.map(|held| &held.credential)
+    }
+
+    /// Gives up the keys that do not stay.
+    fn retain(&mut self, stays: impl Fn(&Held) -> bool) {
+        let (held, left) = self.held.drain(..).partition(stays);
+        self.held = held;
+        self.dropped
+            .extend(left.into_iter().map(|held: Held| Dropped {
+                credential: held.credential,
+                after: now() + LAST_REPLY.as_secs(),
+            }));
+    }
+}
+
+/// Longer than any reply takes: SPEC.md in services/chat.
+pub const LAST_REPLY: Duration = Duration::from_secs(31 * 60);
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_secs()
 }
 
 /// What this run of the app knows. Without a key store it is all there is.
 static HELD: Mutex<Option<Kept>> = Mutex::new(None);
+/// One change at a time, each on what the one before left.
+static CHANGE: Mutex<()> = Mutex::new(());
 
 fn hold(kept: Option<Kept>) {
     *HELD.lock().unwrap_or_else(PoisonError::into_inner) = kept;
 }
 
-/// The sign-in, if it is this account's. What a page of another account still
+/// The key that pays now, if the sign-in is this account's. What a page of another account still
 /// asks for goes nowhere: the answer would not be about its chats.
 pub(crate) fn sign_in_of(account: &str) -> SignIn {
-    match sign_in() {
-        Ok(kept) if kept.account == account => SignIn::In(kept.credential),
-        Ok(_) => SignIn::Out,
-        Err(none) => none,
-    }
+    let kept = match sign_in() {
+        Ok(kept) if kept.account == account => kept,
+        Ok(_) => return SignIn::Out,
+        Err(none) => return none,
+    };
+    kept.of(&kept.paying)
+        .map_or(SignIn::Out, |credential| SignIn::In(credential.clone()))
 }
 
 fn sign_in() -> Result<Kept, SignIn> {
@@ -67,13 +118,8 @@ fn sign_in() -> Result<Kept, SignIn> {
     Ok(kept)
 }
 
-/// Keeps the key of a sign-in that the user finished, for this account alone. Without a key store it
-/// stays until the app ends.
-pub fn keep_sign_in(account: String, credential: Credential) -> Result<(), String> {
-    let next = Kept {
-        account,
-        credential,
-    };
+/// Without a key store it stays until the app ends.
+fn keep(next: Kept) -> Result<(), String> {
     let kept = serde_json::to_string(&next).map_err(|error| error.to_string())?;
     hold(Some(next));
     let Some(values) = values()? else {
@@ -91,9 +137,100 @@ pub fn keep_sign_in(account: String, credential: Credential) -> Result<(), Strin
     Ok(())
 }
 
-/// Signs out on this device, and tells what the sign-in was.
-pub fn forget_sign_in() -> Result<SignIn, String> {
-    let left = sign_in().map_or_else(|none| none, |kept| SignIn::In(kept.credential));
+fn change(make: impl FnOnce(&mut Kept) -> Result<(), String>) -> Result<(), String> {
+    let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = sign_in().map_err(|_| "The sign-in cannot be read now.")?;
+    make(&mut kept)?;
+    keep(kept)
+}
+
+/// Takes the key of a sign-in that the user finished into use, for this account alone. The same
+/// account keeps the keys of its other ways to pay.
+pub fn keep_sign_in(account: String, payer: String, credential: Credential) -> Result<(), String> {
+    let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = match sign_in() {
+        Ok(kept) => kept,
+        // Its keys cannot be ended at the provider without being read.
+        Err(SignIn::Locked) => return Err("The sign-in before cannot be read now.".to_owned()),
+        Err(_) => Kept {
+            account: account.clone(),
+            held: Vec::new(),
+            paying: String::new(),
+            dropped: Vec::new(),
+        },
+    };
+    let same = kept.account == account;
+    kept.retain(|held| same && held.payer != payer);
+    kept.account = account;
+    kept.paying.clone_from(&payer);
+    kept.held.push(Held { payer, credential });
+    keep(kept)
+}
+
+/// The ways to pay that have a key here, and first the one that pays.
+pub fn payers() -> Result<Vec<String>, String> {
+    let kept = match sign_in() {
+        Ok(kept) => kept,
+        Err(SignIn::Locked) => return Err("The sign-in cannot be read now.".to_owned()),
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut payers: Vec<_> = kept.held.into_iter().map(|held| held.payer).collect();
+    payers.sort_by_key(|payer| *payer != kept.paying);
+    Ok(payers)
+}
+
+/// The key of one way to pay, to ask the provider what is left of it.
+pub fn payer_credential(payer: &str) -> Option<Credential> {
+    sign_in().ok()?.of(payer).cloned()
+}
+
+/// From the next request on. What runs goes on with the key it began with.
+pub fn use_payer(payer: String) -> Result<(), String> {
+    change(|kept| {
+        kept.of(&payer).ok_or("There is no key for it.")?;
+        kept.paying = payer;
+        Ok(())
+    })
+}
+
+/// Gives up the key of a way to pay that does not pay now.
+pub fn remove_payer(payer: &str) -> Result<(), String> {
+    change(|kept| {
+        if kept.paying == payer {
+            return Err("It pays now.".to_owned());
+        }
+        kept.retain(|held| held.payer != payer);
+        Ok(())
+    })
+}
+
+/// The given-up keys that no reply can be using any more.
+pub fn keys_to_end() -> Vec<Credential> {
+    let dropped = sign_in().map_or_else(|_| Vec::new(), |kept| kept.dropped);
+    let due = dropped.into_iter().filter(|one| one.after <= now());
+    due.map(|one| one.credential).collect()
+}
+
+/// Forgets a given-up key that its provider has deleted.
+pub fn key_ended(ended: &Credential) -> Result<(), String> {
+    change(|kept| {
+        kept.dropped
+            .retain(|one| *one.credential.token != *ended.token);
+        Ok(())
+    })
+}
+
+/// Signs out on this device, and tells every key there was.
+pub fn forget_sign_in() -> Result<Vec<Credential>, String> {
+    let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let left = sign_in().map_or_else(
+        |_| Vec::new(),
+        |kept| {
+            let held = kept.held.into_iter().map(|held| held.credential);
+            held.chain(kept.dropped.into_iter().map(|one| one.credential))
+                .collect()
+        },
+    );
     hold(None);
     if let Some(values) = values()? {
         values
@@ -108,7 +245,7 @@ fn nobody() -> Option<Kept> {
     None
 }
 
-/// A test without the app's own host has the sign-in in CHAT_TEST_SIGN_IN.
+/// A test without the app's own host has the sign-in in CHAT_TEST_SIGN_IN, as it is kept.
 #[cfg(feature = "test-root")]
 fn nobody() -> Option<Kept> {
     serde_json::from_str(&std::env::var("CHAT_TEST_SIGN_IN").ok()?).ok()
@@ -118,21 +255,51 @@ fn nobody() -> Option<Kept> {
 mod tests {
     use super::*;
 
+    /// One for all: the sign-in is the app's.
     #[test]
-    fn a_page_of_another_account_gets_no_sign_in() {
+    fn each_way_to_pay_has_its_key_and_another_account_gets_none() {
         let credential = |token: &str| Credential {
             issuer: "phala".to_owned(),
             token: token.to_owned().into(),
+        };
+        let add = |account: &str, payer: &str, token: &str| {
+            keep_sign_in(account.to_owned(), payer.to_owned(), credential(token)).unwrap();
         };
         let token = |account| match sign_in_of(account) {
             SignIn::In(credential) => Some(credential.token.to_string()),
             _ => None,
         };
-        keep_sign_in("one".to_owned(), credential("first")).unwrap();
+        let tokens = |credentials: Vec<Credential>| -> Vec<_> {
+            let tokens = credentials.iter().map(|one| one.token.to_string());
+            tokens.collect()
+        };
+        add("one", "plan", "first");
+        add("one", "balance", "second");
+        assert_eq!(token("one").as_deref(), Some("second"));
+        assert_eq!(payers().unwrap(), ["balance", "plan"]);
+        use_payer("plan".to_owned()).unwrap();
         assert_eq!(token("one").as_deref(), Some("first"));
+        assert!(use_payer("other".to_owned()).is_err());
+
+        // The one that pays stays. The other's key waits for the replies on their way.
+        assert!(remove_payer("plan").is_err());
+        remove_payer("balance").unwrap();
+        assert_eq!(payers().unwrap(), ["plan"]);
+        assert!(keys_to_end().is_empty());
+        change(|kept| {
+            kept.dropped[0].after = 0;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(tokens(keys_to_end()), ["second"]);
+        key_ended(&credential("second")).unwrap();
+        assert!(keys_to_end().is_empty());
+
         // The page of the first account is still there for a moment.
-        keep_sign_in("two".to_owned(), credential("second")).unwrap();
+        add("two", "plan", "third");
         assert_eq!(token("one"), None);
-        assert_eq!(token("two").as_deref(), Some("second"));
+        assert_eq!(token("two").as_deref(), Some("third"));
+        assert_eq!(tokens(forget_sign_in().unwrap()), ["third", "first"]);
+        assert_eq!(token("two"), None);
     }
 }

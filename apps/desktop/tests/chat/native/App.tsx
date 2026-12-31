@@ -15,7 +15,7 @@ const files: SealedValues = {
   remove: async (account, key) => kept.get(account)?.delete(key),
   clear: async (account) => kept.delete(account),
 };
-const account = { id: "phala-test", provider: "phala" as const, name: "Test", workspace: "Test" };
+const account = { id: "phala-test", provider: "phala" as const, name: "Test", payers: [{ id: "test", workspace: "Test" }], paying: "test" };
 const refuse = async () => { throw new Error("Not in this test."); };
 
 await start((appearance) => (

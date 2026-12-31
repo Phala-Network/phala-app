@@ -530,6 +530,10 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
         "chat_sign_in" => {
             chat::finish_login(&client, &params).await?;
         }
+        "chat_payers" => return Ok(json!(chat::payers(&client).await?)),
+        "chat_use_payer" => chat::use_payer(&params).await?,
+        "chat_remove_payer" => chat::remove_payer(&client, &params).await?,
+        "chat_balance" => return Ok(json!(chat::balance(&client, &params).await?)),
         "chat_sign_out" => {
             chat::sign_out(&client).await?;
         }

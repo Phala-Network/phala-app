@@ -41,7 +41,7 @@
   "payer.change": "Change",
   "payer.remove": "Remove",
   "payer.removeTitle": "Stop paying with this here?",
-  "payer.removeAbout": "The key for it is deleted. To pay with it again, add it again. A reply being written still finishes.",
+  "payer.removeAbout": "This device deletes its key for it. To pay with it again, add it again. A reply being written still finishes.",
   "payer.failed": "That did not work. Try again.",
   "payer.chooseTitle": "What should pay?",
   "payer.chooseAbout": "You can add others later.",

@@ -1,12 +1,12 @@
 //! What the chat needs of the desktop: where its secrets are kept, and its
-//! sign-in, a key of its own apart from the profiles.
+//! sign-in, with keys of its own apart from the profiles.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use chat_host::{Credential, SealedValues, SignIn};
+use chat_host::{Credential, SealedValues};
 use desktop_core::{
     client::CallError,
-    contracts::ServiceProvider,
+    contracts::{AccountBalance, ServiceProvider},
     protocol::rpc,
     ui_api::{self, blocking, Backend},
 };
@@ -48,35 +48,101 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
         id: field(params, "id")?,
         profile: field(params, "profile")?,
         workspace_id: field(params, "workspaceId")?,
+        funding: field(params, "funding")?,
     };
     let account = field(params, "account")?;
+    let payer = field(params, "payer")?;
     let provider = request.profile.provider;
     let token = ui_api::call(client, request).await?;
     let credential = Credential {
         issuer: issuer(provider)?.to_owned(),
         token: token.into(),
     };
-    blocking(move || chat_host::keep_sign_in(account, credential)).await?;
+    blocking(move || chat_host::keep_sign_in(account, payer, credential)).await?;
+    end_keys_later(client);
     Ok(())
 }
 
-pub(crate) async fn sign_out(client: &impl Backend) -> Result<(), CallError> {
-    let left = blocking(chat_host::forget_sign_in).await?;
-    if let SignIn::In(Credential { issuer, token }) = left {
-        let provider = match issuer.as_str() {
-            "phala" => ServiceProvider::Phala,
-            _ => ServiceProvider::Redpill,
-        };
-        let key = token.to_string();
-        // The user is out in any case. A key that stays can be deleted at the provider.
-        if ui_api::call(client, rpc::EndChatKey { provider, key })
-            .await
-            .is_err()
-        {
-            tracing::warn!("The chat's key could not be ended at its provider");
+/// The ways to pay that have a key here, and first the one that pays.
+pub(crate) async fn payers(client: &impl Backend) -> Result<Vec<String>, CallError> {
+    let payers = blocking(chat_host::payers).await?;
+    let client = client.clone();
+    tokio::spawn(async move { end_keys(&client).await });
+    Ok(payers)
+}
+
+pub(crate) async fn use_payer(params: &Value) -> Result<(), CallError> {
+    let payer = field(params, "payer")?;
+    Ok(blocking(move || chat_host::use_payer(payer)).await?)
+}
+
+pub(crate) async fn remove_payer(client: &impl Backend, params: &Value) -> Result<(), CallError> {
+    let payer: String = field(params, "payer")?;
+    blocking(move || chat_host::remove_payer(&payer)).await?;
+    end_keys_later(client);
+    Ok(())
+}
+
+pub(crate) async fn balance(
+    client: &impl Backend,
+    params: &Value,
+) -> Result<Option<AccountBalance>, CallError> {
+    let payer: String = field(params, "payer")?;
+    let credential = blocking(move || Ok(chat_host::payer_credential(&payer))).await?;
+    let Some(Credential { issuer, token }) = credential else {
+        return Ok(None);
+    };
+    let provider = provider(&issuer);
+    let key = token.to_string();
+    ui_api::call(client, rpc::GetChatBalance { provider, key }).await
+}
+
+/// Ends the given-up keys once no reply can be using them.
+fn end_keys_later(client: &impl Backend) {
+    let client = client.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(chat_host::LAST_REPLY + Duration::from_secs(1)).await;
+        end_keys(&client).await;
+    });
+}
+
+/// Ends those whose time has come. What fails is tried again with the next start.
+async fn end_keys(client: &impl Backend) {
+    for credential in blocking(|| Ok(chat_host::keys_to_end()))
+        .await
+        .unwrap_or_default()
+    {
+        if end_key(client, &credential).await {
+            if let Err(error) = blocking(move || chat_host::key_ended(&credential)).await {
+                tracing::warn!("A key that has ended is still kept: {error}");
+            }
         }
     }
+}
+
+async fn end_key(client: &impl Backend, Credential { issuer, token }: &Credential) -> bool {
+    let provider = provider(issuer);
+    let key = token.to_string();
+    let ended = ui_api::call(client, rpc::EndChatKey { provider, key }).await;
+    if ended.is_err() {
+        tracing::warn!("A key of the chat could not be ended at its provider");
+    }
+    ended.is_ok()
+}
+
+pub(crate) async fn sign_out(client: &impl Backend) -> Result<(), CallError> {
+    // The user is out in any case. A key that stays can be deleted at the provider.
+    for credential in blocking(chat_host::forget_sign_in).await? {
+        end_key(client, &credential).await;
+    }
     Ok(())
+}
+
+fn provider(issuer: &str) -> ServiceProvider {
+    match issuer {
+        "phala" => ServiceProvider::Phala,
+        _ => ServiceProvider::Redpill,
+    }
 }
 
 /// The service's name for who gave the key.

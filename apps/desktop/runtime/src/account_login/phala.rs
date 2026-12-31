@@ -53,18 +53,17 @@ pub(super) async fn phala_at(
                     .ok_or(Error::account("Account: Missing workspace identity"))?,
                 "name",
             )?;
-            let account = string(
-                metadata
-                    .get("user")
-                    .ok_or(Error::account("Account: Missing account identity"))?,
-                "username",
-            )?;
+            let user = metadata
+                .get("user")
+                .ok_or(Error::account("Account: Missing account identity"))?;
+            let account = string(user, "username")?;
             Ok(ProfileAuth::OAuth {
-                account_id: account.clone(),
+                // The name can change. A server that is not up to date gives only that.
+                account_id: string(user, "id").unwrap_or_else(|_| account.clone()),
                 account_name: Some(account),
                 images: None,
-                funding: None,
-                overflow_to_credits: None,
+                funding: serde_json::from_value(metadata["funding"].clone()).ok(),
+                overflow_to_credits: metadata["overflow_to_credits"].as_bool(),
                 scope: Some(Box::new(AccountScope {
                     workspace: Some(workspace),
                     workspace_slug: Some(string(

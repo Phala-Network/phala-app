@@ -295,7 +295,13 @@ async fn redpill_revoke(State(keys): State<Keys>, headers: HeaderMap) -> StatusC
 }
 
 async fn phala_self(State(keys): State<Keys>, headers: HeaderMap) -> Response {
-    let Some([user, workspace, funding]) = keys.read(&headers) else {
+    // The native tests sign in without this page, with `sk-<user>` or `sk-<user>~<workspace>`.
+    let simple = bearer(&headers)
+        .and_then(|key| key.strip_prefix("sk-"))
+        .filter(|user| !user.contains('.'))
+        .map(|user| user.split_once('~').unwrap_or((user, "workspace")))
+        .map(|(user, workspace)| [user, workspace, "credits"].map(str::to_owned));
+    let Some([user, workspace, funding]) = keys.read(&headers).or(simple) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let name = WORKSPACES.iter().find(|(slug, _)| *slug == workspace);

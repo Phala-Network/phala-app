@@ -68,8 +68,14 @@ pub(crate) async fn dispatch(
             id,
             profile,
             workspace_id,
+            funding,
         } => respond::<rpc::FinishChatLogin, _>(
-            runtime.finish_chat_login(id, profile, workspace_id).await,
+            runtime
+                .finish_chat_login(id, profile, workspace_id, funding)
+                .await,
+        ),
+        Command::GetChatBalance { provider, key } => respond::<rpc::GetChatBalance, _>(
+            crate::account_login::account_balance(&provider, &key).await,
         ),
         Command::EndChatKey { provider, key } => {
             respond::<rpc::EndChatKey, _>(crate::account_login::end_key(provider, &key).await)

@@ -99,7 +99,7 @@ function withProtection(state: AppState, protection: Protection): AppState {
   };
 }
 
-const BALANCE: AccountBalance = { balanceUsd: "12.40", canTopUp: true, organizationId: "sample", grantedUsd: null, scope, usedPercent: 38, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), planName: "Pro", subscriptionInactive: false };
+const BALANCE: AccountBalance = { balanceUsd: "12.40", canTopUp: true, organizationId: "sample", grantedUsd: null, scope, usedPercent: 38, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), planName: "Pro", subscriptionInactive: false, funding: null, overflowToCredits: null };
 const elsewhere = async (): Promise<never> => { throw new AuthoredError("This is a preview with sample data. It changes nothing here."); };
 
 let scene: Scene = "home";

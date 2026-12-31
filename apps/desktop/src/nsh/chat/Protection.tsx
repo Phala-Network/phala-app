@@ -34,7 +34,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
     // The first one without a result is the one going on.
     return channel().state === "verifying" && CHANNEL_CHECKS.find((other) => !made(other)) === id ? "waiting" : "none";
   };
-  const why = () => t(`protect.why.${proof()?.checks.find(({ passed }) => !passed)?.id ?? (platform.os === "web" ? "unknownPage" : "unknown")}`);
+  const why = () => t(channel().clock ? "protect.why.clock" : `protect.why.${proof()?.checks.find(({ passed }) => !passed)?.id ?? (platform.os === "web" ? "unknownPage" : "unknown")}`);
   return (
     <Sheet open title={t("protect.title")} onClose={props.onClose}>
       <View class="gap-6">
@@ -101,7 +101,7 @@ export function ReplyProofSheet(props: {
       <View class="gap-6">
         <View class="gap-3">
           <Sample text={props.sample} />
-          <State verification={props.verification} text={t(`reply.${state()}.text`)} />
+          <State verification={props.verification} text={t(props.verification.clock ? "reply.clock.text" : `reply.${state()}.text`)} />
         </View>
         <Section title={t("protect.checks")}>
           <Check title={t("receipt.signed")} text={t(state() === "verified" ? "receipt.signedText" : "receipt.signedAsk")} result={({ verified: "device", failed: "failed", verifying: "waiting", unreachable: "none", unproven: "none", imported: "none" } as const)[state()]} />

@@ -133,6 +133,17 @@ jobs:
           cargo fmt --manifest-path ext/pdf-reader/Cargo.toml -- --check
           cargo clippy --locked --all-targets --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml -- -D warnings
           cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
+      # With what the steps before built. Hardware, models and sign-in are stand-ins.
+      - name: Use the chat in the native and in the desktop app
+        working-directory: apps/desktop
+        timeout-minutes: 15
+        run: |
+          docker run --detach --name chat-db --publish 127.0.0.1:5432:5432 --env POSTGRES_PASSWORD=test postgres:18
+          until docker exec chat-db pg_isready --quiet --host 127.0.0.1; do sleep 1; done
+          # What tests/chat/native/desktop.sh does by itself in a container.
+          echo "127.0.0.1 cloud-api.phala.com" | sudo tee --append /etc/hosts
+          sudo sysctl --quiet net.ipv4.ip_unprivileged_port_start=443
+          DATABASE_URL=postgres://postgres:test@127.0.0.1/postgres tests/chat/native/run.sh
       - name: Keep a key in a real Secret Service
         working-directory: apps/desktop
         run: |

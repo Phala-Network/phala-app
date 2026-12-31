@@ -309,6 +309,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   return {
+    /** Adds what other devices wrote to a chat whose messages are here. */
+    catchUp: (id: string) => inTurn(() => takeMessages(id)),
+
     /** Takes over what changed at the service, in the chats that are here too. */
     take: (changes: readonly HeadChange[]) => inTurn(async (): Promise<News> => {
       const news: News = { added: [], projects: [], gone: [] };
@@ -354,13 +357,16 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return news;
     }),
 
-    /** The list and the settings. No message is read. */
+    /** The list and the settings, as this device has them from before if it does: `take` brings what is newer. No message is read. */
     async load() {
       const conversations: Conversation[] = [];
       const unfinished: string[] = [];
       const found: Project[] = [];
       let unreadable = 0;
-      for (const record of await storage.heads()) {
+      const here = await storage.heads(true);
+      // One that does not open may need what the service has: after a change of the account key every chat does.
+      const behind = here.length > 0 && here.every(({ data }) => data);
+      for (const record of behind ? here : await storage.heads()) {
         try {
           known(record);
           if (record.chat === account) {
@@ -381,12 +387,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!record.binnedUntil) unreadable += 1;
         }
       }
-      return { conversations, projects: found, unfinished, settings: withChanges(settings), unreadable };
+      return { conversations, projects: found, unfinished, settings: withChanges(settings), unreadable, behind };
     },
 
-    /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. */
-    async messages(chats: readonly string[]): Promise<Map<string, { messages: Message[]; compactions: AssistantMessage[] }>> {
-      const records = messagesByChat(await storage.records(chats), true);
+    /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. `here`: as this device has them. */
+    async messages(chats: readonly string[], here?: boolean): Promise<Map<string, { messages: Message[]; compactions: AssistantMessage[] }>> {
+      const records = messagesByChat(await storage.records(chats, undefined, here), true);
       const read = await Promise.all(chats.map(async (chat) => {
         try {
           const found = inOrder(await Promise.all((records.get(chat) ?? []).map(open)));
@@ -496,8 +502,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       await putSettings([(theirs) => ({ ...theirs, autoDeleteDays: days })]);
     }),
 
-    /** Gives every chat the date that the setting asks for. */
-    renewDates: (days: number | undefined, now: number) => inTurn(() => setDates(days, now)),
+    /** Gives every chat the date that the setting asks for, as it is stored now: what this device had may be switched off since. */
+    renewDates: (now: number) => inTurn(async () => {
+      const stored = (await storage.heads()).find(({ chat }) => chat === account);
+      if (stored) await setDates(decode<ChatSettings>(stored.data).autoDeleteDays, now);
+    }),
 
     /**
      * Deletes a message for good, with all that follow it if asked, wherever they

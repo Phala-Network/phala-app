@@ -98,6 +98,15 @@ impl PapHost {
         receive.await.map_err(|_| FAILED)?
     }
 
+    /// The picture with at most `side` pixels on its longer side.
+    pub async fn shrink_picture(file: Vec<u8>, side: u32) -> Result<Vec<u8>, String> {
+        let (send, receive) = oneshot::channel();
+        runtime()?.spawn(async move {
+            let _ = send.send(pdf::shrink(file, side).await);
+        });
+        receive.await.map_err(|_| FAILED)?
+    }
+
     /// Returns queued events for the desktop session as a JSON array.
     pub async fn drain_events(background: bool) -> Result<String, String> {
         BACKGROUND.store(background, std::sync::atomic::Ordering::Relaxed);
@@ -418,7 +427,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
         }
         "save_file" => {
             let dialog = SaveDialog::new().file_name(field::<String>(&params, "name")?);
-            save(dialog, field(&params, "content")?).await?
+            return Ok(json!(save(dialog, field(&params, "content")?).await?));
         }
         "select_profile_backup" => {
             let dialog = OpenDialog::files()
@@ -476,7 +485,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                         .title(title)
                         .file_name(file)
                         .filter(FileFilter::new("JSON", ["json"]));
-                    save(dialog, value.as_str().ok_or(FAILED)?.to_owned()).await?
+                    save(dialog, value.as_str().ok_or(FAILED)?.to_owned()).await?;
                 }
                 "stop_all_and_quit" => {
                     clipboard::release();
@@ -498,23 +507,24 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
     }
     Ok(Value::Null)
 }
-/// Writes where the user chooses. NSH's `writeFile` stops at 8 MiB.
-async fn save(dialog: SaveDialog, content: String) -> Result<(), Message> {
-    if let Some(path) = pick_save_path(dialog)
+/// Writes where the user chooses, and tells whether they did. NSH's `writeFile` stops at 8 MiB.
+async fn save(dialog: SaveDialog, content: String) -> Result<bool, Message> {
+    let Some(path) = pick_save_path(dialog)
         .await
         .map_err(|_| "Cannot open save panel")?
-    {
-        runtime()?
-            .spawn_blocking(move || {
-                let mut output = std::fs::File::create(path)?;
-                output.write_all(content.as_bytes())?;
-                output.sync_all()
-            })
-            .await
-            .map_err(|_| FAILED)?
-            .map_err(|_| Text::FileNotSaved)?;
-    }
-    Ok(())
+    else {
+        return Ok(false);
+    };
+    runtime()?
+        .spawn_blocking(move || {
+            let mut output = std::fs::File::create(path)?;
+            output.write_all(content.as_bytes())?;
+            output.sync_all()
+        })
+        .await
+        .map_err(|_| FAILED)?
+        .map_err(|_| Text::FileNotSaved)?;
+    Ok(true)
 }
 
 async fn execute(name: &str, params: Value) -> Result<Value, CallError> {

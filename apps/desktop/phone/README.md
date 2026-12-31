@@ -22,23 +22,23 @@ workflows. Nothing was tested on a real phone yet.
 | Feature | Android emulator | iPhone simulator | Real phone |
 | --- | --- | --- | --- |
 | Starts, light and dark, large text, on its side | yes | yes | no |
-| Keyboard: the message and Send stay in sight | yes | open | no |
-| Sample chat, reply, list, menu, bin and undo, back by the system's gesture | yes | open | no |
-| Sign-in and sign-out in the sample app | yes | open | no |
-| Draft and sign-in survive a restart, sealed; gone after a new install | yes | restart yes, install open | no |
+| Keyboard: the message and Send stay in sight | yes | yes | no |
+| Sample chat, reply, list, menu, bin and undo, back by the system's gesture | yes | yes | no |
+| Sign-in and sign-out in the sample app | yes | yes | no |
+| Draft and sign-in survive a restart, sealed; gone after a new install | yes | yes | no |
 | Sealed samples and the encrypted channel, against the mock service | yes | yes | no |
 | A reply goes on after the app was away or was killed | yes | yes | no |
-| Export by the share sheet | yes | open | no |
+| Export by the share sheet | yes | yes | no |
 | Preview of a page, a drawing and a diagram, without scripts | yes | open | no |
-| Share text, links and files into Phala | yes, handed over readable by the system | open | no |
-| Picture from the photo library, photo from the camera | yes | open, no camera in a simulator | no |
-| PDF and Office files | yes | open | no |
-| Dictation: recording and its permission | yes | open | no |
+| Share text, links and files into Phala | yes, handed over readable by the system | yes, sealed | no |
+| Picture from the photo library, photo from the camera | yes | picture yes, no camera in a simulator | no |
+| PDF and Office files | yes | yes | no |
+| Dictation: recording and its permission, with sample text | yes | yes | no |
 | Writing down speech on the phone itself | not offered | needs iOS 26 and a real iPhone | no |
-| Reading a reply aloud | not offered: no engine is proven to stay on the phone | open | no |
-| App lock, and nothing in the app switcher | yes | open | no |
-| Notification that opens its chat, by the app itself | yes | open | no |
-| Copying the recovery code past the clipboard history | open | open | no |
+| Reading a reply aloud | not offered: no engine is proven to stay on the phone | yes, and on a Mac | no |
+| App lock, and nothing in the app switcher | yes | yes; turning it off again open | no |
+| Notification that opens its chat, by the app itself | yes | yes | no |
+| Copying the recovery code; that the clipboard history leaves it out is not shown | yes | yes | no |
 
 ## What the simulator cannot show
 
@@ -49,7 +49,7 @@ workflows. Nothing was tested on a real phone yet.
 | Notifications sent by the service | Apple's push needs a signed app and a key |
 | Haptics, the camera, speed and memory | There is no such hardware |
 | Reading aloud with silent mode, headphones, a call and a locked screen; how it sounds | The simulator has no such switch, calls or lock |
-| Writing down speech on the iPhone | The simulator has no model for it |
+| Writing down speech on the device itself, also on a Mac | It says that it cannot, in the simulator and on the virtual Macs of the workflows |
 | Face ID with a real face, and what the passcode screen shows | The simulator only pretends a match |
 
 It takes these records at Apple. None was made for this app yet:

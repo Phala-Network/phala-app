@@ -86,6 +86,18 @@ test("an update that was stopped at any write comes through later", async () => 
   }
 });
 
+test("what is damaged of the kept list is read again, at the latest with the second try", async () => {
+  const { publish, read } = host();
+  const on = device();
+  publish(1, naming("a"));
+  await read(on);
+  for (const key of await on.keys()) {
+    const damaged = device(on.values);
+    damaged.values.set(key, "{");
+    if (await read(damaged) === "refused") assert.equal(await read(damaged), "a", key);
+  }
+});
+
 test("a host cannot hold back a list whose newer version it has shown", async () => {
   const { publish, read, files } = host();
   const on = device();

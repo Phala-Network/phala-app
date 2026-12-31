@@ -21,7 +21,7 @@ test("a chat goes into the bin once, however often that is asked while the links
   let listed = () => {};
   const binned: string[] = [];
   const store = {
-    links: { ending: () => new Promise<undefined>((resolve) => { listed = () => resolve(undefined); }), forget: () => {} },
+    links: { ending: () => new Promise<undefined>((resolve) => { listed = () => resolve(undefined); }), maybe: () => undefined, forget: () => {} },
     engine: { bin: async (id: string) => { binned.push(id); return true; } },
   } as unknown as ChatStore;
   const chats = [{ id: "one", title: "One" } as Conversation];
@@ -42,7 +42,11 @@ test("who deletes a chat without a connection is told that its link goes on unti
   };
   const links = createSharedLinks({ list } as unknown as Shares, () => undefined);
   const said = [await links.ending(["one"])];
+  expect(links.maybe()).toBe(undefined);
   up = false;
   said.push(await links.ending(["one"]), await links.ending(["two"]));
   expect(said.map((text) => text && text.includes("keep working"))).toEqual([false, true, undefined]);
+  // Started without a connection, nobody knows of any.
+  const unread = createSharedLinks({ list } as unknown as Shares, () => undefined);
+  expect([await unread.ending(["one"]), unread.maybe()?.startsWith("If there are shared links")]).toEqual([undefined, true]);
 });

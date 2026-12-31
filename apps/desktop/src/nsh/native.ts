@@ -90,6 +90,7 @@ export async function createBackend(): Promise<Backend> {
     saveDiagnosticsExport: () => invoke("export_diagnostics"),
     saveFile: (name, content) => invoke("save_file", { name, content }),
     readPdf: (file, room) => PapHost.readPdf(file, room),
+    shrinkPicture: (file, side) => PapHost.shrinkPicture(file, side),
     chatSignIn: {
       finish: (login) => invoke("chat_sign_in", login),
       cancel: (id) => invoke("chat_cancel_sign_in", { id }),

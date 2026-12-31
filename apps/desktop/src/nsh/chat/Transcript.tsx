@@ -367,9 +367,11 @@ export function Transcript(props: {
           </Overlay>
         )}
       </If>
-      <If when={away() && !following()}>
-        <View class="absolute bottom-3 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
-          <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => following.set(true)} />
+      <If when={away()}>
+        <View class="absolute bottom-3 left-0 right-0 flex-row justify-center gap-2" style={{ pointerEvents: "box-none" }}>
+          {/* The one below the reply may be out of view. */}
+          <If when={props.aloud.isReadingIn(props.messages)}><IconButton label={t("aloud.stop")} icon={icons.stop} onPress={props.aloud.stop} /></If>
+          <If when={!following()}><IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => following.set(true)} /></If>
         </View>
       </If>
     </View>

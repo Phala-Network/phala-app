@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { fakeVoices, LOCAL } from "./voices.mjs";
 
 /** On a busy machine the app takes longer to start than a check waits. */
 const started = (page) => expect(page.getByRole("button").first()).toBeVisible({ timeout: 20_000 });
@@ -67,6 +68,19 @@ test("Protection governs the agents and the Local API, with all of them and the 
   await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
   await button(page, "Models").click();
   await expect(page.getByText("Kimi K3.1 Pro")).toBeVisible();
+});
+
+test("another page of the app ends the reading of a reply", async ({ page }) => {
+  await page.addInitScript(fakeVoices, [LOCAL]);
+  await open(page, { scene: "chat" });
+  await button(page, "Why the orders query is slow").first().click({ force: true });
+  await button(page, "Read aloud").last().click();
+  await expect(button(page, "Stop reading")).toBeVisible();
+  await place(page).click(NAME);
+  await expect.poll(() => page.evaluate(() => window.said.at(-1))).toBe("stopped");
+  await button(page, "Why the orders query is slow").first().click({ force: true });
+  await expect(button(page, "Read aloud").last()).toBeVisible();
+  await expect(button(page, "Stop reading")).toHaveCount(0);
 });
 
 test("the row of Protection opens its page with those under it, and only its arrow puts them away", async ({ page }) => {

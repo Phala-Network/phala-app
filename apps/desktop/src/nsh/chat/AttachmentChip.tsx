@@ -1,8 +1,9 @@
-import { Text, View, windowSize } from "nsh";
+import { computed, Text, View, windowSize } from "nsh";
 import { Hint, Icon, IconButton, icons, LIT_QUIET, pressRow, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
 import { t } from "./i18n";
+import { canShow } from "./image-metadata";
 import { Picture } from "./Picture";
 import type { Reading } from "./unsent";
 
@@ -36,9 +37,12 @@ export function ReadingChip(props: { reading: Reading }) {
 /** A picture or a file, in the composer (with `onRemove`) or above a sent message. `onInsert` gets the text of a file that is only text. `onOpen` shows it as a whole. */
 export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => void; onRemove?: () => void; onInsert?: (text: string) => void }) {
   const file = () => props.attachment.type === "file" ? props.attachment : undefined;
-  const row = pressRow({ label: () => t("preview.open", { title: props.attachment.name }), disabled: () => !props.onOpen, onPress: () => props.onOpen?.() });
+  /** Also for a picture that is not opened here, neither small nor whole. */
+  const card = computed(() => props.attachment.type === "file" || !canShow(props.attachment.dataUrl) ? props.attachment : undefined);
+  const open = () => file() && props.onOpen;
+  const row = pressRow({ label: () => t("preview.open", { title: props.attachment.name }), disabled: () => !open(), onPress: () => open()?.() });
   return (
-    <If when={file()} else={
+    <If when={card()} else={
       <View>
         <Picture source={props.attachment.type === "image" ? props.attachment.dataUrl : ""} name={props.attachment.name} small={Boolean(props.onRemove)} onOpen={props.onOpen} />
         <If when={props.onRemove}>{(remove) => (
@@ -51,18 +55,22 @@ export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => v
       </View>
     }>
       {(item) => (
-        <View {...(props.onOpen ? row.area : {})} class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3"
-          classList={{ ...(props.onOpen ? row.look() : {}), "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove, "min-w-56": Boolean(props.onRemove) && narrow() }}>
-          <If when={props.onOpen}><row.Target /></If>
-          <Icon source={icons.fileText} size={20} muted />
+        <View {...(open() ? row.area : {})} class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3"
+          classList={{ ...(open() ? row.look() : {}), "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove, "min-w-56": Boolean(props.onRemove) && narrow() }}>
+          <If when={open()}><row.Target /></If>
+          <Icon source={file() ? icons.fileText : icons.image} size={20} muted />
           <View class="min-w-0 shrink grow gap-0.5 py-1.5">
             <Text class="truncate text-sm font-medium text-foreground">{item().name}</Text>
-            <If when={props.onInsert && item().mediaType === "text/plain" && !item().extent} else={
-              <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(item()), "text-warning": incomplete(item()) }}>{extentOf(item())}</Text>
-            }>
-              <PressTarget onPress={() => props.onInsert?.(item().text)} class={`-my-1 -ml-1.5 h-6 pointer-coarse:-my-[calc(var(--touch-over)+4px)] pointer-coarse:h-(--touch) justify-center self-start rounded-(--radius-tag) px-1.5 ${LIT_QUIET}`}>
-                <Text class="text-xs font-medium text-foreground underline">{t("paste.insert")}</Text>
-              </PressTarget>
+            <If when={file()} else={<Text class="text-xs text-muted-foreground">{t("attach.notShown")}</Text>}>
+              {(file) => (
+                <If when={props.onInsert && file().mediaType === "text/plain" && !file().extent} else={
+                  <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(file()), "text-warning": incomplete(file()) }}>{extentOf(file())}</Text>
+                }>
+                  <PressTarget onPress={() => props.onInsert?.(file().text)} class={`-my-1 -ml-1.5 h-6 pointer-coarse:-my-[calc(var(--touch-over)+4px)] pointer-coarse:h-(--touch) justify-center self-start rounded-(--radius-tag) px-1.5 ${LIT_QUIET}`}>
+                    <Text class="text-xs font-medium text-foreground underline">{t("paste.insert")}</Text>
+                  </PressTarget>
+                </If>
+              )}
             </If>
           </View>
           <If when={props.onRemove}>{(remove) => <IconButton ghost size="xs" label={t("attach.remove", { name: item().name })} icon={icons.x} onPress={() => remove()()} />}</If>

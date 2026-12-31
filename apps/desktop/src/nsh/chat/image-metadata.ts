@@ -3,18 +3,105 @@
 // The picture's own data is copied as it is; only what is known to be needed to
 // show it stays: its colours, its animation and which side is up.
 
+import { isMobileApp } from "../ui";
+import { fromBase64 } from "./service/bytes";
+
+/** Of a picture that is opened. Unpacked it takes 3 bytes or more for each pixel, and a phone has less room. */
+export const MAX_MEGAPIXELS = isMobileApp ? 60 : 200;
+
 interface Picture {
   type: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
   bytes: Uint8Array;
 }
 
-/** The picture without its metadata, by what it is and not by its name. `undefined` for another kind of file, throws for a damaged one. */
-export function withoutMetadata(bytes: Uint8Array): Picture | undefined {
-  if (starts(bytes, 0, "\xff\xd8\xff")) return { type: "image/jpeg", bytes: jpeg(bytes) };
-  if (starts(bytes, 0, "\x89PNG\r\n\x1a\n")) return { type: "image/png", bytes: png(bytes) };
-  if (starts(bytes, 0, "RIFF") && starts(bytes, 8, "WEBP")) return { type: "image/webp", bytes: webp(bytes) };
-  if (starts(bytes, 0, "GIF87a") || starts(bytes, 0, "GIF89a")) return { type: "image/gif", bytes: gif(bytes) };
+/** By what it is and not by its name. */
+function typeOf(bytes: Uint8Array): Picture["type"] | undefined {
+  if (starts(bytes, 0, "\xff\xd8\xff")) return "image/jpeg";
+  if (starts(bytes, 0, "\x89PNG\r\n\x1a\n")) return "image/png";
+  if (starts(bytes, 0, "RIFF") && starts(bytes, 8, "WEBP")) return "image/webp";
+  if (starts(bytes, 0, "GIF87a") || starts(bytes, 0, "GIF89a")) return "image/gif";
   return undefined;
+}
+
+/** The picture without its metadata. `undefined` for another kind of file, throws for a damaged one. */
+export function withoutMetadata(bytes: Uint8Array): Picture | undefined {
+  const type = typeOf(bytes);
+  return type && { type, bytes: { "image/jpeg": jpeg, "image/png": png, "image/webp": webp, "image/gif": gif }[type](bytes) };
+}
+
+/** Whether the picture says a size that may be opened here. Nothing is unpacked to find out. */
+export function canShow(dataUrl: string): boolean {
+  const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  // The size is near the start, but for a JPEG with much before it.
+  for (const length of [4096, 1 << 20, data.length]) {
+    try {
+      const bytes = fromBase64(data.slice(0, length));
+      const type = typeOf(bytes);
+      if (!type) return false;
+      return fits({ type, bytes });
+    } catch {
+      // Not in this much of it.
+    }
+  }
+  return false;
+}
+
+/** The width and height that the picture's own data says, before it is turned. Throws when it says none. */
+export function sidesOf(picture: Picture): [number, number] {
+  const sides = saidSidesOf(picture);
+  // A JPEG may say 0 and give its height later.
+  if (sides.includes(0)) damaged();
+  return sides;
+}
+
+function saidSidesOf({ type, bytes }: Picture): [number, number] {
+  const data = view(bytes);
+  switch (type) {
+    case "image/png": return [data.getUint32(16), data.getUint32(20)];
+    case "image/gif": return [data.getUint16(6, true), data.getUint16(8, true)];
+    case "image/webp": {
+      const kind = ascii(bytes, 12, 4);
+      const upTo14Bits = (at: number) => data.getUint16(at, true) & 0x3fff;
+      if (kind === "VP8 ") return [upTo14Bits(26), upTo14Bits(28)];
+      if (kind === "VP8L") return [upTo14Bits(21) + 1, (data.getUint32(21, true) >>> 14 & 0x3fff) + 1];
+      return [(data.getUint32(24, true) & 0xffffff) + 1, (data.getUint32(26, true) >>> 8) + 1];
+    }
+    case "image/jpeg": {
+      const at = frameOf(bytes);
+      return [data.getUint16(at + 7), data.getUint16(at + 5)];
+    }
+  }
+}
+
+/** Where the segment begins that describes a JPEG. */
+function frameOf(bytes: Uint8Array): number {
+  for (let at = 2; ; at += 2 + view(bytes).getUint16(at + 2)) {
+    const marker = take(bytes, at, 10)[1]!;
+    // The others of these numbers hold tables.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return at;
+    if (marker === 0xda) damaged();
+  }
+}
+
+/**
+ * Whether there is room to open the picture, by what it says of itself. A
+ * progressive JPEG is kept twice until its end: as pixels of 3 bytes, and as 2
+ * bytes for each sample of each colour.
+ */
+export function fits(picture: Picture): boolean {
+  const { type, bytes } = picture;
+  const [width, height] = sidesOf(picture);
+  let bytesPerPixel = 3;
+  if (type === "image/jpeg") {
+    const at = frameOf(bytes);
+    if ([0xc2, 0xc6, 0xca, 0xce].includes(bytes[at + 1]!)) {
+      const colours = take(bytes, at + 10, bytes[at + 9]! * 3);
+      const samples = Array.from({ length: bytes[at + 9]! }, (_, index) => [colours[index * 3 + 1]! >> 4, colours[index * 3 + 1]! & 15] as const);
+      const most = Math.max(...samples.map(([across]) => across)) * Math.max(...samples.map(([, down]) => down));
+      bytesPerPixel += 2 * samples.reduce((sum, [across, down]) => sum + across * down, 0) / most;
+    }
+  }
+  return width * height * bytesPerPixel <= MAX_MEGAPIXELS * 3e6;
 }
 
 /** HEIC and its relatives: an `ftyp` box with one of their brands. */

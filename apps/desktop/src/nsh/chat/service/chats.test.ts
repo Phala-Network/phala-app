@@ -1,6 +1,6 @@
 // The device's copy of the chats: what is asked of the service, and when.
 import { expect, test } from "nsh/test";
-import { type ChatStorage, type ManyValues, memoryValues, type SharedValues, staged, unshared } from "../engine/storage";
+import { type ChatStorage, type ManyValues, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
 import { idleService } from "../engine/fake-service";
 import { recordsOf } from "../engine/stored";
@@ -17,7 +17,7 @@ const id = (n: number) => `01941a00-0000-7000-8000-${String(n).padStart(12, "0")
 const same = async (_key: Uint8Array, _place: unknown, content: Uint8Array) => content as Bytes;
 
 /** A service with so many chats of one message each, which gives 5 changes a page. */
-async function vaultWith(count: number) {
+async function vaultWith(count: number, copy = memoryValues()) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
   const changes = (await Promise.all(Array.from({ length: count }, async (_, n) => {
     const chat = id(n * 2);
@@ -42,7 +42,7 @@ async function vaultWith(count: number) {
       return { cursor: until, more: until < changes.length, chats: page.flatMap((change) => change.chats), records } as T;
     },
   };
-  const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: memoryValues() });
+  const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
   return { chats, asked };
 }
 
@@ -59,6 +59,42 @@ test("many chats are read with the pages of all changes, not with a request for 
   expect([asked.length, asked.at(-1)]).toEqual([13, `/v1/changes?after=30&chat=${ids[3]}`]);
   expect((await chats.records(ids)).length).toBe(20);
   expect(asked.length).toBe(14);
+});
+
+test("what is damaged in the copy is read from the service again, and nothing else is", async () => {
+  const copy = memoryValues();
+  const { chats, asked } = await vaultWith(3, copy);
+  const texts = async () => [(await chats.heads()).map(({ data }) => data), (await chats.records([id(0)])).map(({ data }) => data).sort()];
+  const all = await texts();
+  await copy.setItem(`record/${id(0)}/${id(0)}`, "1 ?");
+  await copy.setItem(`record/${id(2)}/${id(2)}`, "1 ?");
+  await copy.setItem(`record/${id(0)}/${id(1)}`, "1 ?");
+  asked.length = 0;
+  expect(await texts()).toEqual(all);
+  expect(asked.filter((path) => path.includes("after=0"))).toEqual([id(0), id(2)].map((chat) => `/v1/changes?after=0&chat=${chat}`));
+
+  // Where not even the form is right, all is read again but what the user did here.
+  await copy.setItem(`chat/${id(2)}`, "{");
+  await copy.setItem(`waiting/${id(4)}`, JSON.stringify({ to: "remove", at: 1 }));
+  expect((await chats.heads()).map(({ chat }) => chat)).toEqual([id(0), id(2)]);
+});
+
+test("without room on the device all goes on in memory, and what was there stays as it was", async () => {
+  const values = memoryValues();
+  let full = false;
+  const told: string[] = [];
+  const copy = roomy(unshared({ ...values, write: async (changes) => { if (full) throw new DOMException("No room.", "QuotaExceededError"); await values.write(changes); } }), () => told.push("full"));
+  await copy.write([["a", "1"], ["b", "1"]]);
+  full = true;
+  expect(await copy.together(async (now) => { await now.setItem("a", "2"); await now.removeItem("b"); return now.keys(); })).toEqual(["a"]);
+  await copy.setItem("c", "3");
+  expect([await copy.getItem("a"), await copy.getItem("b"), await copy.entriesOf("")]).toEqual(["2", null, [["a", "2"], ["c", "3"]]]);
+  full = false;
+  await copy.setItem("d", "4");
+  expect([await values.entriesOf(""), told]).toEqual([[["a", "1"], ["b", "1"]], ["full"]]);
+  // Any other failure is told to whoever asked.
+  await expect(copy.together(() => Promise.reject(new Error("Lost.")))).rejects.toThrow("Lost.");
+  expect(await copy.getItem("d")).toBe("4");
 });
 
 test("a copy that is too old is read again whole, and the service is told so on every further page", async () => {
@@ -391,6 +427,74 @@ test("what is deleted without a connection is gone here at once and after a rest
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
 });
 
+/** As a browser's database: the work is called at once, and what it reads and writes waits for the steps before it. `full`: there is no room. */
+function database(values: ManyValues, state: { full: boolean }): SharedValues {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    ...values, alone: (_chat, work) => work(),
+    together(work) {
+      const turn = last;
+      const inTurn = async <T>(task: () => Promise<T>) => { await turn; return task(); };
+      const done = work({
+        getItem: (key) => inTurn(() => values.getItem(key)), getItems: (keys) => inTurn(() => values.getItems(keys)),
+        setItem: (key, value) => inTurn(() => values.setItem(key, value)), removeItem: (key) => inTurn(() => values.removeItem(key)), keys: () => inTurn(() => values.keys()),
+        keysOf: (...prefixes) => inTurn(() => values.keysOf(...prefixes)), entriesOf: (...prefixes) => inTurn(() => values.entriesOf(...prefixes)),
+        write: (changes) => inTurn(async () => { if (state.full) throw new DOMException("No room.", "QuotaExceededError"); await values.write(changes); }),
+      });
+      last = Promise.all([turn, done.catch(() => {})]);
+      return done;
+    },
+  };
+}
+
+test("without room, chats that are deleted at the same moment all go, or none is said to be", async () => {
+  for (const before of [false, true]) {
+    const { tab, rows, connection } = await devices([10, 20, 30, 40]);
+    const state = { full: false };
+    const here = tab(roomy(database(memoryValues(), state), () => {}, "cursor/"));
+    await here.heads();
+    state.full = true;
+    if (before) await here.bin(id(40));
+    const at = [10, 20, 30].map(id);
+    connection.up = false;
+    expect((await Promise.allSettled(at.map((chat) => here.bin(chat)))).map(({ status }) => status)).toEqual(["rejected", "rejected", "rejected"]);
+    connection.up = true;
+    await Promise.all(at.map((chat) => here.bin(chat)));
+    expect(at.map((chat) => Boolean(rows.get(chat)!.binned_until))).toEqual([true, true, true]);
+  }
+});
+
+test("without room, how far the copy goes is not moved by a tab that finds some", async () => {
+  const values = memoryValues();
+  const state = { full: false };
+  const here = roomy(database(values, state), () => {}, "cursor/");
+  await here.write([["cursor/", "1"], ["a", "1"]]);
+  state.full = true;
+  await here.setItem("a", "2");
+  await values.write([["cursor/", "9"], ["a", "3"]]);
+  expect([await here.getItem("cursor/"), await here.getItem("a")]).toEqual(["1", "2"]);
+});
+
+test("without room to note a deletion it only counts once the service has it", async () => {
+  const { tab, rows, connection } = await devices([10, 20, 30]);
+  const values = memoryValues();
+  let full = false;
+  const write = async (changes: Parameters<ManyValues["write"]>[0]) => { if (full) throw new DOMException("No room.", "QuotaExceededError"); await values.write(changes); };
+  const here = tab(roomy(unshared({ ...values, write }), () => {}));
+  await here.heads();
+  full = true;
+  await here.bin(id(30));
+  expect(Boolean(rows.get(id(30))!.binned_until)).toBe(true);
+  connection.up = false;
+  await expect(here.bin(id(10))).rejects.toThrow();
+  await expect(here.remove(id(20))).rejects.toThrow();
+  connection.up = true;
+  await here.changes!();
+  await pause();
+  // The one stays in the list, and the other was still meant.
+  expect([Boolean(rows.get(id(10))!.binned_until), rows.get(id(20))!.deleted, await shown(here)]).toEqual([false, true, ["10", "30 in the bin"]]);
+});
+
 test("the last thing a person did to a chat here is done, whether the answer to the one before came, is late or is lost", async () => {
   const presses = ["bin", "restore", "remove"] as const;
   const wrong: unknown[] = [];
@@ -570,6 +674,28 @@ test("a step reads what it wrote, writes all of it at once at its end with the l
   expect([await values.getItem("cursor/"), written.length]).toEqual(["3", 1]);
 });
 
+test("the list shows as this device has it while the service is slow, and what is newer comes with the first look for changes", async () => {
+  const { tab, connection } = await devices([100, 102]);
+  const copy = unshared(memoryValues());
+  await tab(copy).heads();
+  await tab().write({ chat: id(104), id: id(104), revision: 1, data: "head" });
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => { answer = resolve; });
+  const paths: string[] = [];
+  connection.answer = (_, path) => { paths.push(path); return slow; };
+  const chats = tab(copy);
+  expect((await chats.heads(true)).map(({ chat }) => chat)).toEqual([id(100), id(102)]);
+  // A chat that was not opened here yet has nothing to show, and one that was does.
+  expect(await chats.records([id(100)], undefined, true)).toEqual([]);
+  const news = chats.changes!();
+  answer();
+  expect((await news).map(({ chat }) => chat)).toEqual([id(104)]);
+  expect(paths.length).toBe(1);
+  await chats.records([id(100)]);
+  expect((await chats.records([id(100)], undefined, true)).length).toBe(2);
+  expect(paths.length).toBe(2);
+});
+
 test("a page of many chats is kept with one write, and the list and a search read them with a few", async () => {
   const { tab } = await devices(Array.from({ length: 40 }, (_, n) => 100 + 2 * n));
   const count = { reads: 0, writes: 0 };
@@ -586,6 +712,50 @@ test("a page of many chats is kept with one write, and the list and a search rea
   expect((await here.records(Array.from({ length: 40 }, (_, n) => id(100 + 2 * n)))).length).toBe(80);
   expect(count.writes).toBe(2);
   expect(count.reads).toBeLessThan(40);
+});
+
+test("a change reads the chats that changed and not the whole list, and no tab misses one that another tab read first", async () => {
+  const { tab, rows, connection } = await devices(Array.from({ length: 40 }, (_, n) => 100 + 2 * n));
+  const values = memoryValues();
+  const lists = { one: 0, two: 0 };
+  const seen = (name: "one" | "two"): SharedValues => {
+    const counted: ManyValues = { ...values, entriesOf: (...prefixes) => { if (prefixes.includes("chat/")) lists[name]++; return values.entriesOf(...prefixes); } };
+    return unshared(counted);
+  };
+  const [one, two, far] = [tab(seen("one")), tab(seen("two")), tab()];
+  for (const chats of [one, two, far]) await chats.heads();
+  const news = async (chats: ChatStorage) => (await chats.changes!()).map(({ chat, head }) => `${chat.slice(-3)} ${head ? `${head.data}${head.binnedUntil ? " in the bin" : ""}` : "gone"}`).sort();
+  const write = (n: number, revision: number, data: string) => far.write({ chat: id(n), id: id(n), revision, data });
+
+  // The first look asks the service, and finds nothing.
+  expect(await news(one)).toEqual([]);
+  lists.one = 0;
+  await write(100, 2, "renamed");
+  await write(200, 1, "new");
+  await far.remove(id(102));
+  while (!rows.get(id(102))!.deleted) await new Promise((resolve) => setTimeout(resolve, 1));
+  expect([await news(one), lists.one]).toEqual([["100 renamed", "102 gone", "200 new"], 0]);
+  // The other tab finds it in the copy.
+  expect(await news(two)).toEqual(["100 renamed", "102 gone", "200 new"]);
+
+  // Now the other one reads first, also one chat alone.
+  await write(100, 3, "again");
+  await write(104, 2, "second");
+  await two.records([id(104)]);
+  expect([await news(two), await news(two)]).toEqual([["104 second"], ["100 again"]]);
+  expect(await news(one)).toEqual(["100 again", "104 second"]);
+  await write(106, 2, "third");
+  await one.records([id(106)]);
+  await two.records([id(106)]);
+  expect([await news(one), await news(two)]).toEqual([["106 third"], ["106 third"]]);
+
+  // What one tab does without a connection, the other shows, and takes back.
+  connection.up = false;
+  await two.bin(id(108));
+  await two.remove(id(110));
+  expect(await news(one)).toEqual(["108 head in the bin", "110 gone"]);
+  await two.restore(id(108));
+  expect(await news(one)).toEqual(["108 head"]);
 });
 
 /** As the files of an app: every way there takes a moment, and what is written goes one after another. */

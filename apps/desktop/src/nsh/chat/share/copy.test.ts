@@ -4,7 +4,9 @@ import { type Bytes, fromUtf8, toBase64, toHex, utf8 } from "../service/bytes";
 import { NewerCopy, pack, sharedMessages, unpack } from "./copy";
 import { linkOf, openCopy, sealCopy, secretOf, shareId } from "./link";
 
-const picture = `data:image/png;base64,${toBase64(new Uint8Array([1, 2, 3, 250]))}`;
+/** As much of a PNG as says its size, 1 × 1. */
+const HEAD = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 250]);
+const picture = `data:image/png;base64,${toBase64(HEAD)}`;
 const reply = (id: string, status: AssistantMessage["status"], text: string): AssistantMessage => ({
   role: "assistant", id, parentId: "q", createdAt: 5, model: "z-ai/secret-id", status, run: { id: "run-id", cursor: 3, at: 4, state: "over" },
   responses: [{ runId: "run-id", model: "m", receipt: { signature: "receipt" } }], verification: { state: "verified" },
@@ -28,7 +30,7 @@ const choice = { pictures: true, files: false, modelName: () => "GLM" };
 const whole = (messages = sharedMessages(chat, choice)) => pack({ title: "Title", sharedAt: 1, expiresAt: 2, messages });
 
 test("a copy has what readers see and nothing else of the chat", () => {
-  const written = fromUtf8(whole().slice(4, -4));
+  const written = fromUtf8(whole().slice(4, -HEAD.length));
   for (const hidden of ["thoughts", "query", "receipt", "run-id", "secret-id", "-id", "salaries", "file text", "private", "not finished", "verified"]) expect([hidden, written.includes(hidden)]).toEqual([hidden, false]);
   expect(unpack(whole())).toEqual({ title: "Title", sharedAt: 1, expiresAt: 2, messages: [
     { role: "user", text: "你好", attachments: [{ type: "image", dataUrl: picture }, { type: "omitted", kind: "file" }], sources: [] },
@@ -37,6 +39,19 @@ test("a copy has what readers see and nothing else of the chat", () => {
   expect(sharedMessages(chat, { ...choice, pictures: false, files: true })[0]!.attachments).toEqual([
     { type: "omitted", kind: "image" }, { type: "file", name: "salaries.xlsx", text: "file text" },
   ]);
+});
+
+test("a picture that is too large to open is left out, and the next one is not", () => {
+  for (const height of [60_000, 0]) {
+    const huge = HEAD.slice();
+    new DataView(huge.buffer).setUint32(16, 60_000);
+    new DataView(huge.buffer).setUint32(20, height);
+    const attachments = [`data:image/png;base64,${toBase64(huge)}`, picture].map((dataUrl) => ({ type: "image" as const, dataUrl }));
+    const left = [{ type: "omitted", kind: "image" }, { type: "image", dataUrl: picture }];
+    expect(unpack(whole([{ role: "user", text: "", attachments, sources: [] }])).messages[0]!.attachments).toEqual(left);
+    const message: Message = { role: "user", id: "a", parentId: null, createdAt: 1, parts: attachments.map((part, at) => ({ ...part, id: `${at}`, name: "a.png" })) };
+    expect(sharedMessages([message], choice)[0]!.attachments).toEqual(left);
+  }
 });
 
 test("a copy of another form is refused", () => {

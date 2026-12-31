@@ -13,6 +13,8 @@ interface ProofOptions {
   reconnect: () => void;
 }
 
+const told = ({ kind, message }: ChatError) => ({ detail: message, ...(kind === "clock" && { clock: true }) });
+
 export type Proof = ReturnType<typeof createProof>;
 
 export function createProof({ transport, chats, records, answered, reconnect }: ProofOptions) {
@@ -45,11 +47,11 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
       if (signal.aborted) return;
       if (error instanceof ChatError && error.kind === "network") {
         publish({ ...state(), channel: { state: "unreachable", detail: error.message, proof } });
-      } else fail(error instanceof ChatError ? error.message : "The secure hardware could not be verified.", proof);
+      } else fail(error instanceof ChatError ? error : new ChatError("verification", "The secure hardware could not be verified."), proof);
     }
   };
   /** Without a proof, what was checked earlier counts no more. */
-  const fail = (detail: string, proof?: ChannelProof) => publish({ ...state(), channel: { state: "failed", detail, proof } });
+  const fail = (error: ChatError, proof?: ChannelProof) => publish({ ...state(), channel: { state: "failed", ...told(error), proof } });
 
   /** Checks the receipts of the replies read so far. A reply that goes on meanwhile is checked again at its end. */
   const prove = (id: string) => {
@@ -66,7 +68,7 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
     checking.add(run.id);
     if (receipts.length === responses.length) updateReply(id, replyId, (current) => ({ ...current, verification: { state: "verifying" } }));
     const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, model, lifetime.signal)).catch((error): Verification =>
-      ({ state: "unreachable", detail: error instanceof ChatError ? error.message : undefined }))));
+      ({ state: "unreachable", ...(error instanceof ChatError && told(error)) }))));
     checking.delete(run.id);
     if (lifetime.signal.aborted || replyOf(id, replyId)?.run.id !== run.id) return;
     updateReply(id, replyId, (current) => ({ ...current, verification: weakest(responses, found) }));

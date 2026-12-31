@@ -38,8 +38,9 @@ pub struct PhoneFiles;
 #[module]
 impl PhoneFiles {
     /// Offers `content` as a file called `name` in the phone's share sheet.
-    /// Closing the sheet is not an error.
-    pub async fn share(name: String, content: String) -> Result<(), JsError> {
+    /// Whether it was shared for certain: closing the sheet is no error, and
+    /// Android tells only which app the user chose, not what came of it.
+    pub async fn share(name: String, content: String) -> Result<bool, JsError> {
         let exports = exports().ok_or_else(not_shared)?;
         let folder = exports.join(Uuid::new_v4().to_string());
         let written = {
@@ -51,15 +52,15 @@ impl PhoneFiles {
             Ok(path) => show(ShareRequest::new().file(path)).await.ok(),
             Err(_) => None,
         };
-        // Android says "shared" when the user chose an app, which reads the
-        // file later. `clean` deletes that one at the next start.
-        let in_use = cfg!(target_os = "android")
-            && matches!(&shared, Some(outcome) if outcome.action == ShareAction::Shared);
+        let chosen = matches!(&shared, Some(outcome) if outcome.action == ShareAction::Shared);
+        // On Android the chosen app reads the file later. `clean` deletes that
+        // one at the next start.
+        let in_use = cfg!(target_os = "android") && chosen;
         if !in_use {
             // What cannot be deleted now is deleted at the next start.
             let _ = on_disk(move || fs::remove_dir_all(folder)).await;
         }
-        shared.map(drop).ok_or_else(not_shared)
+        shared.map(|_| chosen && !in_use).ok_or_else(not_shared)
     }
 
     /// Reads a file another app shared to this one, and deletes the copy that
@@ -91,7 +92,9 @@ impl PhoneFiles {
         let (exports, inbox) = (exports(), inbox());
         on_disk(move || {
             let exports = exports.map_or(Ok(()), fs::remove_dir_all);
-            let inbox = inbox.map_or(Ok(()), |inbox| remove_left(&inbox, LEFT));
+            // Android's copies are made in this process: an older one is of an earlier run.
+            let age = running().map_or(LEFT, |running| running.min(LEFT));
+            let inbox = inbox.map_or(Ok(()), |inbox| remove_left(&inbox, age));
             found(exports).and(found(inbox))
         })
         .await
@@ -113,6 +116,28 @@ fn inbox() -> Option<PathBuf> {
 #[cfg(not(target_os = "android"))]
 fn inbox() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("Documents/Inbox"))
+}
+
+/// How long the app's process has been running.
+#[cfg(target_os = "android")]
+fn running() -> Option<Duration> {
+    let millis = nsh::with_env(|env| {
+        let now = env
+            .call_static_method("android/os/SystemClock", "elapsedRealtime", "()J", &[])?
+            .j()?;
+        let start = env
+            .call_static_method("android/os/Process", "getStartElapsedRealtime", "()J", &[])?
+            .j()?;
+        Ok(now - start)
+    })
+    .ok()?;
+    u64::try_from(millis).ok().map(Duration::from_millis)
+}
+
+/// The iPhone's copies are made by the system, maybe before the app starts.
+#[cfg(not(target_os = "android"))]
+fn running() -> Option<Duration> {
+    None
 }
 
 fn take(inbox: &Path, path: &Path) -> io::Result<Vec<u8>> {

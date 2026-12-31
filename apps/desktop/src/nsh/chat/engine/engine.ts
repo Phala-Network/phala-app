@@ -99,11 +99,11 @@ export function createChatEngine(options: EngineOptions) {
     const stops = await options.device.keys().catch(() => []);
     for (const key of stops) if (key.startsWith(stopKey)) void cancel(key.slice(stopKey.length));
     try {
-      const { conversations, projects, unfinished, settings, unreadable } = await records.load();
+      const { conversations, projects, unfinished, settings, unreadable, behind } = await records.load();
       // A chat started meanwhile stays.
       const known = new Set(state().conversations.map(({ id }) => id));
       publish({
-        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable },
+        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable, behind: (behind && Boolean(storage.changes)) || undefined },
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       renewDates();
@@ -119,10 +119,13 @@ export function createChatEngine(options: EngineOptions) {
   let resting = false;
   /** Ends the rest of `watch`. */
   let wake = () => {};
+  /** The service was heard, or cannot be: the list is as good as it gets for now. */
+  const listed = () => { if (state().history.behind) publish({ ...state(), history: { ...state().history, behind: undefined } }); };
   /** Shows what other devices change, as long as this engine lives. */
   const watch = async () => {
     if (watching || !storage.changes) return;
     watching = true;
+    let renewed = false;
     for (let attempts = 0; !lifetime.signal.aborted;) {
       if (resting) {
         await new Promise<void>((resolve) => { wake = resolve; });
@@ -133,7 +136,12 @@ export function createChatEngine(options: EngineOptions) {
         const changes = await storage.changes();
         attempts = 0;
         if (changes.length && !lifetime.signal.aborted) await take(changes);
+        listed();
+        // Now the list is the service's.
+        if (!renewed) renewDates();
+        renewed = true;
       } catch {
+        if (state().channel.state !== "verifying") listed();
         await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts++)));
       }
     }
@@ -157,7 +165,7 @@ export function createChatEngine(options: EngineOptions) {
   const renewDates = () => {
     const { autoDeleteDays } = state().settings;
     if (state().conversations.every((chat) => chat.temporary || !(chat.body || chat.messages.length) || dateFits(chat, autoDeleteDays, now()))) return;
-    void records.renewDates(autoDeleteDays, now()).catch(() => {});
+    void records.renewDates(now()).catch(() => {});
   };
 
   /** A reply was being written when this chat was last saved. When it ended meanwhile, nobody has seen it. */
@@ -167,18 +175,38 @@ export function createChatEngine(options: EngineOptions) {
     if (reply?.role === "assistant" && reply.run.state === "over") noteEnd(id, reply.id);
   };
 
+  type Found = Awaited<ReturnType<typeof records.messages>> | undefined;
+  /** The chat with what was read of it, if it could be read. */
+  const withFound = (conversation: Conversation, found: Found): Conversation => {
+    const { messages, compactions } = found?.get(conversation.id) ?? {};
+    return messages ? { ...conversation, body: undefined, compactions, messages: messages.map((message) =>
+      message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) } : { ...conversation, body: "failed" };
+  };
+  /** Reads a chat that is opened. What this device has of it shows at once, and what is newer comes into its place. */
+  const readShown = (id: string) => {
+    if (!storage.changes || find(id)?.body !== "absent" || reading.has(id)) return void read(id);
+    const task = (async () => {
+      const found = await records.messages([id], true).catch(() => undefined);
+      if (!found?.get(id)?.messages.length) {
+        reading.delete(id);
+        return read(id);
+      }
+      change(id, (conversation) => ({ ...withFound(conversation, found), behind: true }));
+      // Without a connection these have to do. What fails is what cannot be read.
+      const whole = await records.catchUp(id).then(() => true, () => false);
+      reading.delete(id);
+      change(id, ({ behind: _, ...conversation }) => whole ? conversation : { ...conversation, messages: [], compactions: undefined, body: "failed" });
+      goOnWith(id);
+    })();
+    reading.set(id, task);
+  };
   /** Reads the messages of chats, once, and goes on with the runs they still wait for. */
   const read = async (...ids: string[]): Promise<void> => {
     const unread = new Set(ids.filter((id) => find(id)?.body && !reading.has(id)));
     if (unread.size) {
       const task = records.messages([...unread]).catch(() => undefined).then((found) => {
         for (const id of unread) reading.delete(id);
-        publish({ ...state(), conversations: state().conversations.map((conversation) => {
-          if (!unread.has(conversation.id)) return conversation;
-          const { messages, compactions } = found?.get(conversation.id) ?? {};
-          return messages ? { ...conversation, body: undefined, compactions, messages: messages.map((message) =>
-            message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) } : { ...conversation, body: "failed" };
-        }) });
+        publish({ ...state(), conversations: state().conversations.map((conversation) => unread.has(conversation.id) ? withFound(conversation, found) : conversation) });
         found?.forEach((_, id) => goOnWith(id));
       });
       for (const id of unread) reading.set(id, task);
@@ -203,7 +231,7 @@ export function createChatEngine(options: EngineOptions) {
       conversations: (conversations === state().conversations ? state().conversations : conversations)
         .filter(({ id, temporary, messages, body }) => id === selectedId || (!temporary && (body || messages.length))),
     });
-    void read(selectedId);
+    readShown(selectedId);
     markRead(selectedId);
   };
   const markRead = (id: string) => {

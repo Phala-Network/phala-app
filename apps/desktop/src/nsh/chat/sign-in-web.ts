@@ -5,7 +5,7 @@
 import { host } from "nsh";
 import { API_KEY_PAGES } from "../../shared/contracts";
 import { type Account, type AccountProvider, type AccountService, type Adding, type ChoosePayer, type Funding, LAST_REPLY, type PayerFacts, type PayerPlace } from "./account-store";
-import type { ChatStorage } from "./engine/storage";
+import { type ChatStorage, NotKept } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import { choosePayer, payerId } from "./payer-choice";
 import { randomBytes, toBase64Url, utf8 } from "./service/bytes";
@@ -144,17 +144,26 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
   const facts = new Map<string, PayerFacts>();
   const redirect = `${page.origin}${page.pathname}`;
 
+  // Each read tells of it.
+  storage.catch(() => {});
   const read = async (): Promise<State> => {
-    const saved = await (await storage).readBlob(...PLACE);
+    const saved = await (await storage.catch((error) => { throw new NotKept(error); })).readBlob(...PLACE);
     return saved ? JSON.parse(saved) : { dropped: [] };
   };
   const tabs = new BroadcastChannel(LEAVING);
   /** One change at a time over all tabs, each on what the one before left. */
   const change = (make: (state: State) => State): Promise<void> => navigator.locks.request(LEAVING, async () => {
-    const { kept: next, dropped } = make(await read());
+    const { kept: next, dropped } = make(await read().catch((error): State => {
+      // What is damaged can never be read again, and must not stand in the way of a new sign-in.
+      if (["SyntaxError", "OperationError", "InvalidCharacterError"].includes(error?.name)) return { dropped: [] };
+      throw error;
+    }));
     // A key that a provider gave again is in use.
     const left = dropped.filter(({ key }) => !next?.held.some((held) => held.key === key));
-    await (await storage).writeBlob(...PLACE, JSON.stringify({ kept: next, dropped: left } satisfies State));
+    const device = await storage;
+    // Taking it away needs no room, so that signing out works on a full device too.
+    if (!next && !left.length) await device.removeBlob(...PLACE);
+    else await device.writeBlob(...PLACE, JSON.stringify({ kept: next, dropped: left } satisfies State)).catch((error) => { throw new NotKept(error); });
     kept = next;
     tabs.postMessage(null);
   });

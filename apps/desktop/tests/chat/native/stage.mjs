@@ -3,6 +3,7 @@
 import { cp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { manifestFor } from "./modules.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const app = path.join(root, ".nsh/chat-native");
@@ -17,5 +18,5 @@ for (const file of ["app/App.tsx", "service/platform-web.ts", "sign-in-web.ts"])
 const manifest = path.join(app, "nsh.json");
 const { web, ...declared } = JSON.parse(await readFile(manifest, "utf8"));
 await writeFile(manifest, JSON.stringify({
-  ...declared, id: "com.phala.app.test", dependencies: { "chat-host": { path: "../../ext/chat-host", features: ["test-root"] } },
+  ...declared, id: "com.phala.app.test", dependencies: (await manifestFor(app, true)).dependencies,
 }));

@@ -43,7 +43,14 @@ export function readReleaseList(list: ReleaseList, values: Values) {
 async function read({ url, root }: ReleaseList, values: Values) {
   const base = url.replace(/\/*$/, "/");
   const backend: FileBackend = {
-    read: async (key) => JSON.parse(await values.getItem(key) ?? "null") ?? undefined,
+    // What is damaged here counts as missing, and is asked for again.
+    read: async (key) => {
+      try {
+        return JSON.parse(await values.getItem(key) ?? "null") ?? undefined;
+      } catch {
+        return undefined;
+      }
+    },
     write: (key, value) => values.setItem(key, JSON.stringify(value)),
     writeRaw: (key, value) => values.setItem(key, new TextDecoder().decode(value)),
     delete: (key) => values.removeItem(key),
@@ -66,7 +73,7 @@ async function read({ url, root }: ReleaseList, values: Values) {
   const expires = Math.min(...[signers, timestamp, snapshot, targets].map(({ signed }) => Date.parse(signed.expires)));
   if (!(Date.now() < expires)) throw missed ?? new Error("it has expired");
   const { version } = targets.signed;
-  if (!(version >= Number(await values.getItem(ACCEPTED)))) throw new Error("it is older than the last one");
+  if (!(version >= (Number(await values.getItem(ACCEPTED)) || 0))) throw new Error("it is older than the last one");
 
   const entry = async (name: string) => {
     const { hashes: { sha256 }, length } = targets.signed.targets[name]!;

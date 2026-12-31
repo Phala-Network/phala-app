@@ -6,8 +6,10 @@ declare module "*/web/verifier.js" {
     verdict: { verified: boolean; line: string };
     verification: { workloadKeysetDigest?: string; keyset?: { not_after: number } };
     composeHash?: string;
-    /** The vendor's certificates could not be fetched, so the hardware is neither proven nor refuted. */
+    /** The vendor's certificates could not be fetched, or do not hold now, so the hardware is neither proven nor refuted. */
     hardwareUnchecked?: string;
+    /** They do not hold now. */
+    hardwareDated?: boolean;
     report?: Readonly<Record<string, unknown>>;
     nonce?: string | null;
   }

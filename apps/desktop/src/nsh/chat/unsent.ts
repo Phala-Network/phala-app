@@ -176,7 +176,11 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     engine.reconnect();
     await loaded;
     const { conversations, history } = engine.state();
-    if (history.state === "ready" && !history.unreadable) forget([...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key)));
+    const missing = [...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key));
+    if (!missing.length || history.state !== "ready" || history.unreadable) return;
+    // The list may be the one from before.
+    const there = new Set((await storage.heads()).map(({ chat }) => chat));
+    forget(missing.filter((key) => !there.has(key)));
   }).catch(() => {});
 
   const queue = () => queues()[place()] ?? [];

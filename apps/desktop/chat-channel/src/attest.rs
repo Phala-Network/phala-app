@@ -12,6 +12,8 @@ use aci_client::aci::{
 };
 use serde::Serialize;
 
+use crate::ChannelError;
+
 /// The keyset's name for keys of the one suite the channel speaks.
 const SEALING_KEY: &str = "ohttp-mlkem768-x25519-hkdf-sha256-aes-256-gcm";
 
@@ -75,15 +77,18 @@ impl Verifier {
         report: Vec<u8>,
         nonce: String,
         key: &str,
-    ) -> (Proof, Result<u64, String>) {
+    ) -> (Proof, Result<u64, ChannelError>) {
         let at = now();
-        let (checks, not_after) = match self.appraise(&report, &nonce, at).await {
+        let (checks, not_after) = match self.appraise(&report, &nonce, at, false).await {
             // Not a word about the machine: nobody looked.
             Ok(appraisal) => match unchecked(&appraisal) {
-                Some(reason) => (Vec::new(), Err(reason)),
-                None => judge(&appraisal, key),
+                Some(error) => (Vec::new(), Err(error)),
+                None => {
+                    let (checks, not_after) = judge(&appraisal, key);
+                    (checks, not_after.map_err(ChannelError::Attestation))
+                }
             },
-            Err(reason) => (Vec::new(), Err(reason)),
+            Err(reason) => (Vec::new(), Err(ChannelError::Attestation(reason))),
         };
         let proof = Proof {
             at,
@@ -99,6 +104,7 @@ impl Verifier {
         report: &[u8],
         nonce: &str,
         now: u64,
+        expiry_waived: bool,
     ) -> Result<Appraisal, String> {
         let report: AttestationReport =
             serde_json::from_slice(report).map_err(|error| format!("not a report: {error}"))?;
@@ -106,7 +112,7 @@ impl Verifier {
             report: &report,
             nonce: Some(nonce),
             now_secs: now,
-            expiry_waived: false,
+            expiry_waived,
             quote: self.quote(),
             accepted_composes: &[],
             accepted_releases: Some(&self.releases),
@@ -131,14 +137,18 @@ pub(crate) fn now() -> u64 {
 }
 
 /// Why the hardware is neither proven nor refuted: the vendor's certificates
-/// could not be fetched. It passes no check, but another try may.
-pub(crate) fn unchecked(appraisal: &Appraisal) -> Option<String> {
+/// could not be fetched, or do not hold at this device's time. It passes no
+/// check, but another try may.
+pub(crate) fn unchecked(appraisal: &Appraisal) -> Option<ChannelError> {
     appraisal
         .results
         .iter()
         .find_map(|part| match &part.outcome {
             Outcome::Failed(FailureCause::Quote(QuoteStepError::Collateral { .. })) => {
-                Some(part.detail.clone())
+                Some(ChannelError::Attestation(part.detail.clone()))
+            }
+            Outcome::Failed(FailureCause::Dated(_)) => {
+                Some(ChannelError::Clock(part.detail.clone()))
             }
             _ => None,
         })

@@ -72,3 +72,16 @@ test("on Windows they are a page of the only window", async () => {
   await app.waitFor("text:Reset settings");
   expect(app.windowIds()).toEqual(["main"]);
 }, 90_000);
+
+test("a notice shows once, in the window in use, and stays when that one closes", async () => {
+  const app = await start("macos");
+  await app.press("label:Account: Alex Chen");
+  await app.chooseMenuItem("Settings");
+  await inSettings(app);
+  await app.press("text:Chat");
+  await app.press("role:button[Billing]");
+  await app.waitFor("role:button[Dismiss]");
+  expect(app.count("role:button[Dismiss]")).toBe(1);
+  await app.window("settings").pressClose();
+  expect(app.count("role:button[Dismiss]")).toBe(1);
+}, 90_000);

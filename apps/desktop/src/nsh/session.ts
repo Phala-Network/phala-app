@@ -9,6 +9,7 @@ import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
 import { errorText, serviceText, t } from "./i18n";
 import { deviceChoice } from "./device-choice";
+import { type Place, placeInUse } from "./settings-window";
 
 export { notify };
 export const isWeb = platform.os === "web";
@@ -18,10 +19,12 @@ export type Page = "chat" | typeof appPages[number];
 export const pages: readonly Page[] = appPages;
 /** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. */
 export const lastPage = deviceChoice("page", ["", "chat", "overview", "agents", "usage", "models", "settings"]);
+/** The part of the settings to open them with, where they have parts. */
+export const settingsPane = deviceChoice("settings-pane", ["general", "chat", "connections", "advanced"]);
 /** Whether the sidebar shows the pages of Protection. At first the chats have the room. */
 export const protectionPages = deviceChoice("protection-pages", ["hidden", "shown"]);
 /** Where the user was. The entry calls it before the app is mounted. */
-export const restorePlace = () => Promise.all([lastPage.restore(), protectionPages.restore()]);
+export const restorePlace = () => Promise.all([lastPage.restore(), protectionPages.restore(), settingsPane.restore()]);
 /** Chat is in this build: it opens with a new chat, and the overview is the page of Protection. Called by the entry, before the app is mounted. */
 export function addChat() {
   besideChat = true;
@@ -32,6 +35,8 @@ export type Destination = Exclude<NavigationTarget, "confirm-stop-all" | "confir
 export type Panel = "profiles" | "profile-setup" | "local-api" | "web-ui" | "notifications" | "privacy";
 const currentPage = signal<{ name: Page; usageFilters?: UsageFilters }>({ name: "overview" });
 const currentSection = signal("");
+/** The window that shows the panel. */
+export const panelPlace = signal<Place>("main");
 const appState = signal<AppState>(LOADING_STATE);
 const currentAppearance = signal<Appearance | undefined>(undefined);
 export const appearance = () => currentAppearance();
@@ -81,13 +86,24 @@ function writePanelAddress(panel: string) {
 }
 
 // A sheet belongs to the page that opened it, including its filters and scroll position.
-export function setPanel(panel: Panel | "") {
+export function setPanel(panel: Panel | "", place = placeInUse()) {
   if (panel === section()) return;
+  if (panel) panelPlace.set(place);
   if (isWeb) writePanelAddress(panel);
   currentSection.set(panel);
 }
 
+/** Opens the settings where they are a window and not a page. */
+let openSettingsWindow: (() => void) | undefined;
+export const settingsApart = () => Boolean(openSettingsWindow);
+/** Returns how to have them as a page again. */
+export function setSettingsWindow(open: () => void) {
+  openSettingsWindow = open;
+  return () => { if (openSettingsWindow === open) openSettingsWindow = undefined; };
+}
+
 export function navigate(target: Page, usageFilters?: UsageFilters) {
+  if (target === "settings" && openSettingsWindow) return openSettingsWindow();
   if (target === page()) {
     setPanel("");
     return;

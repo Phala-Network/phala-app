@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import type { JSX } from "nsh";
-import { capabilities, isWeb, navigate, page, section, setPanel, signOut, state, status, type Destination, type Page } from "./session";
+import { capabilities, isWeb, navigate, page, panelPlace, section, setPanel, settingsApart, signOut, state, status, type Destination, type Page } from "./session";
+import type { Place } from "./settings-window";
 import { Button, providerMark, SheetContent, SheetFrame } from "./ui";
 import { serviceHost } from "../shared/lib/format";
 import { activeProfile, profileIsAvailable } from "../shared/lib/protection";
@@ -43,10 +44,12 @@ export function createMenuNavigation() {
     };
   }
   function request(target: Destination | Page) {
+    // Nothing in this window is in the way of another.
+    if (target === "settings" && settingsApart()) return navigate(target);
     const dialog = activeDialog();
     const profiles = target === "profiles" || target === "profile-setup";
     if (dialog || pageSheetOpen) pending = profiles && dialog?.id === "profiles" ? undefined : target;
-    else if (profiles) setPanel(target);
+    else if (profiles) setPanel(target, "main");
     else navigate(target);
   }
   function resume() {
@@ -66,24 +69,36 @@ function profileSummary(): string {
   return `${profile.name} · ${serviceHost(profile.remoteUrl)} · ${status}`;
 }
 
-export function Settings(): JSX.Element {
-  return <View>
+/** What is wrong with the settings file. */
+export function FileNotices(): JSX.Element {
+  return <>
     <Notice text={state().configFiles.error && t("settings.fileError", { error: state().configFiles.error ?? "" })} />
     <Notice tone="warning" text={state().configFiles.warnings.length ? t("settings.fileWarnings", { warnings: state().configFiles.warnings.join("\n") }) : undefined} />
+  </>;
+}
 
+export function Connections(props: { bare?: boolean }): JSX.Element {
+  return <List bare={props.bare}>
+    <Link title={t("common.profiles")} mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles")} />
+    <Link title={t("common.localApi")} description={t("settings.localApiAbout")} onPress={() => setPanel("local-api")} />
+    <If when={capabilities.webUi}>
+      <Link title={t("common.webUi")} description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui")} />
+    </If>
+    <If when={isWeb}>
+      <Row title={t("settings.browser")} description={t("settings.browserAbout")}><Button label={t("settings.signOut")} onPress={signOut} /></Row>
+    </If>
+  </List>;
+}
+
+export function Settings(): JSX.Element {
+  return <View>
+    <FileNotices />
+
+    <SectionTitle title={t("general.title")} />
     <General />
 
     <SectionTitle title={t("settings.connections")} />
-    <List>
-      <Link title={t("common.profiles")} mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles")} />
-      <Link title={t("common.localApi")} description={t("settings.localApiAbout")} onPress={() => setPanel("local-api")} />
-      <If when={capabilities.webUi}>
-        <Link title={t("common.webUi")} description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui")} />
-      </If>
-      <If when={isWeb}>
-        <Row title={t("settings.browser")} description={t("settings.browserAbout")}><Button label={t("settings.signOut")} onPress={signOut} /></Row>
-      </If>
-    </List>
+    <Connections />
 
     <Advanced />
 
@@ -91,9 +106,9 @@ export function Settings(): JSX.Element {
   </View>;
 }
 
-export function WorkspaceDialog(): JSX.Element {
+export function WorkspaceDialog(props: { place?: Place }): JSX.Element {
   const close = () => setPanel("");
-  return <If when={activeDialog()}>
+  return <If when={panelPlace() === (props.place ?? "main") ? activeDialog() : undefined}>
     {(dialog) => <If when={dialog().id === "profiles"} else={
       <SheetFrame open title={t(dialog().title)} onClose={close}>
         <If when={dialog().id === "local-api"}><LocalApi onClose={close} /></If>

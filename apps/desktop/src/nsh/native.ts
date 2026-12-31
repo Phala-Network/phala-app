@@ -1,6 +1,7 @@
 import { platform as device } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { mainWindow } from "./main-window";
+import { SETTINGS_WINDOW } from "./settings-window";
 import { AuthoredError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../shared/backends/create-api";
@@ -54,7 +55,7 @@ export async function createBackend(): Promise<Backend> {
     await mainWindow.close(
       win,
       () => invoke<boolean>("tray_available"),
-      device.os === "macos" ? (visible) => PapHost.setDockVisible(visible) : undefined,
+      device.os === "macos" && !Window.get(SETTINGS_WINDOW) ? (visible) => PapHost.setDockVisible(visible) : undefined,
     );
   }
   if (await invoke<boolean>("started_at_login") && !mainWindow.requested()) await closeWindow();

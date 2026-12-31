@@ -288,6 +288,10 @@ test("who updates from the app without Chat lands on Protection and needs no cha
   await expect(page.getByRole("region", { name: "Usage" })).toContainText("Usage history");
   await button(page, "Settings").first().click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await expect(page.getByText("Sign in to Chat to change its settings.")).toBeVisible();
+  await page.getByRole("tab", { name: "Connections" }).click();
+  await expect(button(page, "Profiles")).toBeVisible();
   // Chat is one press away, and stays the choice.
   await button(page, "New chat").click();
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
@@ -295,6 +299,29 @@ test("who updates from the app without Chat lands on Protection and needs no cha
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
   await place(page).click();
   await expect(main(page)).toBeChecked();
+});
+
+test("the settings are one page in parts, open with the last one, and lists open over it", async ({ page }) => {
+  await open(page);
+  const openSettings = async () => {
+    await page.getByRole("button", { name: /^Account: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+  };
+  const part = (name) => page.getByRole("tab", { name, exact: true });
+  await openSettings();
+  await expect(part("General")).toHaveAttribute("aria-selected", "true");
+  await part("Chat").click();
+  await page.getByRole("textbox", { name: "Custom instructions" }).fill("Be brief.");
+  await button(page, "Open: What is remembered").click();
+  await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Custom instructions" })).toHaveValue("Be brief.");
+  // Kept when the field is left, though the page stays.
+  await button(page, "New chat").click();
+  await openSettings();
+  await expect(part("Chat")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("textbox", { name: "Custom instructions" })).toHaveValue("Be brief.");
 });
 
 test("a fresh install starts with the sign-in page, and Protection works without it", async ({ page }) => {

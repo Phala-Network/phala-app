@@ -44,8 +44,9 @@ export function SectionTitle(props: { title: string; detail?: string }): JSX.Ele
   </View>;
 }
 
-export function List(props: { children?: JSX.Element }): JSX.Element {
-  return <View class="w-full border-t border-card-border">{props.children}</View>;
+/** `bare`: at the top of a page, with no title that a line parts it from. */
+export function List(props: { bare?: boolean; children?: JSX.Element }): JSX.Element {
+  return <View class="w-full border-card-border" classList={{ "border-t": !props.bare }}>{props.children}</View>;
 }
 
 /** A row of a `List`: title and description, controls at the end (`SettingsItem`). */

@@ -1,0 +1,36 @@
+// The settings on a page or in a window, and the sheets that open from them.
+import { signal } from "nsh";
+import type { Account, AccountStore } from "./account-store";
+import { ImportSheet } from "./ImportSheet";
+import { MemorySheet } from "./MemorySheet";
+import { PayerSheet } from "./Payers";
+import { RecoveryCodeSheet } from "./RecoveryCode";
+import { ChatSettings, type ChatSettingsProps, type SettingsPart } from "./SettingsSheet";
+import { LinksSheet } from "./share/LinksSheet";
+import { ArchiveSheet, BinSheet } from "./ShelfSheet";
+import type { ChatStore } from "./store";
+import type { VaultStore } from "./vault-store";
+
+/** The sheet of one part. */
+export function SettingsPartSheet(props: { part: SettingsPart | undefined; store: ChatStore; accounts: AccountStore; account: Account; vault?: VaultStore; /** A chat was chosen in a list. */ onChosen: () => void; onClose: () => void }) {
+  const { store } = props;
+  return <>
+    <If when={props.part === "memory"}><MemorySheet store={store} onClose={props.onClose} /></If>
+    <If when={props.part === "links"}><LinksSheet store={store} onClose={props.onClose} /></If>
+    <If when={props.part === "archive"}><ArchiveSheet store={store} onChosen={props.onChosen} onClose={props.onClose} /></If>
+    <If when={props.part === "bin"}><BinSheet store={store} onChosen={props.onChosen} onClose={props.onClose} /></If>
+    <If when={props.part === "import"}><ImportSheet store={store} onClose={props.onClose} /></If>
+    <If when={props.part === "payer"}><PayerSheet store={props.accounts} account={props.account} onClose={props.onClose} /></If>
+    <If when={props.part === "code" ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onClose={props.onClose} />}</If>
+  </>;
+}
+
+/** The settings where they stay behind their sheets. */
+export function SettingsPage(props: Omit<ChatSettingsProps, "onOpen" | "onSignOut" | "list"> & { onSignOut: (saveCode: () => void) => void; onChosen: () => void }) {
+  const part = signal<SettingsPart | undefined>(undefined);
+  return <>
+    <ChatSettings store={props.store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={props.inApp}
+      onOpen={part.set} onSignOut={() => props.onSignOut(() => part.set("code"))} />
+    <SettingsPartSheet part={part()} store={props.store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={props.onChosen} onClose={() => part.set(undefined)} />
+  </>;
+}

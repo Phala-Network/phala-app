@@ -87,6 +87,9 @@ pub struct Changes {
 pub struct ChangesFilter {
     pub chat: Option<Uuid>,
     pub summaries: bool,
+    /// The cursor is from a read that began at 0 and goes on, so it misses no
+    /// deletion.
+    pub whole: bool,
 }
 
 fn as_base64_option<S: Serializer>(
@@ -108,12 +111,12 @@ pub async fn changes(
     // Read first: every change up to `seq` is visible to the queries below, and
     // a later one gets a higher number.
     let (seq, purged): (i64, i64) =
-        sqlx::query_as("select seq, purged_seq from vaults where id = $1")
+        sqlx::query_as("select seq, purged_seq from vaults where id = $1 and deleted_at is null")
             .bind(vault)
             .fetch_optional(pool)
             .await?
             .ok_or(ErrorKind::NotFound)?;
-    if after > 0 && after < purged {
+    if after > 0 && after < purged && !filter.whole {
         return Err(ErrorKind::Resync.into());
     }
     let index: Vec<(i64, i64)> = sqlx::query_as(
@@ -502,6 +505,38 @@ mod tests {
             assert_eq!(reads("blobs").await > before.0, read, "the blob");
             assert_eq!(reads("records").await > before.1, read, "the record");
         }
+    }
+
+    #[sqlx::test]
+    async fn who_was_away_for_long_reads_everything_once(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        // More than a page of chats, and the marker of a later deletion is gone.
+        for statement in [
+            "insert into chats (vault_id, id, wrapped_key, key_version, seq)
+             select $1, gen_random_uuid(), 'x', 1, seq from generate_series(1, 1200) seq",
+            "update vaults set seq = 1201, purged_seq = 1201 where id = $1",
+        ] {
+            let statement = sqlx::query(statement).bind(vault);
+            statement.execute(&pool).await.unwrap();
+        }
+        let read = async |after: i64, whole: bool| {
+            let filter = ChangesFilter {
+                whole,
+                ..ChangesFilter::default()
+            };
+            changes(&pool, vault, after, filter, |_| Ok(())).await
+        };
+        let mut page = read(0, false).await.unwrap();
+        let mut chats = page.chats.len();
+        assert!(page.more);
+        let stored = read(page.cursor, false).await;
+        assert_eq!(stored.unwrap_err().kind, ErrorKind::Resync);
+        while page.more {
+            page = read(page.cursor, true).await.unwrap();
+            chats += page.chats.len();
+        }
+        assert_eq!((chats, page.cursor), (1200, 1201));
+        assert!(read(page.cursor, false).await.is_ok());
     }
 
     #[sqlx::test]

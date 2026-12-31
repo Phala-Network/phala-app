@@ -7,7 +7,7 @@ import { AGENTS } from "../../src/shared/contracts.generated.ts";
 /** What the sample data brings, and what has one name in every language. */
 const NAMES = [
   "Phala", "Ctrl+K", "JavaScript · Python · cURL", "TEE", "GitHub", "Alex Chen", "AC", "Personal", "RedPill", "Pro", ...AGENTS.map(({ name }) => name),
-  "Launch announcement", "Why the orders query is slow", "Action items from Monday's meeting", "The quadratic formula", "Flat sourdough", "Water cycle diagram",
+  "Launch announcement", "Why the orders query is slow", "Action items from Monday's meeting", "The quadratic formula", "Flat sourdough", "Water cycle diagram", "Database for an online shop",
 ];
 const plainTexts = (page) => page.evaluate((names) => {
   const texts = [];
@@ -45,6 +45,7 @@ for (const width of [1052, 390]) {
     const button = (name) => page.getByRole("button", { name }).first();
     const looksRight = async (name) => {
       await test.step(name, async () => {
+        await page.mouse.move(0, 0); // No tooltip under it.
         await expect.poll(() => plainTexts(page)).toEqual([]);
         expect(await outside(page)).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);

@@ -91,8 +91,10 @@ once per backend version.
   previews and `tests/ui/home.spec.mjs`; `?scene=` in its address chooses the state. The web
   app (`src/nsh/chat/app/App.tsx`, staged by `scripts/stage-chat.mjs`) contains
   Chat and no proxy code, and so does the phone app (`phone/App.tsx`, staged by
-  `scripts/stage-phone.mjs`). `npm run check:features` builds all four and fails
-  when a bundle contains a module of a feature it does not list.
+  `scripts/stage-phone.mjs`). The page for shared chats
+  (`src/nsh/chat/share/page`, staged by `scripts/stage-share.mjs`) is a build of
+  its own without sign-in, keys or stored chats. `npm run check:features` builds
+  all five and fails when a bundle contains a module of a feature it does not list.
 - Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
   sends only the text. PDFs are parsed apart from the chat, by pdf.js in
   a worker of the browser and by `ext/pdf-reader` elsewhere: on the desktop a
@@ -115,9 +117,14 @@ once per backend version.
   settings offer to delete them and start over (`KeyLost`).
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
-  (`VaultDevice.forget`). An expired sign-in deletes nothing.
-- `scripts/stage-chat.mjs --service` writes `_headers` beside the web app: what its
-  server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
+  (`VaultDevice.forget`). The desktop and phone apps delete the copies of all
+  accounts then; the others keep their keys and read their chats again. An expired
+  sign-in deletes nothing. A chat key goes by itself only when the service says that
+  its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
+  While chats are locked, a device that has their key can still read its copy, as if
+  the service could not be reached.
+- `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers`
+  beside their app: what its server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue

@@ -1,8 +1,12 @@
 import type { Account, AccountProvider, AccountService } from "../account-store";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "../engine/storage";
 import { encode, recordsOf, type StoredProject } from "../engine/stored";
-import type { AssistantMessage, Attachment, ChatModel, Conversation, Message, UserMessage } from "../engine/types";
+import type { AssistantMessage, Attachment, Conversation, Message, UserMessage } from "../engine/types";
+import { chatModels } from "../engine/wire";
 import { t } from "../i18n";
+import type { SharedLink, Shares } from "../service/shares";
+import { newSecret, shareId } from "../share/link";
+import catalog from "./models.json";
 import { wait } from "./runs";
 import { type Sample, samples } from "./samples";
 
@@ -19,13 +23,7 @@ const QWEN = "qwen/qwen4-35b-a3b";
 /** The one that "Model unavailable" takes away. */
 export const GONE = QWEN;
 
-export const MODELS: readonly ChatModel[] = [
-  { id: QWEN, contextLength: 262_144, maxOutput: 65_536, name: "Qwen4 35B A3B", description: "Fast answers for everyday questions, in many languages.", acceptsImages: true, takesTools: true },
-  { id: KIMI, contextLength: 1_048_576, maxOutput: 1_048_576, name: "Kimi K3.1 Pro", description: "Long documents, writing and careful reasoning.", acceptsImages: true, takesTools: true },
-  { id: GLM, contextLength: 202_752, maxOutput: 131_072, name: "GLM 5.3", description: "Code and multi-step problems.", acceptsImages: false, takesTools: true },
-  { id: "deepseek/deepseek-v4", name: "DeepSeek V4", description: "Math and analysis with visible reasoning.", acceptsImages: false, takesTools: true },
-  { id: "openai/gpt-oss-120b", name: "GPT OSS 120B", description: "General questions and structured output.", acceptsImages: false, takesTools: false },
-];
+export const MODELS = chatModels(catalog);
 
 /** A made-up person at a reserved domain. Any sign-in succeeds after a moment. */
 export function mockAccounts(onBilling: () => void, signedIn = true): AccountService {
@@ -55,7 +53,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 /** Raise the number when the records change: a demo keeps no old ones. */
-const CHATS = "demo.chats4.";
+const CHATS = "demo.chats5.";
 const SEEDED = "demo.seeded.";
 
 /**
@@ -113,6 +111,7 @@ function sampleChats(now: number): Conversation[] {
     }),
     conversation("quadratic", noon - DAY, [samples.quadratic]),
     conversation("report", noon - 3 * DAY, [samples.report]),
+    conversation("database", noon - 3 * DAY - HOUR, [samples.database]),
     conversation("sourdough", noon - 4 * DAY, [samples.sourdough], { model: KIMI }),
     { ...conversation("heatPump", noon - 12 * DAY, [samples.heatPump]), project: PROJECT },
     conversation("picture", noon - 20 * DAY, [samples.picture]),
@@ -160,5 +159,20 @@ function versions(id: string, at: number): Conversation {
       replied(`${id}-2-reply`, `${id}-2`, at, samples.announcementShort, KIMI),
       replied(`${id}-2-again`, `${id}-2`, at + 1, samples.announcementWarm, KIMI),
     ],
+  };
+}
+
+/** Links in memory, which lead nowhere. */
+export function sampleShares(): Shares {
+  let links: SharedLink[] = [];
+  return {
+    list: async () => links,
+    async create(chat, _copy, expiresAt) {
+      const secret = newSecret();
+      links = [{ id: await shareId(secret), chat, secret, createdAt: Date.now(), expiresAt, removed: false }, ...links];
+      return secret;
+    },
+    async end(id) { links = links.filter((link) => link.id !== id); },
+    async endAll() { links = []; },
   };
 }

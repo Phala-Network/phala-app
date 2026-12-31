@@ -6,33 +6,11 @@
 // real app: without the demo's folder, so nothing of it can be in the build, and
 // with what chat-web/build.mjs made. `instances` in the settings, such as ["*.example.com"],
 // names the hosts of the service's instances besides `address`: the page reaches no others.
-// It also writes `_headers`, what the web server must send with the build, in the format
-// that Netlify and Cloudflare Pages read from the served folder.
+// It also writes `_headers`, what the web server must send with the build (web-headers.mjs).
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-
-/** NSH's strict policy (website/docs/web.md there) for a page that reaches these hosts, is in nobody's frame and uses the microphone. */
-function headers(hosts, list) {
-  const reached = hosts.flatMap(({ host, schemes }) => schemes.map((scheme) => `${scheme}://${host}:*`));
-  const policy = [
-    "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'", "img-src 'self' blob: data:", `connect-src 'self' ${reached.join(" ")}`,
-    // Firefox saves a file through a frame.
-    "frame-src blob:", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
-  ];
-  const features = ["camera", "display-capture", "geolocation", "midi", "payment", "serial", "usb"].map((name) => `${name}=()`);
-  const rules = {
-    "/*": {
-      "Content-Security-Policy": policy.join("; "), "Permissions-Policy": [...features, "microphone=(self)"].join(", "),
-      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-    },
-    // They name the files of the newest version.
-    "/": { "Cache-Control": "no-cache" }, "/index.html": { "Cache-Control": "no-cache" }, "/manifest.webmanifest": { "Cache-Control": "no-cache" },
-    // An old one would hide that a release was withdrawn.
-    ...(list && { [`${new URL(list).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } }),
-  };
-  return Object.entries(rules).map(([place, lines]) => `${place}\n${Object.entries(lines).map(([name, value]) => `  ${name}: ${value}\n`).join("")}`).join("\n");
-}
+import { webHeaders } from "./web-headers.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.join(root, ".nsh/chat");
@@ -80,7 +58,12 @@ if (service) {
     ],
   };
   await writeFile(manifest, JSON.stringify(declared));
-  await writeFile(path.join(app, "_headers"), headers(declared.capabilities.network.http, releases.url));
+  await writeFile(path.join(app, "_headers"), webHeaders({
+    // Firefox saves a file through a frame.
+    hosts: declared.capabilities.network.http, frames: "blob:", features: { microphone: "self" },
+    // An old one would hide that a release was withdrawn.
+    rules: releases.url && { [`${new URL(releases.url).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } },
+  }));
   // Its tests use the demo's samples.
   await rm(path.join(chat, "demo"), { recursive: true });
   for (const file of await readdir(chat, { recursive: true })) if (/\.test\.tsx?$/.test(file)) await rm(path.join(chat, file));

@@ -223,7 +223,10 @@ async fn only_a_model_that_the_gateway_holds_to_its_list_gets_a_prompt(pool: PgP
     let (upstream, _home, device) = setup(&pool).await;
     let models = device.get("/v1/models").await.json().await;
     let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
-    assert_eq!(models["data"], json!([entry("Quick"), entry("slow")]));
+    let models = models["data"].as_array().unwrap();
+    assert_eq!(models[..2], [entry("Quick"), entry("slow")]);
+    let is_named = |id| models.iter().any(|model| model["id"] == id);
+    assert!(!is_named("optional") && !is_named("unlisted"));
     for model in ["unlisted", "optional"] {
         let (run, status, _) = start(&device, model).await;
         assert_eq!(status, 201);
@@ -256,15 +259,21 @@ async fn a_receipt_is_kept_when_the_report_behind_it_comes_late(pool: PgPool) {
     {
         let mut shown = upstream.shown.lock().unwrap();
         shown.not_after -= 1;
-        shown.report_after = Duration::from_secs(8);
+        shown.reports_late = true;
     }
     assert_eq!(device.ended(run).await["state"], "done");
     let stored = chat.read(&device, reply).await;
     let digest = &stored["responses"][0]["receipt"]["workload_keyset_digest"];
     let path = format!("/v1/gateway-reports/{}", digest.as_str().unwrap());
     assert_eq!(device.get(&path).await.status, 404);
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(device.get(&path).await.status, 200);
+    upstream.shown.lock().unwrap().reports_late = false;
+    let learned = async {
+        while device.get(&path).await.status != 200 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let learned = tokio::time::timeout(PATIENCE, learned).await;
+    learned.expect("the report is kept");
 }
 
 #[sqlx::test(migrations = false)]

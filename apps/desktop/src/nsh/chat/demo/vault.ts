@@ -18,7 +18,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
   const error = signal<VaultTrouble | undefined>(undefined);
   const busy = signal(false);
   let sets = SETS;
-  const locked = (): VaultState => sets.length ? { state: "locked", vaults: sets } : { state: "new" };
+  const locked = (): VaultState => sets.length ? { state: "locked", vaults: sets, hasCopy: false } : { state: "new" };
   const open = (id: string, extra: { canAddPasskey: boolean; codeMissing?: boolean; deletionStopped?: boolean }): VaultState =>
     ({ state: "open", session, vaults: sets.map((set) => ({ ...set, current: set.id === id })), codeMissing: false, ...extra });
   const state = signal<VaultState>(open("sample-new", { canAddPasskey: false }));
@@ -27,7 +27,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     await wait(500, new AbortController().signal);
     batch(() => { busy.set(false); error.set(task() ?? undefined); });
   };
-  const make = () => state.set({ state: "saveCode", code: CODE });
+  const make = async () => state.set({ state: "saveCode", code: CODE });
   const amend = (change: Partial<Extract<VaultState, { state: "open" }>>) => {
     const current = state();
     if (current.state === "open") state.set({ ...current, ...change });
@@ -47,12 +47,15 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
         : next === "tampered" ? { state: "tampered" } : locked());
     },
     state, error, busy, canPasskey: signal(true),
+    sharing: () => true,
     wayBack: () => {
       const current = state();
       return current.state !== "open" ? "unknown" : current.codeMissing ? "passkey" : "code";
     },
     hasPasskey: () => state().state === "locked",
     retry: () => void state.set(locked()),
+    readCopy: async () => {},
+    onlyHere: () => false,
     create: make, startNew: make,
     createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
     offerCode: () => act(() => amend({ code: CODE })),

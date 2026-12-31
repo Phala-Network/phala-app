@@ -10,6 +10,8 @@ on:
       - 'apps/desktop/chat-web/**'
       - 'apps/desktop/package-lock.json'
       - 'apps/desktop/scripts/stage-chat.mjs'
+      - 'apps/desktop/scripts/stage-share.mjs'
+      - 'apps/desktop/scripts/web-headers.mjs'
       - 'apps/desktop/src/nsh/chat/**'
       - 'apps/desktop/src/nsh/ui/**'
       - 'apps/desktop/tests/chat/**'
@@ -25,6 +27,8 @@ on:
       - 'apps/desktop/chat-web/**'
       - 'apps/desktop/package-lock.json'
       - 'apps/desktop/scripts/stage-chat.mjs'
+      - 'apps/desktop/scripts/stage-share.mjs'
+      - 'apps/desktop/scripts/web-headers.mjs'
       - 'apps/desktop/src/nsh/chat/**'
       - 'apps/desktop/src/nsh/ui/**'
       - 'apps/desktop/tests/chat/**'
@@ -67,7 +71,7 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - name: Send, leave, come back and read
         run: cargo run --locked --example local
 

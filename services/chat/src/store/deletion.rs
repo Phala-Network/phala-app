@@ -98,6 +98,7 @@ impl Writer {
             .bind(id)
             .execute(&mut *self.tx)
             .await?;
+        self.end_shares_of(id).await?;
         let seq = self.next_seq();
         sqlx::query(
             "update chats set wrapped_key = null, delete_at = null, binned_until = null,
@@ -122,9 +123,11 @@ impl Writer {
         Ok(first.is_some_and(|date| date <= OffsetDateTime::now_utc()))
     }
 
-    /// Puts a chat into the bin, where it stays for 30 days. Again changes nothing.
+    /// Puts a chat into the bin, where it stays for 30 days, and ends its links for
+    /// good. Again changes nothing.
     pub async fn bin_chat(&mut self, id: Uuid) -> Result<Chat> {
         self.require_deletable(id)?;
+        self.end_shares_of(id).await?;
         self.set_bin(
             id,
             "update chats set binned_until = now() + interval '30 days', seq = $3, updated_at = now()
@@ -199,7 +202,8 @@ impl Writer {
     }
 
     /// Writes what is left over messages, and removes every compaction that may hold
-    /// them. Their images are gone for everybody, and `remove_deleted` removes them.
+    /// them. Their images are gone for everybody, as are the chat's shared copies, of
+    /// which nobody can tell here what they hold. `remove_deleted` removes both.
     pub async fn erase(&mut self, chat: Uuid, erasure: &Erasure) -> Result<()> {
         self.require_open(chat).await?;
         let messages: Vec<Uuid> = erasure.messages.iter().map(|message| message.id).collect();
@@ -238,6 +242,7 @@ impl Writer {
                 .await?;
         }
         self.remove_compactions(chat, &compactions).await?;
+        self.end_shares_of(chat).await?;
         sqlx::query(
             "update blobs set erased = true where vault_id = $1 and chat_id = $2 and id = any($3)",
         )

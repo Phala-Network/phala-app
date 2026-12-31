@@ -4,7 +4,8 @@ import { memoryValues } from "../engine/storage";
 import { type Bytes, randomBytes, toBase64, utf8 } from "./bytes";
 import { vaultChats } from "./chats";
 import { holdKey, newAccountKey, wrapChatKey } from "./keys";
-import type { VaultService } from "./service";
+import { createService, type VaultService } from "./service";
+import { type ServicePlatform, Unanswered } from "./channel";
 
 const VAULT = "01941a00-0000-7000-8000-000000000001";
 const id = (n: number) => `01941a00-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -54,4 +55,46 @@ test("many chats are read with the pages of all changes, not with a request for 
   expect([asked.length, asked.at(-1)]).toEqual([13, `/v1/changes?after=30&chat=${ids[3]}`]);
   expect((await chats.records(ids)).length).toBe(20);
   expect(asked.length).toBe(14);
+});
+
+test("a copy that is too old is read again whole, and the service is told so on every further page", async () => {
+  const asked: string[] = [];
+  const answers: ([number, object] | undefined)[] = [
+    [200, { cursor: 5, more: false, chats: [], records: [] }],
+    [410, { error: { kind: "resync", message: "Too old." } }],
+    [200, { cursor: 3, more: true, chats: [], records: [] }],
+    [200, { cursor: 6, more: true, chats: [], records: [] }],
+    [200, { cursor: 8, more: false, chats: [], records: [] }],
+    [200, { cursor: 9, more: true, chats: [], records: [] }],
+    [200, { cursor: 10, more: false, chats: [], records: [] }],
+    [410, { error: { kind: "resync", message: "Too old." } }],
+    [200, { cursor: 4, more: true, chats: [], records: [] }],
+    undefined,
+    [200, { cursor: 11, more: false, chats: [], records: [] }],
+  ];
+  const platform = {
+    openChannel: () => ({
+      confirm: async () => {},
+      async send({ path }) {
+        asked.push(path);
+        const answer = answers.shift();
+        if (!answer) throw new Unanswered();
+        const [status, value] = answer;
+        return { status, body: new Response(JSON.stringify(value)).body! };
+      },
+    }),
+  } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
+  const instance = "https://chat.example";
+  const own = createService(platform, instance, "one");
+  const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: memoryValues() });
+  for (let time = 0; time < 3; time++) await chats.heads();
+  const from = (after: number, more = "") => `/v1/changes?after=${after}&summaries=true${more}`;
+  // Only a read that began at 0 says it: one from a stored place has to hear that it is too old.
+  expect(asked).toEqual([from(0), from(5), from(0), from(3, "&whole=true"), from(6, "&whole=true"), from(8), from(9)]);
+  // After a lost answer the next read says it no more, as the service may have changed meanwhile.
+  asked.length = 0;
+  for (let time = 0; time < 2; time++) await chats.heads();
+  expect(asked).toEqual([from(10), from(0), from(4, "&whole=true"), from(4)]);
 });

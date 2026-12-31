@@ -7,7 +7,7 @@ import type { Account, AccountStore } from "./account-store";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
-import { ConversationMenu } from "./ConversationMenu";
+import { canShare, ConversationMenu } from "./ConversationMenu";
 import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
@@ -15,7 +15,7 @@ import type { AssistantMessage, Conversation, Project, UserMessage } from "./eng
 import { t } from "./i18n";
 import { MemorySheet } from "./MemorySheet";
 import { ModelList } from "./ModelPicker";
-import { copyReply } from "./Messages";
+import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
@@ -23,6 +23,8 @@ import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
 import { ImportSheet } from "./ImportSheet";
 import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
+import { LinksSheet } from "./share/LinksSheet";
+import { ShareSheet } from "./share/ShareSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { askSignOut } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
@@ -59,6 +61,7 @@ export function ChatPage(props: {
   const wide = () => !isPhone && windowSize().width >= (around ? WIDE_IN_APP : WIDE);
   const navigation = createChatNavigation(around?.onChat);
   const places: Places = new Map();
+  const edits = createEdits();
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
   /** The reply to write again with another model, or with a change the user describes. */
@@ -66,6 +69,8 @@ export function ChatPage(props: {
   const wishing = signal<AssistantMessage | undefined>(undefined);
   const renaming = signal<Conversation | undefined>(undefined);
   const moving = signal<Conversation | undefined>(undefined);
+  const sharing = signal<Conversation | undefined>(undefined);
+  const links = signal(false);
   /** The project being changed, or a new one. */
   const project = signal<{ project?: Project } | undefined>(undefined);
   const searching = signal(false);
@@ -125,7 +130,11 @@ export function ChatPage(props: {
   }, () => props.active?.() !== false);
 
   const savingCode = signal(false);
-  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: store.unsent.any(), onSaveCode: () => savingCode.set(true) });
+  const reading = () => {
+    const state = props.vault?.state();
+    return state?.state === "open" && state.reading;
+  };
+  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || store.unsent.any(), links: store.links, onSaveCode: () => savingCode.set(true) });
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
   if (props.vault) {
@@ -140,7 +149,7 @@ export function ChatPage(props: {
   /** Two sheets on top of each other are one too many: the side menu goes first. */
   const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => { navigation.menu.set(false); open(...chosen); };
   const list = () => <>
-    <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around?.places} onRename={rename} onMove={instead(moving.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
+    <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around?.places} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
       onSearch={instead(() => searching.set(true))} onChosen={() => { endEditing(); navigation.openChat(); }} />
     {around?.foot()}
     <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(signOut)}
@@ -160,11 +169,13 @@ export function ChatPage(props: {
   );
   const options = () => (
     <If when={written() && !selected().temporary && !selected().binnedUntil}>
-      <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onFind={() => find?.()} />
+      <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onShare={sharing.set} onFind={() => find?.()} />
     </If>
   );
   const trailing = () => <>
     {props.corner}
+    {/* A narrow bar has room for the title instead: there it is in the menu alone. */}
+    <If when={wide() && canShare(store, selected())}><Button variant="ghost" label={t("share.action")} icon={icons.link} onPress={() => sharing.set(selected())} /></If>
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
     <If when={!wide() && written()}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
     {isMobileApp && !wide() ? options() : undefined}
@@ -179,7 +190,7 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
     </Each>
   );
   // Notices stand over a message box at the foot.
@@ -192,11 +203,15 @@ export function ChatPage(props: {
         {() => (
           <If when={written()} else={<NewChat store={store} composer={composer} onProject={(current) => project.set({ project: current })} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
+              sendEdited: (message, text) => { endEditing(); store.engine.edit(message.id, text, store.model()); backToMessage(); },
+              unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); },
+              thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],
+              rethink: (reply, level) => { endEditing(); store.chooseThinking(level); store.engine.retry(reply.id, store.model()); backToMessage(); },
               chooseModel: choosing.set,
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
               resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },
@@ -237,6 +252,8 @@ export function ChatPage(props: {
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
+      <If when={sharing()}>{(conversation) => <ShareSheet store={store} conversation={conversation()} onLinks={() => { sharing.set(undefined); links.set(true); }} onClose={() => sharing.set(undefined)} />}</If>
+      <If when={links()}><LinksSheet store={store} onClose={() => links.set(false)} /></If>
       <If when={project()}>
         {(shown) => (
           <ProjectSheet store={store} project={shown().project} onClose={() => project.set(undefined)}
@@ -258,7 +275,7 @@ export function ChatPage(props: {
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onSignOut={signOut} onMemory={() => { settings.set(false); memory.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onSignOut={signOut} onMemory={() => { settings.set(false); memory.set(true); }} onLinks={() => { settings.set(false); links.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

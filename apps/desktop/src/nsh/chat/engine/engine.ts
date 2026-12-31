@@ -37,6 +37,8 @@ interface EngineOptions {
   retryDelay?: (attempts: number) => number;
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
+  /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
+  thinking?: (model: string, conversation: Conversation) => string | undefined;
   /** How long the service may say nothing at all before its stream counts as lost. */
   silence?: number;
   now?: () => number;
@@ -633,6 +635,7 @@ export function createChatEngine(options: EngineOptions) {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
       search: (conversation.search && options.searches?.(before.model)) || undefined,
+      thinking: options.thinking?.(before.model, conversation) || undefined,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
   };
@@ -675,6 +678,9 @@ export function createChatEngine(options: EngineOptions) {
       role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
       run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
     };
+    // Kept with the chat, so that it goes on in the same way later and on other devices.
+    const level = options.thinking?.(model, find(id)!);
+    if (level !== undefined && find(id)!.thinking?.[model] === undefined) change(id, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
     if (again) wishes.set(reply.id, again);
     run(id, reply, { again });
@@ -740,6 +746,17 @@ export function createChatEngine(options: EngineOptions) {
     /** Reads the messages of these chats, as for a search or an export. */
     async readAll(ids: readonly string[] = state.conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id)) {
       for (let from = 0; from < ids.length; from += AT_ONCE) await read(...ids.slice(from, from + AT_ONCE));
+    },
+
+    /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. */
+    async refresh(id: string): Promise<number> {
+      const head = (await storage.heads()).find(({ chat }) => chat === id);
+      await storage.records([id], () => Infinity);
+      // Before the messages are taken over: whatever was deleted up to there is not among them.
+      const readTo = await storage.readTo(id);
+      if (head) await take([{ chat: id, head }]);
+      await read(id);
+      return readTo;
     },
 
     /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time. Nothing of it stays here. */
@@ -817,6 +834,12 @@ export function createChatEngine(options: EngineOptions) {
       save(state.selectedId);
     },
 
+    /** How long this model thinks in the open chat; empty for as usual. */
+    setThinking(model: string, level: string) {
+      change(state.selectedId, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
+      save(state.selectedId);
+    },
+
     /** The projects with the texts of their files, for an export. Rejects when one cannot be read. */
     wholeProjects: (): Promise<WholeProject[]> => Promise.all(state.projects.map(async (project) => ({
       ...project, files: await Promise.all(project.files.map(async (file) => ({ ...file, text: await records.projectFile(project.id, file.id) }))),
@@ -880,14 +903,14 @@ export function createChatEngine(options: EngineOptions) {
       save(id);
     },
 
-    /** Puts a chat into the bin. A reply being written goes on, so that nothing is missing when the chat is restored. */
-    bin(id: string) {
+    /** Puts a chat into the bin. A reply being written goes on, so that nothing is missing when the chat is restored. Tells whether it went there. */
+    async bin(id: string) {
       const conversation = find(id);
-      if (!conversation || conversation.temporary || conversation.binnedUntil) return;
+      if (!conversation || conversation.temporary || conversation.binnedUntil) return false;
       // The service tells the exact time.
       change(id, (current) => ({ ...current, binnedUntil: now() + BIN }));
       if (id === state.selectedId) leave();
-      records.bin(id);
+      return records.bin(id);
     },
 
     /** Puts every chat into the bin, those this version cannot read included. */
@@ -1059,7 +1082,7 @@ export function createChatEngine(options: EngineOptions) {
       });
       const compactions = (conversation.compactions ?? []).filter((compaction) => isUsable(compaction) && copies.has(compaction.parentId!))
         .map((compaction) => ({ ...compaction, id: newId(), parentId: copies.get(compaction.parentId!)! }));
-      const next = { ...empty({ project: conversation.project }), title, messages, compactions };
+      const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking };
       show([next, ...state.conversations], next.id);
       save(next.id);
       renewDates();

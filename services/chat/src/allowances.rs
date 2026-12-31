@@ -1,11 +1,11 @@
 //! What the holders of one vault may take of what everybody shares on this
 //! instance. Without that, one of them could keep all others from being served.
 //!
-//! A request counts for the secret it shows, not for its person: whoever stole a
-//! sign-in key may make vaults of their own, and nothing tells them from the owner.
-//! So a person may take more the more vaults they have, like somebody with several
-//! accounts. What nobody can exceed is the instance's own total, and the more of it
-//! is in use, the less one allowance may hold.
+//! A request counts for the access secret it shows, or else for its sign-in key, and
+//! not for its person: whoever stole a sign-in key may make vaults of their own, and
+//! nothing tells them from the owner. So a person may take more the more they have of
+//! either, like somebody with several accounts. What nobody can exceed is the
+//! instance's own total, and the more of it is in use, the less one allowance may hold.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -185,23 +185,18 @@ impl Allowance {
     }
 }
 
-/// The issuer, whom it names, and the verifier of the access secret that was
-/// shown. Those who show none have one allowance for each person.
-type Name = (&'static str, Arc<str>, Option<[u8; 32]>);
+/// The issuer, whom it names, and the hash of the access secret that was shown, or
+/// else of the sign-in key.
+type Name = (&'static str, Arc<str>, [u8; 32]);
 
 /// Of everybody who has something here now.
 #[derive(Default)]
 pub struct Allowances(Mutex<HashMap<Name, Weak<Allowance>>>);
 
 impl Allowances {
-    pub fn of(
-        &self,
-        issuer: &'static str,
-        subject: Arc<str>,
-        verifier: Option<[u8; 32]>,
-    ) -> Arc<Allowance> {
+    pub fn of(&self, issuer: &'static str, subject: Arc<str>, shown: [u8; 32]) -> Arc<Allowance> {
         let mut allowances = self.0.lock().expect("the lock is never poisoned");
-        let name = (issuer, subject, verifier);
+        let name = (issuer, subject, shown);
         if let Some(allowance) = allowances.get(&name).and_then(Weak::upgrade) {
             return allowance;
         }
@@ -219,10 +214,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_vault_is_limited_and_no_other_with_it() {
         let allowances = Allowances::default();
-        let of = |issuer, subject: &str, verifier: Option<u8>| {
-            allowances.of(issuer, subject.into(), verifier.map(|byte| [byte; 32]))
-        };
-        let thief = of("redpill", "alice", Some(1));
+        let of =
+            |issuer, subject: &str, shown: u8| allowances.of(issuer, subject.into(), [shown; 32]);
+        let thief = of("redpill", "alice", 1);
         let mut turns = Vec::new();
         for _ in 0..TURNS {
             turns.push(thief.turn().await.unwrap());
@@ -230,15 +224,14 @@ mod tests {
         let runs: Vec<_> = (0..RUNS).map(|_| thief.run().unwrap()).collect();
         let room = thief.run_bytes.take(RUN_BYTES).unwrap();
         // Another request with the same secret finds the same limits.
-        let again = of("redpill", "alice", Some(1));
+        let again = of("redpill", "alice", 1);
         assert_eq!(again.turn().await.err().unwrap().kind, ErrorKind::RateLimit);
         assert_eq!(again.run().unwrap_err().kind, ErrorKind::Busy);
         assert!(again.run_bytes.take(1).is_none());
         for other in [
-            of("redpill", "alice", Some(2)),
-            of("redpill", "alice", None),
-            of("redpill", "bob", Some(1)),
-            of("phala", "alice", Some(1)),
+            of("redpill", "alice", 2),
+            of("redpill", "bob", 1),
+            of("phala", "alice", 1),
         ] {
             assert!(other.turn().await.is_ok() && other.run().is_ok());
             assert!(other.run_bytes.take(RUN_BYTES).is_some());

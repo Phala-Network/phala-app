@@ -85,3 +85,49 @@ test("a chat asks for searches only when the user turned them on and the model c
   expect(turns.at(-1)!.search).toBe(undefined);
   engine.dispose();
 });
+
+test("each run is asked with the level of thinking that its model has at that moment", async () => {
+  const turns: Turn[] = [];
+  const storage = memoryStorage();
+  const transport = idleService({
+    start: async (turn) => {
+      turns.push(turn);
+      for (const record of turn.store!.records) await storage.write(record);
+      return { startedAt: 0, created: true };
+    },
+    follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
+  });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, thinking: (model, chat) => model === "deep" ? chat.thinking?.deep ?? "" : undefined });
+  await Promise.all([engine.verify(), engine.load()]);
+  const send = async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); };
+  await send("deep");
+  engine.setThinking("deep", "max");
+  await send("deep");
+  await send("other");
+  expect(turns.map(({ thinking }) => thinking)).toEqual([undefined, "max", undefined]);
+
+  // The chat has it, also for another device.
+  await engine.saved();
+  const { selectedId } = engine.state();
+  expect(decode<Conversation>((await storage.record(selectedId, selectedId))!.data).thinking).toEqual({ deep: "max" });
+  const other = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, thinking: (model, chat) => chat.thinking?.[model] });
+  await Promise.all([other.verify(), other.load()]);
+  other.select(selectedId);
+  await settle();
+  const replies = () => other.state().conversations.find(({ id }) => id === selectedId)!.messages.filter(({ role }) => role === "assistant");
+  other.retry(replies()[1]!.id, "deep");
+  await settle();
+  expect(turns.at(-1)!.thinking).toBe("max");
+  // Not on offer for now: the chat keeps it for later.
+  const without = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, thinking: () => "" });
+  await Promise.all([without.verify(), without.load()]);
+  without.select(selectedId);
+  await settle();
+  without.send({ text: "Hi" }, "deep");
+  await settle();
+  await without.saved();
+  expect(decode<Conversation>((await storage.record(selectedId, selectedId))!.data).thinking).toEqual({ deep: "max" });
+  without.dispose();
+  other.dispose();
+  engine.dispose();
+});

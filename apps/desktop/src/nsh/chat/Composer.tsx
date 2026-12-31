@@ -1,7 +1,7 @@
-import { announce, cleanup, keyboardFrame, platform, Scroll, signal, Storage, Text, View, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, keyboardFrame, platform, Scroll, signal, Storage, Text, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { DictationBar } from "./DictationBar";
@@ -93,11 +93,12 @@ export interface MessageField {
 }
 
 /** Writes a new message, or changes `editing`. */
-export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
+export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   cleanup(() => problems.set([]));
   const edited = signal(props.editing?.text ?? "");
   let input: InputRef | undefined;
+  const box = signal<ViewRef | undefined>(undefined);
 
   const text = () => props.editing ? edited() : store.unsent.draft().text;
   const setText = (value: string) => {
@@ -120,7 +121,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     problems.set([]);
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
-  const wrongModel = () => attachments().some(({ type }) => type === "image") && store.selectedModel()?.acceptsImages === false;
+  const wrongModel = () => store.unreadable(attachments());
   const written = () => !wrongModel() && Boolean(text().trim() || attachments().length);
   /** The message waits for the reply being written. */
   const queues = () => !props.editing && store.unsent.writing();
@@ -178,10 +179,10 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pt-1" classList={{ "pb-3": !cramped() }}>
       <If when={!cramped()}>
-        <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onDone={refocus} />
+        <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} onDone={refocus} />
         <Queue store={store} />
       </If>
-      <View class="gap-1 rounded-(--radius-composer) border border-input bg-card" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
+      <View ref={(view: ViewRef) => box.set(view)} class="gap-1 rounded-(--radius-composer) border border-input bg-card" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
@@ -245,7 +246,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
             </PressTarget>
           </If>
-          <View class="min-w-0 flex-1 items-start"><ModelPicker store={store} /></View>
+          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} box={box()} /></View>
           <If when={store.dictation.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} onPress={dictate} /></If>
           {sending()}
         </View>
@@ -257,7 +258,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
 }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
-function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onDone: () => void }) {
+function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; onDone: () => void }) {
   const { store } = props;
   // Said until it was read once on this device, and always in the settings.
   const told = signal(true);
@@ -266,6 +267,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void } | undefined => {
     const { state } = store.channel();
     const selected = store.selected();
+    if (props.onUnlock) return { tone: "warning", icon: icons.lock, text: t("composer.reading"), retry: t("vault.back"), act: props.onUnlock };
     if (selected.binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(selected) }), retry: t("bin.restore"), act: () => void restore(store, selected.id) };
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
     if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t("composer.failed"), retry: t("composer.checkAgain") };

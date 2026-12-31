@@ -318,11 +318,11 @@ test("the network sees no word of an answer", async ({ page, context }) => {
   await send(page, "About a pelican");
   await expect(page.getByText("You said: About a pelican")).toBeVisible();
   await expect(reply(page, "Encrypted")).toBeVisible();
-  // Once as it was written, and once more as it was stored.
-  await Promise.all(answers);
-  await page.reload();
-  await expect(page.getByText("You said: About a pelican")).toBeVisible();
-  await expect(encrypted(page)).toBeVisible();
+  // Once more, as it was stored. In another tab, as a page that is left takes its answers along.
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await expect(second.getByText("You said: About a pelican")).toBeVisible();
+  await expect(encrypted(second)).toBeVisible();
   const seen = await Promise.all(answers);
   expect(seen.filter((one) => one.startsWith("POST")).length).toBeGreaterThan(5);
   for (const words of ["You said", "pelican", "A title from the model"]) expect(findIn(seen, words)).toEqual([]);
@@ -1060,6 +1060,88 @@ test("the lock of a conversation says Encrypted only once the check has passed",
   expect(await said()).not.toContain("Encrypted");
 });
 
+test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Slow");
+  await send(page, "Count");
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  const see = (state) => page.evaluate((value) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+  await see("hidden");
+  await page.waitForTimeout(1000);
+  const text = await page.getByTestId("transcript").textContent();
+  let asked = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked++; });
+  // The reply is whole by then, and was stored several times.
+  await page.waitForTimeout(13_000);
+  expect(asked).toBe(0);
+  expect(await page.getByTestId("transcript").textContent()).toBe(text);
+  await see("visible");
+  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
+test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {
+  await setUp(page, newUser());
+  await page.goto("about:blank");
+  const asked = [];
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request.method()); });
+  const proofs = () => asked.filter((method) => method === "GET").length;
+  await page.goto("/");
+  await expect(encrypted(page)).toBeVisible();
+  await send(page, "One");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  expect([asked[0], proofs()]).toEqual(["GET", 1]);
+  // What follows the reply is over once only the long question for changes is open.
+  await expect.poll(async () => {
+    const before = asked.length;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return asked.length - before;
+  }).toBe(0);
+
+  const takesKey = await standIn(page, "**/ohttp-gateway", (route) => route.request().method() === "GET" ? route.continue() : route.fulfill({
+    status: 400, contentType: "application/problem+json", headers: { "access-control-allow-origin": "*" },
+    json: { type: "https://iana.org/assignments/http-problem-types#ohttp-key", title: "ohttp-key" },
+  }));
+  const before = asked.length;
+  await send(page, "Two");
+  await expect.poll(proofs).toBeGreaterThan(1);
+  // One request met the refusal. What came next was the question for the new proof.
+  expect(asked.slice(before, before + 2)).toEqual(["POST", "GET"]);
+  takesKey();
+});
+
+test("nothing is sent while the list names no release of the service", async ({ page }) => {
+  await withdraw(page, "none");
+  const asked = [];
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request); });
+  await signIn(page, newUser());
+  await expect(page.getByText(notReleased)).toBeVisible();
+  expect(asked).toEqual([]);
+});
+
+test("a withdrawn release stays refused when an older list comes again", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const publishOlder = await withdraw(page);
+  for (const list of ["the newer one", "the older one"]) {
+    const read = page.waitForResponse("**/list/metadata/timestamp.json");
+    await page.reload();
+    await read;
+    // What is on this device can still be read.
+    await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
+    await expect(page.getByText("You said: Before")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Not verified/ }), list).toBeVisible();
+    await expect(encrypted(page)).toHaveCount(0);
+    publishOlder();
+  }
+});
+
 /** What the list under the lock says of each check. */
 async function listed(page) {
   await page.getByRole("button", { name: /About this conversation's encryption$/ }).click();
@@ -1146,88 +1228,6 @@ test("the list under the lock shows no check as passed that failed or was not ma
   await page.reload();
   await expect(lock(page, "Not verified")).toBeVisible();
   expect(await listed(page)).toEqual([device, "Failed", device, none]);
-});
-
-test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
-  await setUp(page, newUser());
-  await useModel(page, "Slow");
-  await send(page, "Count");
-  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
-  const see = (state) => page.evaluate((value) => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
-    document.dispatchEvent(new Event("visibilitychange"));
-  }, state);
-  await see("hidden");
-  await page.waitForTimeout(1000);
-  const text = await page.getByTestId("transcript").textContent();
-  let asked = 0;
-  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked++; });
-  // The reply is whole by then, and was stored several times.
-  await page.waitForTimeout(13_000);
-  expect(asked).toBe(0);
-  expect(await page.getByTestId("transcript").textContent()).toBe(text);
-  await see("visible");
-  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
-  await expect(reply(page, "Encrypted")).toBeVisible();
-});
-
-test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {
-  await setUp(page, newUser());
-  await page.goto("about:blank");
-  const asked = [];
-  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request.method()); });
-  const proofs = () => asked.filter((method) => method === "GET").length;
-  await page.goto("/");
-  await expect(encrypted(page)).toBeVisible();
-  await send(page, "One");
-  await expect(reply(page, "Encrypted")).toBeVisible();
-  expect([asked[0], proofs()]).toEqual(["GET", 1]);
-  // What follows the reply is over once only the long question for changes is open.
-  await expect.poll(async () => {
-    const before = asked.length;
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    return asked.length - before;
-  }).toBe(0);
-
-  const takesKey = await standIn(page, "**/ohttp-gateway", (route) => route.request().method() === "GET" ? route.continue() : route.fulfill({
-    status: 400, contentType: "application/problem+json", headers: { "access-control-allow-origin": "*" },
-    json: { type: "https://iana.org/assignments/http-problem-types#ohttp-key", title: "ohttp-key" },
-  }));
-  const before = asked.length;
-  await send(page, "Two");
-  await expect.poll(proofs).toBeGreaterThan(1);
-  // One request met the refusal. What came next was the question for the new proof.
-  expect(asked.slice(before, before + 2)).toEqual(["POST", "GET"]);
-  takesKey();
-});
-
-test("nothing is sent while the list names no release of the service", async ({ page }) => {
-  await withdraw(page, "none");
-  const asked = [];
-  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request); });
-  await signIn(page, newUser());
-  await expect(page.getByText(notReleased)).toBeVisible();
-  expect(asked).toEqual([]);
-});
-
-test("a withdrawn release stays refused when an older list comes again", async ({ page }) => {
-  const user = newUser();
-  await setUp(page, user);
-  await send(page, "Before");
-  await expect(reply(page, "Encrypted")).toBeVisible();
-  const publishOlder = await withdraw(page);
-  for (const list of ["the newer one", "the older one"]) {
-    const read = page.waitForResponse("**/list/metadata/timestamp.json");
-    await page.reload();
-    await read;
-    // What is on this device can still be read.
-    await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
-    await expect(page.getByText("You said: Before")).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Not verified/ }), list).toBeVisible();
-    await expect(encrypted(page)).toHaveCount(0);
-    publishOlder();
-  }
 });
 
 test("without a list of releases the service is not reached, and with it again it is", async ({ page }) => {

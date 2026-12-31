@@ -21,9 +21,9 @@ export interface Commands {
 /** As in Gmail. It works while text is selected. */
 export const QUOTE_KEYS = "mod+shift+9";
 
-/** As in LobeHub. Those of LibreChat for this and for editing, mod+shift+e and mod+shift+i, belong to Firefox and Edge. */
+/** As in LobeHub, but only in the empty message field: Option+R types ® on a Mac. Those of LibreChat for this and for editing, mod+shift+e and mod+shift+i, belong to Firefox and Edge. */
 export const REGENERATE_KEYS = "alt+r";
-/** As in Open WebUI: in the empty message field, where it has nothing else to do. */
+/** As in Open WebUI: there, too, where it has nothing else to do. */
 export const EDIT_LAST_KEYS = "up";
 
 const KEYS = {

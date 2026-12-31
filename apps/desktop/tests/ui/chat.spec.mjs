@@ -524,8 +524,14 @@ test("an uncensored variant is a switch on its model, off until it is asked for,
   await search.press("Enter");
   await expect(picker).toHaveAccessibleName(/^Model: DeepSeek V4\.1 Flash, TEE/);
   await picker.click();
+  await expect(uncensored).toBeVisible();
+  // The rows say it themselves now, so the switch does not say otherwise.
   await search.fill("uncensored");
   await expect(page.getByRole("option")).toHaveCount(5);
+  await expect(uncensored).toHaveCount(0);
+  await search.fill("deepseek");
+  await expect(uncensored).not.toBeChecked();
+  await search.fill("uncensored");
   await page.getByRole("option", { name: "GLM 5.3, TEE, Uncensored" }).click();
   await expect(picker).toHaveAccessibleName(/^Model: GLM 5\.3 Uncensored, TEE/);
 });
@@ -539,6 +545,10 @@ test("an answer is asked for again from the uncensored variant, which its head n
   const uncensored = page.getByRole("switch", { name: /^Uncensored/ });
   await expect(uncensored).not.toBeChecked();
   await expect(page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers" })).toBeVisible();
+  const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
+  await search.fill("uncensored");
+  await expect(uncensored).toHaveCount(0);
+  await search.fill("");
   await uncensored.click();
   await expect(page.getByRole("option")).toHaveCount(5);
   await expect(page.getByRole("option", { name: /, TEE, Uncensored$/ })).toHaveCount(5);
@@ -591,10 +601,12 @@ test("from the empty message field, a key edits the last message and another reg
   // Even with the message far out of view.
   await page.getByTestId("transcript").hover();
   await page.mouse.wheel(0, -20_000);
-  // With something written, the key moves the caret as ever.
+  // With something written, the keys do what they do in any text.
   await box.fill("A draft");
   await page.keyboard.press("ArrowUp");
   await expect(field).toHaveCount(0);
+  await page.keyboard.press("Alt+r");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
   await box.fill("");
   await page.keyboard.press("ArrowUp");
   await expect(field).toBeFocused();

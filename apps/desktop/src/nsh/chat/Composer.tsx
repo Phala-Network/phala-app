@@ -227,7 +227,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               onChange={setText}
               onSubmit={send}
               onEscape={props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
-              keys={props.editing ? undefined : { [REGENERATE_KEYS]: props.onRegenerate, ...(text() ? {} : { [EDIT_LAST_KEYS]: props.onEditLast }) }}
+              keys={props.editing || text() || store.dictation.state() ? undefined : { [EDIT_LAST_KEYS]: props.onEditLast, [REGENERATE_KEYS]: props.onRegenerate }}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {
                   if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);

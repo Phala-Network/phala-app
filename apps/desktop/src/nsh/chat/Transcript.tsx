@@ -162,6 +162,8 @@ export function Transcript(props: {
     // The text itself brings the match into view once its row is there.
     list?.scrollToIndex({ index: props.messages.findIndex((message) => message.id === id), viewOffset: PADDING, animated: false });
   };
+  // Left before the row was there: it does not take the focus when this chat is opened again.
+  cleanup(() => props.edits.entered.set(undefined));
   props.onEditLast((back) => {
     const index = props.messages.findLastIndex(({ role, erased }) => role === "user" && !erased);
     const message = props.messages[index];

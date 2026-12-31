@@ -39,24 +39,22 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
   const button = (onPress?: () => void) => (
     <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
       class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-      {/* A narrow composer has room for the name alone, on two lines, and what else is chosen below it. */}
+      {/* A narrow composer has room for the name alone, and what else is chosen below it. */}
       <If when={narrow() ? undefined : row()?.model.id ?? store.model()}>{(id) => <ModelMark id={id()} />}</If>
       <View class="min-w-0 shrink" classList={{ "flex-row items-center gap-1.5": !narrow() }}>
-        <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: narrow() ? 2 : 1 }}>{store.selectedModel() ? plainName(store.selectedModel()!) : label()}</Text>
+        <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: 1 }}>{store.selectedModel() ? plainName(store.selectedModel()!) : label()}</Text>
         {/* Apart from the name, so that a long name is cut before this is. */}
         <If when={[uncensored(), thinking()].filter(Boolean).join(" · ")}>
-          {(more) => <Text class={`shrink-0 text-muted-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`}>{narrow() ? more() : `· ${more()}`}</Text>}
+          {(more) => <Text class={`text-muted-foreground ${narrow() ? "min-w-0 text-xs leading-4" : "shrink-0 text-sm"}`} style={{ numberOfLines: 1 }}>{narrow() ? more() : `· ${more()}`}</Text>}
         </If>
       </View>
       <If when={store.selectedModel() && windowSize().width >= 380}><TeeMark /></If>
       <Icon source={icons.chevronDown} size={14} muted />
     </View>
   );
-  const list = (beside: boolean) => <ModelList store={store} beside={beside} foot={<>
-    <If when={row()?.uncensored}>
-      {(variant) => <Uncensored on={store.model() === variant().id} explained={inSheet()} onToggle={(on) => store.chooseModel(on ? variant().id : row()!.model.id)} />}
-    </If>
-    <Thinking store={store} explained={inSheet()} /></>} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
+  const list = (beside: boolean) => <ModelList store={store} beside={beside} variant={<If when={row()?.uncensored}>
+    {(variant) => <Uncensored on={store.model() === variant().id} explained={inSheet()} onToggle={(on) => store.chooseModel(on ? variant().id : row()!.model.id)} />}
+  </If>} foot={<Thinking store={store} explained={inSheet()} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
   const sheet = <If when={open() && inSheet()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>;
   if (isPhone) return <>{button(() => void show(true))}{sheet}</>;
   return <>
@@ -120,7 +118,9 @@ export function ModelList(props: {
   beside?: boolean;
   /** One press is the whole choice, so nothing is chosen yet that a switch could change: the one here leaves the uncensored models alone in the list. */
   once?: boolean;
-  /** Below the list. */
+  /** Below the list: the switch for the variant of the chosen one, */
+  variant?: JSX.Element;
+  /** and what else there is. */
   foot?: JSX.Element;
   onCancel: () => void;
   onSelect: (id: string) => void;
@@ -146,6 +146,8 @@ export function ModelList(props: {
     const isOn = props.once ? uncensored() : variant?.id === chosen();
     return variant && (isOn || asksForVariant(row, query(), t("models.uncensored"))) ? variant : model;
   };
+  /** The rows then say "Uncensored" whatever the switch does, so it is away for that time. */
+  const searchDecides = () => offered().some((row) => asksForVariant(row, query(), t("models.uncensored")));
   // A finger does not rest on a row, whatever else the device has.
   let rests = true;
   let resting: ReturnType<typeof setTimeout> | undefined;
@@ -237,7 +239,10 @@ export function ModelList(props: {
         }}
         empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">{t("models.noMatch")}</Text>}
       />
-      <If when={props.once && offered().some((row) => row.uncensored)}><Uncensored on={uncensored()} explained onToggle={uncensored.set} /></If>
+      <If when={!searchDecides()}>
+        {props.variant}
+        <If when={props.once && offered().some((row) => row.uncensored)}><Uncensored on={uncensored()} explained onToggle={uncensored.set} /></If>
+      </If>
       {props.foot}
     </View>
   );

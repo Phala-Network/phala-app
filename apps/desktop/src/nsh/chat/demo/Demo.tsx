@@ -2,6 +2,7 @@
 import { signal, Storage, Text, View } from "nsh";
 import { Icon, icons, Menu, MenuItem, MenuSeparator, MenuText, toneColor } from "../../ui";
 import { notify } from "../../ui/Notifications";
+import { followAddress } from "../address";
 import { type Account, type AccountStore, createAccountStore } from "../account-store";
 import { SignInPage } from "../Account";
 import { ChatPage } from "../ChatPage";
@@ -73,19 +74,21 @@ function Chat(props: {
     state: () => props.state, storage: Storage, chats: storage,
     models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
   });
+  const selected = lastSelected();
   const store = createChatStore({
     account: props.account.id,
     device: Storage,
     transport,
     storage,
     shares: sampleShares(),
-    selected: lastSelected(),
+    selected,
     model: props.model,
     onModelChange: props.onModel,
     online: () => props.state !== "offline",
     host: props.host,
   });
   rememberSelected(store);
+  if (!props.active) followAddress(store, selected);
   const vault = sampleVault({ vault: props.account.id, transport, storage });
   const open = () => {
     const state = vault.state();

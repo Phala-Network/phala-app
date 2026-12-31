@@ -10,6 +10,7 @@ import { ChatError } from "./engine/types";
 import { choosePayer, payerId } from "./payer-choice";
 import { randomBytes, toBase64Url, utf8 } from "./service/bytes";
 import type { Credential } from "./service/platform-web";
+import { keepSelected } from "./tab";
 
 /** One provider's registration of this page, and its addresses. */
 interface Registration {
@@ -326,6 +327,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         response_type: "code", client_id: client, redirect_uri: redirect, scope, state, code_challenge: challenge, code_challenge_method: "S256",
         ...provider === "phala" && { resource: config.phala.resource, installation_id: installation(), ...suggested },
       }));
+      keepSelected();
       await host.call("page.go", address.href);
       // The page is on its way out. Whoever cancels stays.
       return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));

@@ -233,7 +233,7 @@ export function createChatStore(options: ChatStoreOptions) {
     incoming: options.host?.incoming,
     lock: options.host?.lock,
     askWindow: options.host?.askWindow,
-    engine, connect, online, expired, models, model, selected, messages, selectedModel,
+    engine, loaded, connect, online, expired, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),

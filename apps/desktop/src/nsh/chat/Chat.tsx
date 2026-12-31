@@ -2,6 +2,7 @@
 import { signal, Storage, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { notify } from "../ui/Notifications";
+import { followAddress } from "./address";
 import { type Account, type AccountProvider, type AccountService, createAccountStore, type AccountStore } from "./account-store";
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
@@ -43,12 +44,14 @@ interface Shown {
 
 function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vaultStore: VaultStore; session: ChatSession; model: string }) {
   const { vault, transport, storage, shares } = props.session;
+  const selected = lastSelected();
   const store = createChatStore({
-    account: vault, transport, storage, shares, device: Storage, selected: lastSelected(),
+    account: vault, transport, storage, shares, device: Storage, selected,
     host: { ...props.setup.host, openDevice: (vault) => props.setup.device.openDrafts(props.account.id, vault) },
     model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
   });
   rememberSelected(store);
+  if (!props.active) followAddress(store, selected);
   return <ChatPage store={store} accounts={props.accounts} account={props.account} vault={props.vaultStore} appearance={props.appearance} active={props.active} show={props.show} />;
 }
 

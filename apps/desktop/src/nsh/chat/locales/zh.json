@@ -82,6 +82,7 @@
   "page.leaveTemporary": "离开临时聊天",
   "page.drop": "将图片、文档或代码文件拖到这里",
   "page.unread": "无法读取这个聊天。它可能已损坏，或由本应用的其他版本保存。",
+  "page.notHere": "这个聊天不在此账号中。",
   "page.welcome": "有什么可以帮你？",
   "page.welcomeAbout": "你的消息在发送之前，已在本设备上加密。",
   "page.temporaryAbout": "这个聊天不会被保存，离开后立即消失。",

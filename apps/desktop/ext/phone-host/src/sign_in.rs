@@ -203,15 +203,16 @@ async fn begin(profile: ConfidentialProfileInput, note: Value) -> Result<LoginPr
             tracing::warn!("The sign-in before could not be cancelled: {error}");
         }
     }
+    // It must not come back, also when this one fails.
+    forget().await;
     let waiting = Waiting::ask(profile, PHALA_NAME).await?;
     let presentation = waiting.presentation.clone();
     let mut pending = PENDING.lock().await;
     let kept = Kept { waiting, note };
     let text = serde_json::to_string(&kept).map_err(|_| "A sign-in without JSON.")?;
     if let Err(error) = account::keep_waiting(text).await {
-        // It works as long as the app does. The one before must not come back.
+        // It works as long as the app does.
         tracing::warn!("The sign-in under way is not kept: {error}");
-        forget().await;
     }
     *pending = Some(kept.waiting.follow(PHALA_NAME, false)?);
     Ok(presentation)

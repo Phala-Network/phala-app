@@ -179,7 +179,15 @@ paths:
                         created_on: {type: string, format: date, description: "In UTC, as all dates here."}
                         used_on: {type: string, format: date, description: The last day on which its access secret was shown.}
                         key_version: {type: integer, minimum: 1}
-                        wraps: {type: array, items: {$ref: "#/components/schemas/KeyWrap"}}
+                        wraps:
+                          type: array
+                          items:
+                            allOf:
+                              - {$ref: "#/components/schemas/KeyWrap"}
+                              - type: object
+                                required: [created_at]
+                                properties:
+                                  created_at: {type: string, format: date-time, description: "When it was stored. Only in this answer."}
                         deletes_on:
                           type: string
                           format: date

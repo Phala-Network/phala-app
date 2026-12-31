@@ -72,6 +72,7 @@ export function askEntry(show: () => void): () => MenuItem {
 function Ask(props: Page & { show: () => void }) {
   const { store } = props;
   const win = currentWindow();
+  store.watch();
   /** The chat this window asks in, from its first question on. */
   const chat = signal<string | undefined>(undefined);
   /** Not there any more once it is deleted: then the next question starts another. */

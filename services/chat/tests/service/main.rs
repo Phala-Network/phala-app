@@ -158,6 +158,15 @@ async fn two_devices_converge(pool: PgPool) {
     let blob = format!("{chat_path}/blobs/{}", Uuid::now_v7());
     assert_eq!(laptop.send("PUT", &blob, b"sealed image").await.status, 204);
     assert_eq!(phone.get(&blob).await.bytes().await, b"sealed image");
+    // A client that knows how gets it with zeros after it.
+    let mut message = phone.message("GET", &blob, b"", SystemTime::now());
+    message.put_header("accept-padding", "?1");
+    let (sealed, request) = phone.seal_message(&message).await;
+    let answer = Device::open(phone.post(sealed).await, &request).await;
+    assert_eq!(answer.fields["content-size"], "12");
+    let mut padded = b"sealed image".to_vec();
+    padded.resize(4096, 0);
+    assert_eq!(answer.bytes().await, padded);
     assert_eq!(laptop.send("DELETE", &chat_path, b"").await.status, 204);
     let after = phone.changes(&format!("after={}", seen["cursor"])).await;
     assert_eq!(after["chats"][0]["deleted"], true);
@@ -172,6 +181,40 @@ async fn two_devices_converge(pool: PgPool) {
     assert_eq!(left, 0);
     assert_eq!(phone.put(&summary, &write(3, "back")).await.status, 404);
     assert_eq!(phone.put(&chat_path, &chat.created()).await.status, 409);
+}
+
+#[sqlx::test(migrations = false)]
+async fn small_answers_have_one_size(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let chat = format!("/v1/chats/{}", Uuid::now_v7());
+    let created = ChatOnDevice::new(&device).created().to_string();
+    let now = SystemTime::now();
+    let mut sizes = Vec::new();
+    for (method, path, body, date, status) in [
+        ("GET", "/v1/vault", "", now, 200),
+        ("PUT", &chat, &*created, now, 204),
+        ("GET", "/v1/unknown", "", now, 404),
+        ("GET", "/v1/vault", "", SystemTime::UNIX_EPOCH, 400),
+    ] {
+        let mut sizes_of = async |zeros: usize| {
+            let mut plain = Vec::new();
+            let message = device.message(method, path, body.as_bytes(), date);
+            message
+                .write_bhttp(bhttp::Mode::KnownLength, &mut plain)
+                .unwrap();
+            plain.resize(plain.len() + zeros, 0);
+            let (sealed, request) = device.seal_plain(&plain).await;
+            let answer = device.post(sealed).await.bytes().await.unwrap();
+            sizes.push(answer.len());
+            let answer = axum::http::Response::new(answer);
+            let answer = Device::open(answer.into(), &request).await;
+            assert_eq!(answer.status, status, "{method} {path}");
+        };
+        sizes_of(0).await;
+        // Requests may have zeros after them too.
+        sizes_of(5000).await;
+    }
+    assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
 }
 
 /// Starts a run without a chat. Its id, and the status and kind of the answer.

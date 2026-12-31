@@ -198,22 +198,25 @@ pub async fn read_blob(
     let from =
         "from blobs join chats on chats.vault_id = blobs.vault_id and chats.id = blobs.chat_id
          where blobs.vault_id = $1 and blobs.chat_id = $2 and blobs.id = $3 and not erased and deleted_at is null";
+    // So that the room is for the very bytes that are read.
+    let mut tx = snapshot(pool).await?;
     let size: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "select octet_length(ciphertext) {from}"
     )))
     .bind(vault)
     .bind(chat)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     room(size.ok_or(ErrorKind::NotFound)? as usize)?;
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select ciphertext {from}")))
+    let ciphertext = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select ciphertext {from}")))
         .bind(vault)
         .bind(chat)
         .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| ErrorKind::NotFound.into())
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(ciphertext)
 }
 
 impl Writer {
@@ -508,6 +511,44 @@ mod tests {
         }
     }
 
+    /// Changes a vault while the caller, in the middle of a read, waits.
+    fn meanwhile(
+        pool: &PgPool,
+        vault: Uuid,
+        change: impl AsyncFnOnce(&mut Writer) -> Result<()> + Send,
+    ) -> Result<()> {
+        let options = (*pool.connect_options()).clone();
+        let changed = async || {
+            let pool = PgPoolOptions::new().connect_with(options).await?;
+            let mut writer = Writer::begin(&pool, vault).await?;
+            change(&mut writer).await?;
+            writer.commit().await
+        };
+        let run = || tokio::runtime::Runtime::new().unwrap().block_on(changed());
+        std::thread::scope(|scope| scope.spawn(run).join().unwrap())
+    }
+
+    #[sqlx::test]
+    async fn a_blob_is_as_large_as_the_room_made_for_it(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        writer.write_blob(chat, id, b"small").await.unwrap();
+        writer.commit().await.unwrap();
+        let replace = |size| {
+            assert_eq!(size, 5);
+            meanwhile(&pool, vault, async |writer| {
+                writer.delete_blob(chat, id).await?;
+                writer.write_blob(chat, id, b"much larger").await
+            })
+        };
+        let read = read_blob(&pool, vault, chat, id, replace).await;
+        assert_eq!(read.unwrap(), b"small");
+        let next = read_blob(&pool, vault, chat, id, |_| Ok(())).await;
+        assert_eq!(next.unwrap(), b"much larger");
+    }
+
     /// A reply is saved again and again while it is written.
     #[sqlx::test]
     async fn what_is_saved_during_a_read_is_in_the_next_one(pool: PgPool) {
@@ -519,17 +560,9 @@ mod tests {
         writer.commit().await.unwrap();
         // Room is made after the changes are listed and before their content is read.
         let save = |_| {
-            let options = (*pool.connect_options()).clone();
-            let save = async move {
-                let pool = PgPoolOptions::new().connect_with(options).await.unwrap();
-                let mut writer = Writer::begin(&pool, vault).await.unwrap();
-                writer.write_record(chat, id, 2, b"second").await.unwrap();
-                writer.commit().await.unwrap();
-            };
-            let runtime = tokio::runtime::Runtime::new().unwrap();
-            let saved = std::thread::spawn(move || runtime.block_on(save));
-            saved.join().unwrap();
-            Ok(())
+            meanwhile(&pool, vault, async |writer| {
+                writer.write_record(chat, id, 2, b"second").await
+            })
         };
         let read = changes(&pool, vault, 0, ChangesFilter::default(), save);
         let page = read.await.unwrap();

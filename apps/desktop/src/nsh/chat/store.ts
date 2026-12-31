@@ -1,11 +1,11 @@
-import { batch, cleanup, computed, effect, network, signal, untracked } from "nsh";
+import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import { createDictation, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
 import type { TakePhoto } from "./attachments";
-import { noticeReply } from "./reply-notice";
+import { noticeReply, noticesOn } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
@@ -103,6 +103,7 @@ export function createChatStore(options: ChatStoreOptions) {
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
+    awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
   });
@@ -166,6 +167,16 @@ export function createChatStore(options: ChatStoreOptions) {
       again = true;
     });
   });
+
+  /** The windows that show it and can be seen. */
+  const seen = signal(0);
+  const watch = () => effect(() => {
+    if (lifecycle() === "background") return;
+    untracked(() => seen.update((count) => count + 1));
+    return () => untracked(() => seen.update((count) => count - 1));
+  });
+  watch();
+  effect(() => engine.rest(!seen()));
 
   const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
   const messages = computed(() => activePath(selected()));
@@ -233,6 +244,8 @@ export function createChatStore(options: ChatStoreOptions) {
     incoming: options.host?.incoming,
     lock: options.host?.lock,
     askWindow: options.host?.askWindow,
+    /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
+    watch,
     engine, loaded, connect, online, expired, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */

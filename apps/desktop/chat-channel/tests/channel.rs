@@ -17,11 +17,22 @@ fn with_release(service: &Service, release: &str) -> Channel {
 }
 
 async fn get(channel: &Channel, path: &str) -> Result<Reply, ChannelError> {
+    send(channel, path, &[], Vec::new()).await
+}
+
+async fn send(
+    channel: &Channel,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> Result<Reply, ChannelError> {
+    let headers = [&[("x-access-secret", "secret")], headers].concat();
+    let text = |(name, value): &(&str, &str)| (name.to_string(), value.to_string());
     let request = Request {
         method: "GET".to_owned(),
         path: path.to_owned(),
-        headers: vec![("x-access-secret".to_owned(), "secret".to_owned())],
-        body: Vec::new(),
+        headers: headers.iter().map(text).collect(),
+        body,
     };
     let credential = Credential {
         issuer: "phala".to_owned(),
@@ -104,6 +115,43 @@ async fn an_answer_arrives_as_it_is_written_and_whole() {
     drop(reply);
     let long = text(get(&channel, "/long").await.unwrap()).await.unwrap();
     assert_eq!(long, service::long());
+}
+
+#[tokio::test]
+async fn the_size_of_a_request_does_not_show_its_length() {
+    let service = Service::start().await;
+    let channel = channel(&service);
+    for length in [0, 1, 3000, 5000, 7000, 20_000, 30_000] {
+        let body = vec![b'x'; length];
+        let reply = send(&channel, "/hello", &[], body).await.unwrap();
+        assert_eq!(text(reply).await.unwrap(), "hello");
+    }
+    // The question for the report too, which is first.
+    let sizes = service.sizes();
+    let [small, medium, large] = [sizes[0], sizes[4], sizes[6]];
+    assert!(small < medium && medium < large);
+    let expected = [small, small, small, small, medium, medium, large, large];
+    assert_eq!(sizes, expected);
+}
+
+#[tokio::test]
+async fn zeros_after_the_content_are_not_part_of_it() {
+    let service = Service::start().await;
+    let channel = channel(&service);
+    let whole = service::long();
+    let blob = async |size: &str| {
+        let path = format!("/blob/{size}");
+        text(send(&channel, &path, &[("accept-padding", "?1")], Vec::new()).await?).await
+    };
+    assert_eq!(blob(&whole.len().to_string()).await.unwrap(), whole);
+    assert_eq!(blob("0").await.unwrap(), "");
+    for size in ["9999999", "-1", "many"] {
+        assert_eq!(
+            blob(size).await,
+            Err(ChannelError::InvalidResponse),
+            "{size}"
+        );
+    }
 }
 
 #[tokio::test]

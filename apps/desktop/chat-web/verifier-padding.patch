@@ -1,0 +1,57 @@
+diff --git a/src/ohttp/padding.ts b/src/ohttp/padding.ts
+new file mode 100644
+--- /dev/null
++++ b/src/ohttp/padding.ts
+@@ -0,0 +1,19 @@
++const SMALLEST = 4 * 1024;
++const LARGEST = 64 * 1024;
++
++/**
++ * The size that a Binary HTTP request of this length is sealed at: 4 to 64 KiB,
++ * and above that Padmé's (https://petsymposium.org/popets/2019/popets-2019-0056.php),
++ * with 32 sizes between each power of two and the next. The seal hides
++ * everything but the length.
++ */
++export function paddedLength(length: number): number {
++  if (length <= LARGEST) {
++    let size = SMALLEST;
++    while (size < length) size *= 2;
++    return size;
++  }
++  const exponent = 31 - Math.clz32(length);
++  const step = 2 ** (exponent - (32 - Math.clz32(exponent)));
++  return Math.ceil(length / step) * step;
++}
+diff --git a/src/ohttp/wire.ts b/src/ohttp/wire.ts
+--- a/src/ohttp/wire.ts
++++ b/src/ohttp/wire.ts
+@@ -11,6 +11,7 @@
+ import type { ChunkedRequestContext, ChunkedResponseContext } from 'ohttp-ts';
+ import { fromBase64, toHex } from '../crypto.js';
+ import { OhttpError } from './errors.js';
++import { paddedLength } from './padding.js';
+ 
+ const SUITE = new CipherSuite(KEM_MLKEM768_X25519, KDF_HKDF_SHA256, AEAD_AES_256_GCM);
+ /** max(Nn, Nk) for AES-256-GCM (RFC 9458 §4.4). */
+@@ -46,13 +47,19 @@
+   body: Uint8Array;
+ }
+ 
+-/** Indeterminate-length Binary HTTP, built from fields: a `Request` would drop `Date`. */
++/**
++ * Indeterminate-length Binary HTTP, built from fields: a `Request` would drop `Date`.
++ * Zeros after it hide its length (RFC 9292 §3.8).
++ */
+ export function encodeRequest(request: InnerRequest): Uint8Array {
+   const bhttp = new BHttpRequestStreamEncoder();
+   const parts = [bhttp.encodePreamble(request.method, 'https', request.authority, request.path, request.headers)];
+   if (request.body.length > 0) parts.push(bhttp.encodeContentChunk(request.body));
+   parts.push(bhttp.encodeEnd());
+-  return concat(parts);
++  const message = concat(parts);
++  const padded = new Uint8Array(paddedLength(message.length));
++  padded.set(message);
++  return padded;
+ }
+ 
+ /** Seal a request as chunked OHTTP, with a fresh HPKE context. */

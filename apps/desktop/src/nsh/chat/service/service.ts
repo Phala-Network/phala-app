@@ -47,6 +47,8 @@ export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
   type?: string;
   /** The access secret of the vault meant. */
   secret?: string;
+  /** The answer is no JSON: zeros may follow it, which the channel takes off again. */
+  binary?: boolean;
   /** Another instance than the usual one. */
   instance?: string;
   /** Never sent again by itself: it would be billed twice, or the second answer has to be read in another way. */
@@ -93,7 +95,7 @@ export function createService(platform: ServicePlatform, address: string, accoun
 
   /** The caller reads the answer to its end: a connection with the rest of one takes no other request. */
   const open = (ask: Ask): Promise<SealedReply> => ask.once ? sendOnce(ask) : twice(() => sendOnce(ask), ask.signal);
-  const sendOnce = async ({ method, path, body, type, secret, instance: other, signal }: Ask): Promise<SealedReply> => {
+  const sendOnce = async ({ method, path, body, type, secret, binary, instance: other, signal }: Ask): Promise<SealedReply> => {
     const origin = other ?? await instance();
     const bytes = body instanceof Uint8Array;
     const content = body && (bytes ? body : utf8(JSON.stringify(body)));
@@ -101,7 +103,7 @@ export function createService(platform: ServicePlatform, address: string, accoun
     try {
       reply = await channelTo(origin).send({
         method, path,
-        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }) },
+        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }), ...(binary && { "accept-padding": "?1" }) },
         body: content,
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {

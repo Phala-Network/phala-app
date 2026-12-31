@@ -31,7 +31,9 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   const file = path.join(folder, path.normalize(pathname === "/" ? "/index.html" : pathname));
   try {
     const content = await readFile(file);
-    response.writeHead(200, { ...headersFor(pathname), "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" }).end(content);
+    // With its length, as a web server sends a file that it does not compress: by that Chromium sees that one is too large for its cache.
+    // Without it, tabs that open together share the download, and all but one fail when it does not fit.
+    response.writeHead(200, { ...headersFor(pathname), "content-length": content.length, "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" }).end(content);
   } catch {
     response.writeHead(404, { ...headersFor(pathname), "cache-control": "no-store", "content-type": "text/html" }).end(missing);
   }

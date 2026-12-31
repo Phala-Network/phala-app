@@ -131,7 +131,7 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
     if (!stopped && accounts.account()?.id === asked) await accounts.signOut(everyone());
   };
   return (
-    <Sheet open title={t("signOut.title")} onClose={close} problem={failed() ? t("share.linksOn") : undefined} footer={<>
+    <Sheet open tall title={t("signOut.title")} onClose={close} problem={failed() ? t("share.linksOn") : undefined} footer={<>
       <Button label={t("common.cancel")} onPress={close} />
       <Button variant="danger" label={t("common.signOut")} loading={ending()} onPress={() => void signOut()} />
     </>}>

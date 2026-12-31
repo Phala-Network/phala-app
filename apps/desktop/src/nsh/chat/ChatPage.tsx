@@ -130,7 +130,7 @@ export function ChatPage(props: {
     void receive(store, { files: [...files], uris: [] });
   }) ?? (() => {}));
   const rename = (conversation: Conversation) => void renameConversation(store, conversation, () => renaming.set(conversation));
-  store.askWindow?.take({ store, sample: props.sample, open: (chat) => { endEditing(); store.engine.select(chat); navigation.openChat(); } });
+  store.askWindow?.take({ store, sample: props.sample, refuses: () => store.expired() || Boolean(usedUp()), open: (chat) => { endEditing(); store.engine.select(chat); navigation.openChat(); } });
   followNotices(store, () => { endEditing(); navigation.openChat(); props.show?.(); });
   bindShortcuts({
     create, focusMessage, find: () => { if (written()) find?.(); },

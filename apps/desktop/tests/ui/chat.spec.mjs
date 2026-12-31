@@ -794,3 +794,53 @@ test("a memory that a reply adds while the list is being edited is still there a
   await openList();
   await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
 });
+
+test("the message box keeps its size while somebody dictates, and the keys discard, stop and send", async ({ page }) => {
+  await open(page);
+  /** The smallest element around the field and its buttons. */
+  const box = () => page.getByRole("textbox", { name: "Message" }).locator("xpath=ancestor::*[.//*[@aria-label='Send']][1]").boundingBox();
+  const before = await box();
+  const dictate = async () => {
+    await page.getByRole("button", { name: "Dictate" }).click();
+    await expect(page.getByText("0:01")).toBeVisible();
+  };
+  await dictate();
+  expect(await box()).toEqual(before);
+  await expectAccessible(page, "a recording");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await dictate();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("status", { name: "Transcribing…" })).toBeVisible();
+  expect(await box()).toEqual(before);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(/^This is sample text/);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await dictate();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("This is a sample reply.")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+});
+
+test("the keys that edit the last message and regenerate the reply rest while somebody dictates", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click();
+  const message = page.getByRole("textbox", { name: "Message" });
+  const edited = page.getByTestId("edited");
+  const press = async () => {
+    await message.press("ArrowUp");
+    await message.press("Alt+r");
+    await expect(page.getByText(/^0:0\d$|^Transcribing…$/).first()).toBeVisible();
+    await expect(edited).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
+  };
+  await page.getByRole("button", { name: "Dictate" }).click();
+  await expect(page.getByText("0:01")).toBeVisible();
+  await press();
+  await page.getByRole("button", { name: "Stop and turn into text" }).click();
+  await press();
+  await expect(message).toHaveValue(/^This is sample text/);
+  await message.fill("");
+  await message.press("ArrowUp");
+  await expect(edited).toBeVisible();
+});

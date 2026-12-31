@@ -45,9 +45,11 @@ interface UnsentOptions {
   /** Resolves when the list of chats is read. */
   loaded: Promise<void>;
   signal: AbortSignal;
+  /** What was written for these chats, or for all, is gone. */
+  onForget?: (chats?: readonly string[]) => void;
 }
 
-export function createUnsent({ engine, state, open, storage, device, loaded, signal: lifetime }: UnsentOptions) {
+export function createUnsent({ engine, state, open, storage, device, loaded, signal: lifetime, onForget }: UnsentOptions) {
   const drafts = signal<ByPlace<ComposerDraft>>({});
   let written = false;
   const queues = signal<ByPlace<readonly Queued[]>>({});
@@ -56,9 +58,9 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
 
   const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   // Chats not written in share one draft, as only one of them is kept.
-  const place = () => {
-    const { id, messages: { length }, body, temporary } = conversationOf(state().selectedId)!;
-    return length || body || temporary ? id : NEW;
+  const place = (chat = state().selectedId) => {
+    const conversation = conversationOf(chat);
+    return conversation?.messages.length || conversation?.body || conversation?.temporary ? chat : NEW;
   };
 
   /** Whether this device keeps what is written here. Unset until that is known. */
@@ -156,6 +158,7 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       queues.update(({ [key]: _queue, ...rest }) => rest);
       changeDraft(key, () => NO_DRAFT);
     }
+    onForget?.(keys);
   });
 
   void kept.then(async (records) => {
@@ -183,10 +186,13 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       startOver.set(undefined);
       for (const key of new Set([...Object.keys(drafts()), ...Object.keys(queues()), ...Object.keys(sending)])) keep(key);
     },
-    draft: () => drafts()[place()] ?? NO_DRAFT,
-    writeDraft(update: (draft: ComposerDraft) => ComposerDraft) {
+    /** Whether both chats have the same draft. */
+    together: (chat: string, other: string) => place(chat) === place(other),
+    // For the open chat unless another is named, here and below.
+    draft: (chat?: string) => drafts()[place(chat)] ?? NO_DRAFT,
+    writeDraft(update: (draft: ComposerDraft) => ComposerDraft, chat?: string) {
       written = true;
-      changeDraft(place(), update);
+      changeDraft(place(chat), update);
     },
     /** Whether anything here has not reached a chat yet. */
     any: () => Object.values(sending).some(({ length }) => length) || Object.values(queues()).some(({ length }) => length)
@@ -201,9 +207,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       if (key !== undefined) changeDraft(key, update);
     },
     /** Sends the draft and empties the field. The draft itself is kept until its chat has stored the message. Files still being read stay with the chat. */
-    sendDraft: (model: string) => batch(() => {
-      const from = place();
-      const chat = state().selectedId;
+    sendDraft: (model: string, chat = state().selectedId) => batch(() => {
+      const from = place(chat);
       const { reading, ...draft } = drafts()[from] ?? NO_DRAFT;
       if (!send(from, chat, draft, model)) return false;
       drafts.update(({ [from]: _sent, ...others }) => ({ ...others, [chat]: { ...NO_DRAFT, reading } }));
@@ -221,11 +226,12 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     forgetAll() {
       sending = {};
       forget([NEW, ...Object.keys(drafts()), ...Object.keys(queues())]);
+      onForget?.();
     },
     flush: () => kept.then((records) => records?.flush()),
 
-    /** Whether the open chat takes no message yet, so the next one waits. */
-    writing: () => isOpen(lastReply(place())),
+    /** Whether the chat takes no message yet, so the next one waits. */
+    writing: (chat?: string) => isOpen(lastReply(place(chat))),
     /** The messages that wait for the reply of the open chat. */
     queue, editing,
     /** Why they do not go on by themselves, if they do not. */
@@ -238,11 +244,12 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       return reply.status === "stopped" ? "stopped" : reply.status === "done" && !reply.truncated ? "closed" : "failed";
     },
     /** Puts the draft at the end of the queue. */
-    enqueueDraft: (model: string) => batch(() => {
-      const { reading, text, attachments } = drafts()[place()] ?? NO_DRAFT;
+    enqueueDraft: (model: string, chat?: string) => batch(() => {
+      const to = place(chat);
+      const { reading, text, attachments } = drafts()[to] ?? NO_DRAFT;
       if (!text.trim() && !attachments.length) return false;
-      changeQueue(place(), (all) => [...all, { id: crypto.randomUUID(), text, attachments, model }]);
-      changeDraft(place(), () => ({ ...NO_DRAFT, reading }));
+      changeQueue(to, (all) => [...all, { id: crypto.randomUUID(), text, attachments, model }]);
+      changeDraft(to, () => ({ ...NO_DRAFT, reading }));
       return true;
     }),
     changeQueued: (id: string, text: string) => changeQueue(place(), (all) => all.map((item) => item.id === id ? { ...item, text } : item)),

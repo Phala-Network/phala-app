@@ -98,7 +98,6 @@
   "menus.help": "Help",
   "menus.appHelp": "%{app} Help",
   "menus.linkFailed": "Could not open the link",
-  "settings.panes": "Parts of the settings",
   "settings.chatSignedOut": "Sign in to Chat to change its settings.",
   "settings.chatClosed": "Open your chats to change their settings.",
   "settings.openChat": "Open Chat",

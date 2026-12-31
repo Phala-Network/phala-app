@@ -1,21 +1,25 @@
 // The app with Chat: one sidebar, with Protection and its pages above the chats, and a new chat as the home.
 // All that is particular to this arrangement is in this file.
 import { cleanup, effect, platform, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { Sheet } from "nsh/base";
 import { Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
+import { CHAT_PANES, type ChatPane } from "../chat/SettingsSheet";
 import { type AppPage, Around, type Surround } from "../chat/surround";
 import { Agents } from "../Agents";
 import { Models } from "../Models";
 import { Overview } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
 import { ProtectionStatus, ProtectionSwitch } from "../pages/protection";
-import { lastPage, navigate, page, protectionPages, setSettingsWindow, state, titleOf, type Page } from "../session";
+import { lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, state, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { Icon, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
+import { Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
+import { t as chatText } from "../chat/i18n";
+import { HistoryStep } from "../ui/HistoryStep";
 import { t } from "../i18n";
 import { openSettings, SettingsPanes } from "./Settings";
 import { needsAttention, protectionState, protectionWord, usesProxy } from "./state";
@@ -27,21 +31,23 @@ const sidebar = () => windowSize().width >= 720 ? SIDEBAR : 0;
 
 export function Home(props: HomeProps & { /** In previews, in each header, or below it where that is narrow, and under Protection beside Chat. */ corner?: () => JSX.Element }) {
   /** The chat page, once somebody is signed in and the chats are open. It brings the sidebar. */
-  const chat = signal<{ settings: () => JSX.Element } | undefined>(undefined);
+  const chat = signal<{ settings: (pane: ChatPane) => JSX.Element } | undefined>(undefined);
   /** Who comes from the app without Chat finds Protection first, not a sign-in page. It holds until they choose a page. */
   const signIn = signal(false);
   effect(() => { if (signIn() && !lastPage.value() && page() === "chat" && usesProxy()) untracked(() => navigate("overview")); });
 
   /** At the usual size of the window, narrower margins make up for the wider sidebar, so that the cards keep their full layout. */
-  const inset = () => windowSize().width - sidebar() < 800 ? Math.min(16, pageInset(sidebar())) : pageInset(sidebar());
+  const inset = (column = 0) => { const taken = sidebar() + column; return windowSize().width - taken < 800 ? Math.min(16, pageInset(taken)) : pageInset(taken); };
+  /** In previews the account, the chats and their settings may be the user's own. */
+  const corner = (name: Page) => name === "settings" && !settingsListed() && settingsPane.value() !== "general" && CHAT_PANES.some((pane) => pane.name === settingsPane.value()) ? undefined : props.corner?.();
   const appPage = (name: Page, view: () => JSX.Element): AppPage => ({
     title: () => titleOf(name),
     // The sidebar has the switch of Protection, too, and so has its page.
-    trailing: (beside) => <><If when={name !== "overview" && !beside()}><ProtectionStatus /></If><If when={sidebar()}>{props.corner?.()}</If></>,
+    trailing: (beside) => <><If when={name !== "overview" && !beside()}><ProtectionStatus /></If><If when={sidebar()}>{corner(name)}</If></>,
     // A page may own a sheet, which the tray's commands wait for.
     view: () => (
       <PageSheets.Provider value={props.registerPageSheet}>
-        <If when={!sidebar() && !!props.corner}><View class="flex-row pt-3" style={{ paddingLeft: inset() }}>{props.corner?.()}</View></If>
+        <If when={!sidebar() && corner(name)}>{(mark) => <View class="flex-row pt-3" style={{ paddingLeft: inset() }}>{mark()}</View>}</If>
         {view()}
       </PageSheets.Provider>
     ),
@@ -55,7 +61,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
     signedOut: () => signIn(),
     openChat: () => { props.focus?.(); navigate("chat"); },
   };
-  const settings = appPage("settings", () => <SettingsPanes {...settingsProps} inset={inset()} />);
+  const settings = appPage("settings", () => <SettingsPanes {...settingsProps} width={windowSize().width - sidebar()} inset={inset} />);
   if (platform.os === "macos") cleanup(setSettingsWindow(() => openSettings(settingsProps)));
   const own = { overview: protection, agents, models, usage, settings };
   const shown = () => { const name = page(); return name === "chat" ? undefined : own[name]; };
@@ -118,24 +124,27 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
     },
   };
 
-  /** While Chat asks to sign in or to unlock, there is no list yet: the way to everything else stays. */
+  /** Beside a page in a narrow window the list below is a menu, as the list of chats is. */
+  const menu = signal(false);
+  effect(() => { page(); menu.set(false); });
+  /** While Chat opens, or asks to sign in or to unlock, there is no list yet: the way to everything else stays. */
   const Without = () => (
-    <View role="navigation" accessibilityLabel={t("page.chat")} class="border-border" classList={{ "w-64 border-r": sidebar() > 0, "border-b": !sidebar() }}>
-      <If when={sidebar()}><SidebarTop /></If>
+    <View role="navigation" accessibilityLabel={t("page.chat")} class="border-border" classList={{ "w-64 border-r": sidebar() > 0, "border-b": !sidebar() && !shown() }}>
+      <If when={sidebar() || shown()}><SidebarTop /></If>
       <View class="gap-0.5 px-2 pb-2 pt-1">
         <Entry icon={icons.squarePen} label={t("page.home")} selected={page() === "chat"} onPress={() => props.request("chat")} />
         <Protection />
       </View>
       <View class="mt-auto">{around.foot()}</View>
       <View class="border-t border-border px-2 py-1">
-        <Entry icon={icons.settings} label={titleOf("settings")} selected={page() === "settings"} onPress={() => props.request("settings")} />
+        <Entry icon={icons.settings} label={titleOf("settings")} selected={page() === "settings"} onPress={() => { menu.set(false); props.request("settings"); }} />
       </View>
     </View>
   );
 
   return (
     <View class="flex-1" classList={{ "flex-row": sidebar() > 0, "bg-background": !windowMaterial() }}>
-      <If when={!chat()}><Without /></If>
+      <If when={!chat() && (sidebar() > 0 || !shown())}><Without /></If>
       {/* It stays mounted: a draft and a reply being written survive a look at another page. */}
       <View class="min-h-0 min-w-0 flex-1" classList={{ hidden: !chat() && page() !== "chat" }}>
         <Around.Provider value={around}>
@@ -145,8 +154,16 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
       <If when={chat() ? undefined : shown()}>
         {(view) => (
           <View role="region" accessibilityLabel={view().title()} class="min-h-0 min-w-0 flex-1 bg-background">
-            <Bar><BarTitle text={view().title()} />{view().trailing(() => true)}</Bar>
+            <Bar>
+              <If when={!sidebar()}><IconButton ghost label={chatText("page.menu")} icon={icons.menu} onPress={() => menu.set(true)} /></If>
+              <BarTitle text={view().title()} />{view().trailing(() => sidebar() > 0)}
+            </Bar>
             {view().view()}
+            <Sheet open={menu() && !sidebar()} side="left" accessibilityLabel={t("page.chat")} onOpenChange={({ open }) => menu.set(open)}
+              popupClass="w-80 max-w-[85%] bg-background" backdropClass="bg-neutral-950/40">
+              <HistoryStep />
+              <Without />
+            </Sheet>
           </View>
         )}
       </If>

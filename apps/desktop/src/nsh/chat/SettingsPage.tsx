@@ -29,7 +29,7 @@ export function SettingsPartSheet(props: { part: SettingsPart | undefined; store
 export function SettingsPage(props: Omit<ChatSettingsProps, "onOpen" | "onSignOut" | "list"> & { onSignOut: (saveCode: () => void) => void; onChosen: () => void }) {
   const part = signal<SettingsPart | undefined>(undefined);
   return <>
-    <ChatSettings store={props.store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={props.inApp}
+    <ChatSettings store={props.store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={props.inApp} pane={props.pane}
       onOpen={part.set} onSignOut={() => props.onSignOut(() => part.set("code"))} />
     <SettingsPartSheet part={part()} store={props.store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={props.onChosen} onClose={() => part.set(undefined)} />
   </>;

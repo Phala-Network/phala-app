@@ -377,7 +377,12 @@ test("the settings are one page in parts, open with the last one, and lists open
   const part = (name) => page.getByRole("tab", { name, exact: true });
   await openSettings();
   await expect(part("General")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveText(["General", "Account", "Chat", "Data", "Connections", "Advanced"]);
+  // Beside Chat, what a preview shows may be the user's own.
+  const sample = page.getByRole("region", { name: "Settings" }).getByText("Sample data");
+  await expect(sample).toBeVisible();
   await part("Chat").click();
+  await expect(sample).toHaveCount(0);
   await page.getByRole("textbox", { name: "Custom instructions" }).fill("Be brief.");
   await button(page, "Open: What is remembered").click();
   await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
@@ -421,6 +426,18 @@ test("on a phone the list is a menu, which Escape closes", async ({ page }) => {
   await menu.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
   await expect(menu).toBeHidden();
   await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
+});
+
+test("on a phone a page shows without the menu above it before Chat is open", async ({ page }) => {
+  await open(page, { scene: "first", width: 390 });
+  await page.goto("https://home.test/?scene=first&theme=light&lang=en&page=models");
+  await expect(page.getByRole("region", { name: "Models" })).toBeVisible();
+  expect((await page.getByRole("region", { name: "Models" }).boundingBox()).y).toBe(0);
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await button(page, "Open sidebar").click();
+  await page.getByRole("navigation").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
 });
 
 test("the sidebar goes away by key and stays away", async ({ page }) => {

@@ -269,6 +269,7 @@ test("a list opened from the settings goes back to the same place in them", asyn
   await open(page);
   await page.keyboard.press("Control+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Chat", exact: true }).click();
   const opener = settings.getByRole("button", { name: "Open: What is remembered" });
   await opener.scrollIntoViewIfNeeded();
   const { y } = await opener.boundingBox();
@@ -294,6 +295,31 @@ test("of 2,000 chats only those near the screen are drawn, and a search reads th
   // This is in what was written, not in a title.
   await page.keyboard.type("usually 4 to 6 hours");
   await expect(page.getByRole("option", { name: /^500 messages/ })).toBeVisible();
+});
+
+test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {
+  await page.setViewportSize({ width: 1052, height: 844 });
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const tabs = settings.getByRole("tab");
+  await expect(tabs).toHaveText(["General", "Account", "Chat", "Data"]);
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await tabs.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(settings.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(settings.getByText("Recovery code")).toBeVisible();
+  await expect(settings.getByRole("radio", { name: "Dark" })).toHaveCount(0);
+
+  // The open part stays when the window gets narrow. Back leads to the list, with the keyboard.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(tabs).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await settings.getByRole("button", { name: "Back to Settings" }).press("Enter");
+  await expect(settings.getByRole("button", { name: "Account", exact: true })).toBeFocused();
+  await settings.getByRole("button", { name: "Data", exact: true }).press("Enter");
+  await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
+  await expect(settings.getByText("Delete all chats")).toBeAttached();
 });
 
 test("a theme chosen in the settings colours the page at once", async ({ page }) => {
@@ -860,12 +886,14 @@ test("a memory that a reply adds while the list is being edited is still there a
   const openList = () => page.getByRole("button", { name: "Open: What is remembered" }).click();
   const list = page.getByRole("textbox", { name: "What is remembered" });
   await openSettings();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
   await page.keyboard.press("Enter");
   await openSettings();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await openList();
   await expect(list).toHaveValue("");
   await list.fill("Has a dog.");

@@ -1,6 +1,7 @@
-import { cleanup, keymap, platform, signal, untracked, View, type ViewRef } from "nsh";
+import { cleanup, type JSX, keymap, platform, signal, untracked, View, type ViewRef, windowSize } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Muted, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
+import { Button, icons, Muted, type Pane, Panes, panesFit, Section, Segmented, Select, SheetFooter, SheetFrame, SheetScroll, Switch, TextArea } from "../ui";
+import { labels } from "../ui/labels";
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
@@ -12,6 +13,7 @@ import { sentences, t } from "./i18n";
 import { enterKey, lockAfter, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
+import { CodeSettings } from "./RecoveryCode";
 import { SettingRow } from "./SettingRow";
 import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
@@ -26,10 +28,18 @@ export interface AppearanceSetting {
   set: (value: Appearance) => void;
 }
 
+const PARTS = ["general", "account", "chat", "data"] as const;
+export type ChatPane = typeof PARTS[number];
+const ICONS = { general: icons.settings, account: icons.circleUser, chat: icons.messageCircle, data: icons.database };
+/** The parts of the settings that Chat has. An app around it has its own for the first one. */
+export const CHAT_PANES: readonly Pane<ChatPane>[] = PARTS.map((name) => ({ name, title: () => t(`settings.${name}`), icon: ICONS[name] }));
+
+export const paneTexts = () => ({ label: t("settings.panes"), back: t("settings.back") });
+
 /** The lists that open from the settings. */
 export type SettingsList = "memory" | "links" | "archive" | "bin";
-/** How far the settings are scrolled, and the list opened last. */
-export interface SettingsPlace { offset: number; list?: SettingsList }
+/** The open part of the settings, how far it is scrolled, and the list opened last. */
+export interface SettingsPlace { pane?: ChatPane; offset: number; list?: SettingsList }
 /** Everything that opens from the settings. */
 export type SettingsPart = SettingsList | "import" | "code" | "payer";
 
@@ -51,19 +61,39 @@ export interface ChatSettingsProps {
   onSignOut: () => void;
   /** The list they came back from. */
   list?: SettingsList;
+  /** One part alone, whose name is said beside it. Without one they are all there, below each other. */
+  pane?: ChatPane;
 }
 
 /** In a dialog, where one of the parts takes their place. */
 export function SettingsSheet(props: ChatSettingsProps & { place: SettingsPlace; onClose: () => void }) {
+  const { place } = props;
+  const pane = signal(place.pane);
+  const show = (name: ChatPane | undefined) => {
+    if (name === pane()) return;
+    Object.assign(place, { pane: name, offset: 0, list: undefined });
+    pane.set(name);
+  };
   return (
-    <Sheet open place={props.place} title={t("common.settings")} onClose={props.onClose}>
-      <ChatSettings {...props} list={props.place.list} onSignOut={() => { props.onClose(); props.onSignOut(); }} />
-    </Sheet>
+    <SheetFrame open wide title={t("common.settings")} onClose={props.onClose}>
+      <Panes {...paneTexts()} panes={CHAT_PANES} column={panesFit(windowSize().width)} value={pane()} onChange={show} view={(name) => (
+        <SheetScroll place={place}>
+          <ChatSettings {...props} pane={name} list={place.list} onSignOut={() => { props.onClose(); props.onSignOut(); }} />
+        </SheetScroll>
+      )} />
+      <SheetFooter><Button label={labels.done()} onPress={props.onClose} /></SheetFooter>
+    </SheetFrame>
   );
+}
+
+/** What belongs together. The only one of a part needs no title. */
+function Group(props: { title: string; bare?: boolean; children?: JSX.Element }) {
+  return <If when={props.bare} else={<Section title={props.title}>{props.children}</Section>}><View>{props.children}</View></If>;
 }
 
 export function ChatSettings(props: ChatSettingsProps) {
   const { store } = props;
+  const shows = (pane: ChatPane) => !props.pane || props.pane === pane;
   const AskSetting = store.askWindow?.Setting;
   let kept = store.settings().instructions;
   const instructions = signal(kept);
@@ -93,109 +123,116 @@ export function ChatSettings(props: ChatSettingsProps) {
   });
   return (
     <View class="gap-6">
-      <Section title={t("settings.account")}>
-        <SettingRow title={props.account.name} description={[SERVICE_PROVIDERS[props.account.provider].label, props.account.email].filter(Boolean).join(" · ")}
-          mark={<AccountAvatar account={props.account} />}>
-          <Button label={t("common.signOut")} onPress={props.onSignOut} />
-        </SettingRow>
-        <SettingRow title={t("common.pair", { name: t("payer.title"), value: payerOf(props.account).workspace })} description={aboutPayer(payerOf(props.account))} last>
-          <If when={props.accounts.severalPayers}><Button label={t("payer.change")} onPress={() => props.onOpen("payer")} /></If>
-          <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
-        </SettingRow>
-      </Section>
-      <Section plain title={t("settings.instructions")}>
-        <View class="gap-2">
-          <Muted text={t("settings.instructionsAbout")} />
-          <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
-            onChange={instructions.set} onBlur={keepInstructions} />
-        </View>
-      </Section>
-      <Section title={t("memory.title")}>
-        <SettingRow title={t("memory.use")} description={t("memory.about")}>
-          <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
-        </SettingRow>
-        <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
-          <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} {...opens("memory")} />
-        </SettingRow>
-      </Section>
-      <Section title={t(props.inApp ? "settings.messages" : "settings.general")}>
-        <If when={!props.inApp}>
+      <If when={shows("general") && !props.inApp}>
+        <Group bare={Boolean(props.pane)} title={t("settings.general")}>
           <SettingRow title={t("settings.language")}>
             <View class="max-w-48 items-end">
               <Select compact label={t("settings.language")} value={language.value()} options={languageOptions(t("settings.system"))} onChange={language.set} />
             </View>
           </SettingRow>
-        </If>
-        <If when={hasKeyboard()}>
-          <SettingRow title={t("settings.enter")} description={enterKey.value() === "send" ? t("settings.enterSends", { keys: keymap.label("shift+enter") }) : t("settings.enterAdds", { keys: keymap.label(SEND_KEYS) })}>
-            <Select compact label={t("settings.enter")} value={enterKey.value()} onChange={enterKey.set}
-              options={[{ value: "send", label: t("settings.enter.send") }, { value: "newline", label: t("settings.enter.newline") }]} />
-          </SettingRow>
-        </If>
-        {AskSetting && <AskSetting />}
-        <If when={store.dictations.available()}><SettingRow title={t("dictation.title")} description={aboutDictation(store.dictations)} /></If>
-        <If when={noticePermission()}>
-          {(permission) => (
-            <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>
-              <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).catch(() => {})} />
-            </SettingRow>
-          )}
-        </If>
-        <If when={store.lock}>
-          {(user) => (
-            <SettingRow title={t("lock.title")} description={t("lock.about")}>
-              <Select compact label={t("lock.title")} value={lockAfter.value()} onChange={(after) => void setLock(user(), after)}
-                options={[{ value: "off", label: t("lock.off") }, ...LOCK_AFTER.map((count) => ({ value: String(count), label: t("lock.after", { count }) }))]} />
-            </SettingRow>
-          )}
-        </If>
-        <If when={!props.inApp}>
-          <SettingRow title={t("settings.theme")}>
+          <SettingRow title={t("settings.theme")} last>
             <Segmented iconOnly label={t("settings.theme")} value={props.appearance.value()} onChange={props.appearance.set} options={[
               { value: "system", label: t("settings.system"), icon: icons.monitor },
               { value: "light", label: t("settings.light"), icon: icons.sun },
               { value: "dark", label: t("settings.dark"), icon: icons.moon },
             ]} />
           </SettingRow>
-        </If>
-        <SettingRow title={t("settings.textSize")} last>
-          <Select compact label={t("settings.textSize")} value={textSize.value()} options={TEXT_SIZES.map((value) => ({ value, label: t(`settings.textSize.${value}`) }))} onChange={textSize.set} />
-        </SettingRow>
-      </Section>
-      <Section title={t("settings.data")}>
-        <SettingRow title={t("import.title")} description={t("import.setting")}>
-          <Button label={t("import.open")} accessibilityLabel={t("import.title")} icon={icons.upload} disabled={store.history().state !== "ready"} onPress={() => props.onOpen("import")} />
-        </SettingRow>
-        <If when={store.saveFile}>
-          <SettingRow title={t("settings.exportAll")} description={t("settings.exportAllAbout")}>
-            <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
+        </Group>
+      </If>
+      <If when={shows("account")}>
+        <Group bare={Boolean(props.pane)} title={t("settings.account")}>
+          <SettingRow title={props.account.name} description={[SERVICE_PROVIDERS[props.account.provider].label, props.account.email].filter(Boolean).join(" · ")}
+            mark={<AccountAvatar account={props.account} />}>
+            <Button label={t("common.signOut")} onPress={props.onSignOut} />
           </SettingRow>
-        </If>
-        <If when={store.unsent.lasting() === false}>
-          <SettingRow wrap title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
-            <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
+          <SettingRow title={t("common.pair", { name: t("payer.title"), value: payerOf(props.account).workspace })} description={aboutPayer(payerOf(props.account))} last>
+            <If when={props.accounts.severalPayers}><Button label={t("payer.change")} onPress={() => props.onOpen("payer")} /></If>
+            <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
           </SettingRow>
-        </If>
-        <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && t("auto.next", next()!))}>
-          <Select compact label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
-            options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
-        </SettingRow>
-        <If when={store.links.offer()}>
-          <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
-            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} {...opens("links")} />
+        </Group>
+        <If when={props.vault}>{(vault) => <CodeSettings vault={vault()} onShow={() => props.onOpen("code")} />}</If>
+      </If>
+      <If when={shows("chat")}>
+        <Section plain title={t("settings.instructions")}>
+          <View class="gap-2">
+            <Muted text={t("settings.instructionsAbout")} />
+            <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
+              onChange={instructions.set} onBlur={keepInstructions} />
+          </View>
+        </Section>
+        <Section title={t("memory.title")}>
+          <SettingRow title={t("memory.use")} description={t("memory.about")}>
+            <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
           </SettingRow>
-        </If>
-        <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
-          <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} {...opens("archive")} />
-        </SettingRow>
-        <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
-          <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} disabled={!store.bin().length} {...opens("bin")} />
-        </SettingRow>
-        <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
-          <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
-        </SettingRow>
-      </Section>
-      <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onSaveCode={() => props.onOpen("code")} onDeleted={store.unsent.forgetAll} />}</If>
+          <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} {...opens("memory")} />
+          </SettingRow>
+        </Section>
+        <Section title={t("settings.messages")}>
+          <If when={hasKeyboard()}>
+            <SettingRow title={t("settings.enter")} description={enterKey.value() === "send" ? t("settings.enterSends", { keys: keymap.label("shift+enter") }) : t("settings.enterAdds", { keys: keymap.label(SEND_KEYS) })}>
+              <Select compact label={t("settings.enter")} value={enterKey.value()} onChange={enterKey.set}
+                options={[{ value: "send", label: t("settings.enter.send") }, { value: "newline", label: t("settings.enter.newline") }]} />
+            </SettingRow>
+          </If>
+          {AskSetting && <AskSetting />}
+          <If when={store.dictations.available()}><SettingRow title={t("dictation.title")} description={aboutDictation(store.dictations)} /></If>
+          <If when={noticePermission()}>
+            {(permission) => (
+              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>
+                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).catch(() => {})} />
+              </SettingRow>
+            )}
+          </If>
+          <If when={store.lock}>
+            {(user) => (
+              <SettingRow title={t("lock.title")} description={t("lock.about")}>
+                <Select compact label={t("lock.title")} value={lockAfter.value()} onChange={(after) => void setLock(user(), after)}
+                  options={[{ value: "off", label: t("lock.off") }, ...LOCK_AFTER.map((count) => ({ value: String(count), label: t("lock.after", { count }) }))]} />
+              </SettingRow>
+            )}
+          </If>
+          <SettingRow title={t("settings.textSize")} last>
+            <Select compact label={t("settings.textSize")} value={textSize.value()} options={TEXT_SIZES.map((value) => ({ value, label: t(`settings.textSize.${value}`) }))} onChange={textSize.set} />
+          </SettingRow>
+        </Section>
+      </If>
+      <If when={shows("data")}>
+        <Group bare={Boolean(props.pane)} title={t("settings.data")}>
+          <SettingRow title={t("import.title")} description={t("import.setting")}>
+            <Button label={t("import.open")} accessibilityLabel={t("import.title")} icon={icons.upload} disabled={store.history().state !== "ready"} onPress={() => props.onOpen("import")} />
+          </SettingRow>
+          <If when={store.saveFile}>
+            <SettingRow title={t("settings.exportAll")} description={t("settings.exportAllAbout")}>
+              <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
+            </SettingRow>
+          </If>
+          <If when={store.unsent.lasting() === false}>
+            <SettingRow wrap title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
+              <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
+            </SettingRow>
+          </If>
+          <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && t("auto.next", next()!))}>
+            <Select compact label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
+              options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
+          </SettingRow>
+          <If when={store.links.offer()}>
+            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} {...opens("links")} />
+            </SettingRow>
+          </If>
+          <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} {...opens("archive")} />
+          </SettingRow>
+          <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} disabled={!store.bin().length} {...opens("bin")} />
+          </SettingRow>
+          <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
+            <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
+          </SettingRow>
+        </Group>
+        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDeleted={store.unsent.forgetAll} />}</If>
+      </If>
     </View>
   );
 }

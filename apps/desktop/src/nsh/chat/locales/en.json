@@ -533,7 +533,6 @@
   "protect.experts": "Details for experts",
   "protect.download": "Download evidence",
   "protect.copy": "Copy evidence",
-  "protect.link": "See how your chat is protected",
   "receipt.signed": "Signed receipt from verified hardware",
   "receipt.signedText": "This device checked the signature and the secure hardware it comes from. The receipt names this model and says that the model's hardware was verified.",
   "receipt.belongs": "The receipt belongs to this reply",

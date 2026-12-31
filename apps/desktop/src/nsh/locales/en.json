@@ -53,6 +53,7 @@
   "home.off": "Agents use their own accounts, and the Local API refuses requests. Chat stays encrypted.",
   "home.refused": "Requests from connected agents and through the Local API are refused until the check passes. To continue without protection, turn it off. Chat stays encrypted.",
   "home.entry": "Protection: %{state}",
+  "home.offerText": "The app verifies the provider's hardware, then sends your agents' requests only there.",
   "home.sample": "Sample data",
   "home.chatSettings": "Chat settings",
   "home.chatSettingsText": "Instructions, memory, text size, archive, export and import",

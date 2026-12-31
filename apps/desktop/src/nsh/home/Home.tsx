@@ -1,7 +1,7 @@
 // The app with Chat: one sidebar, with Protection above the chats, and a new chat as the home.
 // All that is particular to this arrangement is in this file.
-import { effect, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { AttentionDot, Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
+import { effect, signal, untracked, View, windowSize, type JSX } from "nsh";
+import { Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
 import { type AppPage, Around, type Surround } from "../chat/surround";
 import { SessionSummary } from "../Overview";
@@ -11,13 +11,13 @@ import { Settings } from "../Settings";
 import { Link, List, SectionTitle } from "../settings/controls";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { IconButton, icons } from "../ui";
+import { Icon, icons, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
 import { t } from "../i18n";
 import { ProtectionPage } from "./ProtectionPage";
-import { needsAttention, protectionWord } from "./state";
+import { needsAttention, protectedNow, protectionWord } from "./state";
 
 /** As wide as the chat page draws it. */
 const SIDEBAR = 256;
@@ -32,10 +32,7 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
   const inset = () => pageInset(sidebar());
   const appPage = (name: Page, view: () => JSX.Element): AppPage => ({
     title: () => titleOf(name),
-    trailing: () => <>
-      {props.corner?.()}
-      <If when={name !== "settings"}><IconButton ghost label={titleOf("settings")} icon={icons.settings} onPress={() => navigate("settings")} /></If>
-    </>,
+    trailing: () => <>{props.corner?.()}</>,
     // A page may own a sheet, which the tray's commands wait for.
     view: () => <PageSheets.Provider value={props.registerPageSheet}>{view()}</PageSheets.Provider>,
   });
@@ -57,9 +54,10 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
   const shown = () => page() === "chat" ? undefined : page() === "settings" ? settings : page() === "usage" ? usage : protection;
 
   const Protection = () => (
-    <Entry icon={icons.shieldCheck} label={titleOf("agents")} accessibilityLabel={t("home.entry", { state: protectionWord() })} selected={shown() === protection} onPress={() => props.request("agents")}>
-      <Text class="text-xs text-muted-foreground">{protectionWord()}</Text>
-      <If when={needsAttention()}><AttentionDot /></If>
+    <Entry icon={icons.shield} label={titleOf("agents")} accessibilityLabel={t("home.entry", { state: protectionWord() })} selected={shown() === protection} onPress={() => props.request("agents")}>
+      <If when={needsAttention()} else={<View class="mx-[3px] size-2 rounded-full" classList={{ "bg-signal": protectedNow(), "border border-muted-foreground": !protectedNow() }} />}>
+        <Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} />
+      </If>
     </Entry>
   );
   const openUsage = () => navigate("usage", usageSelection(props.usageCache)?.filters);

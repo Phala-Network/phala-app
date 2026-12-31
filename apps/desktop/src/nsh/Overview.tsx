@@ -15,11 +15,11 @@ import { formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { receiptSheet, UsageList } from "./pages/receipt";
 import { isKey, serviceText, t } from "./i18n";
 
-function activeProfile(current: AppState): ConfidentialProfile | undefined {
+export function activeProfile(current: AppState): ConfidentialProfile | undefined {
   return current.profiles.find((profile) => profile.id === current.activeProfileId);
 }
 
-function checkSubject(check: VerificationCheck): string {
+export function checkSubject(check: VerificationCheck): string {
   const key = `overview.check.${check.id}`;
   return isKey(key) ? t(key) : serviceText(check.title);
 }
@@ -90,7 +90,7 @@ export function Overview(): JSX.Element {
  * Protection's state and switch, why verification failed or the service is
  * down and the way out, the active profile and its account balance.
  */
-export function StatusCard(): JSX.Element {
+function StatusCard(): JSX.Element {
   const protection = () => state().protection;
   const protectedNow = () => protection().phase === "protected";
   const profile = () => activeProfile(state());
@@ -223,7 +223,7 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
 }
 
 /** The address and token for other apps, with examples of a request. */
-export function LocalApiCard(): JSX.Element {
+function LocalApiCard(): JSX.Element {
   const client = clientKeyView();
   const examplesOpen = signal(false);
   const available = () => state().protection.phase === "protected" && Boolean(state().proxyUrl);
@@ -314,7 +314,7 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
  * First-run steps in place of the empty session summary: what to do, in
  * order, beside the status card's Add Profile… button.
  */
-export function GettingStarted(): JSX.Element {
+function GettingStarted(): JSX.Element {
   const steps = () => [
     { step: t("overview.step.profile"), text: t("overview.step.profileText") },
     { step: t("overview.step.start"), text: t("overview.step.startText") },

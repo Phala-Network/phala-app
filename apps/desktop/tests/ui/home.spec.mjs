@@ -105,6 +105,15 @@ test("what is wrong shows beside a new chat, also without the sidebar, and its p
   await expect(main(page)).toBeChecked();
 });
 
+test("a failed check has one way out in place of the switch", async ({ page }) => {
+  await open(page, { scene: "fault" });
+  await place(page).click();
+  await expect(page.getByRole("alert")).toContainText("Verification failed");
+  await expect(main(page)).toHaveCount(0);
+  await button(page, "Stop Protection").click();
+  await expect(main(page)).not.toBeChecked();
+});
+
 test("who never set the proxy up sees no offer in a new chat, and the first steps on its page", async ({ page }) => {
   await open(page, { scene: "chat" });
   await expect(page.getByText("Add a profile")).toHaveCount(0);

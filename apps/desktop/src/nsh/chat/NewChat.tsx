@@ -1,32 +1,46 @@
 // A chat before its first message: a greeting and the message box. It is also the home of the app.
-import { keyboardFrame, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
-import { Button, icons } from "../ui";
+import { keyboardFrame, safeAreaInsets, Scroll, Text, View, windowSize, type JSX } from "nsh";
+import { Button, icons, Rise, StartMark } from "../ui";
 import type { Project } from "./engine/types";
 import { t } from "./i18n";
 import { projectAbout } from "./Projects";
-import { ProtectionSheet } from "./Protection";
 import type { ChatStore } from "./store";
 
-export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; onProject: (project: Project) => void; sample?: string }) {
-  const explaining = signal(false);
+/** The bar above, and about how high the greeting and the box are. */
+const BAR = 48;
+const HEIGHT = 176;
+
+export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; onProject: (project: Project) => void }) {
+  const insets = safeAreaInsets();
   const temporary = () => Boolean(props.store.selected().temporary);
   const project = () => props.store.project();
   const about = () => { const current = project(); return current && projectAbout(current); };
   const plain = () => !temporary() && !project();
-  const top = () => keyboardFrame().height ? 8 : Math.round(windowSize().height * 0.22);
+  // A little above the middle, as the eye wants it. On a phone it is high enough that the
+  // keyboard finds it in its place; where the screen is too short for that, it makes way.
+  const top = () => {
+    const { width, height } = windowSize();
+    if (!plain()) return keyboardFrame().height ? 8 : Math.round(height * 0.22);
+    const free = height - insets().top - BAR - HEIGHT;
+    return Math.round(Math.max(8, Math.min(free * (width < 720 ? 0.36 : 0.42), free - keyboardFrame().height)));
+  };
   return (
-    <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled" contentClass="gap-5 pb-6" style={{ paddingTop: 0 }}>
-      <View class="items-center gap-2 px-4" style={{ paddingTop: top() }}>
-        <Text role="header" class="text-center text-2xl font-semibold text-foreground">{temporary() ? t("page.temporary") : project()?.name ?? t("page.welcome")}</Text>
+    <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled" contentClass="pb-6" style={{ paddingTop: 0 }}>
+      <View style={{ paddingTop: top() }}>
         <If when={plain()} else={
-          <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary() ? t("page.temporaryAbout") : about()}</Text>
+          <View class="items-center gap-2 px-4 pb-5">
+            <Text role="header" class="text-center text-2xl font-semibold text-foreground">{temporary() ? t("page.temporary") : project()?.name}</Text>
+            <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary() ? t("page.temporaryAbout") : about()}</Text>
+            <If when={project()}>{(current) => <Button label={t("project.edit")} icon={icons.pencil} onPress={() => props.onProject(current())} />}</If>
+          </View>
         }>
-          <Button variant="link" size="xs" label={t("protect.link")} onPress={() => explaining.set(true)} />
+          <View class="w-full max-w-3xl flex-row items-center justify-center gap-3 self-center px-3 pb-6">
+            <StartMark size={32} />
+            <Rise step={0} class="min-w-0 shrink"><Text role="header" class="text-3xl leading-9 font-medium tracking-tight text-foreground">{t("page.welcome")}</Text></Rise>
+          </View>
         </If>
-        <If when={project()}>{(current) => <Button label={t("project.edit")} icon={icons.pencil} onPress={() => props.onProject(current())} />}</If>
-        <If when={explaining()}><ProtectionSheet store={props.store} sample={props.sample} onClose={() => explaining.set(false)} /></If>
+        {props.composer()}
       </View>
-      {props.composer()}
     </Scroll>
   );
 }

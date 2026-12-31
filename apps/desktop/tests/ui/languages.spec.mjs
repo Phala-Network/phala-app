@@ -60,7 +60,8 @@ for (const width of [1052, 390]) {
     await looksRight("protection");
     await page.getByRole("radio", { name: /^\[Möðéļš/ }).click();
     await looksRight("models");
-    await button(/^\[Šéţţíñĝš/).click();
+    await open(/^\[Åççöüñţ: /);
+    await page.getByRole("menuitem", { name: /^\[Šéţţíñĝš/ }).click();
     await looksRight("settings");
     await open(/^\[Åççöüñţ: /);
     await page.getByRole("menuitem", { name: /^\[Ûšáĝé/ }).click();

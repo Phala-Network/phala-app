@@ -75,18 +75,20 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
   const sections = () => [
     { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
     { actions: [
-      { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
-      ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
       ...(around ? [{ label: t("common.usage"), value: whatIsLeft(props.account), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
       { label: t("common.billing"), value: around ? undefined : whatIsLeft(props.account), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
+      { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
+      ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
       { label: t("account.switch"), icon: icons.users, symbol: "person.2", onSelect: () => switching.set(true) },
+    ] },
+    { actions: [
       { label: t("common.signOut"), icon: icons.logOut, symbol: "rectangle.portrait.and.arrow.right", onSelect: props.onSignOut },
     ] },
   ];
   return (
     <View class="border-t border-border p-2">
       <ActionMenu placement="top" label={t("account.label", { name: props.account.name })} sections={sections()}
-        class="min-h-12 flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        class="min-h-12 w-full flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
         <AccountAvatar account={props.account} />
         <View class="min-w-0 flex-1">
           <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>

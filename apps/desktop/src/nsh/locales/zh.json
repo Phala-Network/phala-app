@@ -53,6 +53,7 @@
   "home.off": "Agent 使用各自的账号，本地 API 会拒绝请求。聊天仍然加密。",
   "home.refused": "检查通过之前，已连接的 Agent 和通过本地 API 发出的请求会被拒绝。如需在没有保护的情况下继续，请关闭保护。聊天仍然加密。",
   "home.entry": "保护：%{state}",
+  "home.offerText": "应用会验证服务商的硬件，再把 Agent 的请求只发往那里。",
   "home.sample": "示例数据",
   "home.chatSettings": "聊天设置",
   "home.chatSettingsText": "指令、记忆、文字大小、归档、导出和导入",

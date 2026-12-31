@@ -56,7 +56,7 @@ export function MenuItem(props: {
       {props.mark}
       <If when={props.icon}>{(icon) => <Icon source={icon()} color={props.destructive ? toneColor("danger") : undefined} />}</If>
       <Text class={`min-w-0 flex-1 truncate text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}>{props.label}</Text>
-      <If when={props.value}><Text class="text-xs text-muted-foreground">{props.value}</Text></If>
+      <If when={props.value}><Text class="text-sm text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</Text></If>
       <If when={props.checked}><Icon source={icons.check} /></If>
     </BaseItem>
   );

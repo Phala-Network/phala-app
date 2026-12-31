@@ -37,7 +37,8 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
   const inset = () => windowSize().width - sidebar() < 800 ? Math.min(16, pageInset(sidebar())) : pageInset(sidebar());
   const appPage = (name: Page, view: () => JSX.Element): AppPage => ({
     title: () => titleOf(name),
-    trailing: () => <>{name === "overview" ? undefined : <ProtectionStatus />}{props.corner?.()}</>,
+    // The sidebar has the switch of Protection, too, and so has its page.
+    trailing: (beside) => <><If when={name !== "overview" && !beside()}><ProtectionStatus /></If>{props.corner?.()}</>,
     // A page may own a sheet, which the tray's commands wait for.
     view: () => <PageSheets.Provider value={props.registerPageSheet}>{view()}</PageSheets.Provider>,
   });
@@ -136,7 +137,7 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
       <If when={chat() ? undefined : shown()}>
         {(view) => (
           <View role="region" accessibilityLabel={view().title()} class="min-h-0 min-w-0 flex-1 bg-background">
-            <Bar><BarTitle text={view().title()} />{view().trailing()}</Bar>
+            <Bar><BarTitle text={view().title()} />{view().trailing(() => true)}</Bar>
             {view().view()}
           </View>
         )}

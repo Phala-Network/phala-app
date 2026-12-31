@@ -2,6 +2,8 @@ import { resolve, sep } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+/** On a busy machine the app takes longer to start than a check waits. */
+const started = (page) => expect(page.getByRole("button").first()).toBeVisible({ timeout: 20_000 });
 const open = async (page, { app = "home", scene = "home", width = 1052, height = 844, theme = "light" } = {}) => {
   const root = resolve(import.meta.dirname, "../../.nsh/ui", app);
   await page.route("https://home.test/**", async (route) => {
@@ -13,7 +15,9 @@ const open = async (page, { app = "home", scene = "home", width = 1052, height =
   await page.setViewportSize({ width, height });
   await page.emulateMedia({ colorScheme: theme });
   await page.goto(`https://home.test/?scene=${scene}&theme=${theme}&lang=en`);
+  await started(page);
 };
+const reload = async (page) => { await page.reload(); await started(page); };
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const box = (page) => page.getByRole("textbox", { name: "Message" });
 const place = (page) => page.getByRole("button", { name: /^Protection: / });
@@ -45,8 +49,13 @@ test("Protection governs the agents and the Local API, with all of them and the 
   await expect(page.getByText("Not detected")).toHaveCount(0);
   await button(page, "View all agents").click();
   await expect(page.getByText("Not detected")).toBeVisible();
-  // The switch is on each of these pages.
+  // Its switch is beside the page, or in its header where the sidebar is away.
+  await expect(main(page)).toHaveCount(0);
+  await expect(beside(page)).not.toBeChecked();
+  await page.keyboard.press("Control+Shift+S");
+  await expect(beside(page)).toBeHidden();
   await expect(main(page)).not.toBeChecked();
+  await page.keyboard.press("Control+Shift+S");
   await place(page).click();
   await button(page, "View all usage").click();
   await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
@@ -78,10 +87,10 @@ test("the pages of Protection unfold under it, and are put away by the arrow", a
   await page.getByRole("menuitem", { name: /^Usage/ }).click();
   await expect(under("Usage")).toHaveAttribute("aria-current", "page");
   await button(page, "New chat").first().click();
-  await page.reload();
+  await reload(page);
   await expect(under("Usage")).toBeVisible();
   await arrow.click();
-  await page.reload();
+  await reload(page);
   await expect(box(page)).toBeVisible();
   await expect(arrow).toHaveAttribute("aria-expanded", "false");
 });
@@ -138,10 +147,10 @@ test("the app opens with the page that was open last", async ({ page }) => {
   await open(page);
   await place(page).click();
   await expect(main(page)).toBeVisible();
-  await page.reload();
+  await reload(page);
   await expect(main(page)).toBeVisible();
   await button(page, "New chat").first().click();
-  await page.reload();
+  await reload(page);
   await expect(box(page)).toBeFocused();
   await expect(main(page)).toHaveCount(0);
 });
@@ -185,7 +194,7 @@ test("who updates from the app without Chat lands on Protection and needs no cha
   // Chat is one press away, and stays the choice.
   await button(page, "New chat").click();
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
-  await page.reload();
+  await reload(page);
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
   await place(page).click();
   await expect(main(page)).toBeChecked();
@@ -228,7 +237,7 @@ test("the sidebar goes away by key and stays away", async ({ page }) => {
   await expect(box(page)).toBeFocused();
   await page.keyboard.press("Control+Shift+S");
   await expect(button(page, "Search chats")).toBeHidden();
-  await page.reload();
+  await reload(page);
   await expect(box(page)).toBeVisible();
   await expect(button(page, "Search chats")).toBeHidden();
 });

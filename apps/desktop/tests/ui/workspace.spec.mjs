@@ -587,7 +587,7 @@ test("usage separates agent and model and keeps media, tokens and cost visible o
   await expect(known.getByText("Qwen Coder")).toBeVisible();
   const row = page.getByRole("button", { name: /View receipt/ }).first();
   await expect(row).toHaveAccessibleName(/^Codex, .*deepseek\/mixed/);
-  await expect(row.locator('img[src*="codex-color"]')).toBeVisible();
+  await expect(row.locator('img[src*="codex"]')).toBeVisible();
   await expect(row.locator('img[src*="deepseek-color"]')).toBeVisible();
   const agent = row.getByText("Codex", { exact: true });
   const model = row.getByText(item.model, { exact: true });

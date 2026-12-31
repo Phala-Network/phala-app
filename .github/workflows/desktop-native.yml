@@ -75,10 +75,10 @@ jobs:
             ${{ env.CARGO_TARGET_DIR }}/*/*/.fingerprint
             ${{ env.CARGO_TARGET_DIR }}/*/*/deps
             ${{ env.CARGO_TARGET_DIR }}/*/*/build
-          key: pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}
+          key: pap-rust-v3-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/chat-host/Cargo.toml', 'apps/desktop/ext/chat-host/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}
           restore-keys: |
-            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}-partial-
-            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-
+            pap-rust-v3-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/chat-host/Cargo.toml', 'apps/desktop/ext/chat-host/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}-partial-
+            pap-rust-v3-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
@@ -171,7 +171,8 @@ jobs:
           path: ${{ runner.temp }}/sbom/
       - &save-rust-cache
         name: Save Rust dependencies
-        if: always() && !cancelled() && steps.rust-cache.outputs.cache-primary-key != '' && steps.rust-cache.outputs.cache-hit != 'true'
+        # Pull requests only read: they find the entries of their base branch, and one of their own would push those out.
+        if: always() && !cancelled() && github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-primary-key != '' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: *rust-cache-paths

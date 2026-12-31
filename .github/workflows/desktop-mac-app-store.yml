@@ -44,6 +44,8 @@ permissions:
 
 env:
   CARGO_BUILD_JOBS: 2
+  # As in desktop-native.yml: faster to build, and a smaller cache entry.
+  CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/target
 
 concurrency:
@@ -69,8 +71,8 @@ jobs:
             ${{ env.CARGO_TARGET_DIR }}/*/.fingerprint
             ${{ env.CARGO_TARGET_DIR }}/*/deps
             ${{ env.CARGO_TARGET_DIR }}/*/build
-          key: pap-mas-verify-v3-${{ runner.os }}-${{ hashFiles('apps/desktop/package-lock.json', 'apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml') }}
-          restore-keys: pap-mas-verify-v3-${{ runner.os }}-
+          key: pap-mas-verify-v4-${{ runner.os }}-${{ hashFiles('apps/desktop/package-lock.json', 'apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml') }}
+          restore-keys: pap-mas-verify-v4-${{ runner.os }}-
       - run: xcodebuild -version
       - uses: ./.github/actions/desktop-node # zizmor: ignore[ self-repository ]
       # Desktop verification (desktop-native.yml) runs `npm run check`, the release

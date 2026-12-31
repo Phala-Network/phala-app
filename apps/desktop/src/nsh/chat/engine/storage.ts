@@ -133,7 +133,9 @@ export interface ChatStorage {
    */
   setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
   /** Deletes a chat with all its records and images, for good. */
-  remove(chat: string, after?: Promise<unknown>): Promise<void>;
+  remove(chat: string, after?: Promise<unknown>, kind?: string): Promise<void>;
+  /** Whether something of this `kind` was removed here and the service has not confirmed it. `tried`: once it was asked. Storage that does it at once does not have it. */
+  removing?(kind: string, tried?: boolean): Promise<boolean>;
 }
 
 /** The part of NSH's `Storage` used here. */

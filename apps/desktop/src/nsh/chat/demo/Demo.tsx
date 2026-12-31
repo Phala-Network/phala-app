@@ -73,7 +73,13 @@ function Chat(props: {
   const stored = sampleStorage(props.account, props.state, Storage, Date.now());
   /** Fails while the state says so, else does what it should. */
   const kept = <A extends unknown[], R>(write: (...args: A) => Promise<R>) => (...args: A): Promise<R> => props.state === "unsaved" ? failing() : write(...args);
-  const storage = { ...stored, write: kept(stored.write), writeBlob: kept(stored.writeBlob) };
+  /** Whether what was deleted last waits for a connection. */
+  let waits = false;
+  const storage = {
+    ...stored, write: kept(stored.write), writeBlob: kept(stored.writeBlob),
+    remove: async (...what: Parameters<typeof stored.remove>) => { await stored.remove(...what); waits = props.state === "offline"; },
+    removing: async () => waits &&= props.state === "offline",
+  };
   const saveFile = props.host.saveFile ?? downloadFile;
   const transport = sampleService({
     state: () => props.state, storage: Storage, chats: storage,

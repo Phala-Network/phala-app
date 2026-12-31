@@ -394,6 +394,8 @@ export interface ChatState {
   projects: readonly Project[];
   /** Absent until a run is to use it. */
   computer?: SavedComputer;
+  /** One was deleted here, and the service has not confirmed it. */
+  computerWaits?: boolean;
   selectedId: string;
   /** The channel every message of this session is encrypted to. */
   channel: Channel;

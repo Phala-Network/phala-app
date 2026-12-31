@@ -146,15 +146,18 @@ export function ComputerSetting(props: { store: ChatStore }) {
   const { store } = props;
   const deleting = signal(false);
   const about = () => {
+    if (store.computerWaits()) return t("computer.waits");
     const files = store.computer()?.files;
     return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t("computer.none");
   };
   const remove = async () => {
     if (!await confirmed({ title: t("computer.deleteTitle"), description: sentences(t("computer.deleteAbout"), t("delete.how")), confirm: t("common.delete"), cancel: t("common.cancel") })) return;
     deleting.set(true);
+    // The service is asked, and may take a moment.
+    notify(t("delete.deleting"), "neutral");
     try {
-      await store.engine.removeComputer();
-      notify(t("computer.deletedDone"));
+      if (await store.engine.removeComputer()) notify(t("computer.deletedDone"));
+      else notify(t("computer.deletedLater"), "neutral");
     } catch {
       notify(t("computer.deleteFailed"), "danger");
     }

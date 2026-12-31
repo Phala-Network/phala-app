@@ -67,6 +67,8 @@ function messagesByChat(records: readonly ChatRecord[], summaries = false) {
   return chats;
 }
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : part.type === "tool" ? part.output?.file?.blob ?? [] : []);
+/** What a deletion of a computer that waits is noted as. */
+const COMPUTER: StoredComputer["kind"] = "computer";
 /** What the device needs so that an account's devices end up with one computer: the same choice, whatever the order. */
 const firstComputer = (computers: ReadonlyMap<string, StoredComputer>) =>
   [...computers].sort(([a, { files: first }], [b, { files: second }]) => Number(Boolean(second)) - Number(Boolean(first)) || (a < b ? -1 : 1)).at(0);
@@ -840,14 +842,20 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return id;
     },
 
-    /** Deletes the computer with all its files. */
-    removeComputer: () => inTurn(async () => {
-      for (const id of [...computers.keys()]) {
-        await storage.remove(id);
-        computers.delete(id);
-        uploaded.clear();
-      }
-    }),
+    /** Deletes the computer with all its files. Tells whether the service has done it, or else does it later. */
+    async removeComputer(): Promise<boolean> {
+      await inTurn(async () => {
+        for (const id of [...computers.keys()]) {
+          await storage.remove(id, undefined, COMPUTER);
+          computers.delete(id);
+          uploaded.clear();
+        }
+      });
+      return !await storage.removing?.(COMPUTER, true);
+    },
+
+    /** Whether the service has yet to delete a computer that was deleted here. */
+    computerWaits: async () => await storage.removing?.(COMPUTER) ?? false,
 
     /** A file that a model gave in a chat. */
     async givenFile(chat: string, blob: string): Promise<Bytes> {

@@ -32,6 +32,8 @@ const WAIT = 50;
 interface Waiting {
   to: "remove" | "bin" | "restore";
   at: number;
+  /** What was deleted, if it is no chat. */
+  kind?: string;
   /** The service has done it, and has not told of it with its changes yet. */
   done?: true;
 }
@@ -448,7 +450,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** What is written to a chat goes before its deletion. */
   const before = new Map<string, Promise<unknown>>();
   /** Notes it in place of what waited before, from which moment on it holds here, and has it done. */
-  const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>): Promise<Waiting> => {
+  const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>, kind?: string): Promise<Waiting> => {
     const writing = after?.catch(() => {});
     if (writing) {
       before.set(chat, writing);
@@ -460,7 +462,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const waiting = await step(async (now) => {
       const earlier = await waitingOf(now, chat);
       if (earlier?.to === "remove" || earlier?.to === to) return earlier;
-      const next: Waiting = { to, at: Date.now() };
+      const next: Waiting = { to, at: Date.now(), kind };
       if (to === "remove") await forget(chat, now);
       await now.setItem(WAITING + chat, JSON.stringify(next));
       return next;
@@ -783,7 +785,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       return set;
     },
-    remove: async (chat, after) => void await note(chat, "remove", after),
+    remove: async (chat, after, kind) => void await note(chat, "remove", after, kind),
+    async removing(kind, tried) {
+      const those = async () => (await allWaiting(copy)).filter((waiting) => waiting.kind === kind);
+      if (tried) for (const { chat } of await those()) await delivered(chat);
+      return (await those()).length > 0;
+    },
 
     async sealTurn({ chat, reply, records, deleteAt, readTo }, append) {
       const key = await knownKey(chat) ?? await makeKey(chat);

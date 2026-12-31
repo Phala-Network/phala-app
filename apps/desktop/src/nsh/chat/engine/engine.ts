@@ -99,6 +99,12 @@ export function createChatEngine(options: EngineOptions) {
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
+  /** A computer that was deleted here, or in another tab, may still wait for the service. */
+  const lookAtComputer = async () => {
+    const computerWaits = await records.computerWaits().catch(() => state().computerWaits) || undefined;
+    if (computerWaits !== state().computerWaits) publish({ ...state(), computerWaits });
+  };
+
   const load = async () => {
     publish({ ...state(), history: { ...state().history, state: "loading", unreadable: 0 } });
     // First, so that none of these runs is followed.
@@ -112,6 +118,7 @@ export function createChatEngine(options: EngineOptions) {
         ...state(), settings, projects, computer: records.computer(), history: { ...state().history, state: "ready", unreadable, settingsUnreadable, behind: Boolean(storage.changes) || undefined },
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
+      await lookAtComputer();
       renewDates();
       records.saveNoted();
       void watch();
@@ -147,6 +154,7 @@ export function createChatEngine(options: EngineOptions) {
         attempts = 0;
         records.saveNoted();
         if (changes.length && !lifetime.signal.aborted) await take(changes);
+        await lookAtComputer();
         // What was done on this device is told before the service is asked.
         if (!heard) continue;
         listed();
@@ -396,9 +404,14 @@ export function createChatEngine(options: EngineOptions) {
       save(state().selectedId);
     },
 
-    /** Deletes the user's computer with all its files. Rejects when that could not be done. */
-    async removeComputer() {
-      await records.removeComputer().finally(() => publish({ ...state(), computer: records.computer() }));
+    /** Deletes the user's computer with all its files. Tells whether the service has done it: else it waits here for a connection. Rejects when that could not be done. */
+    async removeComputer(): Promise<boolean> {
+      try {
+        return await records.removeComputer();
+      } finally {
+        publish({ ...state(), computer: records.computer() });
+        await lookAtComputer();
+      }
     },
 
     /** A file that a model gave in the open chat. */

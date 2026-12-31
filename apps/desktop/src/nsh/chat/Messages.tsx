@@ -1,6 +1,6 @@
 import { type ClipboardItem, computed, effect, type InputRef, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -66,7 +66,7 @@ function Action(props: { ref?: (button: ViewRef) => void; label: string; icon: I
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
   return (
     <ActionMenu label={props.label} sections={props.sections}
-      class="size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      class={`size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}>
       <Icon source={props.icon} />
     </ActionMenu>
   );
@@ -424,7 +424,7 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control)">
+        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>

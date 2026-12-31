@@ -1,7 +1,7 @@
 import { announce, cleanup, keyboardFrame, platform, Scroll, signal, Storage, Text, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { DictationBar } from "./DictationBar";
@@ -193,7 +193,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} onDone={refocus} />
         <Queue store={store} />
       </If>
-      <View ref={(view: ViewRef) => box.set(view)} class="gap-1 rounded-(--radius-composer) border border-input bg-card" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
+      {/* Its empty places belong to the field. */}
+      <View ref={(view: ViewRef) => box.set(view)} onPress={() => input?.focus()} focusable={false} accessible={false} class="cursor-text gap-1 rounded-(--radius-composer) border border-input bg-card" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
@@ -201,7 +202,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </View>
         </If>
         <If when={!cramped() && attachments().length + reading().length}>
-          <Scroll horizontal fadingEdgeLength={24} keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
+          <Scroll horizontal fadingEdgeLength={24} keyboardShouldPersistTaps="handled" class="shrink-0 cursor-default" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
                 <View ref={(view: ViewRef) => showAdded(item().id, view)}>
@@ -241,9 +242,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         </Each>
         <If when={!store.dictation.state()} else={<DictationBar dictation={store.dictation} />}>
         <If when={!cramped()}>
-        <View class="flex-row items-center gap-1">
+        <View class="cursor-default flex-row items-center gap-1">
           <If when={!props.editing}>
-            <ActionMenu placement="top" label={t("composer.attach")} class="size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+            <ActionMenu placement="top" label={t("composer.attach")} class={`size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
               sections={[{ actions: [
                 ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addAttachments(store, () => takeOne(store.takePhoto!)) }] : []),
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
@@ -256,7 +257,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </If>
           <If when={searches() && !props.editing}>
             <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }}
-              class="h-(--height-composer) min-w-(--height-composer) pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) bg-success/10 px-2.5 hover:bg-success/20">
+              class="h-(--height-composer) min-w-(--height-composer) pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) bg-success/10 px-2.5 hover:bg-success/20 active:bg-success/30">
               <Icon source={icons.globe} color={toneColor("success")} />
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
             </PressTarget>

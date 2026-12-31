@@ -1,6 +1,6 @@
 // What is remembered across chats, where the user reads and changes it.
 import { signal, Text, View } from "nsh";
-import { Button, Icon, icons, PressTarget, Sheet, TextArea } from "../ui";
+import { Button, Icon, icons, LIT_QUIET, PressTarget, Sheet, TextArea } from "../ui";
 import { MAX_MEMORIES, MAX_MEMORY } from "./engine/memory";
 import type { Memory } from "./engine/types";
 import { sentences, t } from "./i18n";
@@ -35,7 +35,7 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
 export function Remembered(props: { texts: readonly string[]; onOpen: () => void }) {
   return (
     <If when={props.texts.length}>
-      <PressTarget accessibilityLabel={sentences(t("memory.kept", { text: props.texts.join(" ") }), t("memory.open"))} onPress={props.onOpen} hitSlop={8} class="max-w-full flex-row items-start gap-1.5 self-start rounded-sm pb-2">
+      <PressTarget accessibilityLabel={sentences(t("memory.kept", { text: props.texts.join(" ") }), t("memory.open"))} onPress={props.onOpen} class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 py-1.5 ${LIT_QUIET}`}>
         <Icon source={icons.brain} size={14} muted />
         <Text class="min-w-0 shrink text-xs leading-4 text-muted-foreground">{t("memory.kept", { text: props.texts.join(" ") })}</Text>
       </PressTarget>

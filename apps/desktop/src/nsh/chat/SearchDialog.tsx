@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import { Command } from "nsh/base";
-import { Dialog, Icon, IconButton, icons } from "../ui";
+import { Dialog, Icon, IconButton, icons, LIT } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
 import type { Message } from "./engine/types";
 import { t } from "./i18n";
@@ -60,7 +60,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         // The field and the room around the dialog stay.
         listStyle={{ maxHeight: Math.min(384, windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
-        itemClass="min-h-10 justify-center rounded-(--radius-item) px-3 py-2 hover:bg-accent focus:bg-accent"
+        itemClass={`min-h-10 pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-2 ${LIT} focus:bg-accent`}
         renderItem={(entry) => {
           const result = results().find((current) => rowId(current) === entry.id);
           return (

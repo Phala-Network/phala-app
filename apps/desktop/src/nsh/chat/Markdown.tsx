@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
-import { ActionMenu, Button, Icon, icons } from "../ui";
+import { ActionMenu, Button, Icon, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { citeSources, displayMath } from "./engine/markdown";
@@ -160,7 +160,7 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   return (
     <View class="flex-row items-center justify-end" onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <If when={wide()}><Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("table.wide")}</Text></If>
-      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+      <ActionMenu align="end" label={t("table.options")} class={`size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
         sections={[{ actions: [
           { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },
           ...(props.saveFile ? [{ label: t("table.save"), icon: icons.download, symbol: "square.and.arrow.down", onSelect: () => void save(props.saveFile!) }]

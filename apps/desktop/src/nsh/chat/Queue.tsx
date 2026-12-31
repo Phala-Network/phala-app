@@ -1,5 +1,5 @@
 import { announce, Scroll, Text, View } from "nsh";
-import { type ActionSection, ActionMenu, Button, Icon, icons } from "../ui";
+import { type ActionSection, ActionMenu, Button, Icon, icons, LIT_QUIET } from "../ui";
 import type { Queued } from "./engine/drafts";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
@@ -49,7 +49,7 @@ function Row(props: { store: ChatStore; item: Queued; index: number; count: numb
       <If when={props.item.attachments.length}><Icon source={icons.paperclip} size={14} muted /></If>
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{text().replace(/\s+/g, " ")}</Text>
       <ActionMenu placement="top" align="end" label={t("queue.options", { text: text() })} sections={actions()}
-        class="size-(--height-icon) pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        class={`size-(--height-icon) pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}>
         <Icon source={icons.ellipsis} />
       </ActionMenu>
     </View>

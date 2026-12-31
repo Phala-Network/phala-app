@@ -58,6 +58,7 @@ async function alone(task) {
 async function openCodeSheet(page, user) {
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
   await page.getByRole("button", { name: "Save your recovery code" }).click();
 }
 
@@ -953,6 +954,7 @@ test("who lost the only passkey makes a new code on a device that is still open"
   await declinePasskey(page);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
   await expect(page.getByRole("group", { name: "Settings" }).getByText("Saved", { exact: true })).toBeVisible();
   await expect(page.getByText("Not saved yet")).toHaveCount(0);
 

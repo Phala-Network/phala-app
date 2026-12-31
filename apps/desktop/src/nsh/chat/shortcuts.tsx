@@ -1,4 +1,4 @@
-// Keyboard shortcuts. The keys are those of ChatGPT, so nobody learns new ones.
+// Keyboard shortcuts.
 import { cleanup, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { MenuItem } from "nsh/desktop";
 import { Sheet } from "../ui";

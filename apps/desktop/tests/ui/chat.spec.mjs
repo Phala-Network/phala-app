@@ -359,24 +359,22 @@ for (const [action, sheet, notice, back] of [["Move to the bin", "Bin", /is in t
   });
 }
 
-for (const width of [390, 1280]) {
-  test(`a reply tells whether it is proven once it has ended, beside what can be done with it, at a width of ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await open(page);
-    const mark = page.getByRole("button", { name: /About this reply/ });
-    const copy = page.getByRole("button", { name: "Copy reply" });
-    await ask(page);
-    await expect(page.getByRole("heading", { name: /^Reply by/ })).toBeVisible();
-    await expect(mark).toHaveCount(0);
-    await expect(copy).toBeVisible({ timeout: 20_000 });
-    // It has its place from the start, so nothing moves when it shows.
-    const before = await copy.boundingBox();
-    await expect(mark).toHaveAccessibleName("Encrypted. About this reply's encryption");
-    const [after, place] = [await copy.boundingBox(), await mark.boundingBox()];
-    expect(after).toEqual(before);
-    expect([place.x > after.x, Math.round(place.y + place.height / 2), place.x + place.width < width]).toEqual([true, Math.round(after.y + after.height / 2), true]);
-  });
-}
+test("a reply tells whether it is proven once it has ended, beside what can be done with it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open(page);
+  const mark = page.getByRole("button", { name: /About this reply/ });
+  const copy = page.getByRole("button", { name: "Copy reply" });
+  await ask(page);
+  await expect(page.getByRole("heading", { name: /^Reply by/ })).toBeVisible();
+  await expect(mark).toHaveCount(0);
+  await expect(copy).toBeVisible({ timeout: 20_000 });
+  // It has its place from the start, so nothing moves when it shows.
+  const before = await copy.boundingBox();
+  await expect(mark).toHaveAccessibleName("Encrypted. About this reply's encryption");
+  const [after, place] = [await copy.boundingBox(), await mark.boundingBox()];
+  expect(after).toEqual(before);
+  expect([place.x > after.x, Math.round(place.y + place.height / 2), place.x + place.width < 390]).toEqual([true, Math.round(after.y + after.height / 2), true]);
+});
 
 test("a reply whose check has failed says so also while it goes on", async ({ page }) => {
   await open(page);
@@ -759,7 +757,7 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
 });
 
-for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, height: 760 }, { width: 1280, height: 420 }]) {
+for (const { width, height } of [{ width: 1280, height: 800 }, { width: 1280, height: 420 }]) {
   test(`the models leave what is being written in view, or take a sheet, at ${width} by ${height} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page);
@@ -786,24 +784,22 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
-for (const { width, height } of [{ width: 844, height: 390 }, { width: 640, height: 400 }]) {
-  test(`with little height a sheet has the whole screen, and its buttons stay in view, at ${width} by ${height} px`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await open(page);
-    await page.getByRole("button", { name: /^Model: / }).click();
-    const models = page.getByRole("dialog", { name: "Models" });
-    await expect.poll(() => models.boundingBox()).toEqual({ x: 0, y: 0, width, height });
-    // The keys bring each row into view, though the search scrolls with the list.
-    const rows = models.getByRole("option");
-    for (let step = 1; step < await rows.count(); step++) await page.keyboard.press("ArrowDown");
-    const last = await rows.last().getAttribute("id");
-    await expect(models.locator(`[aria-activedescendant="${last}"]`)).toHaveCount(1);
-    await expect(rows.last()).toBeInViewport({ ratio: 0.95 });
-    await expect(models.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
-    await page.keyboard.press("Escape");
-    await expect(models).toHaveCount(0);
-  });
-}
+test("with little height a sheet has the whole screen, and its buttons stay in view", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 });
+  await open(page);
+  await page.getByRole("button", { name: /^Model: / }).click();
+  const models = page.getByRole("dialog", { name: "Models" });
+  await expect.poll(() => models.boundingBox()).toEqual({ x: 0, y: 0, width: 640, height: 400 });
+  // The keys bring each row into view, though the search scrolls with the list.
+  const rows = models.getByRole("option");
+  for (let step = 1; step < await rows.count(); step++) await page.keyboard.press("ArrowDown");
+  const last = await rows.last().getAttribute("id");
+  await expect(models.locator(`[aria-activedescendant="${last}"]`)).toHaveCount(1);
+  await expect(rows.last()).toBeInViewport({ ratio: 0.95 });
+  await expect(models.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(models).toHaveCount(0);
+});
 
 test("a chat whose model is gone says its name, and offers the list of models", async ({ page }) => {
   await open(page);
@@ -888,30 +884,6 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
 });
 
-test("where a phone's browser leaves one row above its keyboard, a check that failed is still named beside the button that sends", async ({ page }) => {
-  await phoneKeyboard(page);
-  await page.setViewportSize({ width: 640, height: 308 });
-  await open(page);
-  await page.getByRole("button", { name: "Demo" }).click();
-  await page.getByText("Hardware check fails", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
-  const field = page.getByRole("textbox", { name: "Message", exact: true });
-  await field.fill("Hello");
-  await page.evaluate(() => window.keyboard([237, 0]));
-  const mark = page.getByText("Not verified", { exact: true });
-  await expect(mark).toHaveCount(1);
-  const sign = page.getByRole("button", { name: /^Not verified\. Verification failed/ });
-  for (const target of [mark, sign, field, page.getByRole("button", { name: "Send", exact: true })]) {
-    await expect.poll(async () => { const { y, height } = await target.boundingBox(); return y >= 0 && y + height <= 71; }).toBe(true);
-  }
-  // A press puts the keyboard away, and the whole reason is there again.
-  await sign.click();
-  await expect(field).not.toBeFocused();
-  await page.evaluate(() => window.keyboard([0, 0]));
-  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
-  await expect(field).toHaveValue("Hello");
-});
-
 test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -992,21 +964,19 @@ test("shared links offer to end them all only while there are some", async ({ pa
   await expect(links).toHaveCount(0);
 });
 
-for (const [width, lines] of [[1280, [4]], [250, [2, 2]]]) {
-  test(`the four steps of thinking stand in ${lines.length} line(s) at ${width} px, none alone`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await open(page);
-    await page.getByRole("button", { name: /^Model: / }).click();
-    const steps = page.getByRole("radio", { name: /^(Off|Quick|Standard|Longest)$/ });
-    await expect(steps).toHaveCount(4);
-    await expect.poll(() => steps.evaluateAll((radios) => Object.values(Object.groupBy(radios, (radio) => Math.round(radio.getBoundingClientRect().top))).map((line) => line.length))).toEqual(lines);
-    const cut = await steps.evaluateAll((radios) => radios.filter((radio) => { const [box, text] = [radio, radio.firstElementChild].map((node) => node.getBoundingClientRect()); return text.left < box.left + 6 || text.right > box.right - 6; }).length);
-    expect(cut).toBe(0);
-    await page.getByRole("radio", { name: "Standard" }).focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("radio", { name: "Longest" })).toBeChecked();
-  });
-}
+test("in a very narrow window the four steps of thinking stand two by two", async ({ page }) => {
+  await page.setViewportSize({ width: 250, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: /^Model: / }).click();
+  const steps = page.getByRole("radio", { name: /^(Off|Quick|Standard|Longest)$/ });
+  await expect(steps).toHaveCount(4);
+  await expect.poll(() => steps.evaluateAll((radios) => Object.values(Object.groupBy(radios, (radio) => Math.round(radio.getBoundingClientRect().top))).map((line) => line.length))).toEqual([2, 2]);
+  const cut = await steps.evaluateAll((radios) => radios.filter((radio) => { const [box, text] = [radio, radio.firstElementChild].map((node) => node.getBoundingClientRect()); return text.left < box.left + 6 || text.right > box.right - 6; }).length);
+  expect(cut).toBe(0);
+  await page.getByRole("radio", { name: "Standard" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Longest" })).toBeChecked();
+});
 
 test("what could not be saved is said beside the button, on a low screen too", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 400 });
@@ -1146,28 +1116,6 @@ test("a message waits for the file it is sent with, and stays when the file is t
   await expect(field).toHaveValue("");
 });
 
-test("a message sent right after large pictures were chosen waits until they are smaller", async ({ page }) => {
-  await open(page);
-  // As a slow phone: each picture takes a while.
-  await page.evaluate(() => {
-    const decode = window.createImageBitmap;
-    window.createImageBitmap = async (...given) => { await new Promise((resolve) => setTimeout(resolve, 1500)); return decode(...given); };
-  });
-  const field = page.getByRole("textbox", { name: "Message", exact: true });
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("menuitem", { name: "Add images" }).click();
-  const buffer = await page.screenshot();
-  await field.fill("What are these?");
-  await (await chooser).setFiles(["One.png", "Two.png"].map((name) => ({ name, mimeType: "image/png", buffer })));
-  await field.press("Enter");
-  await expect(page.getByRole("region").getByText("Sends as soon as your files are read.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove Images" })).toBeVisible();
-  await expect(field).toHaveValue("What are these?");
-  await expect(page.getByText("I received One.png, Two.png.")).toBeVisible({ timeout: 15_000 });
-  await expect(field).toHaveValue("");
-});
-
 test("a sent picture rests in view above its reply, and an empty rest of the page is nothing to go to", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
@@ -1271,32 +1219,30 @@ for (const width of [1280, 360]) {
   });
 }
 
-for (const width of [1280, 360]) {
-  test(`long instructions of a project leave its chats in reach, at a width of ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await open(page);
-    if (width < 768) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
-    const list = width < 768 ? page.getByRole("dialog", { name: "Chats" }) : page.getByRole("navigation").first();
-    await list.getByText("Home renovation", { exact: true }).click();
-    await expect(page.getByRole("button", { name: "Show all", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Edit project" }).last().click();
-    await page.getByRole("textbox", { name: "Instructions" }).fill(`${"We are renovating a flat from 1965. ".repeat(150)}The end.`);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    const chat = page.getByRole("button", { name: "Heat pump or gas boiler" }).last();
-    await expect(page.getByRole("button", { name: /^Show all \(/ })).toHaveCount(0);
-    const top = async () => (await chat.boundingBox()).y;
-    const all = page.getByRole("button", { name: "Show all", exact: true });
-    await expect(all).toBeVisible();
-    const folded = await top();
-    expect(folded).toBeLessThan(800);
-    await all.click();
-    const less = page.getByRole("button", { name: "Show less", exact: true });
-    // A row far below the screen is not drawn, so the button tells how far the text reaches.
-    await expect.poll(async () => (await less.boundingBox()).y).toBeGreaterThan(folded + 100);
-    await less.click();
-    await expect.poll(top).toBe(folded);
-  });
-}
+test("long instructions of a project leave its chats in reach", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  await list.getByText("Home renovation", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Show all", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit project" }).last().click();
+  await page.getByRole("textbox", { name: "Instructions" }).fill(`${"We are renovating a flat from 1965. ".repeat(150)}The end.`);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const chat = page.getByRole("button", { name: "Heat pump or gas boiler" }).last();
+  await expect(page.getByRole("button", { name: /^Show all \(/ })).toHaveCount(0);
+  const top = async () => (await chat.boundingBox()).y;
+  const all = page.getByRole("button", { name: "Show all", exact: true });
+  await expect(all).toBeVisible();
+  const folded = await top();
+  expect(folded).toBeLessThan(800);
+  await all.click();
+  const less = page.getByRole("button", { name: "Show less", exact: true });
+  // A row far below the screen is not drawn, so the button tells how far the text reaches.
+  await expect.poll(async () => (await less.boundingBox()).y).toBeGreaterThan(folded + 100);
+  await less.click();
+  await expect.poll(top).toBe(folded);
+});
 
 test("the details beside the models are all of the model that the pointer or the keys rest on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

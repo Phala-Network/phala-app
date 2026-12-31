@@ -734,6 +734,59 @@ test("a project's file reaches the model, and is there again after a reload and 
   await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
 });
 
+test("an entry of the memory list reaches the model until it is deleted, on every device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const openList = async (on) => {
+    await on.getByRole("button", { name: /^Account: / }).click();
+    await on.getByRole("menuitem", { name: "Settings" }).click();
+    await on.getByRole("tab", { name: "Chat", exact: true }).click();
+  };
+  const openEntries = (on) => on.getByRole("button", { name: "Open: What is remembered" }).click();
+  const close = async (on) => {
+    await on.getByRole("button", { name: "Done", exact: true }).click();
+    await on.keyboard.press("Escape");
+    await expect(on.getByRole("dialog")).toHaveCount(0);
+  };
+  const entry = (on) => on.getByRole("button", { name: "Delete: The code word is lantern." });
+
+  await openList(page);
+  await page.getByRole("switch", { name: "Remember things across chats" }).click();
+  await openEntries(page);
+  await page.getByRole("textbox", { name: "Add to the list" }).fill("The code word is lantern.");
+  await page.getByRole("button", { name: "Add", exact: true }).last().click();
+  await expect(entry(page)).toBeVisible();
+  await close(page);
+  await send(page, "First");
+  await expect(page.getByText("You said: First I know the word lantern", { exact: true })).toBeVisible();
+
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await openList(other);
+  await openEntries(other);
+  await expect(entry(other)).toBeVisible();
+  await close(other);
+  await send(other, "Second");
+  await expect(other.getByText("You said: Second I know the word lantern", { exact: true })).toBeVisible();
+
+  await openList(page);
+  await openEntries(page);
+  await entry(page).click();
+  await expect(entry(page)).toHaveCount(0);
+  await close(page);
+  await send(page, "Third");
+  await expect(page.getByText("You said: Third", { exact: true })).toBeVisible();
+
+  await openList(other);
+  await openEntries(other);
+  await expect(entry(other)).toHaveCount(0);
+  await expect(other.getByText("Nothing yet.").last()).toBeVisible();
+  await close(other);
+  await send(other, "Fourth");
+  await expect(other.getByText("You said: Fourth", { exact: true })).toBeVisible();
+});
+
 test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Curious");

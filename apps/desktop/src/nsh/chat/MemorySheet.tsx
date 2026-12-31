@@ -1,5 +1,5 @@
 // What is remembered across chats, where the user reads and changes it.
-import { type InputRef, platform, signal, Text, View } from "nsh";
+import { effect, type InputRef, platform, signal, Text, untracked, View } from "nsh";
 import { Button, createRows, Field, Icon, IconButton, icons, LIT_QUIET, Muted, PressTarget, Sheet, TextArea } from "../ui";
 import { labels } from "../ui/labels";
 import { notify } from "../ui/Notifications";
@@ -39,20 +39,29 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
     const text = inOneLine(edited());
     if (!text || isKnown(text, id)) return;
     if (text === before) return end(id);
-    // The service merges lists of things that only come and go, so a changed one is a new one.
+    // The service merges lists of things that only come and go, so a changed one is a new one, and new ones are last.
     const next = made(text);
     end(next.id);
-    change(memories().map((memory) => memory.id === id ? next : memory));
+    change([...memories().filter((memory) => memory.id !== id), next]);
   };
   const remove = (memory: Memory) => {
-    const at = memories().indexOf(memory);
     if (memories().length > 1) rows.hold(memory.id);
     else if (platform.desktop) field?.focus();
     change(memories().filter(({ id }) => id !== memory.id));
     notify(t("memory.deleted", { text: memory.text }), "success", { label: t("common.undo"), onPress: () => {
-      if (!isKnown(memory.text)) change([...memories().slice(0, at), memory, ...memories().slice(at)]);
+      if (isFull()) notify(t("memory.full", { count: MAX_MEMORIES }), "danger");
+      else if (!isKnown(memory.text)) change([...memories(), memory]);
     } });
   };
+  // A reply or another device may take the entry away that is being changed.
+  effect(() => {
+    if (!editing() || memories().some(({ id }) => id === editing())) return;
+    untracked(() => {
+      editing.set(undefined);
+      if (!added()) added.set(edited());
+      notify(t("memory.gone"), "neutral");
+    });
+  });
   /** Keeps what is written but not added or saved yet, too. */
   const done = () => {
     const memory = memories().find(({ id }) => id === editing());

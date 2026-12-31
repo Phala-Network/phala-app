@@ -1178,7 +1178,7 @@ test("what is remembered is a list: entries are added, changed, deleted and brou
   await expect(entry).toBeFocused();
   await entry.fill("Has two dogs.");
   await sheet.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(entries).toEqual(["Lives in Lisbon.", "Has two dogs."]);
+  await expect.poll(entries).toEqual(["Has two dogs.", "Lives in Lisbon."]);
   await expect(sheet.getByRole("button", { name: "Edit: Has two dogs." })).toBeFocused();
 
   await sheet.getByRole("button", { name: "Delete: Lives in Lisbon." }).click();

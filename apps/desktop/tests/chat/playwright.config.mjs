@@ -19,6 +19,8 @@ export default defineConfig({
   }).map(([browserName, launchOptions]) => ({ name: browserName, use: { browserName, launchOptions } })),
   outputDir: "../../.nsh/run/results",
   // What `nsh package` made. Passkeys need a name: an address is no site for them.
-  webServer: { command: "node tests/chat/serve.mjs .nsh/run/web/Phala 8123", cwd: "../..", url: "http://localhost:8123" },
+  webServer: [{ command: "node tests/chat/serve.mjs .nsh/run/web/Phala 8123", cwd: "../..", url: "http://localhost:8123" },
+    // The page for shared chats, unless the run is without it.
+    ...(machine ? [] : [{ command: "node tests/chat/serve.mjs .nsh/run/share/site 8124", cwd: "../..", url: "http://localhost:8124" }])],
   use: { actionTimeout: patience, baseURL: "http://localhost:8123", reducedMotion: "reduce", viewport: { width: 1200, height: 850 }, trace: "retain-on-failure" },
 });

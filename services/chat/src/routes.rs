@@ -23,6 +23,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::Stream;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -40,9 +41,10 @@ use crate::reply::{EndState, RunEvent, Step};
 use crate::request::ChatKeyIn;
 use crate::runs::{self, Started};
 use crate::search::PROVIDER;
+use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
-    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewVault,
-    RECORD_LIMIT, Run, Vault, Writer,
+    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewShare,
+    NewVault, RECORD_LIMIT, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::{App, now_ms};
@@ -88,6 +90,13 @@ pub fn router(app: App) -> Router {
                 .get(read_blob)
                 .delete(delete_blob),
         )
+        .route("/v1/shares", get(shares).delete(end_shares))
+        .route(
+            "/v1/shares/{share}",
+            put(create_share)
+                .layer(DefaultBodyLimit::max(SHARE_LIMIT))
+                .delete(end_share),
+        )
         .route("/v1/runs", get(active_runs))
         .route(
             "/v1/runs/{run}",
@@ -107,7 +116,7 @@ pub fn router(app: App) -> Router {
 
 /// The only line written about a request. The route is the pattern, not the
 /// path, so no id is in it.
-async fn log(request: Request, next: Next) -> Response {
+pub async fn log(request: Request, next: Next) -> Response {
     let method = method_name(request.method());
     let route = request.extensions().get::<MatchedPath>().cloned();
     let began = Instant::now();
@@ -335,7 +344,10 @@ async fn vaults(
     } = &caller.sign_in;
     let requests = &app.database.requests;
     let (vaults, more) = store::vaults(requests, issuer, subject, query.after).await?;
-    Ok(Json(json!({ "vaults": vaults, "more": more })))
+    let sharing = app.share_page.is_some();
+    Ok(Json(
+        json!({ "vaults": vaults, "more": more, "sharing": sharing }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -420,6 +432,9 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
             "maxBytes": RECORDING_LIMIT,
             "maxSeconds": RECORDING_SECONDS,
         });
+    }
+    if let Some(page) = &app.share_page {
+        features["shares"] = shares::feature(page);
     }
     Json(features)
 }
@@ -626,6 +641,8 @@ async fn bin_chat(
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     let chat = writer.bin_chat(chat).await?;
     writer.commit().await?;
+    // Its links are over.
+    store::remove_deleted(&app.database.requests, member.vault.id).await?;
     Ok(Json(chat))
 }
 
@@ -739,6 +756,67 @@ async fn delete_blob(
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer.delete_blob(chat, blob).await?;
     writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn shares(State(app): State<App>, member: Member) -> Result<Json<Value>> {
+    let shares = store::shares(&app.database.requests, member.vault.id).await?;
+    Ok(Json(json!({ "shares": shares })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewShareQuery {
+    chat: Uuid,
+    #[serde(with = "hex::serde")]
+    sealed_link: Vec<u8>,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+    read_to: i64,
+}
+
+async fn create_share(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+    Asked(query): Asked<NewShareQuery>,
+    Content(ciphertext): Content,
+) -> Result<StatusCode> {
+    if app.share_page.is_none() {
+        return Err(ErrorKind::NotFound.into());
+    }
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let new = NewShare {
+        id,
+        chat: query.chat,
+        sealed_link: &query.sealed_link,
+        expires_at: query.expires_at,
+        read_to: query.read_to,
+        ciphertext: &ciphertext,
+    };
+    writer.create_share(new).await?;
+    writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn end_share(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+) -> Result<StatusCode> {
+    end(&app, &member, Some(id)).await
+}
+
+async fn end_shares(State(app): State<App>, member: Member) -> Result<StatusCode> {
+    end(&app, &member, None).await
+}
+
+async fn end(app: &App, member: &Member, id: Option<Uuid>) -> Result<StatusCode> {
+    let requests = &app.database.requests;
+    let mut writer = Writer::begin(requests, member.vault.id).await?;
+    writer.end_shares(id).await?;
+    writer.commit().await?;
+    store::remove_deleted(requests, member.vault.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

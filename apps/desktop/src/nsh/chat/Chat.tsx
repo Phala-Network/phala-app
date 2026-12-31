@@ -38,9 +38,9 @@ interface Shown {
 }
 
 function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vaultStore: VaultStore; session: ChatSession; model: string }) {
-  const { vault, transport, storage } = props.session;
+  const { vault, transport, storage, shares } = props.session;
   const store = createChatStore({
-    account: vault, transport, storage, device: Storage, selected: lastSelected(),
+    account: vault, transport, storage, shares, device: Storage, selected: lastSelected(),
     host: { ...props.setup.host, openDevice: (vault) => props.setup.device.openDrafts(props.account.id, vault) },
     model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
   });

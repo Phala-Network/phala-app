@@ -47,6 +47,11 @@ docker run --rm --init --cpus 4 --user "$(id -u):$(id -g)" -e HOME=/tmp "${mount
   node --test chat-web/release-list.test.mjs
   node scripts/stage-chat.mjs --service .nsh/run/web.json
   (cd .nsh/chat && nsh check . && nsh package . --target web --out ../run/web)
+  node scripts/stage-share.mjs .nsh/run/share.json
+  (cd .nsh/share && nsh check . && nsh package . --target web --out ../run/share)
+  rm -rf .nsh/run/share/site
+  mv .nsh/run/share/Shared* .nsh/run/share/site
+  cp .nsh/share/_headers .nsh/run/share/site/
   cp -r .nsh/run/list .nsh/run/web/Phala/list
   cp .nsh/chat/_headers .nsh/run/web/Phala/
   npx playwright test --config tests/chat/playwright.config.mjs ${1:+--grep \"$1\"}

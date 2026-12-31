@@ -28,14 +28,28 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
 **Before the first restore** the clients in use must know `vaultDeleted` and `whole` ([openapi.yaml](../openapi.yaml)). Release them first.
 
 1. Stop all instances. Nothing may write to the old database, or read the new one yet: the upkeep of an instance begins as soon as it starts, and deletes what is due.
-2. Restore, then run the script once on the restored database:
+2. Restore, then run the script once on the restored database. Take it from the release that ran at that moment, as it fits that database:
 
    ```sh
    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f after-restore.sql
    ```
 
-   It makes every client read everything again, counts every vault as used today, withdraws the wishes to delete one without its key, and lets no chat go in the next 7 days by its date or from the bin.
-3. Start the instances.
+   It makes every client read everything again, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat.
+3. If the old database can still be read, take over the ids of the links made since, so that no address is ever used again:
+
+   ```sh
+   set -o pipefail
+   psql "$OLD_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'copy share_ids to stdout' |
+     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+       -c 'create temp table old_ids (id uuid)' \
+       -c 'copy old_ids from stdin' \
+       -c 'insert into share_ids select id from old_ids on conflict do nothing'
+   ```
+
+   If it cannot, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
+
+   A database from before migration 0002 has no table for the ids. Keep them, and take them over when a release with links has run its migrations, before it serves anybody.
+4. Start the instances.
 
 What people see afterwards:
 
@@ -47,6 +61,7 @@ What people see afterwards:
 | A vault made after it | Not listed, and `locked`. Its devices keep key and copy and show it as locked. It does not come back |
 | A key replaced after it | The old key, codes and passkeys open the vault again, the new ones do not. Devices with the new key are `locked` and keep it |
 | A vault deleted after it | It opens only with its passkey or recovery code: its devices were told, and dropped the key |
+| Links to copies of chats | All ended, for good. People share again |
 | Replies under way at that moment | Marked as interrupted |
 
 A client that was in the middle of reading everything gets no answer while the instances are down. It then starts from its last cursor, without `whole`, and is told to read everything again. One that kept `whole` would miss what the restore changed in the part it had read.

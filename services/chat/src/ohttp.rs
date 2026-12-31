@@ -1,5 +1,6 @@
 //! The outside of the service. A network sees sealed requests to one address;
 //! path, credential and body are inside (`spec/ohttp-e2ee.md` of the gateway).
+//! Only the copies of shared chats are read in the open (`shares.rs`).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -29,7 +30,7 @@ use crate::allowances::{Budget, Room};
 use crate::error::{Error, ErrorKind};
 use crate::proof::Proof;
 use crate::routes::REQUEST_LIMIT;
-use crate::{App, now, routes};
+use crate::{App, now, routes, shares};
 
 /// Adds the chunks' framing, the encapsulated key and the inner header section.
 const SEALED_LIMIT: usize = REQUEST_LIMIT + REQUEST_LIMIT / 16 + 64 * 1024;
@@ -83,8 +84,9 @@ pub fn router(
         opening: Semaphore::new(OPENED_AT_ONCE),
         instances,
         app: app.clone(),
-        api: routes::router(app).merge(attested.clone()),
+        api: routes::router(app.clone()).merge(attested.clone()),
     };
+    let shared = app.share_page.clone().map(|page| shares::router(app, page));
     Router::new()
         .route(OHTTP_GATEWAY_PATH, get(key_list).post(sealed_request))
         .route("/v1/instances", get(instance_list))
@@ -97,6 +99,7 @@ pub fn router(
                 .allow_headers([header::CONTENT_TYPE, INCREMENTAL])
                 .max_age(Duration::from_secs(24 * 60 * 60)),
         )
+        .merge(shared.unwrap_or_default())
 }
 
 async fn key_list(State(outside): State<Arc<Outside>>) -> Response {

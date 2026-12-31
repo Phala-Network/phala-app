@@ -11,6 +11,7 @@ import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
 import { copyOnly, createService, inVault, shutOut } from "./service/service";
+import { type Shares, vaultShares } from "./service/shares";
 import { serviceTransport } from "./service/transport";
 import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, type Vault } from "./service/vaults";
 
@@ -62,6 +63,7 @@ export interface ChatSession {
   vault: string;
   transport: ChatTransport;
   storage: ChatStorage;
+  shares?: Shares;
 }
 
 export type VaultState =
@@ -138,6 +140,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
   cleanup(() => { closed = true; });
 
   let vaults: readonly Vault[] = [];
+  let sharing: boolean | undefined;
   /** A key made here, until its chats exist. Another try takes the same, so that its passkey replaces the earlier one. */
   let making: { id: string; raw: Bytes; code?: string } | undefined;
   /** The open key, only while another way to it is offered. */
@@ -157,7 +160,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
   const show = (next: VaultState) => { if (!closed) state.set(next); };
   const setsOf = (current?: string) => vaults.map(({ id, createdOn, usedOn, deletesOn }): ChatSet =>
     ({ id, createdOn, usedOn, deletesOn: id === current ? undefined : deletesOn, current: id === current }));
-  const read = async () => { vaults = await listVaults(service); };
+  const read = async () => { ({ vaults, sharing } = await listVaults(service)); };
   /** The vault whose key the user agreed to lose here. */
   let givenUp: string | undefined;
   const showLocked = () => {
@@ -180,7 +183,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
     show({
       state: "open", vaults: setsOf(key.vault), canAddPasskey, codeMissing: lacksCode(key.vault),
       deletionStopped: vaults.some(({ id, deletesOn }) => id === key.vault && deletesOn) || undefined,
-      session: { vault: key.vault, storage, transport: serviceTransport({ service, inVault: inside, chats: storage, platform }) },
+      session: {
+        vault: key.vault, storage, transport: serviceTransport({ service, inVault: inside, chats: storage, platform }),
+        shares: vaultShares({ service: inside, vault: key.vault, cipher: platform.cipher, keyOf: storage.keyOf }),
+      },
     });
   };
   /** Opens the copy of the locked chats, to read. */
@@ -266,7 +272,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
       hasKey = Boolean(key);
       const listed = await listVaults(service);
       if (over()) return;
-      vaults = listed;
+      ({ vaults, sharing } = listed);
       const standing = key && await standingOf(service, key);
       if (over()) return;
       if (standing === "open") return open(key!);
@@ -361,6 +367,8 @@ export function createVaultStore({ account, name, address, platform, device, pas
       const current = state();
       return current.state === "locked" ? current.hasCopy : isReading();
     },
+    /** Whether the service offers links to copies of chats. Nothing until it has said so. */
+    sharing: () => sharing,
     wayBack(): WayBack {
       const current = state();
       const wraps = current.state === "open" ? vaults.find(({ id }) => id === current.session.vault)?.wraps : undefined;

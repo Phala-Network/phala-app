@@ -9,7 +9,7 @@ use subtle::ConstantTimeEq;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::{LOCK_PAUSE, LOCK_TIME, Writer, is_locked};
+use super::{LOCK_PAUSE, LOCK_TIME, Writer, is_locked, snapshot};
 use crate::access::AccessSecret;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -149,11 +149,8 @@ pub async fn vaults(
     subject: &str,
     after: Option<Uuid>,
 ) -> Result<(Vec<ListedVault>, bool)> {
-    let mut tx = pool.begin().await?;
     // So that the wraps are of the key version that is named with them.
-    sqlx::query("set transaction isolation level repeatable read, read only")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = snapshot(pool).await?;
     let mut vaults: Vec<ListedVault> = sqlx::query_as(
         "select id, to_char(created_at at time zone 'utc', 'YYYY-MM-DD') as created_on,
            to_char(used_on, 'YYYY-MM-DD') as used_on, key_version,

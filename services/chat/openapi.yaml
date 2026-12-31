@@ -492,7 +492,7 @@ paths:
         - {name: wait, in: query, description: Seconds to wait for a change when there is none., schema: {type: integer, minimum: 0, maximum: 50, default: 0}}
       responses:
         "200":
-          description: Changes in order. The client repeats the call while `more` is true.
+          description: Changes in order, as one consistent state that `cursor` belongs to. The client repeats the call while `more` is true.
           content:
             application/json:
               schema:

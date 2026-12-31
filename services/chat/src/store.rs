@@ -82,6 +82,13 @@ pub fn cost(bytes: usize) -> i64 {
     bytes.max(4096) as i64
 }
 
+/// For an answer that takes several queries: they all see the database at one moment.
+/// It keeps no writer waiting.
+async fn snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    pool.begin_with("begin isolation level repeatable read, read only")
+        .await
+}
+
 /// Removes what is kept for a time only.
 pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_runs(pool).await?;

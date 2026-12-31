@@ -1121,17 +1121,11 @@ impl ChatOnDevice {
     }
 
     pub async fn stored(&self, device: &Device, record: Uuid) -> Value {
-        let found = self.find(device, record).await;
-        found.expect("the record is stored")
-    }
-
-    /// A record that is saved again just now may be missing. The next answer has it.
-    pub async fn find(&self, device: &Device, record: Uuid) -> Option<Value> {
         let changes = device.changes(&format!("chat={}", self.id)).await;
         let records = changes["records"].as_array().unwrap();
         let id = record.to_string();
         let found = records.iter().find(|stored| stored["id"] == id.as_str());
-        found.cloned()
+        found.expect("the record is stored").clone()
     }
 }
 

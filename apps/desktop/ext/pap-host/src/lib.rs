@@ -102,10 +102,9 @@ impl PapHost {
         BACKGROUND.store(background, std::sync::atomic::Ordering::Relaxed);
         let alerts = std::mem::take(&mut *ALERTS.lock().map_err(|_| FAILED)?);
         if background {
-            for (title, body) in alerts {
-                let notification = nsh_core::notifications::Notification::new(title, title, body);
-                if !show_notification(notification).await {
-                    tracing::warn!(title, "Cannot submit desktop notification");
+            for alert in alerts {
+                if !show_notification(alert.notification()).await {
+                    tracing::warn!("Cannot submit desktop notification");
                 }
             }
         }
@@ -119,7 +118,7 @@ impl PapHost {
 const FAILED: &str = "The background operation could not complete.";
 const INVALID: &str = "Invalid desktop request.";
 static PREFERENCES: Mutex<Option<NotificationPreferences>> = Mutex::new(None);
-static ALERTS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
+static ALERTS: Mutex<Vec<alerts::Alert>> = Mutex::new(Vec::new());
 static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 static NOTICE: tokio::sync::Mutex<Option<oneshot::Receiver<Option<String>>>> =
@@ -287,11 +286,11 @@ async fn watch(host: Native) {
             }
             let background = BACKGROUND.load(std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut alerts) = ALERTS.lock() {
-                for (title, body) in
-                    observer.next(&state, background, config, std::time::Instant::now())
-                {
-                    alerts.retain(|(previous, _)| *previous != title);
-                    alerts.push((title, body));
+                for alert in observer.next(&state, background, config, std::time::Instant::now()) {
+                    alerts.retain(|previous| {
+                        std::mem::discriminant(previous) != std::mem::discriminant(&alert)
+                    });
+                    alerts.push(alert);
                 }
             }
         }
@@ -405,7 +404,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
         }
         "select_profile_backup" => {
             let dialog = OpenDialog::files()
-                .title("Import Profile Configurations")
+                .title(t!("app.files.importProfiles"))
                 .filter(FileFilter::new("JSON", ["json"]));
             let Some(path) = pick_paths(dialog)
                 .await
@@ -446,12 +445,12 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                 "export_profiles" | "export_diagnostics" => {
                     let (title, file) = if name == "export_profiles" {
                         (
-                            "Export Profiles (No Keys)",
+                            t!("app.files.exportProfiles"),
                             "private-ai-proxy-profiles.json",
                         )
                     } else {
                         (
-                            "Export Redacted Diagnostics",
+                            t!("app.files.exportDiagnostics"),
                             "private-ai-proxy-diagnostics.json",
                         )
                     };
@@ -589,7 +588,7 @@ async fn request_access() -> Result<Value, String> {
         .map_err(|_| "A folder request is already open")?;
     let selected = if agent_access::status() != agent_access::AgentAccessStatus::Authorized {
         let dialog = OpenDialog::folders()
-            .title("Choose Home Folder")
+            .title(t!("app.files.homeFolder"))
             .directory(agent_access::expected_home()?);
         let Some(folder) = pick_paths(dialog)
             .await

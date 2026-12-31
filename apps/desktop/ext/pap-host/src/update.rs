@@ -263,15 +263,15 @@ pub(super) async fn notify_ready() {
     let Some(saved) = pending.as_mut().filter(|saved| !saved.notified) else {
         return;
     };
-    let menu = if cfg!(target_os = "macos") {
-        "menu bar"
+    let body = if cfg!(target_os = "macos") {
+        t!("app.notify.updateMenuBarText", version = saved.version)
     } else {
-        "tray"
+        t!("app.notify.updateTrayText", version = saved.version)
     };
-    let body = format!("Version {} is ready to install. Choose Restart to Update in the {menu} menu or in Settings.", saved.version);
-    let title = "Update ready";
     if show_notification(nsh_core::notifications::Notification::new(
-        title, title, body,
+        "update",
+        t!("app.notify.update"),
+        body,
     ))
     .await
     {

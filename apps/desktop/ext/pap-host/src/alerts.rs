@@ -1,9 +1,12 @@
 use desktop_core::{
     agents::Agent,
+    brand::PRODUCT_NAME,
     config::NotificationPreferences,
     contracts::{AppState, VerificationStatus},
 };
+use nsh_core::{notifications::Notification, t};
 use std::time::{Duration, Instant};
+
 #[derive(Default)]
 pub struct Observer {
     faults: [bool; 2],
@@ -20,7 +23,7 @@ impl Observer {
         background: bool,
         config: NotificationPreferences,
         now: Instant,
-    ) -> Vec<(&'static str, String)> {
+    ) -> Vec<Alert> {
         let faults = [
             !state.reconnecting
                 && (state.status == VerificationStatus::Error || state.error.is_some()),
@@ -43,18 +46,6 @@ impl Observer {
             self.proof = Some((state.session_id.clone(), failed_proof));
         }
         let allowed = [config.gateway, config.local_api, config.verification];
-        // A stopped service is why its Local API is down: lead with it, as
-        // the window does.
-        let service_stopped = state.backend_connected == Some(false);
-        let titles = [
-            "Protection needs attention",
-            if service_stopped {
-                "Background service stopped"
-            } else {
-                "Local API unavailable"
-            },
-            "Response verification failed",
-        ];
         let mut result = Vec::new();
         for index in 0..3 {
             if background
@@ -65,45 +56,86 @@ impl Observer {
                     .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(60))
             {
                 self.last_alert[index] = Some(now);
-                result.push((titles[index], body(index, state)));
+                result.push(Alert::new(index, state));
             }
         }
         result
     }
 }
-fn body(category: usize, state: &AppState) -> String {
-    const MAX_CHARS: usize = 160;
-    match category {
-        0 => match state.error.as_deref().and_then(|error| error.lines().next()) {
-            Some(cause) if cause.chars().count() > MAX_CHARS => {
-                format!("{}…", cause.chars().take(MAX_CHARS - 1).collect::<String>())
-            }
-            Some(cause) => cause.to_owned(),
-            None => state.protection().title,
-        },
-        1 if state.backend_connected == Some(false) => format!(
-            "Agents cannot reach the Local API on port {} until it starts again. Open {} to start it.",
-            state.local_api.port,
-            desktop_core::brand::PRODUCT_NAME
-        ),
-        1 => format!(
-            "Agents cannot reach the Local API on port {}. Open Settings > Local API to review the listener.",
-            state.local_api.port
-        ),
-        _ => {
-            let agent = state
-                .activity
-                .iter()
-                .find(|activity| activity.verified == Some(false))
-                .and_then(|activity| Agent::from_id(activity.agent.as_deref()?).ok());
-            match agent {
-                Some(agent) => format!(
-                    "A response to {} failed receipt verification. Open Usage to see its receipt.",
-                    agent.name()
-                ),
-                None => "A response failed receipt verification. Open Usage to see its receipt.".into(),
-            }
+/// Why a notification is due. Its text is made when it shows, in the app's language.
+#[derive(Debug, PartialEq)]
+pub enum Alert {
+    Protection { cause: String },
+    ServiceStopped { port: u16 },
+    LocalApi { port: u16 },
+    Verification { agent: Option<&'static str> },
+}
+
+impl Alert {
+    fn new(category: usize, state: &AppState) -> Self {
+        let port = state.local_api.port;
+        match category {
+            0 => Self::Protection {
+                cause: cause(state),
+            },
+            // A stopped service is why its Local API is down: lead with it, as
+            // the window does.
+            1 if state.backend_connected == Some(false) => Self::ServiceStopped { port },
+            1 => Self::LocalApi { port },
+            _ => Self::Verification {
+                agent: state
+                    .activity
+                    .iter()
+                    .find(|activity| activity.verified == Some(false))
+                    .and_then(|activity| Agent::from_id(activity.agent.as_deref()?).ok())
+                    .map(Agent::name),
+            },
         }
+    }
+
+    pub fn notification(self) -> Notification {
+        let (id, title, body) = match self {
+            Self::Protection { cause } => ("protection", t!("app.notify.protection"), cause),
+            Self::ServiceStopped { port } => (
+                "service-stopped",
+                t!("app.service.Background service stopped"),
+                t!(
+                    "app.notify.serviceStoppedText",
+                    port = port,
+                    app = PRODUCT_NAME
+                ),
+            ),
+            Self::LocalApi { port } => (
+                "local-api",
+                t!("app.service.Local API unavailable"),
+                t!("app.notify.localApiText", port = port),
+            ),
+            Self::Verification { agent } => (
+                "verification",
+                t!("app.notify.verification"),
+                match agent {
+                    Some(agent) => t!("app.notify.verificationAgentText", agent = agent),
+                    None => t!("app.notify.verificationText"),
+                },
+            ),
+        };
+        Notification::new(id, title, body)
+    }
+}
+
+/// The service's own words, in one short line.
+fn cause(state: &AppState) -> String {
+    const MAX_CHARS: usize = 160;
+    match state
+        .error
+        .as_deref()
+        .and_then(|error| error.lines().next())
+    {
+        Some(cause) if cause.chars().count() > MAX_CHARS => {
+            format!("{}…", cause.chars().take(MAX_CHARS - 1).collect::<String>())
+        }
+        Some(cause) => cause.to_owned(),
+        None => state.protection().title,
     }
 }
 
@@ -162,10 +194,11 @@ mod tests {
             activity: vec![failed],
             ..AppState::default()
         };
-        let text = body(2, &state);
-        assert!(
-            text.contains("Codex") && !text.contains("private detail"),
-            "{text}"
+        assert_eq!(
+            Alert::new(2, &state),
+            Alert::Verification {
+                agent: Some("Codex")
+            }
         );
     }
 
@@ -175,7 +208,7 @@ mod tests {
             error: Some(format!("{}\nsecond line", "x".repeat(200))),
             ..AppState::default()
         };
-        let text = body(0, &state);
+        let text = cause(&state);
         assert_eq!(text.chars().count(), 160, "{text}");
         assert!(text.ends_with('…') && !text.contains("second line"));
     }
@@ -191,12 +224,35 @@ mod tests {
             NotificationPreferences::default(),
             Instant::now(),
         );
-        let (title, body) = alerts
-            .iter()
-            .find(|(title, _)| *title != "Protection needs attention")
-            .unwrap();
-        assert_eq!(*title, "Background service stopped");
-        assert!(!body.contains("Settings > Local API"), "{body}");
+        assert!(
+            matches!(alerts[1], Alert::ServiceStopped { .. }),
+            "{alerts:?}"
+        );
+    }
+
+    #[test]
+    fn every_text_made_here_is_in_the_app_s_locale_files() {
+        let locales = [
+            include_str!("../../../src/nsh/locales/en.json"),
+            include_str!("../../../src/nsh/locales/zh.json"),
+        ]
+        .map(|texts| serde_json::from_str::<serde_json::Value>(texts).unwrap());
+        let mut found = 0;
+        for source in [
+            include_str!("alerts.rs"),
+            include_str!("lib.rs"),
+            include_str!("update.rs"),
+        ] {
+            let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            for call in code.split("\"app.").skip(1) {
+                let key = call.split('"').next().unwrap();
+                found += 1;
+                for texts in &locales {
+                    assert!(texts[key].is_string(), "{key}");
+                }
+            }
+        }
+        assert!(found > 10, "{found}");
     }
 
     #[test]

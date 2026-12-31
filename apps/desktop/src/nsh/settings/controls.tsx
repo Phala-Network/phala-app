@@ -7,7 +7,7 @@ export { ask as confirm } from "../confirm";
 
 /** What a failure says to the user, after what could not be done. */
 export function failure(summary: string, error: unknown): string {
-  return `${summary}${t("language.sentenceSpace")}${errorText(error)}`;
+  return t("common.failure", { summary, reason: errorText(error) });
 }
 
 /**

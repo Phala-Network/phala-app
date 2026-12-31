@@ -8,6 +8,7 @@ export { AgentMark, BrandMark, ModelMark, providerMark } from "./Marks";
 export { Icon } from "./Icon";
 export { icons, type IconSource } from "./icons";
 export { applyPlatform, isMobileApp, isPhone } from "./platform";
+export { LeadText } from "./LeadText";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 export { createRows } from "./rows";
 export { Segmented, Select } from "./Selection";

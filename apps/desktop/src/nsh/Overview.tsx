@@ -1,7 +1,7 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
-import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
+import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, LeadText, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
@@ -321,9 +321,9 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
  */
 function GettingStarted(): JSX.Element {
   const steps = () => [
-    [t("overview.step.profile"), t("overview.step.profileText")],
-    [t("overview.step.start"), t("overview.step.startText")],
-    [t("overview.step.connect"), t("overview.step.connectText")],
+    { step: t("overview.step.profile"), text: t("overview.step.profileText") },
+    { step: t("overview.step.start"), text: t("overview.step.startText") },
+    { step: t("overview.step.connect"), text: t("overview.step.connectText") },
   ];
   return (
     <View class={`${SUMMARY_CARD} gap-2`}>
@@ -333,10 +333,7 @@ function GettingStarted(): JSX.Element {
           {(step, index) => (
             <View class="flex-row gap-1.5">
               <Text class="w-5 text-sm font-semibold text-muted-foreground">{`${index() + 1}.`}</Text>
-              <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-                <Text class="font-medium text-foreground">{`${t("overview.step.title", { step: step()[0] })}${t("language.sentenceSpace")}`}</Text>
-                {step()[1]}
-              </Text>
+              <LeadText class="text-sm" text={t("overview.step", step())} />
             </View>
           )}
         </Each>

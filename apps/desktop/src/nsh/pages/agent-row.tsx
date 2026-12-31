@@ -1,5 +1,5 @@
 import { signal, Text, View, windowSize, type JSX } from "nsh";
-import { AgentMark, Button, Icon, IconButton, icons, Sheet, StateLabel, Switch, PressTarget } from "../ui";
+import { AgentMark, Button, Icon, IconButton, icons, LeadText, Sheet, StateLabel, Switch, PressTarget } from "../ui";
 import type { AgentStatus } from "../../shared/contracts";
 import { agentsView, openWebsite, presence, requestAccess, setConnection } from "./agents";
 import { serviceText, t } from "../i18n";
@@ -96,10 +96,7 @@ export function AccessNotice(): JSX.Element {
     <If when={agentsView.access() !== "authorized"}>
       <View role="status" class="flex-row flex-wrap items-center justify-between gap-3 rounded-(--radius-notice) border border-border bg-muted/35 px-3.5 py-2.5">
         <Icon source={icons.folderLock} muted />
-        <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-          <Text class="font-medium text-foreground">{t("agentRow.accessTitle")}{t("language.sentenceSpace")}</Text>
-          {t("agentRow.accessText")}
-        </Text>
+        <LeadText class="text-xs" text={t("agentRow.access", { text: t("agentRow.accessText") })} />
         <Button
           loading={agentsView.authorizing()}
           label={agentsView.authorizing() ? t("common.waiting") : again() ? t("common.reenable") : t("common.enable")}

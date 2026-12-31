@@ -1,7 +1,7 @@
 import { AGENTS, type RequestActivity, type Tone } from "../../shared/contracts";
 
 import { formatCompact, formatCount } from "../../shared/lib/intl";
-import { t } from "../i18n";
+import { countText, t } from "../i18n";
 export { currency, formatCalendarDate, formatCompact, formatCount, formatDay, formatMoney, formatTimestamp } from "../../shared/lib/intl";
 
 export function formatTokens(tokens: number): string {
@@ -61,7 +61,7 @@ export function hasMediaUsage(item: UsageFigures): boolean {
 /** Billed images and audio, then tokens, each as a figure and its unit. */
 export function usageParts(item: UsageFigures): { value: string; unit: string }[] {
   const parts: { value: string; unit: string }[] = [];
-  if (item.imageCount) parts.push({ value: formatCount(item.imageCount), unit: item.imageCount === 1 ? t("unit.image") : t("unit.images") });
+  if (item.imageCount) parts.push({ value: formatCount(item.imageCount), unit: countText("unit.image", item.imageCount) });
   if (item.audioSeconds) parts.push({ value: formatAudioDuration(item.audioSeconds), unit: t("unit.audio") });
   if (item.speechCharacters) parts.push({ value: formatCount(item.speechCharacters), unit: t("unit.characters") });
   const tokens = usageTokens(item);
@@ -72,5 +72,5 @@ export function usageParts(item: UsageFigures): { value: string; unit: string }[
 /** The billed media of a summary, such as "2 images · 1m 05s audio". */
 export function formatMediaUsage(summary: Pick<UsageFigures, "imageCount" | "audioSeconds" | "speechCharacters">): string {
   return usageParts({ imageCount: summary.imageCount, audioSeconds: summary.audioSeconds, speechCharacters: summary.speechCharacters })
-    .map((part) => `${part.value} ${part.unit}`).join(" · ");
+    .map((part) => t("unit.figure", part)).join(" · ");
 }

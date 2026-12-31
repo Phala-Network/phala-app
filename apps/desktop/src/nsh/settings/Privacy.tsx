@@ -87,7 +87,7 @@ export function Privacy(): JSX.Element {
         } />}
       </Each>
     </View>
-    <Text class="mt-3 text-xs text-muted-foreground">{`${passed("id-5") ? t("privacy.custodyPassed") : t("privacy.custodyUnknown")}${t("language.sentenceSpace")}${t("privacy.limits")}`}</Text>
+    <Text class="mt-3 text-xs text-muted-foreground">{t("privacy.limits", { custody: t(passed("id-5") ? "privacy.custodyPassed" : "privacy.custodyUnknown") })}</Text>
     <View class="mt-3 flex-row justify-end">
       <Button label={t("privacy.openUsage")} onPress={() => navigate("usage")} />
     </View>

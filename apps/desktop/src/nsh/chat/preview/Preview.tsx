@@ -10,7 +10,7 @@ import { colorCode } from "../code-colors";
 import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
-import type { SaveFile } from "../save-file";
+import { type SaveFile, savedName } from "../save-file";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import { canRun, Frame } from "./Frame";
 
@@ -110,7 +110,7 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
   const save = async (saveFile: SaveFile) => {
     const { item } = props;
     try {
-      await saveFile(fileName(item, t(`preview.${item.kind}`)), item.source);
+      await saveFile(savedName(fileName(item, t(`preview.${item.kind}`))), item.source);
       if (item.kind !== "document" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
     } catch {
       notify(t("export.failed"), "danger");

@@ -1,4 +1,5 @@
 # The phone apps' own module, checked on Linux and on an Android emulator.
+# Only the integration branch saves caches. Pull requests into it read them.
 name: Phone host
 
 on:
@@ -15,7 +16,7 @@ on:
       - apps/desktop/scripts/stage-*.mjs
       - services/chat/fixtures/sealed.json
   push:
-    branches: [feat/chat-phone]
+    branches: [feat/chat-phone, feat/chat-pilot]
     paths: *paths
 
 permissions:
@@ -35,6 +36,7 @@ env:
   CARGO_PROFILE_RUNNER_LTO: "off"
   CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
   CARGO_PROFILE_RUNNER_OPT_LEVEL: 1
+  SAVES_CACHE: ${{ github.ref == 'refs/heads/feat/chat-pilot' }}
 
 jobs:
   test:
@@ -44,9 +46,10 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
         with:
-          path: |
+          path: &test-cache |
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/ext/phone-host/target
@@ -62,6 +65,9 @@ jobs:
               if grep -E '^(private-ai-proxy|pap-|desktop-core|test-hardware)' tree.txt; then exit 1; fi
             done
           done
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVES_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
+        with: { path: *test-cache, key: "${{ steps.cache.outputs.cache-primary-key }}" }
 
   android:
     strategy:
@@ -111,6 +117,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/app.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
       # Before the emulator, so that a failing test does not lose a long build.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVES_CACHE == 'true'
         with: { path: *android-cache, key: *android-key }
       - name: Allow KVM
         run: |
@@ -138,9 +145,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - *checkout
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
         with:
-          path: |
+          path: &arm64-cache |
             ~/.cargo/registry
             ~/.cargo/git
             ~/.nsh/builds
@@ -158,3 +166,6 @@ jobs:
           node ../../scripts/stage-phone.mjs
           (cd ../../.nsh/probe && nsh package . --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk")
           unzip -lv "$(find "$RUNNER_TEMP/apk" -name '*.apk')" | grep -E 'lib/|files$'
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVES_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
+        with: { path: *arm64-cache, key: "${{ steps.cache.outputs.cache-primary-key }}" }

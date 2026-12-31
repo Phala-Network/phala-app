@@ -1,8 +1,8 @@
 // One phone for the tests, the same for both systems: an Android emulator
 // through adb, or a booted iPhone simulator through simctl and AXe.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -56,22 +56,29 @@ function android(app) {
       shell("input keyevent KEYCODE_ENTER");
     },
     async refuse() {
-      const asking = focus();
-      // The first may close only the keyboard. Whatever comes after this screen stays.
+      await until(() => focus().includes("BiometricPrompt"), "the phone does not ask");
+      // The first may close only the keyboard. One too many would leave the app.
       await until(async () => {
         shell("input keyevent KEYCODE_BACK");
-        await sleep(1000);
-        return focus() !== asking;
+        return until(() => !focus().includes("BiometricPrompt"), "", 5).catch(() => false);
       }, "the lock's screen stays");
     },
     /** Shows the notifications that came. */
-    notifications: () => shell("cmd statusbar expand-notifications"),
+    async openNotification(text) {
+      shell("cmd statusbar expand-notifications");
+      await this.press(text);
+    },
     addPhoto(file) {
       adb("push", file, "/sdcard/Pictures/sample.png");
       shell("content call --uri content://media --method scan_volume --arg external_primary");
     },
     /** Pictures in the system's photo picker. */
-    photo: /^Photo taken/,
+    async choosePhoto(shot) {
+      await this.see(/^Photo taken/);
+      await shot();
+      await this.press(/^Photo taken/);
+      await this.press(/^(Add|Done|Add \(1\))$/);
+    },
     addFile(file) {
       adb("push", file, "/sdcard/Download/");
       shell("content call --uri content://media --method scan_volume --arg external_primary");
@@ -115,6 +122,7 @@ function android(app) {
       });
     },
     tapAt: (x, y) => shell(`input tap ${Math.round(x)} ${Math.round(y)}`),
+    tapTwiceAt: (x, y) => shell(`input tap ${Math.round(x)} ${Math.round(y)}; input tap ${Math.round(x)} ${Math.round(y)}`),
     holdAt: (x, y) => shell(`input swipe ${Math.round(x)} ${Math.round(y)} ${Math.round(x)} ${Math.round(y)} 1200`),
     drag: (x, from, to) => shell(`input swipe ${[x, from, x, to].map(Math.round).join(" ")} 500`),
     type: (text) => shell(`input text '${text.replaceAll(" ", "%s")}'`),
@@ -142,6 +150,11 @@ function android(app) {
     },
     /** What the system copied for the app. */
     shared: () => shell(`cd /data/data/${app}/cache && find . -path '*/nsh-shared-files/*' -type f`).split("\n").filter(Boolean),
+    /** A copy that the system made a moment ago, for a run that ended before it read it. */
+    leaveShared() {
+      const copies = `/data/data/${app}/cache/nsh-shared-files`;
+      shell(`mkdir -p ${copies}/left && echo private > ${copies}/left/note.txt && chown -R $(stat -c %u:%g ${path.dirname(copies)}) ${copies} && chcon -R $(stat -c %C ${path.dirname(copies)}) ${copies}`);
+    },
     closeShare: () => shell("input keyevent KEYCODE_BACK"),
     /** Shares with the first app of the sheet. */
     async share() {
@@ -157,24 +170,53 @@ function ios(app) {
   const simctl = (...args) => run("xcrun", ["simctl", ...args]);
   const { udid } = Object.values(JSON.parse(simctl("list", "devices", "booted", "-j")).devices).flat()[0];
   const axe = (...args) => run("axe", [...args, "--udid", udid]);
-  /** A touch or a key. A busy Mac's simulator refuses some: it is sent again only if AXe says that nothing was sent. */
-  const input = (...args) => {
-    for (let left = 10; ; left--) {
-      try {
-        return axe(...args, "--verbose");
-      } catch (error) {
-        if (!left || !/No input was sent/.test(error.stderr)) {
-          console.log(`  AXe's receipt: ${error.stdout}`);
-          throw error;
-        }
-        if (left === 10) console.log(`  refused at first: axe ${args.join(" ")}`);
-        run("sleep", ["1"]);
-      }
-    }
-  };
   const logs = (action, ...args) => ["simctl", "spawn", udid, "log", action, "--style", "ndjson", ...args];
   const message = (line) => line.startsWith("{") ? JSON.parse(line).eventMessage ?? "" : "";
   const started = new Date();
+  /**
+   * Touches what has this label in one of these columns of the screen, or only
+   * waits for it. The system's pickers and sheets run in processes of their own,
+   * which the tree of the app in front leaves out: they answer only at a point.
+   */
+  async function reach(label, columns, { from = 0.1, to = 0.96, step = 36, touch = true, seconds = 90 } = {}) {
+    const { width, height } = JSON.parse(axe("describe-ui"))[0].frame;
+    const seen = new Set();
+    return until(() => {
+      for (let y = height * from; y <= height * to; y += step) {
+        for (const x of columns.map((column) => width * column)) {
+          let found;
+          // There may be nothing at that point.
+          try {
+            const [node] = [JSON.parse(axe("describe-ui", "--point", `${Math.round(x)},${Math.round(y)}`))].flat();
+            found = node?.AXLabel || node?.AXValue || "";
+          } catch (error) { found = error.message; }
+          seen.add(found);
+          if (!label.test(found)) continue;
+          if (touch) axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y)));
+          return found;
+        }
+      }
+    }, () => `${label} at a point, among ${JSON.stringify([...seen])}`, seconds);
+  }
+  /** The middle of the app's lime icon in a share sheet, which tells nothing of its apps, even at a point. */
+  function ownIcon() {
+    const folder = mkdtempSync(path.join(tmpdir(), "screen-")), picture = path.join(folder, "screen.png"), plain = path.join(folder, "screen.bmp");
+    simctl("io", udid, "screenshot", picture);
+    run("sips", ["-s", "format", "bmp", picture, "--out", plain]);
+    const bmp = readFileSync(plain);
+    rmSync(folder, { recursive: true });
+    const start = bmp.readUInt32LE(10), width = bmp.readInt32LE(18), rows = bmp.readInt32LE(22), height = Math.abs(rows), bytes = bmp.readUInt16LE(28) / 8;
+    const stride = Math.ceil(width * bytes / 4) * 4;
+    let count = 0, left = 0, top = 0;
+    for (let y = Math.round(height * 0.4); y < height; y += 4) {
+      for (let x = 0; x < width; x += 4) {
+        const at = start + (rows > 0 ? height - 1 - y : y) * stride + x * bytes;
+        if (bmp[at] < 110 && bmp[at + 1] > 240 && bmp[at + 2] > 180) { count++; left += x; top += y; }
+      }
+    }
+    const { width: points } = JSON.parse(axe("describe-ui"))[0].frame;
+    return count > 200 ? { x: left / count * points / width, y: top / count * points / width } : undefined;
+  }
   /** The folder of an app group. */
   const groupFolder = (name) => {
     const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
@@ -188,10 +230,11 @@ function ios(app) {
       const text = message(line);
       if (text) onLine(text);
     }),
-    logged(pattern) {
+    /** `own` leaves out the system's parts, which note the names of the files they are given. */
+    logged(pattern, own = false) {
       const minutes = Math.ceil((Date.now() - started) / 60_000) + 1;
       return run("xcrun", logs("show", "--info", "--debug", "--last", `${minutes}m`, "--predicate", 'eventMessage CONTAINS "private"'), { timeout: 240_000 })
-        .split("\n").map(message).filter((line) => pattern.test(line));
+        .split("\n").filter((line) => !own || !/"subsystem":"com\.apple\./.test(line)).map(message).filter((line) => pattern.test(line));
     },
     /** Each crash of the app that the Mac noted. */
     crashes() {
@@ -207,26 +250,34 @@ function ios(app) {
       try { simctl("terminate", udid, app); } catch { /* It was not running. */ }
     },
     background: () => simctl("launch", udid, "com.apple.Preferences"),
-    appSwitcher() {
-      axe("button", "home");
-      axe("button", "home");
-    },
+    // Together: two calls are too far apart for a double press.
+    appSwitcher: () => axe("batch", "--step", "button home", "--step", "button home"),
     setUpLock() {
       simctl("spawn", udid, "notifyutil", "-s", "com.apple.BiometricKit.enrollmentChanged", "1");
       simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit.enrollmentChanged");
     },
     removeLock: () => simctl("spawn", udid, "notifyutil", "-s", "com.apple.BiometricKit.enrollmentChanged", "0"),
     authenticate: async () => simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.match"),
+    /** The simulator does not tell of the sheet after a wrong face. Leaving the app ends the question too. */
     async refuse() {
-      simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit_Sim.pearl.nomatch");
+      this.background();
+      await sleep(2000);
+      this.launch();
       await sleep(1000);
-      await this.press("Cancel");
     },
-    /** The banner shows by itself. */
-    notifications() {},
+    /** The banner shows by itself, for a few seconds. */
+    openNotification: (text) => reach(text, [0.5], { from: 0.07, to: 0.16, step: 20, seconds: 30 }),
     /** The first use of the simulator's photo library can hang. */
     addPhoto: (file) => until(() => { try { simctl("addmedia", udid, file); return true; } catch { return false; } }, "no photo library", 300),
-    photo: /^(Photo|Screenshot),/,
+    /** By their places: the picker tells nothing of its photos, even at a point. */
+    async choosePhoto(shot) {
+      await sleep(5000);
+      await shot();
+      const { width, height } = this.nodes()[0];
+      this.tapAt(width * 0.17, height * 0.48);
+      await sleep(1500);
+      this.tapAt(width * 0.9, height * 0.17);
+    },
     allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */
     addFile(file) {
@@ -235,15 +286,15 @@ function ios(app) {
       copyFileSync(file, path.join(folder, path.basename(file)));
     },
     async chooseFile(name) {
-      const file = new RegExp(`^${path.parse(name).name}\\b`);
-      await this.see(/^(Browse|Recents)$/);
-      if (!this.find(file)) {
-        await this.press("Browse");
+      const file = `${path.parse(name).name}\\b`, columns = [0.175, 0.3, 0.5], area = { from: 0.2, to: 0.45, step: 14 };
+      await reach(/^Browse$/, [0.71], { from: 0.92 });
+      await sleep(1000);
+      if (await reach(new RegExp(`^(${file}|On My iPhone)`), columns, area) === "On My iPhone") {
         await sleep(1000);
-        if (this.find("On My iPhone")) await this.press("On My iPhone");
+        await reach(new RegExp(`^${file}`), columns, area);
       }
-      await this.press(file);
-      if (this.find("Open")) await this.press("Open");
+      await sleep(2000);
+      if (!this.find(`Remove ${name}`)) await reach(/^Open$/, [0.7, 0.9], { to: 0.25 });
     },
     exports() {
       const caches = path.join(simctl("get_app_container", udid, app, "data").trim(), "Library/Caches");
@@ -261,43 +312,57 @@ function ios(app) {
         nodes.push({ label: node.AXLabel || node.AXValue || "", value: String(node.AXValue ?? ""), id: node.AXUniqueId ?? "", x, y, width, height });
         node.children?.forEach(visit);
       };
-      [JSON.parse(axe("describe-ui"))].flat().forEach(visit);
+      try {
+        [JSON.parse(axe("describe-ui"))].flat().forEach(visit);
+      } catch (error) {
+        // While an app starts there is no screen to tell of.
+        if (!String(error.stderr).includes("No translation object")) throw error;
+      }
       return nodes;
     },
-    tapAt: (x, y) => input("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
-    holdAt: (x, y) => input("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--hold", "1.2"),
-    drag: (x, from, to) => input("swipe", "--start-x", String(Math.round(x)), "--start-y", String(Math.round(from)), "--end-x", String(Math.round(x)), "--end-y", String(Math.round(to)), "--duration", "0.5"),
-    type: (text) => input("type", text),
-    back: () => input("gesture", "swipe-from-left-edge"),
+    tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
+    /** In one call: a call for each takes longer than a side menu needs to go. */
+    tapTwiceAt(x, y) {
+      const step = `tap -x ${Math.round(x)} -y ${Math.round(y)}`;
+      axe("batch", "--step", step, "--step", step);
+    },
+    holdAt: (x, y) => axe("touch", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--down", "--up", "--delay", "1.2"),
+    drag: (x, from, to) => axe("swipe", "--start-x", String(Math.round(x)), "--start-y", String(Math.round(from)), "--end-x", String(Math.round(x)), "--end-y", String(Math.round(to)), "--duration", "0.5"),
+    type: (text) => axe("type", text),
+    back: () => axe("gesture", "swipe-from-left-edge"),
     screenshot: (file) => simctl("io", udid, "screenshot", file),
     dark: (on) => simctl("ui", udid, "appearance", on ? "dark" : "light"),
     largeText: (on) => simctl("ui", udid, "content_size", on ? "accessibility-large" : "large"),
-    landscape: (on) => axe("rotate", on ? "left" : "right"),
+    landscape: (on) => run("axe-rotate", ["rotate", on ? "left" : "right", "--udid", udid]),
     keyboardTop() {
-      const keys = this.nodes().filter(({ label }) => /^[qQ]$/.test(label));
-      return keys.length ? keys[0].y : undefined;
+      const [screen, ...nodes] = this.nodes();
+      const turned = screen.width > screen.height;
+      // On its side the phone still tells the places of the keys as if it were upright. A hidden keyboard is below the screen.
+      const tops = nodes.filter(({ label }) => /^([qQ]|Typing Predictions)$/.test(label))
+        .map(({ x, y, width, height }) => turned ? { top: x, end: x + width } : { top: y, end: y + height })
+        .filter(({ end }) => end <= screen.height);
+      return tops.length ? Math.min(...tops.map(({ top }) => top)) : undefined;
     },
-    sharing() {
-      return this.nodes().some(({ label }) => label === "Copy" || label === "Save to Files");
-    },
+    sharing: () => reach(/^(Copy|Save to Files)$/i, [0.17, 0.5], { from: 0.4, touch: false }),
     /** Chooses an app in the share sheet, which may show it only behind "More". */
     async shareTo(name) {
-      const { x, y, width, height } = await until(() => {
-        const nodes = this.nodes();
-        return nodes.find(({ label }) => label === name) ?? nodes.find(({ label }) => label === "More");
-      }, () => `no ${name} in ${JSON.stringify(this.nodes().map(({ label }) => label).filter(Boolean))}`);
-      this.tapAt(x + width / 2, y + height / 2);
-      await sleep(1500);
-      if (this.find("Ready in Phala")) return;
-      const listed = this.find(name);
-      if (listed) await this.press(name);
+      const { x, y } = await until(ownIcon, `no ${name} in the share sheet`);
+      this.tapAt(x, y);
+      await reach(/^Ready in Phala$/, [0.5], { touch: false });
     },
+    /** Closes what the share extension says at the end. */
+    endShare: () => reach(/^OK$/, [0.5, 0.9]),
     openPage: (url) => simctl("openurl", udid, url),
     /** Safari has its share button in the page's menu, or beside it. */
-    async sharePage() {
-      const button = await this.see(/^(Share|More)$/);
-      await this.press(button.label);
-      if (button.label === "More") await this.press("Share");
+    async sharePage(shot) {
+      await this.see(/^(Share|More)$/, 60);
+      // The page is still loading, and Safari shows a tip about the menu at its first use, which takes a touch.
+      await sleep(5000);
+      if (this.find("Close")) await this.press("Close");
+      const { label } = await this.see(/^(Share|More)$/);
+      await this.press(label);
+      await shot("page-menu");
+      if (label === "More") await reach(/^Share\b/, [0.5, 0.65, 0.8], { from: 0.3, step: 22 });
     },
     /** What the share extension left for the app, and how much of it has `text`. */
     sharedSealed(text) {
@@ -313,10 +378,7 @@ function ios(app) {
     },
     /** Copies the file, which needs no other app. */
     async share() {
-      const nodes = this.nodes();
-      console.log(`  offered: ${nodes.map(({ label }) => label).filter(Boolean).join(", ")}`);
-      const copy = nodes.find(({ label }) => label === "Copy");
-      this.tapAt(copy.x + copy.width / 2, copy.y + copy.height / 2);
+      await reach(/^Copy$/i, [0.17, 0.5], { from: 0.4 });
     },
   };
 }
@@ -338,16 +400,20 @@ export function device(platform, build) {
       phone.tapAt(x + width / 2, y + height / 2);
       await sleep(400);
     },
+    async pressTwice(label) {
+      const { x, y, width, height } = await phone.see(label);
+      phone.tapTwiceAt(x + width / 2, y + height / 2);
+    },
     /** Fails if the app crashed or froze since the last call. The system's own dialog for it is hidden. */
     assertHealthy() {
       const all = phone.crashes(), fresh = all.slice(known);
       known = all.length;
       if (fresh.length) throw new Error(`the app crashed or froze: ${fresh.join("; ")}`);
     },
-    /** Moves the page up by half a screen. */
+    /** Moves the page up by a fifth of the screen. */
     async scroll() {
       const { width, height } = phone.nodes()[0];
-      phone.drag(width / 2, height * 0.75, height * 0.25);
+      phone.drag(width / 2, height * 0.75, height * 0.55);
       await sleep(1000);
     },
     async hold(label) {

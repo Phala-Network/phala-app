@@ -1,4 +1,4 @@
-import { cleanup, context, effect, Overlay, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, context, effect, Overlay, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { toneColor } from "./Display";
@@ -60,6 +60,8 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
       <If when={current()}>
         {(item) => { cleanup(() => focused.set(false)); return (
           <Toast transitionStatus="present" onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)} role={item().tone === "danger" ? "alert" : "status"}
+            // On iPhone the label would make it one element, which hides its buttons.
+            accessible={platform.os === "ios" ? false : undefined}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
             class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${props.inSheet ? "bg-muted" : "bg-popover shadow-lg"}`}>
             <Icon source={marks[item().tone]} color={toneColor(item().tone)} />

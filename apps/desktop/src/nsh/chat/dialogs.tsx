@@ -10,6 +10,7 @@ import { withFollowing } from "./engine/tree";
 import type { Conversation, Message } from "./engine/types";
 import { sentences, t } from "./i18n";
 import { modelName } from "./models";
+import { savedName } from "./save-file";
 import type { ChatStore } from "./store";
 
 const dayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "long", day: "numeric" }));
@@ -159,7 +160,7 @@ export async function exportConversation(store: ChatStore, { id }: Conversation)
   const conversation = store.conversations().find((current) => current.id === id);
   if (!conversation) return;
   if (conversation.body) return notify(t("export.unread"), "danger");
-  await save(store, fileName(conversation.title, "md"), toMarkdown(conversation, { modelName: (model) => modelName(store.models(), model, conversation.names), you: t("export.you"), attached: (name) => t("export.attached", { name }) }));
+  await save(store, savedName(fileName(conversation.title, "md")), toMarkdown(conversation, { modelName: (model) => modelName(store.models(), model, conversation.names), you: t("export.you"), attached: (name) => t("export.attached", { name }) }));
 }
 
 export async function exportAll(store: ChatStore) {

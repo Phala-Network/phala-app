@@ -75,8 +75,8 @@ export interface DesktopApi {
   /** Saves where the user chooses, unless they cancel. */
   saveProfileExport(): Promise<void>;
   saveDiagnosticsExport(): Promise<void>;
-  /** Saves a text where the user chooses, unless they cancel; desktop only. */
-  saveFile: ((name: string, content: string) => Promise<void>) | undefined;
+  /** Saves a text where the user chooses. False when they cancel; desktop only. */
+  saveFile: ((name: string, content: string) => Promise<boolean>) | undefined;
   /** The pages of a PDF as JSON, for `documents/pdf-native.ts`; desktop only. */
   readPdf: ((file: Uint8Array, room: number) => Promise<string>) | undefined;
   /** The chat's own keys, one for each way to pay, which stay on the native side; desktop only. */

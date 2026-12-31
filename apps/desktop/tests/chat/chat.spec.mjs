@@ -783,6 +783,28 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(other.getByText("You said: After")).toBeVisible();
 });
 
+test("who chooses too many files is told that some were left out", async ({ page }) => {
+  await setUp(page, newUser());
+  const notes = (count) => Array.from({ length: count }, (_, at) => ({ name: `note ${at + 1}.txt`, mimeType: "text/plain", buffer: Buffer.from("x") }));
+  const choose = async (count, open) => {
+    const chooser = page.waitForEvent("filechooser");
+    await open();
+    await (await chooser).setFiles(notes(count));
+  };
+  await choose(10, async () => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByText("Add files").click();
+  });
+  await expect(page.getByText("A message takes up to 8 attachments.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Remove note/ })).toHaveCount(8);
+
+  await page.getByRole("button", { name: "New project" }).click();
+  const project = page.getByRole("dialog");
+  await choose(22, () => project.getByRole("button", { name: "Add files" }).click());
+  await expect(project.getByText("A project takes up to 20 files.")).toBeVisible();
+  await expect(project.getByRole("button", { name: /^Remove note/ })).toHaveCount(20);
+});
+
 test("a project's file reaches the model, and is there again after a reload and on another device", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);

@@ -127,6 +127,7 @@
   "project.filesAbout": "Every reply in this project reads them. Only their text is kept.",
   "project.addFiles": "Add files",
   "project.noImages": "“%{name}” is an image. Projects take documents only.",
+  "project.tooMany": "A project takes up to %{count} files.",
   "project.failed": "The project could not be saved. Try again.",
   "project.move": "Move to project",
   "project.none": "No project",

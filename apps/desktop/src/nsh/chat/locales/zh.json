@@ -127,6 +127,7 @@
   "project.filesAbout": "这个项目中的每条回复都会读取这些文件。只保存其中的文字。",
   "project.addFiles": "添加文件",
   "project.noImages": "“%{name}”是图片。项目只支持文档。",
+  "project.tooMany": "一个项目最多可添加 %{count} 个文件。",
   "project.failed": "项目未能保存，请重试。",
   "project.move": "移到项目",
   "project.none": "不属于任何项目",

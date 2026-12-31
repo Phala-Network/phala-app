@@ -257,7 +257,7 @@ mod tests {
             include_str!("lib.rs"),
             include_str!("update.rs"),
         ] {
-            let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            let code = source.split("\nmod tests").next().unwrap();
             for call in code.split("\"app.").skip(1) {
                 let key = call.split('"').next().unwrap();
                 // The service's texts have their English and their test elsewhere.

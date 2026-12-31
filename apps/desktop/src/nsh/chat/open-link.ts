@@ -1,4 +1,4 @@
-import { host, openUrl, platform } from "nsh";
+import { openUrl } from "nsh";
 
 /** Any other kind could start a program on the device. */
 const OPENS = /^(?:https?|mailto):/i;
@@ -7,9 +7,9 @@ let question: ((url: string) => Promise<boolean>) | undefined;
 /** For a page that shows what strangers wrote: `openLink` asks this before it opens anything. */
 export const askBeforeOpening = (ask: (url: string) => Promise<boolean>) => { question = ask; };
 
-/** Opens a web page or a new mail outside the app, and no other address. In a browser the page around the app does it (`app/host.js` says why). */
+/** Opens a web page or a new mail outside the app, and no other address. */
 export function openNow(url: string) {
-  if (OPENS.test(url)) void (platform.os === "web" ? host.call("page.open", url) : openUrl(url));
+  if (OPENS.test(url)) void openUrl(url);
 }
 
 export function openLink(url: string) {

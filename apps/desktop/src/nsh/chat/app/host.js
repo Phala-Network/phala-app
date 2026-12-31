@@ -10,10 +10,6 @@ export const createHost = (player) => {
       if (name === "page.address") return location.href;
       if (name === "page.reload") return location.reload();
       if (name === "page.go" && typeof value === "string" && /^https?:/.test(value)) return location.assign(value);
-      // Starts the mail program, and the page stays.
-      if (name === "page.open" && typeof value === "string" && /^mailto:/i.test(value)) return location.assign(value);
-      // In a task of its own: WebKit runs timers inside `window.open`, and NSH breaks when one enters it during a call.
-      if (name === "page.open" && typeof value === "string" && /^https?:/i.test(value)) return void setTimeout(() => window.open(value, "_blank", "noopener"));
       // Takes a sign-in's code out of the address and the history.
       if (name === "page.dropQuery") return history.replaceState(null, "", location.pathname + location.hash);
       if (name === "preview.canRun" && typeof value === "string") return canRun(value);
@@ -25,6 +21,12 @@ export const createHost = (player) => {
       if (name === "voices.speak") return voices.speak(value);
       if (name === "voices.stop") return voices.stop();
       throw new Error(`No host function ${name}`);
+    },
+    // Starts the mail program, and the page stays. The browser opens the rest in a new tab.
+    openUrl(url) {
+      if (!/^mailto:/i.test(url)) return false;
+      location.assign(url);
+      return true;
     },
   };
 };

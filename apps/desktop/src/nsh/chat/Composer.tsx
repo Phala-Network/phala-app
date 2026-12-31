@@ -38,6 +38,14 @@ let queue = Promise.resolve();
 
 const projectSize = (store: ChatStore) => textSizeOf(store.project() ?? { files: [] });
 
+/** The cards just added to the draft that is open, until each came into view: the row before one may be full. A draft that is opened stays at its start. */
+const added = new Set<string>();
+
+const showAdded = (id: string, view: ViewRef) => {
+  // A file's mark may be gone before it was ever laid out.
+  if (added.delete(id)) void view.measure().then((place) => { if (place) view.reveal({ vertical: "nearest", animated: false }); });
+};
+
 const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length + reading.length;
 
 /** Adds the files that `choose` gives to the draft of the chat that is open now. */
@@ -53,6 +61,7 @@ async function addAttachments(store: ChatStore, choose: (limit: number) => Promi
       const id = crypto.randomUUID();
       const abort = new AbortController();
       const end = () => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id) }));
+      added.add(id);
       store.unsent.writeDraft((draft) => ({ ...draft, reading: [...draft.reading, { id, name: source.name, cancel: () => { abort.abort(); end(); } }] }));
       queue = queue.then(async () => {
         if (abort.signal.aborted) return;
@@ -60,9 +69,10 @@ async function addAttachments(store: ChatStore, choose: (limit: number) => Promi
           signal: abort.signal, room: roomFor(store.unsent.draft().attachments, store.selectedModel(), projectSize(store)), readPdf: store.readPdf,
           onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
         });
-        if (typeof result === "string") { end(); add(result); }
+        if (typeof result === "string") { end(); add(result); return; }
+        if (store.unsent.draft().reading.some((item) => item.id === id)) added.add(result.id);
         // It takes the place of its own mark.
-        else store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
+        store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
       }).catch(() => {});
     }
   } catch (error) {
@@ -93,11 +103,6 @@ export interface MessageField {
   /** Adds a passage to what is written, and puts the caret after it. */
   quote: (passage: string) => void;
 }
-
-/** A card comes into view as it appears, though the row before it is full. A file's mark may be gone before it was ever laid out. */
-const showLatest = (view: ViewRef) => void view.measure().then((place) => {
-  if (place) view.reveal({ vertical: "nearest", animated: false });
-});
 
 /** Writes a new message, or changes `editing`. */
 export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
@@ -199,13 +204,13 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           <Scroll horizontal fadingEdgeLength={24} keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
-                <View ref={showLatest}>
+                <View ref={(view: ViewRef) => showAdded(item().id, view)}>
                   <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => { remove(item().id); refocus(); }}
                     onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />
                 </View>
               )}
             </Each>
-            <Each of={reading()} key={({ id }) => id}>{(item) => <View ref={showLatest}><ReadingChip reading={item()} /></View>}</Each>
+            <Each of={reading()} key={({ id }) => id}>{(item) => <View ref={(view: ViewRef) => showAdded(item().id, view)}><ReadingChip reading={item()} /></View>}</Each>
           </Scroll>
         </If>
         <View class="flex-row items-center gap-1">

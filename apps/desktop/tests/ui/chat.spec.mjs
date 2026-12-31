@@ -307,7 +307,7 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
-test("a file that is added to a full row comes into view, also when it is read later", async ({ page }) => {
+test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.
   await page.route(/pdf-thread/, () => {});
@@ -332,8 +332,14 @@ test("a file that is added to a full row comes into view, also when it is read l
   await card("slow.pdf").click();
   await expect(page.getByText("Reading…")).toHaveCount(0);
   await expect(card("last.txt")).toBeInViewport({ ratio: 0.95 });
+  // A draft that is opened again is at its start. It is stored a moment after a change.
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await expect(card("last.txt")).toBeAttached();
+  await page.waitForTimeout(300);
+  await expect(card("Photo.png")).toBeInViewport({ ratio: 0.95 });
+  await expect(card("last.txt")).not.toBeInViewport();
   // Taking one away does not move the row to its end.
-  await card("Photo.png").scrollIntoViewIfNeeded();
   await card("Photo.png").click();
   await expect(card("Photo.png")).toHaveCount(0);
   await page.waitForTimeout(300);

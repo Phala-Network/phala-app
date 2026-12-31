@@ -550,6 +550,7 @@
   "attach.tooSlow": "Reading %{name} took too long. Save it with fewer pages, or paste its text.",
   "attach.noText": "%{name} holds no text. If it is a scan, add its pages as images.",
   "attach.oldOffice": "%{name} is in an old Office format. Save it as .docx, .pptx or .xlsx.",
+  "attach.unloaded": "%{name} could not be read, because a part of the app did not load. Add it again. If that does not help, reload the page.",
   "attach.heic": "%{name} is a HEIC photo, which cannot be sent. Save it as JPEG, then add it again.",
   "attach.noRoom": "There is no room for the text of %{name}. Remove a file, or send this message first.",
   "attach.images": "Images",
@@ -646,6 +647,7 @@
   "error.network": "The service did not answer.",
   "error.interrupted": "The connection was lost.",
   "error.notFound": "This chat was deleted on another device.",
+  "error.unloaded": "A part of the app did not load. Try again. If that does not help, reload the page.",
   "error.service": "The service could not answer. Try again.",
   "lock.aboutConversation": "%{state}. About this conversation's encryption",
   "lock.aboutReply": "%{state}. About this reply's encryption",
@@ -774,6 +776,7 @@
   "vault.failed.release": "This is not a version that Phala has released, so nothing was sent.",
   "vault.failed.key": "The encryption key does not belong to the secure hardware, so nothing was sent.",
   "vault.failed.clock": "The secure hardware could not be checked at the date and time this device is set to, so nothing was sent. Check this device's date and time.",
+  "vault.failed.unloaded": "A part of the app did not load, so nothing was sent. Check again. If that does not help, reload the page.",
   "vault.failed.other": "This device could not make every check, so nothing was sent.",
   "vault.details": "Details",
   "vault.tampered": "Phala stopped to protect your chats",
@@ -908,5 +911,6 @@
   "preview.others": "This page needs files from the internet. Previews load nothing from there, so it may look incomplete.",
   "preview.loading": "Loading…",
   "preview.failed": "This cannot be shown. You can still read the source.",
-  "preview.unavailable": "This device cannot show previews. Here is the source."
+  "preview.unavailable": "This device cannot show previews. Here is the source.",
+  "preview.unloaded": "The preview did not load. Here is the source. Open the preview again. If that does not help, reload the page."
 }

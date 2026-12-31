@@ -44,6 +44,10 @@ async function standIn(page, address, answer) {
   return () => { on = false; };
 }
 
+/** What the server says to a file that an update took away. */
+const gone = (route) => route.fulfill({ status: 404, headers: { "cache-control": "no-store" }, body: "Gone" });
+const partMissing = (page) => page.getByRole("alert").getByText("A part of the app did not load. Try again. If that does not help, reload the page.");
+
 /** For what needs an instance that takes new replies, or closes one to all tests: one at a time, in every browser. */
 async function alone(task) {
   const lock = path.join(tmpdir(), "chat-instances");
@@ -647,13 +651,78 @@ test("a request whose connection hangs goes out once more", async ({ page }) => 
   await expect(page.getByText("You said: Did it arrive?")).toBeVisible({ timeout: 25_000 });
 });
 
+test("a part of the app that did not load once is loaded by the next try, without a reload", async ({ page }) => {
+  const back = await standIn(page, /\/records\.\w+\.js/, gone);
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await expect(partMissing(page)).toBeVisible();
+  back();
+  await page.evaluate(() => { window.notReloaded = true; });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await said(page, "Bread");
+  await expect(partMissing(page)).toHaveCount(0);
+  expect(await page.evaluate(() => window.notReloaded)).toBe(true);
+});
+
+test("a part of the app that stays away is named with the reload that helps, which keeps the message", async ({ page }) => {
+  const back = await standIn(page, /\/records\.\w+\.js/, gone);
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await expect(partMissing(page)).toBeVisible();
+  const again = page.waitForRequest(/\/records\.\w+\.js/);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await again;
+  await expect(partMissing(page)).toBeVisible();
+  back();
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Bread");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await said(page, "Bread");
+});
+
+test("an open page sends its first message although an update took the old files away", async ({ page }) => {
+  await setUp(page, newUser());
+  await expect(encrypted(page)).toBeVisible();
+  await page.route(/\.js$|\.wasm$/, gone);
+  await startChat(page, "Bread");
+});
+
+test("a missing file of the PDF reader or the preview is named as that, and is there with the next try", async ({ page }) => {
+  const back = [await standIn(page, /pdf-thread/, gone), await standIn(page, /preview\/frame/, gone)];
+  await setUp(page, newUser());
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>endobj\n4 0 obj<</Length 36>>stream\nBT /F 12 Tf 20 100 Td (Contract) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>");
+  const add = async () => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Add files" }).click();
+    await (await chooser).setFiles({ name: "contract.pdf", mimeType: "application/pdf", buffer: pdf });
+  };
+  await add();
+  await expect(page.getByText("contract.pdf could not be read, because a part of the app did not load.").first()).toBeVisible();
+  back[0]();
+  await add();
+  await expect(page.getByRole("button", { name: "Remove contract.pdf" })).toBeVisible();
+  await expect(page.getByText("Reading…")).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove contract.pdf" }).click();
+
+  await send(page, `An offer\n\`\`\`html\n<!doctype html>\n<title>Offer</title>\n<h1>Our offer</h1>\n<p>One</p>\n</html>\n\`\`\``);
+  await page.getByRole("button", { name: /^Open Offer/ }).click();
+  await expect(page.getByText("The preview did not load.")).toBeVisible();
+  back[1]();
+  await page.getByRole("button", { name: "Close the preview" }).click();
+  await page.getByRole("button", { name: /^Open Offer/ }).click();
+  await expect(page.frameLocator("iframe[src]").frameLocator("iframe").getByText("Our offer")).toBeVisible();
+});
+
 test("a browser keeps only what is named after its content, and never the answer for what is missing", async ({ request }) => {
   const kept = async (address) => /immutable/.test((await request.get(address)).headers()["cache-control"]);
   for (const [folder, site] of [[".nsh/run/web/Phala", "http://localhost:8123"], [".nsh/run/share/site", SHARE_PAGE]]) {
     const files = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((file) => file.isFile() && !/\.(br|gz)$/.test(file.name))
       .map((file) => path.relative(folder, path.join(file.parentPath, file.name)));
     for (const file of files) expect([file, await kept(new URL(file, site).href)]).toEqual([file, /\.[0-9a-f]{10}[./]/.test(file) && !/\/preview\/|^browser.*\.txt$/.test(file)]);
-    for (const file of ["app.0123456789.js", "assets/gone.0123456789.svg"]) {
+    // The last one is asked for at every start, to learn that the list has no newer keys.
+    for (const file of ["app.0123456789.js", "assets/gone.0123456789.svg", "list/metadata/2.root.json"]) {
       const answer = await request.get(new URL(file, site).href);
       expect([answer.status(), answer.headers()["cache-control"]]).toEqual([404, "no-store"]);
     }

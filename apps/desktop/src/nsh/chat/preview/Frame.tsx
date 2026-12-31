@@ -1,11 +1,12 @@
 import { cleanup, colorScheme, host, platform, signal, Text, untracked, View, WebView, type WebViewRef } from "nsh";
 import mermaid from "../../../../node_modules/@mermaid-js/tiny/dist/mermaid.tiny.js?url";
 import { t } from "../i18n";
+import { appFile } from "../part";
 import type { PreviewItem } from "./find";
 import frame from "./frame.html?url";
 import run from "./run.html?url";
 
-const read = async (asset: string) => (await fetch(asset)).text();
+const read = async (asset: string) => (await appFile(asset)).text();
 /** Where the web server has a file of the app. A frame made of text instead would have the policy of the page around it, which lets no model's page show at all. */
 const address = async (asset: string) => String(await host.call("asset.url", asset));
 
@@ -13,7 +14,7 @@ const address = async (asset: string) => String(await host.call("asset.url", ass
 export const canRun = async () => platform.os === "web" && Boolean(await host.call("preview.canRun", await address(run)).catch(() => false));
 
 /** What the model wrote, in a web view of its own that has no access to anything. Mount a new one for anything else to show. */
-export function Frame(props: { item: PreviewItem; label: string; /** Runs its scripts, where `canRun` says so. */ running?: boolean; onUnavailable: () => void }) {
+export function Frame(props: { item: PreviewItem; label: string; /** Runs its scripts, where `canRun` says so. */ running?: boolean; /** `unloaded`: only its file did not load. */ onUnavailable: (why: "unavailable" | "unloaded") => void }) {
   const { item, label, running } = untracked(() => ({ item: props.item, label: props.label, running: props.running }));
   const page = signal<{ src?: string; html?: string; library?: string } | undefined>(undefined);
   let live = true;
@@ -21,10 +22,14 @@ export function Frame(props: { item: PreviewItem; label: string; /** Runs its sc
   let web: WebViewRef | undefined;
   const load = async () => {
     const library = item.kind === "diagram" ? await read(mermaid) : undefined;
-    const loaded = platform.os === "web" ? { src: await address(running ? run : frame) } : { html: await read(frame) };
+    const src = platform.os === "web" ? await address(running ? run : frame) : undefined;
+    // A frame does not say that its file is missing.
+    if (src) await appFile(src, { method: "HEAD" });
+    const loaded = src ? { src } : { html: await read(frame) };
     if (live) page.set({ ...loaded, library });
   };
-  void Promise.all([load(), WebView.available().then((available) => { if (!available && live) props.onUnavailable(); })]).catch(() => { if (live) props.onUnavailable(); });
+  void WebView.available().catch(() => false).then((available) => { if (!available && live) props.onUnavailable("unavailable"); });
+  void load().catch(() => { if (live) props.onUnavailable("unloaded"); });
   const show = () => web?.postMessage(JSON.stringify({
     kind: item.kind, source: item.source, label, failed: t("preview.failed"), library: untracked(page)?.library, dark: untracked(colorScheme) === "dark",
   }));
@@ -35,7 +40,7 @@ export function Frame(props: { item: PreviewItem; label: string; /** Runs its sc
           src={loaded().src} html={loaded().html}
           // A browser asks the page's own policy. An app has nowhere to go from here.
           allowOrigin={loaded().src && new URL(loaded().src!).origin} allowNavigation={loaded().src ? undefined : []}
-          onLoad={show} onError={props.onUnavailable} />
+          onLoad={show} onError={() => props.onUnavailable("unavailable")} />
       )}
     </If>
   );

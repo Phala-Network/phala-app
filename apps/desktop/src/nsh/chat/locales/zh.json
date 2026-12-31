@@ -550,6 +550,7 @@
   "attach.tooSlow": "读取 %{name} 用时过长。请减少页数，或粘贴其中的文字。",
   "attach.noText": "%{name} 中没有文字。如果是扫描件，请将页面作为图片添加。",
   "attach.oldOffice": "%{name} 是旧版 Office 格式。请另存为 .docx、.pptx 或 .xlsx。",
+  "attach.unloaded": "无法读取 %{name}，因为应用的一部分未能加载。请重新添加；如果仍然失败，请重新加载页面。",
   "attach.heic": "%{name} 是 HEIC 照片，无法发送。请另存为 JPEG 后重新添加。",
   "attach.noRoom": "剩余空间放不下 %{name} 的文字。请移除一个文件，或先发送这条消息。",
   "attach.images": "图片",
@@ -646,6 +647,7 @@
   "error.network": "服务没有响应。",
   "error.interrupted": "连接已断开。",
   "error.notFound": "这个聊天已在其他设备上删除。",
+  "error.unloaded": "应用的一部分未能加载。请重试；如果仍然失败，请重新加载页面。",
   "error.service": "服务无法响应，请重试。",
   "lock.aboutConversation": "%{state}。查看这个聊天的加密说明",
   "lock.aboutReply": "%{state}。查看这条回复的加密说明",
@@ -774,6 +776,7 @@
   "vault.failed.release": "这不是 Phala 发布的版本，因此没有发送任何内容。",
   "vault.failed.key": "加密密钥不属于该安全硬件，因此没有发送任何内容。",
   "vault.failed.clock": "按本设备当前的日期和时间，无法检查安全硬件，因此没有发送任何内容。请检查本设备的日期和时间。",
+  "vault.failed.unloaded": "应用的一部分未能加载，因此没有发送任何内容。请重新检查；如果仍然失败，请重新加载页面。",
   "vault.failed.other": "此设备未能完成所有检查，因此没有发送任何内容。",
   "vault.details": "详细信息",
   "vault.tampered": "为保护你的聊天，Phala 已停止",
@@ -908,5 +911,6 @@
   "preview.others": "这个网页需要互联网上的文件。预览不会加载这些文件，所以显示可能不完整。",
   "preview.loading": "正在加载…",
   "preview.failed": "无法显示。你仍然可以查看源代码。",
-  "preview.unavailable": "这台设备无法显示预览。下面是源代码。"
+  "preview.unavailable": "这台设备无法显示预览。下面是源代码。",
+  "preview.unloaded": "预览未能加载，下面是源代码。请重新打开预览；如果仍然失败，请重新加载页面。"
 }

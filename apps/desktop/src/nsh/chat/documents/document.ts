@@ -9,7 +9,7 @@ export interface DocumentText {
   of: number;
 }
 
-export type Trouble = "password" | "damaged" | "unpacked" | "tooSlow" | "noText" | "oldOffice" | "phoneLimit";
+export type Trouble = "password" | "damaged" | "unpacked" | "tooSlow" | "noText" | "oldOffice" | "phoneLimit" | "unloaded";
 
 /** Why a document cannot be read. */
 export class DocumentError extends Error {

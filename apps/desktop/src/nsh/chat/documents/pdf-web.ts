@@ -26,7 +26,8 @@ export const readPdf: ReadPdf = async (file, { room, signal, onPage }) => {
     await new Promise<void>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       timer = setTimeout(() => reject(new DocumentError("tooSlow")), TIME_LIMIT);
-      reader.onerror = () => reject(new DocumentError("damaged"));
+      // Nothing in it throws: it did not load.
+      reader.onerror = () => reject(new DocumentError("unloaded"));
       reader.onmessage = ({ data }: MessageEvent<Report>) => {
         if ("trouble" in data) return data.trouble ? reject(new DocumentError(data.trouble)) : resolve();
         pages.push(data.text);

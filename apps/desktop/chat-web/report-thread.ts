@@ -6,7 +6,9 @@ import { reportTranscript } from "./src/transcript.js";
 /** Set by build.mjs. The same in the page's part. */
 declare const BUILD: string;
 
-onmessage = async ({ data: { id, question } }: MessageEvent<{ id: number; question: string }>) => {
+onmessage = async ({ data: { id, question } }: MessageEvent<{ id?: number; question?: string }>) => {
+  // Asked for a sign of life.
+  if (question === undefined) return postMessage({});
   const answer = { id, build: BUILD, digest: await hashOf(new TextEncoder().encode(question)) };
   try {
     const { report, nonce, options } = JSON.parse(question);

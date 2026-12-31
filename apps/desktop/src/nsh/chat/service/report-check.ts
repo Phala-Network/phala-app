@@ -7,6 +7,8 @@ import type { ReportTranscript, Transcript } from "./web/verifier.js";
 
 /** Of one check, with the vendor's certificates that it fetches. */
 const TIME_LIMIT = 60_000;
+/** For the sign of life of a worker, which otherwise answers at once. */
+const SILENCE_LIMIT = 5_000;
 
 interface Answer {
   id: number;
@@ -30,34 +32,60 @@ interface Options {
   /** The page's document. A phone lets a hidden page sleep, or takes its worker away. */
   page: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
   limit?: number;
+  silence?: number;
 }
 
-export function reportCheck({ build, start, page, limit = TIME_LIMIT }: Options) {
+export function reportCheck({ build, start, page, limit = TIME_LIMIT, silence = SILENCE_LIMIT }: Options) {
+  const hidden = () => page.visibilityState === "hidden";
   let last = 0;
   let running: ReturnType<typeof begin> | undefined;
 
   const begin = () => {
     const questions = new Map<number, Question>();
+    /** Whoever waits for a sign of life. */
+    const waiting = new Set<() => void>();
+    const heard = () => { for (const go of waiting) go(); };
+    let spoke = false;
     const lose = (reason: string) => {
       if (running === self) running = undefined;
+      heard();
       void worker.then((made) => made.terminate(), () => {});
       for (const { lost } of questions.values()) lost(reason);
       questions.clear();
     };
     const worker = start().then((made) => {
       made.onerror = made.onmessageerror = () => lose("The check of the hardware broke off.");
-      made.onmessage = ({ data }: MessageEvent<Answer>) => questions.get(data.id)?.answered(data);
+      made.onmessage = ({ data }: MessageEvent<Answer>) => {
+        spoke = true;
+        heard();
+        questions.get(data.id)?.answered(data);
+      };
       return made;
     });
-    const self = { worker, questions, lose };
+    /** Ends once it said something, or is given up. One that never spoke may still be loading. */
+    const rouse = async () => {
+      if (!spoke) return;
+      const made = await worker;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => lose("The check of the hardware fell silent."), silence);
+        const go = () => { clearTimeout(timer); waiting.delete(go); resolve(); };
+        waiting.add(go);
+        made.postMessage({});
+      });
+    };
+    const self = { worker, questions, lose, rouse };
     worker.catch(() => lose("The check of the hardware could not start."));
     return self;
   };
   /** It stays, as its file may be gone from the server after an update. */
   const thread = () => running ??= begin();
+  /** A phone can take it away while the page sleeps, without a word. */
+  let roused = Promise.resolve();
+  page.addEventListener("visibilitychange", () => { if (!hidden() && running) roused = running.rouse(); });
 
   const once = async (question: string, nonce: string | null): Promise<Transcript> => {
     const [digest, own] = await Promise.all([crypto.subtle.digest("SHA-256", utf8(question)).then((hash) => toHex(new Uint8Array(hash))), build()]);
+    await roused;
     const { worker, questions, lose } = thread();
     const id = ++last;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -84,7 +112,6 @@ export function reportCheck({ build, start, page, limit = TIME_LIMIT }: Options)
 
   const check: ReportTranscript = async (report, nonce, options) => {
     const question = JSON.stringify({ report, nonce, options });
-    const hidden = () => page.visibilityState === "hidden";
     let slept = hidden();
     const noticed = () => { slept ||= hidden(); };
     page.addEventListener("visibilitychange", noticed);

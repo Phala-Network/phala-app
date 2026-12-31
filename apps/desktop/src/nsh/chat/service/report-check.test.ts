@@ -3,10 +3,11 @@ import { toHex, utf8 } from "./bytes";
 import { reportCheck } from "./report-check";
 
 const digestOf = async (text: string) => toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(text))));
-type Asked = { id: number; question: string };
+/** Without a question it is asked for a sign of life. */
+type Asked = { id: number; question?: string };
 
 /** A worker that `answer` speaks for, and a page that can be hidden. */
-function setUp(answer: (asked: Asked, nth: number) => Promise<object | "dies" | undefined>, { limit = 1000, starts = true } = {}) {
+function setUp(answer: (asked: Asked, nth: number) => Promise<object | "dies" | undefined>, { limit = 1000, silence = 30, starts = true } = {}) {
   const workers: { ended: boolean }[] = [];
   let asked = 0;
   const start = async () => {
@@ -31,10 +32,11 @@ function setUp(answer: (asked: Asked, nth: number) => Promise<object | "dies" | 
     page.visibilityState = state;
     for (const listener of [...listeners]) listener();
   };
-  const { check } = reportCheck({ build: async () => "ours", start, page: page as unknown as Document, limit });
+  const { check } = reportCheck({ build: async () => "ours", start, page: page as unknown as Document, limit, silence });
   return { check, workers, show, listeners };
 }
 const honest = async ({ id, question }: Asked) => {
+  if (!question) return {};
   const { nonce, report } = JSON.parse(question);
   return { id, build: "ours", digest: await digestOf(question), transcript: { nonce, report, lines: [], verdict: { verified: true, line: "" }, verification: {} } };
 };
@@ -77,7 +79,8 @@ test("a worker that does not start, dies or stays silent proves nothing, and the
 test("what a sleeping page missed is checked once more when it is seen again", async () => {
   let works = false;
   let asked = 0;
-  const { check, show, listeners } = setUp(async (question) => { asked++; return works ? honest(question) : "dies"; });
+  const { check, show, listeners } = setUp(async (message) => { if (message.question) asked++; return works ? honest(message) : "dies"; });
+  const heard = listeners.size;
   const settled: string[] = [];
   const ask = () => check({}, "n", {}).then(() => settled.push("proven"), () => settled.push("not proven"));
   show("hidden");
@@ -93,5 +96,23 @@ test("what a sleeping page missed is checked once more when it is seen again", a
   const second = ask();
   show("visible");
   await second;
-  expect([asked, settled, listeners.size]).toEqual([4, ["proven", "not proven"], 0]);
+  expect([asked, settled, listeners.size]).toEqual([4, ["proven", "not proven"], heard]);
+});
+
+test("a worker that fell silent while the page slept is replaced at once, and one that lives is kept", async () => {
+  let alive = true;
+  const { check, workers, show } = setUp(async (asked) => alive || workers.length > 1 ? honest(asked) : undefined, { limit: 60_000 });
+  const sleep = () => { show("hidden"); show("visible"); };
+  await check({}, "a", {});
+  sleep();
+  await check({}, "b", {});
+  expect(workers.length).toBe(1);
+  // It takes what it was asked before with it.
+  alive = false;
+  const before = check({}, "c", {});
+  await new Promise((resolve) => { setTimeout(resolve, 10); });
+  sleep();
+  const found = await Promise.all([before, check({}, "d", {})]);
+  expect(found.map(({ nonce }) => nonce)).toEqual(["c", "d"]);
+  expect(workers.map(({ ended }) => ended)).toEqual([true, false]);
 });

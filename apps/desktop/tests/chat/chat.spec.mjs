@@ -1200,17 +1200,19 @@ test("the lock of a conversation says Encrypted only once the check has passed",
   expect(await said()).not.toContain("Encrypted");
 });
 
+/** Tells the page whether somebody sees it. The app's own code runs in a frame of it. */
+const see = (page, state) => Promise.all(page.frames().map((frame) => frame.evaluate((value) => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, state)));
+
 test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Slow");
   await send(page, "Count");
   await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
-  const see = (state) => page.evaluate((value) => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
-    document.dispatchEvent(new Event("visibilitychange"));
-  }, state);
-  await see("hidden");
+  await see(page, "hidden");
   await page.waitForTimeout(1000);
   const text = await page.getByTestId("transcript").textContent();
   let asked = 0;
@@ -1219,9 +1221,24 @@ test("a page that nobody sees asks for nothing, and shows what it missed once it
   await page.waitForTimeout(13_000);
   expect(asked).toBe(0);
   expect(await page.getByTestId("transcript").textContent()).toBe(text);
-  await see("visible");
+  await see(page, "visible");
   await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
   await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
+test("a check of the hardware that a sleeping phone took away starts anew when the page is seen", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await see(page, "hidden");
+  // Without a word to the page.
+  const [worker] = page.workers();
+  await worker.evaluate(() => self.close());
+  await see(page, "visible");
+  await send(page, "After");
+  // Not only after the minute that a check may take.
+  await expect(reply(page, "Encrypted")).toHaveCount(2, { timeout: 20_000 });
+  expect(page.workers()).not.toContain(worker);
 });
 
 test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {

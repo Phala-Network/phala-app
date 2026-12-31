@@ -760,6 +760,7 @@ test("what never arrived and is deleted without a connection is gone, also after
   await setUp(page, newUser());
   await send(page, "Bread");
   await said(page, "Bread");
+  await expect(chatRow(page, "A title from the model")).toBeVisible();
   const other = await page.context().newPage();
   const openThere = async () => {
     await other.goto("/");

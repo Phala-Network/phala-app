@@ -13,7 +13,7 @@ let broken = true;
 
 const ask = async (all: boolean, way: WayBack = all ? "none" : "code") => leaving.set(await askSignOut({
   accounts: {
-    clearsAllCopies: all, otherAccounts: async () => all ? 2 : 0,
+    account: () => undefined, clearsAllCopies: all, otherAccounts: async () => all ? 2 : 0,
     signOut: async (everyone?: boolean) => { said.set(`${said()}, signed out${everyone ? " everywhere" : ""}`); leaving.set(undefined); },
   } as Partial<AccountStore> as AccountStore,
   vault: {

@@ -1,8 +1,9 @@
 // Signing out: it takes everything of the account off this device, in the apps also the copies of other accounts' chats, so it says first what that costs.
-import { signal, Text, token, View, type JSX, type ViewRef } from "nsh";
+import { cleanup, signal, Text, token, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox } from "nsh/base";
 import { Button, Icon, icons, type IconSource, Sheet, toneColor } from "../ui";
 import { canAsk, choose } from "../ui/alert";
+import { notify } from "../ui/Notifications";
 import type { AccountStore } from "./account-store";
 import { countText, t } from "./i18n";
 import type { SharedLinks } from "./share/links";
@@ -91,7 +92,10 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
   const everyone = signal(false);
   const ending = signal(false);
   const failed = signal(false);
-  const close = () => { if (!ending()) props.onClose(); };
+  const asked = accounts.account()?.id;
+  /** It can be closed, and so can its window, while the links are being turned off. That goes on. */
+  let gone = false;
+  cleanup(() => { gone = true; });
   const signOut = async () => {
     if (ending()) return;
     failed.set(false);
@@ -101,13 +105,15 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
     } catch {
       failed.set(true);
       ending.set(false);
+      if (gone) notify(t("signOut.linksOn"), "danger", { label: t("common.tryAgain"), onPress: () => void signOut() });
       return;
     }
-    await accounts.signOut(everyone());
+    // Another account may have come meanwhile.
+    if (accounts.account()?.id === asked) await accounts.signOut(everyone());
   };
   return (
-    <Sheet open title={t("signOut.title")} onClose={close} problem={failed() ? t("share.endFailed") : undefined} footer={<>
-      <Button label={t("common.cancel")} disabled={ending()} onPress={close} />
+    <Sheet open title={t("signOut.title")} onClose={props.onClose} problem={failed() ? t("share.linksOn") : undefined} footer={<>
+      <Button label={t("common.cancel")} disabled={ending()} onPress={props.onClose} />
       <Button variant="danger" label={t("common.signOut")} loading={ending()} onPress={() => void signOut()} />
     </>}>
       <View class="gap-4">

@@ -195,6 +195,7 @@ function versions(id: string, at: number): Conversation {
 /** Links in memory, which lead nowhere. */
 export function sampleShares(state: () => DemoState): Shares {
   let links: SharedLink[] = [];
+  const reached = async () => { if (state() === "offline") await failing(); };
   return {
     list: async () => state() === "unread" ? failing() : links,
     async create(chat, _copy, expiresAt) {
@@ -203,7 +204,7 @@ export function sampleShares(state: () => DemoState): Shares {
       links = [{ id: await shareId(secret), chat, secret, createdAt: Date.now(), expiresAt, removed: false }, ...links];
       return secret;
     },
-    async end(id) { links = links.filter((link) => link.id !== id); },
-    async endAll() { links = []; },
+    async end(id) { await reached(); links = links.filter((link) => link.id !== id); },
+    async endAll() { await reached(); links = []; },
   };
 }

@@ -187,6 +187,46 @@ test("a notice that is closed gives the focus to the message field, also after t
   expect(app.value("id:composer")).toBe("a");
 }, 90_000);
 
+test("links that could not be turned off are told of also after the question or the list was closed, with a way to try again", async () => {
+  for (const platform of ["macos", "windows"] as const) for (const [part, button, confirm, told] of [
+    ["Account", "role:button[Sign out]", undefined, "Your shared links could not be turned off and still work, so you were not signed out."],
+    ["Data", "label:Open: Shared links", "Turn off all links", "The links could not be turned off and still work."],
+  ] as const) {
+    const app = await start(platform);
+    const system = platform === "macos";
+    app.onDialog(({ buttons }) => buttons.at(-1)!);
+    await app.press("text:The quadratic formula");
+    await app.press("role:button[Share…]");
+    await app.press("role:button[Create link]");
+    await app.waitFor("text:The link is ready.");
+    await app.keyboard.press("Escape");
+    const demo = async (state: string) => { await app.press("role:button[Demo]"); await app.press(`text:${state}`); };
+    await demo("Offline");
+    await app.keyboard.press("mod+,");
+    await app.press(`role:tab[${part}]`);
+    await app.press(button);
+    if (confirm) {
+      await app.press(`role:button[${confirm}]`);
+      if (!system) await app.press(`role:alertdialog >> role:button[${confirm}]`);
+    } else {
+      await app.press("role:checkbox[/^Turn off/]");
+      await app.press("role:dialog >> role:button[Sign out]");
+    }
+    // The answer comes only after that.
+    if (system) await app.window("settings").pressClose();
+    else {
+      await app.keyboard.press("Escape");
+      await app.press("text:The quadratic formula");
+    }
+    await app.waitFor(`text:/^${told}/`);
+    expect([platform, part, app.windowIds(), app.count("role:dialog")]).toEqual([platform, part, ["main"], 0]);
+    await demo("Everything works");
+    await app.press("role:button[Try again]");
+    if (part === "Account") await app.waitFor("role:button[Continue with Phala]");
+    else await app.waitUntil(() => !app.shows(`text:/^${told}/`));
+  }
+}, 90_000);
+
 test("an editor in one window keeps what is written when another opens in the other window", async () => {
   const app = await start("macos");
   await app.keyboard.press("mod+1");

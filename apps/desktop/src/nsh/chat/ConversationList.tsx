@@ -136,9 +136,6 @@ export function ConversationList(props: {
             <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.engine.load()} />
           </View>
         </If>
-        <If when={history().state === "ready" && !listed().length}>
-          <View class="px-3 py-2"><Muted text={t("list.empty")} /></View>
-        </If>
         <View class="gap-3">
           <Group title={t("list.pinned")} chats={groups().pinned} />
           <If when={history().state === "ready"}>
@@ -166,6 +163,9 @@ export function ConversationList(props: {
             </View>
           </If>
           <Group title={t("list.recent")} chats={groups().recent} />
+          <If when={history().state === "ready" && !listed().length}>
+            <View class="gap-0.5"><Heading text={t("list.recent")} /><View class="px-3 py-1.5"><Muted text={t("list.empty")} /></View></View>
+          </If>
         </View>
         <If when={history().unreadable}>
           {(count) => <View class="px-3 pt-3"><Muted text={countText("list.unreadable", count())} /></View>}

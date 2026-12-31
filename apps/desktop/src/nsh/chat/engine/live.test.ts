@@ -1,8 +1,8 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { idleService } from "./idle-service";
-import { type ChatStorage, memoryValues, plainStorage } from "./storage";
-import { encodeMessage, recordsOf } from "./stored";
+import { type ChatStorage, type HeadChange, memoryValues, plainStorage } from "./storage";
+import { decode, encode, encodeMessage, recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
 import type { Conversation, Message } from "./types";
 
@@ -133,4 +133,61 @@ test("an import shows each chat once, here and on another device", async () => {
   await until(() => listed(there!).length >= chats.length);
   for (const device of [here!, there!]) expect(listed(device)).toEqual(chats.map(({ id }) => id));
   for (const { engine } of [here!, there!]) engine.dispose();
+});
+
+test("a reply that was saved while its chat was read is there all the same, and is followed", async () => {
+  const running: Message = {
+    role: "assistant", id: "a1", parentId: "q1", createdAt: 2, model: "m", status: "streaming", responses: [{ runId: "run", model: "m" }],
+    parts: [{ type: "text", text: "Yes" }], run: { id: "run", cursor: 1, at: 1, state: "open" },
+  };
+  const live = async (taken: boolean) => {
+    const storage = plainStorage(memoryValues());
+    const [question, head] = recordsOf(chat);
+    const unfinished = { ...head!, data: encode({ ...decode<object>(head!.data), unfinished: true }) };
+    await storage.write(question!);
+    await storage.write(taken ? head! : unfinished);
+    let tell = (_: HeadChange[]) => {};
+    let missing = false;
+    const engine = createChatEngine({
+      storage: {
+        ...storage,
+        // The service leaves out a record that is saved again just then. Its next answer has it.
+        async records(...asked) {
+          const records = await storage.records(...asked);
+          if (!missing) return records;
+          missing = false;
+          return records.filter(({ id }) => id !== running.id);
+        },
+        changes: () => new Promise((resolve) => { tell = resolve; }),
+      },
+      transport: idleService({
+        async *follow() {
+          yield { cursor: 2, at: 2, event: { type: "text", text: ", of course" } };
+          await new Promise(() => {});
+        },
+      }),
+      account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1,
+    });
+    const now = () => engine.state().conversations.find(({ id }) => id === "chat");
+    const start = async () => {
+      await storage.write({ chat: "chat", id: running.id, revision: 1, data: encodeMessage(running) });
+      missing = true;
+    };
+    await engine.verify();
+    if (!taken) await start();
+    await engine.load();
+    engine.select("chat");
+    await engine.readAll(["chat"]);
+    if (taken) {
+      // Another device asks while the chat is open here.
+      await start();
+      const next = { ...unfinished, revision: 2 };
+      await storage.write(next);
+      tell([{ chat: "chat", head: next }]);
+    }
+    await until(() => texts(now()).join() === "Question,Yes, of course");
+    engine.dispose();
+  };
+  await live(false);
+  await live(true);
 });

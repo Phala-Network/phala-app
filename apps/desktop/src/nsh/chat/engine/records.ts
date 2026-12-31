@@ -227,6 +227,21 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     ({ id: chat, ...headOf(head), binnedUntil, deleteAt, messages: [], body: "absent" });
   const projectOf = (id: string, { kind: _, ...project }: StoredProject): Project => ({ id, ...project });
 
+  /**
+   * The records of chats. An answer of the service may lack a record that is saved again
+   * just then, as a running reply often is, and only its next answer has it. So a chat
+   * that waits for a reply is read once more when none of its replies is running.
+   */
+  const recordsNow: ChatStorage["records"] = async (chats, revisionOf) => {
+    const found = await storage.records(chats, revisionOf);
+    const running = new Set(found.flatMap((record) => {
+      if (record.id === record.chat || !isMessage(record)) return [];
+      const message = decodeMessage(record.data);
+      return message.role === "assistant" && message.run.state === "open" ? record.chat : [];
+    }));
+    return chats.some((chat) => heads.get(chat)?.unfinished && !running.has(chat)) ? storage.records(chats, revisionOf) : found;
+  };
+
   /** Adds the messages that another device wrote to a chat whose messages are here. */
   const takeMessages = async (id: string) => {
     const conversation = find(id);
@@ -235,7 +250,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     // Whoever follows a run also takes over what is stored at its end.
     const writing = new Set(all.flatMap((message) => message.role === "assistant" && message.run.state !== "over" ? message.id : []));
     const revisionOf = (record: string) => revisions.get(place(id, record)) ?? 0;
-    const newer = (await storage.records([id], revisionOf)).filter((record) => record.id !== id && record.revision > revisionOf(record.id)
+    const newer = (await recordsNow([id], revisionOf)).filter((record) => record.id !== id && record.revision > revisionOf(record.id)
       && !writing.has(record.id) && (isMessage(record) || roleOf(record) === "compaction"));
     if (!newer.length) return;
     if (id !== shown() && !writing.size && !changed(conversation).length) {
@@ -329,7 +344,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. */
     async messages(chats: readonly string[]): Promise<Map<string, { messages: Message[]; compactions: AssistantMessage[] }>> {
-      const records = messagesByChat(await storage.records(chats), true);
+      const records = messagesByChat(await recordsNow(chats), true);
       const read = await Promise.all(chats.map(async (chat) => {
         try {
           const found = inOrder(await Promise.all((records.get(chat) ?? []).map(open)));

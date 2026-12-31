@@ -91,11 +91,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const chatAt = (chat: string) => `chat/${chat}`;
   const recordAt = (chat: string, id = "") => `record/${chat}/${id}`;
   const blobAt = (chat: string, id = "") => `blob/${chat}/${id}`;
-  const startingIn = async (values: KeyValues, ...prefixes: string[]) => (await values.keys()).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
-  const starting = (...prefixes: string[]) => startingIn(copy, ...prefixes);
+  const starting = async (values: KeyValues, ...prefixes: string[]) => (await values.keys()).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
   const forget = async (chat: string, from: KeyValues = copy) => {
     keys.delete(chat);
-    for (const key of [cursorAt(chat), chatAt(chat), ...await startingIn(from, recordAt(chat), blobAt(chat))]) await from.removeItem(key);
+    for (const key of [cursorAt(chat), chatAt(chat), ...await starting(from, recordAt(chat), blobAt(chat))]) await from.removeItem(key);
   };
   const keptChat = async (chat: string, from: KeyValues = copy): Promise<Omit<WireChat, "id" | "deleted"> | undefined> => {
     const kept = await from.getItem(chatAt(chat));
@@ -112,7 +111,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     await to.setItem(chatAt(id), JSON.stringify({ seq, wrapped_key, key_version, binned_until, delete_at }));
     return true;
   };
-  const chatsHere = async () => (await starting(chatAt(""))).map((key) => key.slice(chatAt("").length));
+  const chatsIn = async (values: KeyValues) => (await starting(values, chatAt(""))).map((key) => key.slice(chatAt("").length));
   const kept = async (chat: string, id: string, from: KeyValues = copy) => {
     const value = await from.getItem(recordAt(chat, id));
     if (value === null) return undefined;
@@ -180,7 +179,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       } catch (error) {
         if (!after || !refusedWith(error, "resync")) throw error;
         // What was deleted meanwhile is not told any more.
-        for (const id of await chatsHere()) news.add(id);
+        for (const id of await chatsIn(copy)) news.add(id);
         after = 0;
         whole = true;
         instead = [];
@@ -222,6 +221,17 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await sync(chat);
     } catch (error) {
       if (shutOut(error) || !(await cursors(chat)).length) throw error;
+    }
+  };
+  /**
+   * Looks at the copy in one step, as it is after a read of `chat`, `ALL`, or the list.
+   * Another read may have put a copy without them in its place meanwhile: then it reads again.
+   */
+  const look = async <T>(chat: string | undefined, at: (now: KeyValues) => Promise<T>): Promise<T> => {
+    for (;;) {
+      const seen = await copy.together(async (now) => (await cursors(chat, now)).length ? { value: await at(now) } : undefined);
+      if (seen) return seen.value;
+      await sync(chat);
     }
   };
 
@@ -284,9 +294,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     throw new RevisionConflict(await open(chat, stored.id, stored));
   };
 
-  const headOf = async (chat: string): Promise<ChatHead | undefined> => {
-    const about = await keptChat(chat);
-    const record = await kept(chat, chat);
+  const keptHead = async (chat: string, now: KeyValues) => ({ chat, about: await keptChat(chat, now), record: await kept(chat, chat, now) });
+  const headOf = async ({ chat, about, record }: Awaited<ReturnType<typeof keptHead>>): Promise<ChatHead | undefined> => {
     if (!about || !record) return undefined;
     // One that does not open is counted as unreadable by whoever reads its data.
     const head = await open(chat, chat, record).catch((): ChatRecord => ({ chat, id: chat, revision: record.revision, data: "" }));
@@ -296,7 +305,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   return {
     async heads() {
       await syncIfPossible();
-      const heads = await Promise.all((await chatsHere()).map(headOf));
+      const found = await look(undefined, async (now) => Promise.all((await chatsIn(now)).map((chat) => keptHead(chat, now))));
+      const heads = await Promise.all(found.map(headOf));
       return heads.filter((head) => head !== undefined);
     },
     async changes() {
@@ -310,29 +320,32 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       const changed = [...news];
       news = new Set();
-      const heads = await Promise.all(changed.map(async (chat) => {
-        const head = await headOf(chat);
+      const found = await look(undefined, (now) => Promise.all(changed.map((chat) => keptHead(chat, now)))).catch((error) => {
+        for (const chat of changed) news.add(chat);
+        throw error;
+      });
+      const heads = await Promise.all(found.map(async (one) => {
+        const head = await headOf(one);
         // One just made gets its first record in a moment.
-        return head || !await keptChat(chat) ? [{ chat, head }] : [];
+        return head || !one.about ? [{ chat: one.chat, head }] : [];
       }));
       return heads.flat();
     },
     async records(chats, known = () => 0) {
       // Not with a request for each.
-      await syncIfPossible(chats.length === 1 ? chats[0] : ALL);
+      const asked = chats.length === 1 ? chats[0] : ALL;
+      await syncIfPossible(asked);
       const wanted = new Set(chats);
-      const records = await Promise.all((await starting("record/")).map(async (key) => {
+      const found = await look(asked, async (now) => Promise.all((await starting(now, "record/")).map(async (key) => {
         const [, chat, id] = key.split("/") as [string, string, string];
-        if (!wanted.has(chat)) return [];
-        const record = await kept(chat, id);
-        return record && record.revision > known(id) ? [await open(chat, id, record)] : [];
-      }));
-      return records.flat();
+        return { chat, id, record: wanted.has(chat) ? await kept(chat, id, now) : undefined };
+      })));
+      return Promise.all(found.flatMap(({ chat, id, record }) => record && record.revision > known(id) ? [open(chat, id, record)] : []));
     },
     readTo,
     async record(chat, id) {
       await sync(chat);
-      const record = await kept(chat, id);
+      const record = await look(chat, (now) => kept(chat, id, now));
       return record && open(chat, id, record);
     },
     async write(record) {
@@ -442,7 +455,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     keyOf: knownKey,
     async wrapFor(next) {
       await sync();
-      return Object.fromEntries(await Promise.all((await chatsHere()).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));
+      return Object.fromEntries(await Promise.all((await look(undefined, chatsIn)).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));
     },
   };
 }

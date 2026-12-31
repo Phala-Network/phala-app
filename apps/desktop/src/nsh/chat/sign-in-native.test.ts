@@ -84,9 +84,12 @@ test("another person who signs in while adding gets nothing of the one before", 
 test("the sign-in ends also when the device cannot delete what it kept of it, and that is told", async () => {
   let ended = 0;
   const files = { clear: async () => { throw new Error("The file is in use."); } } as Partial<SealedValues> as SealedValues;
-  const api = { signOut: async () => { ended++; return []; } } as Partial<Api> as Api;
-  await expect(nativeSignIn(api, files).signOut(() => {})).rejects.toThrow("in use");
-  expect(ended).toBe(1);
+  const left = [{ provider: "redpill", account: "Alex" }] as const;
+  const api = { signOut: async () => { ended++; return [...left]; } } as Partial<Api> as Api;
+  const told: unknown[] = [];
+  await expect(nativeSignIn(api, files).signOut((keys) => told.push(...keys))).rejects.toThrow("in use");
+  // So is the key that may still work.
+  expect([ended, told]).toEqual([1, left]);
 });
 
 test("cancelling while a key is made changes nothing, and where it comes too late the page shows what pays", async () => {

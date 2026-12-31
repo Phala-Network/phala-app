@@ -324,14 +324,11 @@ mod tests {
             refuses: true,
             ..runtime.clone()
         };
-        let left = |provider, account: Option<&str>| KeyLeft {
+        let left = |provider| KeyLeft {
             provider,
-            account: account.map(str::to_owned),
+            account: Some("Alex".to_owned()),
         };
-        let both = [
-            left(ServiceProvider::Redpill, Some("Alex")),
-            left(ServiceProvider::Phala, Some("Alex")),
-        ];
+        let both = [left(ServiceProvider::Redpill), left(ServiceProvider::Phala)];
         assert_eq!(end_keys(&away).await.unwrap(), both);
         assert!(end_keys(&away).await.unwrap().is_empty());
         assert!(end_keys(&runtime).await.unwrap().is_empty());
@@ -341,10 +338,9 @@ mod tests {
         assert_eq!(ended(), ["first"]);
         // A sign-in was still open, and its key comes after the sign-out.
         let late = json!({ "id": "late:fifth" });
-        let phala = left(ServiceProvider::Phala, None);
         cancel_login(&runtime, &late).await.unwrap();
-        assert_eq!(end_keys(&away).await.unwrap(), [phala.clone()]);
-        assert_eq!(json!(phala), json!({ "provider": "phala" }));
+        let nameless = json!(end_keys(&away).await.unwrap());
+        assert_eq!(nameless, json!([{ "provider": "phala" }]));
         // Nobody is signed in who could sign out later, so it does not stay.
         assert!(end_keys(&runtime).await.unwrap().is_empty());
         assert!(ended().is_empty());

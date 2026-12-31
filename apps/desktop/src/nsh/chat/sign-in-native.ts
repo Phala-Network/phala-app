@@ -150,9 +150,10 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       facts.clear();
       // The keys end also where the file stays.
       const done = await Promise.allSettled([files.clear(PLACE), api.signOut()]);
+      // The native side has forgotten them by now.
+      if (done[1].status === "fulfilled") tell(done[1].value);
       const failed = done.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
-      if (done[1].status === "fulfilled") tell(done[1].value);
     },
     async openBilling() {
       if (kept) await api.openTopUp(kept.account.provider, kept.billing[kept.account.paying]);

@@ -179,10 +179,11 @@ fn keep(mut next: Kept) -> Result<(), String> {
     Ok(())
 }
 
-fn save(kept: &Kept) -> Result<(), String> {
+/// Tells whether it is on the disk now.
+fn save(kept: &Kept) -> Result<bool, String> {
     let kept = serde_json::to_string(kept).map_err(|error| error.to_string())?;
     let Some(values) = values()? else {
-        return Ok(());
+        return Ok(false);
     };
     let failed = |error| format!("The sign-in could not be saved: {error}");
     let mut opened = values.open(PLACE).map_err(failed)?;
@@ -190,10 +191,11 @@ fn save(kept: &Kept) -> Result<(), String> {
         values.clear(PLACE).map_err(failed)?;
         opened = values.open(PLACE).map_err(failed)?;
     }
-    if let Opened::Ready { .. } = opened {
+    let ready = matches!(opened, Opened::Ready { .. });
+    if ready {
         values.set(PLACE, CREDENTIAL, &kept).map_err(failed)?;
     }
-    Ok(())
+    Ok(ready)
 }
 
 /// The sign-in now, or none, to be changed. Its keys cannot be ended without being read.
@@ -259,7 +261,7 @@ pub fn give_up_key(key: GivenUp) -> Result<(), String> {
     let saved = save(&kept);
     // To be ended it does not need to be saved.
     hold(Some(kept));
-    saved
+    saved.map(drop)
 }
 
 /// Whether a key is in use here.
@@ -356,12 +358,11 @@ pub fn forget_sign_in() -> Result<Vec<GivenUp>, String> {
         }
     }
     let left = next.dropped.iter().map(|one| one.key.clone()).collect();
-    if next.dropped.is_empty() || save(&next).is_err() {
-        // What cannot be noted goes at once.
-        hold(None);
+    let noted = !next.dropped.is_empty() && save(&next) == Ok(true);
+    hold((!next.dropped.is_empty()).then_some(next));
+    if !noted {
+        // The sign-in from before must not stay on the disk, as when the key store is locked.
         clear()?;
-    } else {
-        hold(Some(next));
     }
     Ok(left)
 }

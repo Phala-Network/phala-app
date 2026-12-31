@@ -6,9 +6,9 @@ import { resetsOn } from "../pages/account-balance";
 import { agentsView, setConnection } from "../pages/agents";
 import { formatMoney } from "../pages/format";
 import { api, backendUnavailable, protectionPending, report, startBackend, startingBackend, state, toggleProtection } from "../session";
-import { formatCount, maskClientKey } from "../../shared/lib/format";
+import { maskClientKey } from "../../shared/lib/format";
 import type { AgentStatus, ConfidentialProfile } from "../../shared/contracts";
-import { serviceText, t } from "../i18n";
+import { countText, serviceText, t } from "../i18n";
 
 const TOOLS = 3;
 const NOT_NOW = "home.offer";
@@ -114,16 +114,16 @@ export interface UsageFacts {
   billing?: () => void;
 }
 
-function sessionFacts(): { requests: string; cost: string } | undefined {
+function sessionFacts(): { requests: number; cost: string } | undefined {
   if (!on() && !state().sessionActive && !state().reconnecting) return undefined;
   const { requests, costUsd } = state().sessionUsage;
-  return { requests: formatCount(requests), cost: formatMoney(costUsd) };
+  return { requests, cost: formatMoney(costUsd) };
 }
 
 /** For a profile that says nothing of what is left: what this session used. */
 export function sessionUsage(): UsageFacts {
   const session = sessionFacts();
-  return session ? { fact: t("home.requests", { count: session.requests }), session: t("home.sessionCost", { cost: session.cost }) } : { fact: "—", session: t("overview.noRequests") };
+  return session ? { fact: countText("home.requests", session.requests), session: t("home.sessionCost", { cost: session.cost }) } : { fact: "—", session: t("overview.noRequests") };
 }
 
 /** The profile that can say what is left, if there is one. */
@@ -149,7 +149,7 @@ export function paidUsage(paid: () => ConfidentialProfile): () => UsageFacts {
   return () => {
     const known = left();
     const session = sessionFacts();
-    return known ? { ...known, session: session ? t("home.session", { count: session.requests, cost: session.cost }) : t("overview.noRequests") } : sessionUsage();
+    return known ? { ...known, session: session ? countText("home.session", session.requests, { cost: session.cost }) : t("overview.noRequests") } : sessionUsage();
   };
 }
 

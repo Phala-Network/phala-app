@@ -305,17 +305,17 @@ export function createChatStore(options: ChatStoreOptions) {
     /** Deletes the chats in the bin for good. */
     emptyBin() {
       const ids = state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id);
-      engine.emptyBin();
       unsent.forget(ids);
+      return engine.emptyBin();
     },
     /** Puts all chats into the bin. What was written and not sent goes for good. */
     binAll() {
-      engine.binAll();
       unsent.forgetAll();
+      return engine.binAll();
     },
     removeAll() {
-      engine.removeAll();
       unsent.forgetAll();
+      return engine.removeAll();
     },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */

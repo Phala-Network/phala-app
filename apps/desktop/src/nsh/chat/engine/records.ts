@@ -206,6 +206,20 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }
   });
 
+  /** Does it to one chat after another, those this version cannot read included. Resolves with the known ones that are left when one fails. */
+  const eachChat = (task: (head: ChatHead) => Promise<void>) => inTurn(async () => {
+    const left = new Set(heads.keys());
+    try {
+      for (const head of await chatHeads()) {
+        await task(head);
+        left.delete(head.chat);
+      }
+      return undefined;
+    } catch {
+      return left;
+    }
+  });
+
   /** By what is stored now: another device may have written in a chat. */
   const setDates = async (days: number | undefined, now: number) => {
     const dates = (await chatHeads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
@@ -516,19 +530,15 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       resolve(error instanceof ChatError && error.kind === "notFound" ? "gone" : "failed");
     }))),
 
-    /** Puts every chat into the bin, those this version cannot read included. */
-    binAll: () => enqueue("all", async () => {
-      for (const { chat, binnedUntil } of await chatHeads()) {
-        if (binnedUntil) continue;
-        const until = await storage.bin(chat);
-        update(chat, (conversation) => ({ ...conversation, binnedUntil: until }));
-      }
+    /** Puts every chat into the bin. */
+    binAll: () => eachChat(async ({ chat, binnedUntil }) => {
+      if (binnedUntil) return;
+      const until = await storage.bin(chat);
+      update(chat, (conversation) => ({ ...conversation, binnedUntil: until }));
     }),
 
-    /** Deletes what is in the bin for good, chats this version cannot read included. */
-    emptyBin: () => enqueue("bin", async () => {
-      for (const { chat, binnedUntil } of await chatHeads()) if (binnedUntil) await storage.remove(chat);
-    }),
+    /** Deletes what is in the bin for good. */
+    emptyBin: () => eachChat(async ({ chat, binnedUntil }) => { if (binnedUntil) await storage.remove(chat); }),
 
     /** Deletes a chat, or a project with its files. */
     remove: (id: string) => insist(id, () => storage.remove(id)),
@@ -553,11 +563,15 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return text;
     },
 
-    /** Removes every chat, those this version cannot read included. */
-    removeAll: () => enqueue("all", async () => {
-      for (const { chat } of await chatHeads()) await storage.remove(chat);
-      unsaved.clear();
-    }),
+    /** Deletes every chat for good. */
+    async removeAll() {
+      const left = await eachChat(({ chat }) => storage.remove(chat));
+      if (!left) {
+        unsaved.clear();
+        onUnsaved(false);
+      }
+      return left;
+    },
 
     /** Resolves when everything changed so far is saved. */
     saved: () => writes,

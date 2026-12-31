@@ -111,7 +111,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       selectable
       onLayout={({ bounds }) => width.set(bounds.size.width)}
       renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} instead={props.streaming ? undefined : props.instead} />}
-      // NSH 0.12 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
+      // NSH 0.12 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). Its room goes too.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
       markdown={viewMarkdown(props.streaming ? openFormula(props.text) : props.text, props.sources)}
@@ -136,7 +136,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
         tableHead: "bg-transparent",
         tableCell: "border-r-0",
         // For a finger its menu has a line of its own, which is room enough above it.
-        table: `group/table pointer-coarse:-mt-3 ${props.found ? "pointer-coarse:pt-(--touch)" : ""}`,
+        table: `group/table ${props.found ? "" : "pointer-coarse:-mt-3"}`,
       }}
     />
   );

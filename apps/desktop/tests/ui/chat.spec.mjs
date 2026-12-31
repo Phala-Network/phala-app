@@ -145,6 +145,16 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
     await page.mouse.move(width / 2, height / 2);
     await page.mouse.wheel(0, -5000);
     await expect(page.getByText("Make a small web page that works out a tip")).toBeInViewport();
+    // Its card is there in place of its code, which only a search in the chat brings back.
+    const code = page.getByTestId("transcript").getByText("<!doctype html>");
+    await expect(code).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+f");
+    const find = page.getByRole("textbox", { name: "Find in this chat" });
+    await find.fill("doctype");
+    await expect(code.first()).toBeVisible();
+    await find.press("Escape");
+    await expect(code).toHaveCount(0);
+    await page.mouse.wheel(0, -5000);
     // The list uses its elements again, so their order is not that of the messages.
     const cards = page.getByRole("button", { name: "Open Tip calculator" });
     const tops = await cards.evaluateAll((all) => all.map((card) => card.getBoundingClientRect().top));

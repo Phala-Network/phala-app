@@ -1,4 +1,4 @@
-import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -15,8 +15,8 @@ import { errorText, t } from "./i18n";
 import { asDocument, type Found } from "./find";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
-import type { PreviewItem } from "./preview/find";
-import { PreviewCards } from "./preview/Preview";
+import { itemInPlaceOf, type PreviewItem } from "./preview/find";
+import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
@@ -277,6 +277,8 @@ export function Reply(props: {
   folds?: CodeFolds;
   /** What was found in the part at this place. */
   found?: (index: number) => Found | undefined;
+  /** Whether the search has gone to this code, which then shows. */
+  searched?: (code: string) => boolean;
   aloud: ReadAloud;
   /** Whether the user still has the reply with this id in front of them. Reading it ends with that. */
   shown: (id: string) => boolean;
@@ -300,6 +302,12 @@ export function Reply(props: {
     if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts().length };
     return index >= there.parts;
   });
+  /** The card in place of a page or document, once it can be opened. */
+  const instead = (code: string) => {
+    const { actions, message } = props;
+    const item = actions && !props.searched?.(code) ? itemInPlaceOf(message, code) : undefined;
+    return item && (() => <PreviewCard item={item} onOpen={actions!.preview} />);
+  };
   /** The model has yet to write its first words, or reads what a search found. */
   const thinking = () => {
     const last = parts().at(-1);
@@ -335,7 +343,7 @@ export function Reply(props: {
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
@@ -430,13 +438,13 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
   const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
   return (
-    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
+    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
       {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

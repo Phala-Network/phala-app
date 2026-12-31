@@ -10,7 +10,7 @@ import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
 import type { SaveFile } from "../save-file";
-import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, sameItem, tooLarge, versionsOfItem } from "./find";
+import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import { canRun, Frame } from "./Frame";
 
 /** From this width there is room for the chats, the chat and a preview. */
@@ -24,24 +24,28 @@ const nameOf = (item: PreviewItem) => item.title ?? t(`preview.${item.kind}`);
 /** The content chooses its title, so what the app calls it comes first. */
 const headingOf = (item: PreviewItem) => t("preview.region", { title: nameOf(item) });
 
-/** Below a reply: opens what can be shown of it. */
-export function PreviewCards(props: { message: Message; onOpen: (item: PreviewItem) => void }) {
+/** Opens what a reply made. */
+export function PreviewCard(props: { item: PreviewItem; onOpen: (item: PreviewItem) => void }) {
   return (
-    <If when={itemsOf(props.message).length}>
+    <PressTarget accessibilityLabel={t("preview.open", { title: nameOf(props.item) })} onPress={() => props.onOpen(props.item)}
+      class={`min-h-(--touch) max-w-full self-start flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-1.5 shadow-xs ${LIT}`}>
+      <Icon source={ICON[props.item.kind]} size={20} muted />
+      <View class="min-w-0 shrink">
+        <Text class="truncate text-sm font-medium text-foreground">{nameOf(props.item)}</Text>
+        <Text class="text-xs text-muted-foreground">{props.item.title ? t(`preview.${props.item.kind}`) : t("preview.shown")}</Text>
+      </View>
+      <Icon source={icons.chevronRight} size={14} muted />
+    </PressTarget>
+  );
+}
+
+/** Below a reply: for what has no card in place of its code. */
+export function PreviewCards(props: { message: Message; onOpen: (item: PreviewItem) => void }) {
+  const items = () => itemsOf(props.message).filter((item) => !replacesCode(item));
+  return (
+    <If when={items().length}>
       <View class="flex-row flex-wrap gap-2">
-        <Each of={itemsOf(props.message)} key={({ place }) => place}>
-          {(item) => (
-            <PressTarget accessibilityLabel={t("preview.open", { title: nameOf(item()) })} onPress={() => props.onOpen(item())}
-              class={`min-h-(--touch) max-w-full flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-1.5 shadow-xs ${LIT}`}>
-              <Icon source={ICON[item().kind]} size={20} muted />
-              <View class="min-w-0 shrink">
-                <Text class="truncate text-sm font-medium text-foreground">{nameOf(item())}</Text>
-                <Text class="text-xs text-muted-foreground">{item().title ? t(`preview.${item().kind}`) : t("preview.shown")}</Text>
-              </View>
-              <Icon source={icons.chevronRight} size={14} muted />
-            </PressTarget>
-          )}
-        </Each>
+        <Each of={items()} key={({ place }) => place}>{(item) => <PreviewCard item={item()} onOpen={props.onOpen} />}</Each>
       </View>
     </If>
   );

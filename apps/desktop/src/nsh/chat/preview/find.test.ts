@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { AssistantMessage, Message } from "../engine/types";
-import { fileName, hasScripts, itemsOf, needsOthers, tooLarge, versionsOfItem } from "./find";
+import { fileName, hasScripts, itemInPlaceOf, itemsOf, needsOthers, tooLarge, versionsOfItem } from "./find";
 
 const reply = (id: string, text: string, status: AssistantMessage["status"] = "done"): Message => ({
   role: "assistant", id, parentId: null, createdAt: 0, model: "m", status, responses: [], run: { id, cursor: 0, at: 0, state: "over" }, parts: [{ type: "text", text }],
@@ -23,6 +23,16 @@ test("whole pages, drawings, diagrams and documents can be opened, pieces and ot
   expect(title("md", "\n## The *plan* ##\n" + "- step\n".repeat(9))).toBe("The plan");
   expect(title("html", "<html><title lang=en>a\u202Eb\nc</title></html>")).toBe("ab c");
   expect(itemsOf(reply("a", "1. First\n   ```mermaid\n   graph TD\n     A-->B\n   ```"))[0]!.source).toBe("graph TD\n  A-->B");
+});
+
+test("pages, documents and long diagrams have their card in place of the code, short diagrams and whole replies below it", () => {
+  const diagram = (lines: number) => `graph TD\n${"  A-->B\n".repeat(lines)}  B-->C`;
+  const instead = (language: string, code: string) => itemInPlaceOf(reply("a", `Here:\n\n\`\`\`${language}\n${code}\n\`\`\``), code)?.kind;
+  expect([instead("mermaid", diagram(3)), instead("mermaid", diagram(60)), instead("md", `# Plan\n${"- step\n".repeat(9)}`), instead("js", "1")]).toEqual([undefined, "diagram", "document", undefined]);
+  const inList = reply("a", "1. First\n   ```html\n   <html>\n     <p>a</p>\n   </html>\n   ```");
+  expect(itemInPlaceOf(inList, "<html>\n  <p>a</p>\n</html>")?.kind).toBe("page");
+  const long = `## A\n${"word ".repeat(300)}\n## B\n${"word ".repeat(300)}\n## C\nend`;
+  expect(itemInPlaceOf(reply("a", long), long)).toBe(undefined);
 });
 
 test("the versions of a page are those of the same title, or the only page of each reply", () => {

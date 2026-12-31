@@ -177,15 +177,17 @@ export function Transcript(props: {
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
+  /** The line of some code that the search has gone to. */
+  const foundLine = (id: string, code: string) => {
+    const here = match();
+    const message = here?.messageId === id && props.messages.find((each) => each.id === id);
+    return message ? lineIn(code, here!, message) : undefined;
+  };
   const foldsOf = ({ id, status }: AssistantMessage) => {
     return status === "streaming" || written.has(id) ? undefined : {
       moving,
       isOpen: (code: string) => openCode().has(`${id} ${code}`),
-      found: (code: string) => {
-        const here = match();
-        const message = here?.messageId === id && props.messages.find((each) => each.id === id);
-        return message ? lineIn(code, here!, message) : undefined;
-      },
+      found: (code: string) => foundLine(id, code),
       toggle: (code: string) => openCode.update((open) => {
         const next = new Set(open);
         if (!next.delete(`${id} ${code}`)) next.add(`${id} ${code}`);
@@ -326,6 +328,7 @@ export function Transcript(props: {
                       shown={props.shown}
                       unfolded={unfolded}
                       folds={foldsOf(message() as AssistantMessage)}
+                      searched={(code) => foundLine(message().id, code) !== undefined}
                       found={(index) => foundIn().get(`${message().id} ${index}`)}
                       actions={props.actions}
                     />

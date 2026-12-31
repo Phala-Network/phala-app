@@ -13,6 +13,8 @@ export interface PreviewItem {
   /** What it calls itself, if it does. */
   title?: string;
   source: string;
+  /** The reply itself, not a code block in it. */
+  whole?: boolean;
 }
 
 /** A document of its own, rather than an example inside an answer. */
@@ -20,6 +22,8 @@ const DOCUMENT_LINES = 10;
 /** A whole reply reads as a document from this length and number of headings. */
 const LONG_REPLY = 3000;
 const LONG_REPLY_HEADINGS = 3;
+/** A diagram or drawing up to this length is code to read as well. */
+const SHORT_LINES = 40;
 
 // A model may write anything, and all of this runs as soon as a reply is drawn. So each part
 // reads forward once: its time grows with the length of the text and no faster.
@@ -122,15 +126,23 @@ export function itemsOf(message: Message): readonly PreviewItem[] {
   let items = read.get(message);
   if (!items) {
     const text = textOf(message);
-    const found = blocksOf(text).flatMap(({ language, code }) => {
+    const found = blocksOf(text).flatMap(({ language, code }): Pick<PreviewItem, "kind" | "source" | "whole">[] => {
       const kind = kindOf(language, code);
       return kind ? [{ kind, source: code }] : [];
     });
-    if (!found.length && text.length >= LONG_REPLY && (text.match(/^#{1,3}\s/gm)?.length ?? 0) >= LONG_REPLY_HEADINGS) found.push({ kind: "document", source: text });
+    if (!found.length && text.length >= LONG_REPLY && (text.match(/^#{1,3}\s/gm)?.length ?? 0) >= LONG_REPLY_HEADINGS) found.push({ kind: "document", source: text, whole: true });
     read.set(message, items = found.map((item, place) => ({ ...item, messageId: message.id, place, title: titleOf(item.kind, item.source) })));
   }
   return items;
 }
+
+/** Whether its card takes the place of its code in the finished reply. Its code is then in the preview. */
+export const replacesCode = ({ kind, source, whole }: PreviewItem) => !whole && (kind === "page" || kind === "document" || source.split("\n").length > SHORT_LINES);
+
+/** NSH reads the reply by itself, and may take the indent of a block in a list differently. */
+const words = (code: string) => code.replace(/\s+/g, " ").trim();
+/** What takes the place of a code block. */
+export const itemInPlaceOf = (message: Message, code: string) => itemsOf(message).find((item) => replacesCode(item) && (item.source === code || words(item.source) === words(code)));
 
 export const sameItem = (a: PreviewItem, b: PreviewItem) => a.messageId === b.messageId && a.place === b.place;
 

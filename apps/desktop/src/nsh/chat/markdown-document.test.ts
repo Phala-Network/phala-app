@@ -20,11 +20,19 @@ const list: Array<string> = ["a", \`b\`];
 
 `;
 
-test("long replies and big tables keep their form", () => {
-  for (const text of [SECTION.repeat(125), table(10, 200), table(4, 500), "<details><summary>a</summary>\n\nb\n\n</details>\n\n".repeat(300), "word ".repeat(60000), `\`\`\`\n${"a = b\n".repeat(6000)}\`\`\``]) {
+const LONG: Record<string, string> = {
+  "a long reply": SECTION.repeat(125),
+  "a wide table": table(10, 200),
+  "a long table": table(4, 500),
+  "a reply with folded parts": "<details><summary>a</summary>\n\nb\n\n</details>\n\n".repeat(300),
+  "one long line": "word ".repeat(60000),
+  "long code": `\`\`\`\n${"a = b\n".repeat(6000)}\`\`\``,
+};
+for (const [name, text] of Object.entries(LONG)) {
+  test(`${name} keeps its form`, () => {
     expect(readMarkdown(text)).toEqual(TextView.parse(text));
-  }
-});
+  });
+}
 
 const HEAVY: Record<string, string> = {
   "a table": table(10, 400),
@@ -57,7 +65,7 @@ for (const [name, text] of Object.entries(HEAVY)) {
   });
 }
 
-for (const [name, from, piece] of [["short rows", table(400, 0), "\na"], ["cells over several columns", "<table><tr>", '<td colspan="64">'], ["items", "- a\n".repeat(2970), "- a\n".repeat(8)]] as const) {
+for (const [name, from, piece] of [["short rows", table(400, 0), "\na"], ["cells over several columns", "<table><tr>", '<td colspan="64">'], ["items", "- a\n".repeat(2986), "- a\n".repeat(8)]] as const) {
   test(`${name} are text as soon as they are heavy, also while a reply is written`, () => {
     const isHeavyNow = heavyWhileWritten();
     let text = from;

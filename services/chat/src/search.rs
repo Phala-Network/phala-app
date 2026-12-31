@@ -261,7 +261,8 @@ fn leaving(query: &str) -> (String, bool) {
     let mut kept: Vec<Range<usize>> = Vec::new();
     // A number may be written in several pieces, which stand at the end of `kept`.
     let (mut pieces, mut digits) = (0, 0);
-    let masked = mask(query);
+    let query = plain(query);
+    let masked = mask(&query);
     let places = split(&masked);
     let has_number = |at: Option<usize>| {
         let piece = at
@@ -316,23 +317,38 @@ fn leaving(query: &str) -> (String, bool) {
     } else {
         String::new()
     };
-    let all: Vec<&str> = query.split_whitespace().collect();
-    let shortened = left != all.join(" ");
+    let shortened = left != query;
     (left, shortened)
+}
+
+/// One plain space between words, and a hyphen between two digits where `ー` or `一`
+/// is written for it.
+fn plain(query: &str) -> String {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let chars: Vec<char> = words.join(" ").chars().collect();
+    let numeric = |at: usize| chars.get(at).is_some_and(|char| char.is_numeric());
+    let sign = |(at, char): (usize, &char)| match char {
+        'ー' | '一' if at > 0 && numeric(at - 1) && numeric(at + 1) => '-',
+        char => *char,
+    };
+    chars.iter().enumerate().map(sign).collect()
 }
 
 /// Puts `MASK` for what has a known form that the count of digits misses: a year in
 /// a number, or a short number that only its name gives away.
 fn mask(query: &str) -> String {
     /// Between the groups of a number.
-    const GAP: &str = "[ .·–—－ー一-]{0,3}";
+    const GAP: &str = "[ .·–—－-]{0,3}";
     static IDENTITY: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
             r"\d{{6}}{GAP}(?:19|20)\d\d{GAP}\d\d{GAP}\d\d{GAP}\d{{3}}[\dXx]"
         ))
     });
-    static CARD: LazyLock<Regex> =
-        LazyLock::new(|| pattern(&format!(r"\d{{4}}(?:{GAP}\d{{4}}){{3}}(?:{GAP}\d{{1,3}})?")));
+    static CARD: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(&format!(
+            r"\d{{4}}(?:{GAP}\d{{4}}){{3}}(?:{GAP}\d{{1,3}}\b)?"
+        ))
+    });
     static MOBILE: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
             r"(?:(?:\+|00)?86{GAP})?1[3-9]\d{GAP}\d{{4}}{GAP}\d{{4}}"
@@ -418,12 +434,8 @@ fn split(query: &str) -> Vec<Range<usize>> {
                     || (is_unspaced(pair[0]) && AT.contains(&pair[1]))
             });
         let mut before = None;
-        for (at, (offset, char)) in word.char_indices().enumerate() {
-            // In a number these two are written for a hyphen.
-            let numeric = |at: usize| chars.get(at).is_some_and(|char| char.is_numeric());
-            let hyphen =
-                matches!(char, 'ー' | '一') && at > 0 && numeric(at - 1) && numeric(at + 1);
-            let unspaced = is_unspaced(char) && !hyphen;
+        for (offset, char) in word.char_indices() {
+            let unspaced = is_unspaced(char);
             let goes_on = whole || before == Some(unspaced);
             before = Some(unspaced);
             let char_end = start + offset + char.len_utf8();
@@ -528,6 +540,9 @@ mod tests {
             ("wallet 0x80070005a1", "wallet"),
             ("電話 03ー1234ー5678 どこ", "電話 どこ"),
             ("138一1234一5678", ""),
+            ("電話 0466 23ー4567 どこ", "電話 どこ"),
+            ("5678 1234一12", ""),
+            ("手机 138\u{3000}1999\u{a0}2012", "手机"),
             ("call 555,123 4567", "call"),
             ("call 138,123,456 78", "call"),
             ("身份证11010519491231002X查询", "身份证 查询"),
@@ -572,6 +587,7 @@ mod tests {
             "データ通信 比較 2026",
             "一一对应 三国演义",
             "2023 2024 2025 2026 GDP",
+            "2021 2022 2023 2024 2025 GDP",
             "RTX 5090 2026 价格",
             "新RTX5090价格",
             "新iPad10评测",

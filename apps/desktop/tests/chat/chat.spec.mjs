@@ -547,6 +547,8 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
     // What a restart looks like from outside.
     const other = await newDevice(browser);
     await other.route(`${addresses[which]}/**`, (route) => which ? route.abort("connectionrefused") : undefined);
+    // The app waits 5 s for the one that hangs before it asks the other.
+    if (which === 0) other.setDefaultTimeout(30_000);
     await signIn(other, user);
     await unlock(other, code);
     await expect(encrypted(other)).toBeVisible();

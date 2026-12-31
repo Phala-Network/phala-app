@@ -713,6 +713,7 @@
   "vault.saveFile": "保存为文件",
   "vault.codeSaved": "继续",
   "vault.codeWritten": "我已抄下来",
+  "vault.codeFiled": "我已保存",
   "vault.later": "以后再说",
   "vault.showCode": "显示恢复码",
   "vault.codeOffer": "如果丢失通行密钥，可以用它打开你的聊天。两者都没有时，没有人能在其他设备上打开它们。",

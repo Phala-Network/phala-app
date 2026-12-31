@@ -713,6 +713,7 @@
   "vault.saveFile": "Save as file",
   "vault.codeSaved": "Continue",
   "vault.codeWritten": "I wrote it down",
+  "vault.codeFiled": "I have saved it",
   "vault.later": "Later",
   "vault.showCode": "Show recovery code",
   "vault.codeOffer": "It opens your chats if you lose your passkey. Without either, nobody can open them on another device.",

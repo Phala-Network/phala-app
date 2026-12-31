@@ -26,7 +26,7 @@ export const withCode = (page) => page.getByRole("button", { name: /^(Use a reco
 export const recoveryCode = (page) => page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
 
 /** Ends the step of the code: the words change once it was copied or saved. */
-export const CODE_KEPT = /^(I wrote it down|Continue)$/;
+export const CODE_KEPT = /^(I wrote it down|I have saved it|Continue)$/;
 
 /** Playwright's WebKit has no passkeys, so there the app must not offer one. */
 export async function declinePasskey(page) {

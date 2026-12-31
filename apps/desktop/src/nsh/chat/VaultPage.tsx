@@ -10,7 +10,7 @@ import { askSignOut } from "./sign-out";
 import { StartPage, Step } from "./StartPage";
 import { downloadFile } from "./save-file";
 import type { ChatHost } from "./store";
-import { CodeBox, codeDone } from "./RecoveryCode";
+import { CodeBox, codeDone, type Kept } from "./RecoveryCode";
 import type { VaultState, VaultStore } from "./vault-store";
 import { codeError, VaultError } from "./VaultError";
 import { ChatSets, lastDay, madeOn } from "./VaultSettings";
@@ -115,7 +115,7 @@ function Create(props: { vault: VaultStore; trail: Trail; withCode: () => void }
 
 function SaveCode(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; trail: Trail; code: string }) {
   const { vault } = props;
-  const kept = signal(false);
+  const kept = signal<Kept>(undefined);
   return (
     <Step icon={icons.lock} title={t("vault.code")} text={t("vault.codeText")}>
       <CodeBox code={props.code} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />

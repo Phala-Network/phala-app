@@ -1,5 +1,5 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
-import { effect, lifecycle, type Signal, signal, Storage, Text, View } from "nsh";
+import { effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { isMobileApp } from "../ui/platform";
@@ -16,17 +16,20 @@ const WEEK = 7 * 86_400_000;
 /** The chats it was offered for last, and when. */
 export const CODE_OFFERED = "chat.codeOffered";
 
-/** `kept`: the code was copied or saved as a file. Until then copying it is the main thing to do. */
-export function CodeBox(props: { code: string; kept: Signal<boolean> } & Pick<ChatHost, "saveFile" | "copySecret">) {
+/** How the code was kept, if it was. */
+export type Kept = "copied" | "file" | undefined;
+
+/** Until the code is kept, copying it is the main thing to do. */
+export function CodeBox(props: { code: string; kept: Signal<Kept> } & Pick<ChatHost, "saveFile" | "copySecret">) {
   const copy = async () => {
     if (!await copySecret(props.code, props.copySecret)) return;
-    props.kept.set(true);
+    props.kept.set("copied");
     notify(t("common.copied"));
   };
   const save = async (saveFile: SaveFile) => {
     try {
       await saveFile("phala-recovery-code.txt", `${props.code}\n`);
-      props.kept.set(true);
+      if (!props.kept()) props.kept.set("file");
     } catch {
       notify(t("export.failed"), "danger");
     }
@@ -47,8 +50,8 @@ export function CodeBox(props: { code: string; kept: Signal<boolean> } & Pick<Ch
   );
 }
 
-/** Ends the step of the code. Who has only paper says so, and that is not the main way. */
-export const codeDone = (kept: boolean) => t(kept ? "vault.codeSaved" : "vault.codeWritten");
+/** Ends the step of the code. Who has only paper says so, and that is not the main way. The apps do not learn whether the file was saved or the user gave up, so there the user says it. */
+export const codeDone = (kept: Kept) => t(!kept ? "vault.codeWritten" : kept === "file" && platform.os !== "web" ? "vault.codeFiled" : "vault.codeSaved");
 
 const open = (vault: VaultStore) => {
   const state = vault.state();
@@ -58,7 +61,7 @@ const open = (vault: VaultStore) => {
 export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; onClose: () => void }) {
   const { vault } = props;
   const code = () => open(vault)?.code;
-  const kept = signal(false);
+  const kept = signal<Kept>(undefined);
   const later = () => { vault.back(); props.onClose(); };
   /** The code shown takes the place of another. */
   const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;

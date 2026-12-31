@@ -6,7 +6,7 @@ import { announceReply } from "./announce-reply";
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { isUsedUp, usedUpText, useBalanceText } from "./account-usage";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
-import { ChoosePayerSheet, PayerSheet } from "./Payers";
+import { PayerSheet } from "./Payers";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { canShare, ConversationMenu } from "./ConversationMenu";
@@ -138,10 +138,12 @@ export function ChatPage(props: {
     const payer = payerOf(props.account);
     if (!props.accounts.severalPayers || !isUsedUp(payer)) return undefined;
     const balance = props.account.payers.find((other) => other.funding === "credits" && other.workspace === payer.workspace);
-    return {
-      text: usedUpText(payer), label: useBalanceText(balance ?? payer),
-      use: () => void (balance ? props.accounts.usePayer(balance.id) : props.accounts.signIn(props.account.provider, { funding: "credits" })),
+    const add = async () => {
+      // It says what to do in the browser, and what went wrong.
+      paying.set(true);
+      if (await props.accounts.signIn(props.account.provider, { funding: "credits" })) paying.set(false);
     };
+    return { text: usedUpText(payer), label: useBalanceText(balance ?? payer), use: () => void (balance ? props.accounts.usePayer(balance.id) : add()) };
   };
   const reading = () => {
     const state = props.vault?.state();
@@ -259,7 +261,6 @@ export function ChatPage(props: {
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
       </If>
       <If when={paying()}><PayerSheet store={props.accounts} account={props.account} onClose={() => paying.set(false)} /></If>
-      <ChoosePayerSheet store={props.accounts} />
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>

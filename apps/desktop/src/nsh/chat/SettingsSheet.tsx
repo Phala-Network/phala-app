@@ -39,7 +39,8 @@ export function SettingsSheet(props: {
   vault?: VaultStore;
   onImport: () => void;
   onSaveCode: () => void;
-  onPayer: () => void; onSignOut: () => void;
+  onPayer: () => void;
+  onSignOut: () => void;
   onMemory: () => void;
   onLinks: () => void;
   onArchive: () => void;

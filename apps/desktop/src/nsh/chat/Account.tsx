@@ -6,7 +6,7 @@ import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from 
 import { type Account, type AccountProvider, type AccountStore, payerOf } from "./account-store";
 import { whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
-import { ChoosePayerSheet, PayerSheet } from "./Payers";
+import { PayerSheet } from "./Payers";
 import { StartPage } from "./StartPage";
 import { Around } from "./surround";
 
@@ -22,7 +22,6 @@ export function SignInPage(props: { account: AccountStore; corner?: JSX.Element 
         <Text class="text-pretty text-center text-sm leading-5 text-muted-foreground">{t("page.welcomeAbout")}</Text>
       </View>
       <View class="w-full"><SignInChoices account={props.account} /></View>
-      <ChoosePayerSheet store={props.account} />
     </StartPage>
   );
 }

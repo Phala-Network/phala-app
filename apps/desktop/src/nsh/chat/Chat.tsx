@@ -4,6 +4,7 @@ import { type Account, type AccountService, createAccountStore, type AccountStor
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
 import { STOPS } from "./engine/engine";
+import { ChoosePayerSheet } from "./Payers";
 import { CODE_OFFERED } from "./RecoveryCode";
 import type { AppearanceSetting } from "./SettingsSheet";
 import type { ServicePlatform } from "./service/channel";
@@ -77,14 +78,17 @@ export function Chat(props: Shown) {
   void Storage.getItem(MODEL).catch(() => null).then((saved) => model.set(saved ?? ""));
   const ready = () => !accounts.loading() && !accounts.leaving() && model() !== undefined;
   return (
-    <If when={ready()} else={<View class="flex-1 bg-background" />}>
-      <Each of={[accounts.account()]} key={(account) => account?.id ?? ""}>
-        {(account) => (
-          <If when={account()} else={<SignInPage account={accounts} />}>
-            {(signedIn) => <Unlocked {...props} accounts={accounts} account={signedIn()} model={model()!} />}
-          </If>
-        )}
-      </Each>
-    </If>
+    <>
+      <If when={ready()} else={<View class="flex-1 bg-background" />}>
+        <Each of={[accounts.account()]} key={(account) => account?.id ?? ""}>
+          {(account) => (
+            <If when={account()} else={<SignInPage account={accounts} />}>
+              {(signedIn) => <Unlocked {...props} accounts={accounts} account={signedIn()} model={model()!} />}
+            </If>
+          )}
+        </Each>
+      </If>
+      <ChoosePayerSheet store={accounts} />
+    </>
   );
 }

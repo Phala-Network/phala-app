@@ -689,6 +689,7 @@ test("RedPill: switching what pays takes two clicks and counts from the next mes
   await firstChats(page);
   await send(page, "Who pays?");
   await expect(page.getByText("You said: 2 subscription")).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
 
   // Leaving the provider's page changes nothing.
   await paidBy(page, user, "Studio");
@@ -770,6 +771,8 @@ for (const provider of ["RedPill", "Phala"]) {
     await expect(page.getByText(/^Your plan is used up until /)).toBeVisible();
     await send(page, "Who pays?");
     await expect(page.getByText(/^You said: \w+ subscription$/)).toBeVisible();
+    // Leaving while a proof is read would make the verifier try another address.
+    await expect(reply(page, "Encrypted")).toBeVisible();
     await page.getByRole("button", { name: "Use your balance ($12.40)" }).click();
     // The balance of the same workspace is filled in.
     await agree(page, user);

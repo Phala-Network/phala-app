@@ -4,7 +4,7 @@ import { Radio, RadioGroup } from "nsh/base";
 import { Button, Icon, IconButton, icons, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
-import { type Account, type AccountStore, type Payer, type PayerPlace, payerOf } from "./account-store";
+import { type Account, type AccountStore, type Payer, payerOf } from "./account-store";
 import { aboutPayer, fundingLabel } from "./account-usage";
 import { t } from "./i18n";
 
@@ -75,7 +75,6 @@ export function PayerSheet(props: { store: AccountStore; account: Account; onClo
 /** Which one to add, where the provider's page did not ask. */
 export function ChoosePayerSheet(props: { store: AccountStore }) {
   const { store } = props;
-  const about = (option: PayerPlace) => fundingLabel(option);
   return (
     <If when={store.choosing()}>
       {(question) => (
@@ -84,7 +83,7 @@ export function ChoosePayerSheet(props: { store: AccountStore }) {
           <View class="gap-1">
             <Each of={question().options} key={({ id }) => id}>
               {(option) => (
-                <Button wide size="md" label={`${option().workspace} · ${about(option())}`} onPress={() => question().answer(option().id)} />
+                <Button wide size="md" label={`${option().workspace} · ${fundingLabel(option())}`} onPress={() => question().answer(option().id)} />
               )}
             </Each>
           </View>

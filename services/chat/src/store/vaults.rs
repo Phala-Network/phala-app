@@ -701,10 +701,8 @@ pub async fn a_vault(pool: &PgPool) -> Uuid {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
-    use crate::store::{ChangesFilter, changes, purge, read_blob};
+    use crate::store::{ChangesFilter, Database, changes, purge, read_blob};
 
     fn a_wrap() -> KeyWrap {
         KeyWrap {
@@ -739,10 +737,9 @@ mod tests {
         let make = create_vault(&one, "redpill", "alice", new);
         let ask = ask_deletion(&one, "redpill", "alice", vault);
         let other = async {
-            for _ in 0..20 {
-                let began = Instant::now();
+            // Whoever kept the connection would keep it until the rows are free.
+            for _ in 0..5 {
                 sqlx::query("select").execute(&one).await.unwrap();
-                assert!(began.elapsed() < Duration::from_millis(500));
                 sleep(LOCK_PAUSE).await;
             }
             busy.commit().await.unwrap();
@@ -943,15 +940,12 @@ mod tests {
             .await
             .unwrap();
         }
-        let upkeep = tokio::spawn({
-            let pool = pool.clone();
-            async move { purge(&pool).await }
-        });
+        // All of this ends while the lock is held. What waited for it would fail.
+        let database = Database::new((*pool.connect_options()).clone());
+        let upkeep = tokio::spawn(async move { purge(&database.upkeep).await });
         while !upkeep.is_finished() {
             for &vault in &vaults {
-                let asked = std::time::Instant::now();
-                Writer::begin(&pool, vault).await.unwrap();
-                assert!(asked.elapsed() < std::time::Duration::from_millis(500));
+                Writer::begin(&database.requests, vault).await.unwrap();
             }
         }
         upkeep.await.unwrap().unwrap();

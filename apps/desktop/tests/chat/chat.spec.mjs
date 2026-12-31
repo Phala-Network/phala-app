@@ -1600,6 +1600,54 @@ test("a new name holds when the page is loaded again before the service has it, 
   await inMenu(page, "Without a connection", "Unpin");
 });
 
+test("instructions and memories written without a connection hold when the page is loaded again, and reach the other devices", async ({ page, browser }) => {
+  test.slow();
+  const user = newUser();
+  const code = await setUp(page, user);
+  const openSettings = async (on) => {
+    await on.getByRole("button", { name: /^Account: / }).click();
+    await on.getByRole("menuitem", { name: "Settings" }).click();
+    await on.getByRole("tab", { name: "Chat", exact: true }).click();
+  };
+  const instructions = (on) => on.getByRole("textbox", { name: "Custom instructions" });
+  const entry = (on, text) => on.getByRole("button", { name: `Delete: ${text}`, exact: true });
+  const shows = async (on) => {
+    await openSettings(on);
+    await expect(instructions(on)).toHaveValue("Be brief.");
+    await expect(on.getByRole("switch", { name: "Remember things across chats" })).toBeChecked();
+    await on.getByRole("button", { name: "Open: What is remembered" }).click();
+    await expect(entry(on, "Drinks tea.")).toBeVisible();
+    await expect(entry(on, "Has a cat.")).toHaveCount(0);
+  };
+
+  // The account has no settings yet.
+  const connect = await cutOff(page);
+  await openSettings(page);
+  await page.getByRole("switch", { name: "Remember things across chats" }).click();
+  await instructions(page).fill("Be brief.");
+  await page.getByRole("button", { name: "Open: What is remembered" }).click();
+  for (const text of ["Drinks tea.", "Has a cat."]) {
+    await page.getByRole("textbox", { name: "Add to the list" }).fill(text);
+    await page.getByRole("button", { name: "Add", exact: true }).last().click();
+  }
+  await entry(page, "Has a cat.").click();
+  await expect(entry(page, "Has a cat.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await page.reload();
+  await expect(page.getByText("The service could not be reached").first()).toBeVisible();
+  await shows(page);
+  connect();
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await shows(other);
+});
+
 /** Before the page's first start: gives what says whether there is room for what it writes, also after a reload. */
 async function withRoom(page) {
   await page.addInitScript(() => {

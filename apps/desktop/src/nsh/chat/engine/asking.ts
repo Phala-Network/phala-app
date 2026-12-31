@@ -61,7 +61,7 @@ export function createAsking(options: AskingOptions) {
     if (seen && change.memories) change = { ...change, memories: mergeItems(seen, change.memories, state().settings.memories ?? []) };
     const before = state().settings.memories;
     publish({ ...state(), settings: { ...state().settings, ...change } });
-    records.saveSettings(change, before, ({ memories }) => { if (change.memories && change.memories === state().settings.memories) publish({ ...state(), settings: { ...state().settings, memories } }); });
+    records.saveSettings(change, before);
   };
 
   /** Asks what to keep of the question, once for each. Nobody waits for it, and a failure keeps nothing. */

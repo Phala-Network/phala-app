@@ -4,7 +4,7 @@
 // know stay as they are.
 import type { ChatRecord } from "./storage";
 import { shellOf } from "./tree";
-import type { AssistantMessage, Conversation, Message, Project } from "./types";
+import type { AssistantMessage, ChatSettings, Conversation, Memory, Message, Project } from "./types";
 
 const VERSION = 1;
 
@@ -93,7 +93,7 @@ export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: num
 const same = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
 const fieldsIn = (note: HeadNote) => SET.filter((field) => note[field]);
 /** Throws for the note of a newer version, so nobody notes over it. */
-const noteIn = (noted: string | undefined): HeadNote => noted ? decode<HeadNote>(noted) : {};
+const noteIn = <Note extends object = HeadNote>(noted: string | undefined): Partial<Note> => noted ? decode<Note>(noted) : {};
 
 /** What differs from `base`. What was noted `before` keeps its time, and all else was changed `at` this one. */
 export function changedIn(base: Head, ours: Head, before: HeadNote, at: number): HeadNote {
@@ -104,18 +104,105 @@ export function changedIn(base: Head, ours: Head, before: HeadNote, at: number):
   }));
 }
 
-/** `now` in place of what this tab noted `before`. What another tab noted stays, but for the same field the later change counts. */
-export function joinNote(noted: string | undefined, before: HeadNote, now: HeadNote): string | undefined {
-  const all: Record<string, { at: number }> = { ...noteIn(noted) };
-  for (const field of fieldsIn(before)) if (!now[field] && same(all[field], before[field])) delete all[field];
-  for (const field of fieldsIn(now)) {
-    if (same(now[field], before[field])) continue;
-    const there = all[field]?.at ?? 0;
-    // One from the future was noted while the clock was wrong.
-    if (there <= now[field]!.at || there > Date.now()) all[field] = now[field]!;
-  }
+/** `now` in place of what this tab noted `before`, of a chat or of the settings. What another tab noted stays, but for the same field the later change counts. */
+export function joinNote(noted: string | undefined, before: HeadNote | SettingsNote, now: HeadNote | SettingsNote): string | undefined {
+  const all = joined(noteIn<Entries>(noted), before, now);
   return Object.keys(all).length ? encode(all) : undefined;
 }
+
+type Entries = { readonly [field: string]: { to?: unknown; at: number } | undefined };
+/** `now` on top of what is noted, without what is only in `before`. */
+function joined(noted: Entries, before: Entries, now: Entries): Entries {
+  const all = { ...noted };
+  for (const field of Object.keys(before)) if (!now[field] && same(all[field], before[field])) delete all[field];
+  for (const [field, own] of Object.entries(now)) {
+    if (!own || same(own, before[field])) continue;
+    const there = all[field];
+    // A memory that was deleted stays so.
+    if (there && there.to === null && field.startsWith(MEMORY)) continue;
+    // One from the future was noted while the clock was wrong.
+    if (!there || there.at <= own.at || there.at > Date.now() || (own.to === null && field.startsWith(MEMORY))) all[field] = own;
+  }
+  return all;
+}
+
+const MEMORY = "memory/";
+type MemoryAt = `${typeof MEMORY}${string}`;
+/** A memory that was added, after another one or first, or `null` for one deleted. `tried`: it was sent as this revision, and nobody knows yet whether it arrived. */
+type MemoryNote = { to: Memory | null; after?: string; at: number; tried?: number };
+/** What was changed in the settings here, and when. Of the memories it has each one that was added or deleted. */
+export type SettingsNote = {
+  readonly instructions?: { to: string; at: number };
+  readonly remember?: { to: true | null; at: number };
+  readonly [memory: MemoryAt]: MemoryNote;
+};
+const memoriesIn = (note: SettingsNote) => (Object.keys(note) as (keyof SettingsNote)[]).filter((field): field is MemoryAt => field.startsWith(MEMORY));
+
+/** The changes noted before with `change`, which was made to a list with the memories `before`. */
+export function withChange(note: SettingsNote, change: Partial<ChatSettings>, before: readonly Memory[], at: number): SettingsNote {
+  const { instructions, memories } = change;
+  const has = (list: readonly Memory[], { id }: Memory) => list.some((one) => one.id === id);
+  return joined(note, {}, {
+    ...instructions !== undefined && { instructions: { to: instructions, at } },
+    ..."remember" in change && { remember: { to: change.remember ?? null, at } },
+    ...memories && Object.fromEntries([
+      ...before.filter((one) => !has(memories, one)).map(({ id }) => [MEMORY + id, { to: null, at }]),
+      ...memories.flatMap((one, place) => has(before, one) ? [] : [[MEMORY + one.id, { to: one, after: memories[place - 1]?.id, at }]]),
+    ]),
+  }) as SettingsNote;
+}
+
+/** Two notes of the settings as one. */
+export const bothNotes = (one: SettingsNote, other: SettingsNote) => joined(one, {}, other) as SettingsNote;
+
+/** The settings with the changes that were noted here. */
+export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSettings {
+  const { instructions, remember } = note;
+  const noted = memoriesIn(note);
+  const memories = [...theirs.memories ?? []].filter(({ id }) => note[`${MEMORY}${id}`]?.to !== null);
+  for (const field of noted) {
+    const { to, after } = note[field]!;
+    if (!to || memories.some(({ id }) => id === to.id)) continue;
+    const before = memories.findIndex(({ id }) => id === after);
+    memories.splice(after === undefined ? 0 : before < 0 ? memories.length : before + 1, 0, to);
+  }
+  return {
+    ...theirs, ...instructions && { instructions: instructions.to }, ...remember && { remember: remember.to ?? undefined },
+    ...noted.length && { memories },
+  };
+}
+
+/** Before it is sent as this revision. */
+export const triedAs = (note: SettingsNote, revision: number): SettingsNote =>
+  ({ ...note, ...Object.fromEntries(memoriesIn(note).filter((field) => note[field]!.to && note[field]!.tried === undefined).map((field) => [field, { ...note[field]!, tried: revision }])) });
+
+/**
+ * What of the note still counts now that `theirs` is stored as `revision`: not what it has already. A new
+ * memory that was sent as this revision did not arrive if it is not there. One that was sent as an
+ * earlier revision may have arrived and have been deleted since, so it is given up: better one is lost
+ * than that a deleted one comes back.
+ */
+export function stillNew({ instructions, remember, ...memories }: SettingsNote, theirs: ChatSettings, revision: number): SettingsNote {
+  return {
+    ...instructions && instructions.to !== theirs.instructions && { instructions },
+    ...remember && (remember.to ?? undefined) !== theirs.remember && { remember },
+    ...Object.fromEntries(memoriesIn(memories).flatMap((field) => {
+      const { tried, ...change } = memories[field]!;
+      const isThere = Boolean(theirs.memories?.some(({ id }) => MEMORY + id === field));
+      if (isThere === Boolean(change.to) || (tried !== undefined && tried < revision)) return [];
+      return [[field, tried === undefined || tried > revision ? memories[field] : change]];
+    })),
+  };
+}
+
+export const settingsNoteIn = (noted: string | undefined): SettingsNote => noteIn<SettingsNote>(noted);
+
+/** `mine` with what the note has in place of what was noted `last`, for all that was not changed since. What is gone from it is stored. */
+export const settingsNow = (mine: SettingsNote, last: SettingsNote, noted: SettingsNote): SettingsNote =>
+  Object.fromEntries((Object.keys(mine) as (keyof SettingsNote)[]).flatMap((field) => {
+    const now = same(mine[field], last[field]) ? noted[field] : mine[field];
+    return now ? [[field, now]] : [];
+  }));
 
 /** What is stored, with the changes that were noted here. */
 export function withNote(theirs: Head, noted: string | undefined): { head: Head; note: HeadNote } {

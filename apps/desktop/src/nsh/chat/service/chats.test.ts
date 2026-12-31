@@ -5,7 +5,7 @@ import { createChatEngine } from "../engine/engine";
 import { idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
 import { decode, encode, recordsOf } from "../engine/stored";
-import { ChatError, type Conversation } from "../engine/types";
+import { ChatError, type ChatSettings, type Conversation, type Memory } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { deletionsWaiting, vaultChats } from "./chats";
 import { holdKey, newAccountKey, wrapChatKey } from "./keys";
@@ -379,6 +379,7 @@ async function devices(chats: number[]) {
       records.set(record!, { id: record!, chat_id: chat!, revision, ciphertext, seq: ++seq });
       return [200, {}];
     }
+    if (!part && method === "PUT") return [409, { error: { kind: "conflict", message: "It is there." } }];
     if (!part) rows.set(row.id, { id: row.id, seq: ++seq, deleted: true, key_version: 1 });
     else if (Boolean(row.binned_until) !== (method === "PUT")) rows.set(row.id, { ...row, seq: ++seq, binned_until: method === "PUT" ? "2027-01-30T00:00:00Z" : undefined });
     return [200, rows.get(row.id)!];
@@ -961,11 +962,11 @@ async function sharedChat(about: Partial<Conversation> = {}) {
   const copy = sharedCopy(memoryValues(), async () => {});
   const open = async () => {
     const storage = tab(copy);
-    const own = { up: true };
+    const own: { up: boolean; /** What is sent arrives, and no answer comes. */ mute?: boolean } = { up: true };
     const engine = createChatEngine({
       transport: idleService(), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {},
       storage: {
-        ...storage, write: async (record) => { if (!own.up) throw new Unanswered(); return storage.write(record); },
+        ...storage, write: async (record) => { if (!own.up) throw new Unanswered(); await storage.write(record); if (own.mute) throw new Unanswered(); },
         heads: async (here) => { if (!own.up && !here) throw new Unanswered(); return storage.heads(here); },
         changes: async () => { if (!own.up) throw new Unanswered(); return storage.changes!(); },
       },
@@ -975,11 +976,16 @@ async function sharedChat(about: Partial<Conversation> = {}) {
     return { engine, own, chat };
   };
   const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext)));
+  const settings = () => decode<ChatSettings>(fromUtf8(fromBase64(records.get(VAULT)!.ciphertext)));
+  const settingsElsewhere = async (change: Partial<ChatSettings>) => {
+    const revision = records.get(VAULT)?.revision ?? 0;
+    await elsewhere.write({ chat: VAULT, id: VAULT, revision: revision + 1, data: encode({ instructions: "", ...revision && settings(), ...change }) });
+  };
   /** Another device uses the chat. */
   const elsewhereChange = async (change: Partial<Conversation>) => {
     await elsewhere.write({ chat: id(10), id: id(10), revision: records.get(id(10))!.revision + 1, data: encode({ ...stored(), ...change }) });
   };
-  return { open, stored, copy, elsewhereChange };
+  return { open, stored, copy, elsewhereChange, settings, settingsElsewhere };
 }
 
 test("of two names from two tabs the newer one holds, whichever tab reaches the service first", async () => {
@@ -1067,4 +1073,82 @@ test("the note of a newer version is left as it is", async () => {
   await pause();
   expect([await copy.getItem(key), next.chat().title]).toEqual([newer, "Mine"]);
   next.engine.dispose();
+});
+
+const memory = (text: string): Memory => ({ id: text, text, createdAt: 1 });
+const memoriesOf = ({ memories = [] }: ChatSettings) => memories.map(({ text }) => text);
+/** What waits in this tab has reached the service. */
+const arrived = async ({ engine }: { engine: ReturnType<typeof createChatEngine> }) => {
+  for (let tries = 0; tries < 100 && engine.waits(); tries++) await pause();
+  await engine.saved();
+};
+
+test("instructions and memories hold when the app ends before the service has them, also the first ones ever", async () => {
+  const { open, copy, settings, settingsElsewhere } = await sharedChat();
+  const first = await open();
+  first.own.up = false;
+  first.engine.setInstructions("Be brief.");
+  first.engine.setMemory({ remember: true, memories: [memory("a"), memory("b")] });
+  await pause();
+  expect([first.engine.waits(), first.engine.state().history.unsaved]).toEqual([true, undefined]);
+  first.engine.dispose();
+  const second = await open();
+  expect(second.engine.state().settings).toEqual({ instructions: "Be brief.", remember: true, memories: [memory("a"), memory("b")] });
+  await arrived(second);
+  expect([settings(), await copy.keysOf("noted/")]).toEqual([{ instructions: "Be brief.", remember: true, memories: [memory("a"), memory("b")] }, []]);
+
+  // What is taken away stays away too, and what another device added meanwhile stays.
+  second.own.up = false;
+  second.engine.setMemory({ remember: undefined, memories: [memory("b")] });
+  await pause();
+  second.engine.dispose();
+  await settingsElsewhere({ memories: [memory("a"), memory("b"), memory("c")] });
+  const third = await open();
+  await arrived(third);
+  expect([memoriesOf(settings()), memoriesOf(third.engine.state().settings), settings().remember, settings().instructions]).toEqual([["b", "c"], ["b", "c"], undefined, "Be brief."]);
+  third.engine.dispose();
+});
+
+test("a memory that another device deleted does not come back from a note of when it was new", async () => {
+  for (const reload of [true, false]) {
+    const { open, copy, settings, settingsElsewhere } = await sharedChat();
+    await settingsElsewhere({ memories: [memory("old")] });
+    const first = await open();
+    first.own.mute = true;
+    first.engine.setMemory({ memories: [memory("old"), memory("new")] });
+    for (let tries = 0; tries < 100 && memoriesOf(settings()).length < 2; tries++) await new Promise((resolve) => setTimeout(resolve));
+    // It arrived, and this device was not told.
+    first.own.up = false;
+    await pause();
+    if (reload) first.engine.dispose();
+    await settingsElsewhere({ memories: [] });
+    const next = reload ? await open() : first;
+    next.own.mute = false;
+    next.own.up = true;
+    await arrived(next);
+    await pause();
+    expect([reload, memoriesOf(settings()), memoriesOf(next.engine.state().settings), await copy.keysOf("noted/")]).toEqual([reload, [], [], []]);
+    next.engine.dispose();
+  }
+});
+
+test("of the settings changed in two tabs each memory counts by itself, and of the instructions the later ones", async () => {
+  const { open, copy, settings, settingsElsewhere } = await sharedChat();
+  await settingsElsewhere({ memories: [memory("a"), memory("b")] });
+  const [one, other] = [await open(), await open()];
+  for (const { own } of [one, other]) own.up = false;
+  one.engine.setInstructions("Older.");
+  one.engine.setMemory({ memories: [memory("b"), memory("one")] });
+  await pause();
+  other.engine.setMemory({ memories: [memory("a"), memory("b"), memory("other")] });
+  other.engine.setInstructions("Newer.");
+  await pause();
+  one.own.up = true;
+  await arrived(one);
+  other.own.up = true;
+  await arrived(other);
+  await pause();
+  expect([memoriesOf(settings()).sort(), settings().instructions, one.engine.state().settings.instructions, await copy.keysOf("noted/")]).toEqual([["b", "one", "other"], "Newer.", "Newer.", []]);
+  one.engine.dispose();
+  other.engine.dispose();
 });

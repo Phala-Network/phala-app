@@ -146,6 +146,10 @@ once per backend version.
   one counts. Between devices the one that reaches the service last counts: a change made
   offline, possibly days ago, replaces a newer one of another device when it is sent.
   Fields that only the other device changed stay.
+  The instructions for all chats, "use memory" and each memory that was added or deleted are noted
+  the same way (`SettingsNote`). A deleted memory stays deleted. A new one that was sent
+  without an answer is given up when it is not there and the settings changed more than once
+  since: it may have arrived and have been deleted on another device.
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
   (`VaultDevice.forget`). The desktop and phone apps delete the copies of all

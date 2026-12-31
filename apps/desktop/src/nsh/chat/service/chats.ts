@@ -357,6 +357,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!key) throw new Error("The chat has no key.");
     return { chat, id, revision, data: fromUtf8(await cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext))) };
   };
+  /** A note, which may have a key of its own before it. */
+  const openNote = async (chat: string, noted: string): Promise<string> => {
+    const [ciphertext, wrapped] = noted.split(" ").reverse() as [string, string?];
+    if (!wrapped) return (await open(chat, chat, { revision: NOTE, ciphertext })).data;
+    return fromUtf8(await cipher.openRecord(await unwrapChatKey(account, chat, wrapped), place(chat, chat, NOTE), fromBase64(ciphertext)));
+  };
   /** Chats whose copy was damaged and is read again. Once: what the service has may be no better. */
   const mended = new Map<string, Promise<void>>();
   const mend = (chat: string): Promise<void> => {
@@ -636,16 +642,19 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       const at = NOTED + chat;
       for (;;) {
         const there = await copy.getItem(at);
-        const key = await knownKey(chat);
+        // Before the first settings are stored they have no key, so their note brings its own.
+        const own = chat === vault && !await keptChat(chat) ? randomBytes(32) : undefined;
+        const key = own ?? await knownKey(chat);
         if (!key) return false;
-        const known = there === null ? undefined : await open(chat, chat, { revision: NOTE, ciphertext: there }).then(({ data }) => data, () => undefined);
+        const known = there === null ? undefined : await openNote(chat, there).catch(() => undefined);
         const data = join(known);
-        const next = data === undefined ? undefined : (await seal(key, { chat, id: chat, revision: NOTE, data })).ciphertext;
+        const next = data === undefined ? undefined
+          : (own ? `${await wrapChatKey(account, chat, own)} ` : "") + (await seal(key, { chat, id: chat, revision: NOTE, data })).ciphertext;
         const done = await step(async (now) => {
           // Another tab noted something meanwhile, which is to be joined too.
           if (await now.getItem(at) !== there) return undefined;
           if (next === undefined) await now.removeItem(at);
-          else if (await keptChat(chat, now)) await now.setItem(at, next);
+          else if (own || await keptChat(chat, now)) await now.setItem(at, next);
           else return false;
           return true;
         });
@@ -657,11 +666,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         const here = new Set(await chatsIn(now));
         const all = (await now.entriesOf(NOTED + (only ?? ""))).map(([key, ciphertext]) => ({ chat: key.slice(NOTED.length), ciphertext }));
         // Deleted while this device was away.
-        for (const { chat } of all) if (!here.has(chat)) await now.removeItem(NOTED + chat);
-        return all.filter(({ chat }) => here.has(chat));
+        for (const { chat } of all) if (!here.has(chat) && chat !== vault) await now.removeItem(NOTED + chat);
+        return all.filter(({ chat }) => here.has(chat) || chat === vault);
       });
       const read = await Promise.all(found.map(({ chat, ciphertext }) =>
-        open(chat, chat, { revision: NOTE, ciphertext }).then(({ data }): [string, string][] => [[chat, data]], () => [])));
+        openNote(chat, ciphertext).then((data): [string, string][] => [[chat, data]], () => [])));
       return new Map(read.flat());
     },
     async readBlob(chat, id) {

@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject, withNote } from "./stored";
+import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeMessage, mergeProject, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, type StoredProject, stillNew, triedAs, withChange, withNote, withSettings } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
@@ -15,6 +15,8 @@ interface RecordsOptions {
   /** Takes over what another tab or device wrote. */
   update: (id: string, change: (conversation: Conversation) => Conversation) => void;
   onUnsaved: (unsaved: boolean) => void;
+  /** The settings as they are now, with what is not stored yet. */
+  onSettings: (settings: ChatSettings) => void;
   retryDelay: (attempts: number) => number;
   /** Ends what is still repeated. */
   signal: AbortSignal;
@@ -32,9 +34,6 @@ interface News {
   gone: string[];
   settings?: ChatSettings;
 }
-
-/** Makes a change to the settings as they are stored: another device may have changed the rest. */
-type SettingsChange = (theirs: ChatSettings) => ChatSettings;
 
 /** How often to read a chat again that other devices write in at the same time. */
 const ERASE_TRIES = 5;
@@ -59,7 +58,7 @@ const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "
 
 export type Records = ReturnType<typeof createRecords>;
 
-export function createRecords({ storage, account, find, update, onUnsaved, onStored, shown, retryDelay, signal }: RecordsOptions) {
+export function createRecords({ storage, account, find, update, onUnsaved, onSettings, onStored, shown, retryDelay, signal }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const storedMessages = new Map<string, Message>();
@@ -73,9 +72,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     if (first && message.role === "user") onStored?.(message.id);
   };
   let settings: ChatSettings = { instructions: "" };
-  /** Changes to the settings that are not stored yet, oldest first. */
-  let waiting: readonly SettingsChange[] = [];
-  const withChanges = (theirs: ChatSettings, changes = waiting) => changes.reduce((changed, change) => change(changed), theirs);
+  /** What was changed in the settings here and is not stored yet. */
+  let changes: SettingsNote = {};
+  /** What this tab noted of it last, and whether this device keeps it when the app ends. */
+  let settingsNote: { note: SettingsNote; stays: boolean } = { note: {}, stays: false };
+  const settingsNew = () => withSettings(settings, changes);
   const known = ({ chat, id, revision }: ChatRecord) => revisions.set(place(chat, id), revision);
 
   // One write after another, so an older state never lands on a newer one. Nothing in here may
@@ -104,6 +105,40 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       if (some) noted.set(id, { note: now, stays });
       else noted.delete(id);
     });
+  };
+  const noteSettings = () => {
+    const note = changes;
+    notes = notes.then(async () => {
+      const before = settingsNote.stays ? settingsNote.note : {};
+      const stays = await storage.note?.(account, (there) => joinNote(there, before, note)).catch(() => false) ?? false;
+      settingsNote = { note, stays };
+    });
+    return notes;
+  };
+  /** Another device stored these. */
+  const takeSettings = (record: ChatRecord) => {
+    settings = decode<ChatSettings>(record.data);
+    known(record);
+    const still = stillNew(changes, settings, record.revision);
+    if (encode(still) === encode(changes)) return;
+    changes = still;
+    void noteSettings();
+  };
+  /** As `giveWay`, for the settings. */
+  const giveWaySettings = (): Promise<void> => {
+    const looked = notes.then(async () => {
+      const last = settingsNote;
+      if (!last.stays) return;
+      const there = settingsNoteIn((await storage.noted!(account)).get(account));
+      if (encode(settingsNow(last.note, last.note, there)) === encode(last.note)) return;
+      const kept = (await storage.heads(true)).find(({ chat }) => chat === account);
+      changes = settingsNow(changes, last.note, there);
+      settingsNote = { note: settingsNow(last.note, last.note, there), stays: true };
+      if (kept && kept.revision > (revisions.get(place(account, account)) ?? 0)) takeSettings(kept);
+      onSettings(settingsNew());
+    }).catch(() => {});
+    notes = looked;
+    return looked;
   };
   /** Another tab may have changed later what this one noted, or have stored it: then that counts. */
   const giveWay = (id: string): Promise<void> => {
@@ -271,8 +306,44 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }));
   };
 
-  const putSettings = async (changes: readonly SettingsChange[]) => {
-    settings = await put(account, account, withChanges(settings, changes), encode, (theirs) => withChanges(theirs, changes));
+  /** Stores what was changed in the settings, and `more`. */
+  const putSettings = async (more?: Partial<ChatSettings>) => {
+    for (;;) {
+      await giveWaySettings();
+      const [before, revision] = [changes, (revisions.get(place(account, account)) ?? 0) + 1];
+      if (!Object.keys(before).length && !more) return;
+      // Noted before it is sent: the app may end without an answer.
+      const sent = changes = triedAs(before, revision);
+      if (encode(sent) !== encode(before)) await noteSettings();
+      const record = { chat: account, id: account, revision, data: encode({ ...withSettings(settings, sent), ...more }) };
+      const isSent = (field: string) => field in sent && encode(changes[field as keyof SettingsNote]) === encode(sent[field as keyof SettingsNote]);
+      try {
+        await storage.write(record);
+        settings = decode<ChatSettings>(record.data);
+        known(record);
+        changes = Object.fromEntries(Object.entries(changes).filter(([field]) => !isSent(field)));
+        await noteSettings();
+        onSettings(settingsNew());
+        return;
+      } catch (error) {
+        if (!(error instanceof RevisionConflict)) throw error;
+        // This time it did not arrive for sure.
+        changes = Object.fromEntries(Object.entries(changes).map(([field, change]) => [field, isSent(field) ? before[field as keyof SettingsNote] : change]));
+        takeSettings(error.current);
+        await noteSettings();
+        onSettings(settingsNew());
+      }
+    }
+  };
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const saveSettings = (attempts = 0) => {
+    clearTimeout(retry);
+    enqueue(account, () => putSettings().catch((error) => {
+      clearTimeout(retry);
+      retry = setTimeout(() => { if (!signal.aborted) saveSettings(attempts + 1); }, retryDelay(attempts));
+      // What waits here for a connection is not lost.
+      if (!(error instanceof ChatError && error.kind === "network" && settingsNote.stays)) throw error;
+    }));
   };
 
   /** Every chat, also one this version cannot read, but nothing that only takes the place of one. */
@@ -399,8 +470,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
         try {
           const isNew = head.revision > (revisions.get(place(chat, chat)) ?? 0);
           if (chat === account) {
-            if (isNew) settings = decode<ChatSettings>(head.data);
-            known(head);
+            if (isNew) takeSettings(head);
             news.settings = settings;
             continue;
           }
@@ -429,7 +499,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
         }
       }
       // With what was changed here while the rest was read.
-      if (news.settings) news.settings = withChanges(settings);
+      if (news.settings) news.settings = settingsNew();
       return news;
     }),
 
@@ -444,11 +514,18 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       const behind = here.length > 0 && here.every(({ data }) => data);
       const stored = behind ? here : await storage.heads();
       const waits = await storage.noted?.().catch(() => undefined);
+      try {
+        const own = settingsNoteIn(waits?.get(account));
+        settingsNote = { note: own, stays: Object.keys(own).length > 0 };
+        changes = bothNotes(own, changes);
+      } catch {
+        // The note of a newer version is left alone.
+      }
       for (const record of stored) {
         try {
           known(record);
           if (record.chat === account) {
-            settings = decode<ChatSettings>(record.data);
+            takeSettings(record);
             continue;
           }
           const head = decode<Head | StoredProject>(record.data);
@@ -468,7 +545,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!record.binnedUntil) unreadable += 1;
         }
       }
-      return { conversations, projects: found, unfinished, settings: withChanges(settings), unreadable, behind };
+      return { conversations, projects: found, unfinished, settings: settingsNew(), unreadable, behind };
     },
 
     /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. `here`: as this device has them. */
@@ -548,7 +625,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     save,
 
     /** Tries again what waits here for a connection, or was left when the app ended. */
-    saveNoted() { for (const id of noted.keys()) save(id); },
+    saveNoted() {
+      for (const id of noted.keys()) save(id);
+      if (Object.keys(changes).length) saveSettings();
+    },
 
     /** Stores a chat that is not here yet, beside other writes. What was written of one that fails is removed. */
     async add(conversation: Conversation) {
@@ -566,21 +646,17 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       heads.set(id, headOf(conversation));
     },
 
-    /** `before` is the list of memories that `change` was made to. `stored` gets what the service has then. */
-    saveSettings(change: Partial<ChatSettings>, before: readonly Memory[] = [], stored?: (settings: ChatSettings) => void) {
-      waiting = [...waiting, (theirs) => ({ ...theirs, ...change, ...(change.memories && { memories: mergeItems(before, change.memories, theirs.memories ?? []) }) })];
-      insist(account, async () => {
-        const changes = waiting;
-        if (changes.length) await putSettings(changes);
-        waiting = waiting.slice(changes.length);
-        stored?.(settings);
-      });
+    /** `before` is the list of memories that `change` was made to. */
+    saveSettings(change: Partial<ChatSettings>, before: readonly Memory[] = []) {
+      changes = withChange(changes, change, before, Date.now());
+      void noteSettings();
+      saveSettings();
     },
 
     /** Gives every chat its date first, then stores the setting. */
     autoDelete: (days: number | undefined, now: number) => inTurn(async () => {
       await setDates(days, now);
-      await putSettings([(theirs) => ({ ...theirs, autoDeleteDays: days })]);
+      await putSettings({ autoDeleteDays: days });
     }),
 
     /** Gives every chat the date that the setting asks for, as it is stored now: what this device had may be switched off since. */
@@ -696,7 +772,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     },
 
     /** Whether a change in the list or in the settings may not be stored yet. */
-    waits: () => noted.size > 0 || waiting.length > 0,
+    waits: () => noted.size > 0 || Object.keys(changes).length > 0,
 
     /** Resolves when everything changed so far is saved. */
     saved: () => writes.then(() => notes).then(() => {}),

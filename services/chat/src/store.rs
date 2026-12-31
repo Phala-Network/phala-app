@@ -239,4 +239,79 @@ mod tests {
             assert_eq!(set, time);
         }
     }
+
+    /// Twice, and each time with what the first upkeep does to dates that lie back.
+    #[sqlx::test]
+    async fn a_restore_deletes_nothing_and_every_client_reads_on(pool: PgPool) {
+        let [used, wished, empty] = [
+            a_vault(&pool).await,
+            a_vault(&pool).await,
+            a_vault(&pool).await,
+        ];
+        let [plain, dated, binned] = [(); 3].map(|()| Uuid::now_v7());
+        let mut writer = Writer::begin(&pool, used).await.unwrap();
+        for chat in [plain, dated, binned] {
+            writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        }
+        writer.commit().await.unwrap();
+        let read = async |after: i64| {
+            let filter = ChangesFilter::default();
+            changes(&pool, used, after, filter, |_| Ok(())).await
+        };
+        let mut cursor = 100;
+        for _ in 0..2 {
+            // As it was then: a wish that was withdrawn later, a vault not used yet,
+            // dates that were moved on since, a lower number, an instance that drained.
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "update vaults set seq = 50, purged_seq = 0;
+                 update vaults set deletion_asked_on = current_date - 95, used_on = current_date - 95 where id = '{wished}';
+                 update vaults set created_at = now() - interval '5 days', used_on = (now() at time zone 'utc')::date - 5 where id = '{empty}';
+                 update chats set delete_at = now() - interval '1 day' where id = '{dated}';
+                 update chats set binned_until = now() - interval '1 day' where id = '{binned}';
+                 insert into draining (instance) values ('here');"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::raw_sql(include_str!("../deploy/after-restore.sql"))
+                .execute(&pool)
+                .await
+                .unwrap();
+            purge(&pool).await.unwrap();
+
+            let left: (i64, i64, i64) = sqlx::query_as(
+                "select (select count(*) from vaults where deleted_at is null),
+                   (select count(*) from chats where deleted_at is null
+                      and (delete_at is not null) = (id = $1) and (binned_until is not null) = (id = $2)),
+                   (select count(*) from draining)",
+            )
+            .bind(dated)
+            .bind(binned)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(left, (3, 3, 0));
+
+            // Whoever had read further learns it, and then hears of what comes next.
+            assert_eq!(read(cursor).await.unwrap_err().kind, ErrorKind::Resync);
+            let whole = read(0).await.unwrap();
+            assert!(whole.chats.len() == 3 && whole.cursor > cursor);
+            let mut writer = Writer::begin(&pool, used).await.unwrap();
+            writer
+                .create_chat(Uuid::now_v7(), b"wrapped", 1)
+                .await
+                .unwrap();
+            writer.commit().await.unwrap();
+            let news = read(whole.cursor).await.unwrap();
+            assert_eq!(news.chats.len(), 1);
+            cursor = news.cursor;
+            sqlx::query("delete from chats where seq = $1")
+                .bind(cursor)
+                .execute(&pool)
+                .await
+                .unwrap();
+            // No two restores are in the same moment.
+            sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
 }

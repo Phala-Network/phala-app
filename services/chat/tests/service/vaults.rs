@@ -357,13 +357,25 @@ async fn only_who_had_the_key_learns_that_a_vault_was_deleted(pool: PgPool) {
     new.make_vault().await;
     assert_eq!(new.get("/v1/vault").await.status, 200);
 
-    // A database that knows nothing of it, as after a restore, says nothing of a deletion.
-    sqlx::query("delete from vaults where id = $1")
+    // Without the owner's mark it is no word of theirs: neither for a vault that the
+    // database calls deleted, nor with the mark of another one, nor without the row.
+    let say = "update vaults set deleted_at = now(),
+         deletion_mark = (select deletion_mark from vaults where id = $1) where id <> $1";
+    sqlx::query(say)
         .bind(owner.vault)
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(kind(&owner, "GET", "/v1/vault").await, locked);
+    assert_eq!(kind(&new, "GET", "/v1/vault").await, locked);
+    for change in [
+        "update vaults set deletion_mark = null",
+        "delete from vaults",
+    ] {
+        sqlx::query(change).execute(&pool).await.unwrap();
+        for device in [&owner, &new] {
+            assert_eq!(kind(device, "GET", "/v1/vault").await, locked, "{change}");
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]

@@ -35,10 +35,11 @@ for window in windows where window["kCGWindowLayer"] as? Int == 0 {
 }
 SWIFT
 }
-for _ in {1..12}; do
+# nsh builds the app itself after that, and says nothing about it: only the time without a build counts.
+tries=12
+until id=$(window); [ -n "$id" ] || [ $tries = 0 ]; do
   kill -0 $app
-  id=$(window)
-  [ -z "$id" ] || break
+  pgrep -x cargo > /dev/null || tries=$((tries - 1))
   sleep 10
 done
 if [ -z "$id" ]; then

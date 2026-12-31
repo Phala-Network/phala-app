@@ -9,7 +9,7 @@ import { copyItem } from "../clipboard";
 import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
-import type { SaveFile } from "../save-file";
+import { type SaveFile, savedName } from "../save-file";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, sameItem, tooLarge, versionsOfItem } from "./find";
 import { canRun, Frame } from "./Frame";
 
@@ -111,7 +111,7 @@ function Body(props: PreviewProps) {
   const scripted = () => props.item.kind === "page" && hasScripts(props.item.source);
   const save = async (saveFile: SaveFile) => {
     try {
-      await saveFile(fileName(props.item, t(`preview.${props.item.kind}`)), props.item.source);
+      await saveFile(savedName(fileName(props.item, t(`preview.${props.item.kind}`))), props.item.source);
       if (framed() && hasScripts(props.item.source)) notify(t("preview.savedScripts"), "neutral");
     } catch {
       notify(t("export.failed"), "danger");

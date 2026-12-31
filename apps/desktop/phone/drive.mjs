@@ -155,6 +155,8 @@ await test("a chat opens from the list, and is exported through the share sheet"
   await press("Export");
   await until(() => phone.sharing(), "no share sheet");
   await shot("share-sheet");
+  // The iPhone's log has the name of the file.
+  if (platform === "ios") assert.match(phone.exports().join(), /\/Phala chat \d{4}-\d\d-\d\d\.md$/);
   await phone.closeShare();
   await until(() => phone.exports().length === 0, "the export is left");
 });
@@ -170,7 +172,8 @@ await test("what a reply made opens over the chat", async () => {
     await shot(`preview-${name.split(" ").at(-1).toLowerCase()}`);
     await press("Source");
     await shot(`source-${name.split(" ").at(-1).toLowerCase()}`);
-    phone.back();
+    if (platform === "ios") await press("Close");
+    else phone.back();
     await until(() => !find("Source"), "the preview stays open");
   }
   // Its page is in the reply above.

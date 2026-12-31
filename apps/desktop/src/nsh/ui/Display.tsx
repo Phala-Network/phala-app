@@ -29,15 +29,26 @@ export function StateLabel(props: { tone: Tone; text: string }): JSX.Element {
   );
 }
 
-/** The original outline `Badge` beside a name: "TEE", "Uncensored". */
+/** The original outline `Badge` beside a name, such as "Uncensored". */
 export function Badge(props: { text: string; tone?: Tone }): JSX.Element {
   return (
-    <View class="h-5 flex-row items-center rounded-(--radius-tag) bg-accent px-2">
+    <View class="h-5 shrink-0 flex-row items-center rounded-(--radius-tag) bg-accent px-2">
       <Text class={`text-xs font-medium ${props.tone ? TONE_TEXT[props.tone] : "text-foreground"}`}>{props.text}</Text>
     </View>
   );
 }
 
+/** What a model that runs in secure hardware is marked with, and what a screen reader says of it. */
+export const TEE = "TEE";
+
+/** Says that a model runs in secure hardware: the same mark in lists, tables and the message box, in the green of "Encrypted". */
+export function TeeMark(): JSX.Element {
+  return (
+    <View class="h-5 shrink-0 flex-row items-center rounded-(--radius-tag) bg-success/10 px-1.5">
+      <Text class="text-xs font-medium text-success">{TEE}</Text>
+    </View>
+  );
+}
 /** A label over a large figure, with an optional detail under it. */
 export function Stat(props: { label: string; value: string; detail?: string }): JSX.Element {
   return (

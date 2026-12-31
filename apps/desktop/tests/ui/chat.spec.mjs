@@ -301,7 +301,7 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
     }).toBe(true);
     if (sheet) return;
     const before = await list.boundingBox();
-    await page.getByRole("option", { name: /^Kimi K3\.1 Pro, Best/ }).hover();
+    await page.getByRole("option", { name: /^Kimi K3\.1 Pro, TEE, Best/ }).hover();
     await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
     expect(await list.boundingBox()).toEqual(before);
   });
@@ -382,8 +382,9 @@ test("the details beside the models are all of the model that the pointer or the
   const models = page.getByRole("option");
   const facts = async (name) => {
     // Its name is above the facts.
-    const details = page.locator('[aria-live="polite"]').filter({ has: page.getByText("Maker", { exact: true }) });
-    await expect(details.getByText(name, { exact: true }).first()).toBeVisible();
+    const details = page.getByTestId("model-facts");
+    await expect(details.getByText(name, { exact: true })).toBeVisible();
+    await expect(details.getByText("Secure hardware (TEE)")).toBeVisible();
     return details.innerText();
   };
   await picker.click();
@@ -419,9 +420,8 @@ test("the details beside the models are all of the model that the pointer or the
 test("how long a model thinks is chosen below the models, and remembered for that model only", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash", exact: true }).click();
+  await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE", exact: true }).click();
   const level = (name) => page.getByRole("radio", { name, exact: true });
-  await expect(page.getByText("Default: Standard")).toBeVisible();
   await expect(level("Standard")).toBeChecked();
   await expectAccessible(page, "the levels of thinking", POPUP);
   // From the search field by the keyboard, past the list, which scrolls.
@@ -435,16 +435,16 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   // An open menu is a step in the browser's history. Going back from it would overtake the reload.
   await expect.poll(() => page.evaluate(() => history.state?.nshIndex ?? 0)).toBe(0);
   await page.reload();
-  const chosen = page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, thinking: Longest", exact: true });
+  const chosen = page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE, thinking: Longest", exact: true });
   await chosen.click();
-  await page.getByRole("option", { name: /^Kimi K3\.1 Pro, Best/ }).click();
+  await page.getByRole("option", { name: /^Kimi K3\.1 Pro, TEE, Best/ }).click();
   // Its default is not known, and it always thinks.
-  await page.getByRole("button", { name: "Model: Kimi K3.1 Pro", exact: true }).click();
+  await page.getByRole("button", { name: "Model: Kimi K3.1 Pro, TEE", exact: true }).click();
   await expect(page.getByRole("radio")).toHaveCount(4);
-  await expect(level("Automatic")).toBeChecked();
+  await expect(level("Auto")).toBeChecked();
   await expect(level("Off")).toHaveCount(0);
   await page.getByRole("option", { name: /^Qwen2\.5 7B/ }).click();
-  await page.getByRole("button", { name: "Model: Qwen2.5 7B Instruct", exact: true }).click();
+  await page.getByRole("button", { name: "Model: Qwen2.5 7B Instruct, TEE", exact: true }).click();
   await expect(page.getByRole("option").first()).toBeVisible();
   await expect(page.getByRole("radio")).toHaveCount(0);
 });
@@ -525,9 +525,9 @@ for (const width of [360, 1280]) {
   test(`the models show whole names at ${width} px, a normal one first, and one is found and chosen by the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await open(page);
-    await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash", exact: true }).click();
+    await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE", exact: true }).click();
     const options = page.getByRole("option");
-    await expect(options.first()).toHaveAccessibleName(/^DeepSeek V4\.1 Flash, Fast/);
+    await expect(options.first()).toHaveAccessibleName(/^DeepSeek V4\.1 Flash, TEE, Fast/);
     const cut = await options.evaluateAll((rows) => rows.flatMap((row) => [...row.querySelectorAll("*")])
       .filter((part) => !part.children.length && part.scrollWidth > part.clientWidth + 1).map((part) => part.textContent));
     expect(cut).toEqual([]);
@@ -547,7 +547,7 @@ for (const width of [360, 1280]) {
     await search.fill("long-running agent");
     await expect(options).toHaveCount(1);
     await search.press("Enter");
-    await expect(page.getByRole("button", { name: "Model: GLM 5.3" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Model: GLM 5.3, TEE" })).toBeVisible();
   });
 }
 

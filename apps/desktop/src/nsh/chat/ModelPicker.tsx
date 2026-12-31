@@ -1,12 +1,12 @@
-import { cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
-import { Command, Popover } from "nsh/base";
-import { currency, formatCompact } from "../../shared/lib/intl";
-import { CONTROL_TEXT, Icon, IconButton, icons, isPhone, ModelMark, popup, Segmented, SheetFrame } from "../ui";
+import { announce, cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
+import { Command, HoverCard, Popover } from "nsh/base";
+import { formatCompact, shortCurrency } from "../../shared/lib/intl";
+import { CONTROL_TEXT, Icon, IconButton, icons, isPhone, ModelMark, popup, Segmented, SheetFrame, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import { type ListedModel, listModels, modelName } from "./models";
 import type { ChatStore } from "./store";
 
-/** The list and the details beside it, with the margins. */
+/** The list, the details beside it and the margins. */
 const WIDE = 720;
 /** The least height the list is of use in: the search, a few models and how long they think. */
 const LEAST = 300;
@@ -34,7 +34,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
     open.set(true);
   };
   const button = (onPress?: () => void) => (
-    <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
+    <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
       class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
       {/* A narrow composer has room for the name alone, on two lines: its end tells an uncensored model from the other. */}
       <If when={narrow() ? undefined : store.model()}>{(id) => <ModelMark id={id()} />}</If>
@@ -42,10 +42,11 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
         <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: narrow() ? 2 : 1 }}>{label()}</Text>
         <If when={thinking()}>{(level) => <Text class={`shrink-0 text-muted-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`}>{level()}</Text>}</If>
       </View>
+      <If when={store.selectedModel() && windowSize().width >= 380}><TeeMark /></If>
       <Icon source={icons.chevronDown} size={14} muted />
     </View>
   );
-  const list = (beside: boolean) => <ModelList store={store} beside={beside} foot={<Thinking store={store} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
+  const list = (beside: boolean) => <ModelList store={store} beside={beside} foot={<Thinking store={store} explained={inSheet()} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
   const sheet = <If when={open() && inSheet()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>;
   if (isPhone) return <>{button(() => void show(true))}{sheet}</>;
   return <>
@@ -58,31 +59,29 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
       {...popup("max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg")}
       trigger={button()}
     >
-      {list(windowSize().width >= WIDE)}
+      <View class="min-h-0 w-88 max-w-full shrink">{list(windowSize().width >= WIDE)}</View>
     </Popover>
     {sheet}
   </>;
 }
 
-/** How long the chosen model thinks. */
-function Thinking(props: { store: ChatStore }) {
+/** How long the chosen model thinks. What that costs is a tooltip of the choices, or a line where nothing hovers. */
+function Thinking(props: { store: ChatStore; explained: boolean }) {
   const { store } = props;
   return (
     <If when={store.thinking()}>
-      {(thinking) => {
-        const usual = () => thinking().levels.find(({ value }) => value && value === thinking().usual);
-        return (
-          <View class="shrink-0 gap-2 border-t border-border px-4 py-3">
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-sm text-foreground">{t("thinking.title")}</Text>
-              <If when={usual()}>{(level) => <Text class="text-xs text-muted-foreground">{t("thinking.default", { level: t(level().name) })}</Text>}</If>
-            </View>
-            <Segmented label={t("thinking.title")} value={thinking().chosen ?? thinking().usual} onChange={store.chooseThinking}
-              options={thinking().levels.map(({ value, name }) => ({ value, label: t(name) }))} />
-            <Text class="text-xs leading-4 text-muted-foreground">{t("thinking.cost")}</Text>
+      {(thinking) => (
+        <View class="shrink-0 gap-1.5 border-t border-border px-4 py-2">
+          <View class="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+            <Text class="text-sm text-foreground">{t("thinking.title")}</Text>
+            <Segmented label={t("thinking.title")} dense value={thinking().chosen ?? thinking().usual} onChange={store.chooseThinking}
+              options={thinking().levels.map(({ value, name }) => ({
+                value, label: t(name), hint: value && value === thinking().usual ? `${t("thinking.usual")} ${t("thinking.cost")}` : t("thinking.cost"),
+              }))} />
           </View>
-        );
-      }}
+          <If when={props.explained}><Text class="text-xs leading-4 text-muted-foreground">{t("thinking.cost")}</Text></If>
+        </View>
+      )}
     </If>
   );
 }
@@ -94,7 +93,7 @@ export function ModelList(props: {
   current?: string;
   /** Leaves out those that read no images. */
   images?: boolean;
-  /** Shows the details beside the list, of the model the pointer or the keys rest on. Without it, each row has a button for them, and the search one for the keyboard. */
+  /** Shows the details in a card beside the row that the pointer or the keys rest on. Without it they open in the row, by a button there, or by one at the search for the keyboard. */
   beside?: boolean;
   /** Below the list. */
   foot?: JSX.Element;
@@ -107,6 +106,9 @@ export function ModelList(props: {
   const about = signal<string | undefined>(undefined);
   const highlighted = signal<string | undefined>(undefined);
   const toggle = (id: string) => about.set(about() === id ? undefined : id);
+  let typed = "";
+  /** Escape with the card open is asked of the card alone. As without it, it first clears what was typed. */
+  const leave = () => { if (typed) about.set(undefined); else props.onCancel(); };
   const current = () => props.current ?? store.model();
   let resting: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(resting));
@@ -114,24 +116,27 @@ export function ModelList(props: {
     clearTimeout(resting);
     // The list opens at the current one: nobody asked about it yet.
     if (!about() && id === current()) return;
-    resting = setTimeout(() => about.set(id), about() ? 0 : 400);
+    resting = setTimeout(() => {
+      about.set(id);
+      const shown = byId(id);
+      if (shown) announce([shown.model.fullName, ...factsOf(shown).map(({ term, value }) => `${term}: ${value}`)].join(". "));
+    }, about() ? 0 : 400);
   };
   return (
-    // Details on the left: the popup is held at its right edge, so the list stays under the pointer.
-    <View class="min-h-0 shrink flex-row-reverse">
-      <View class={`min-h-0 ${props.beside ? "w-88" : "w-90 max-w-full flex-1"}`}>
+    <View class="min-h-0 shrink">
       <Command
         ref={(list) => { if (byId(current())) list.highlight(current()); }}
         class="min-h-0 shrink"
         autoFocus={!isPhone && windowSize().width >= 480}
         items={listed().map(({ model, group, note }) => ({
-          id: model.id, label: [model.name, note && t(note)].filter(Boolean).join(", "),
+          id: model.id, label: [model.name, TEE, note && t(note)].filter(Boolean).join(", "),
           keywords: [model.id, model.maker ?? "", model.description ?? ""], group: t(`models.group.${group}`), checked: model.id === current(),
         }))}
         placeholder={t("models.search")}
         accessibilityLabel={t("models.title")}
         searchAccessibilityLabel={t("models.search")}
         onCancel={props.onCancel}
+        onQueryChange={({ query }) => { typed = query; }}
         onSelect={({ id }) => props.onSelect(id)}
         onHighlightChange={(event) => { highlighted.set(event.highlighted ?? undefined); if (props.beside) rest(highlighted()); }}
         searchPrefix={<Icon source={icons.search} muted />}
@@ -141,67 +146,71 @@ export function ModelList(props: {
         </If>}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border px-4"
         searchClass={`h-(--touch) min-w-0 flex-1 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground`}
-        listClass="max-h-100 min-h-0 shrink p-1.5"
+        listClass="max-h-80 min-h-0 shrink p-1"
         separator={false}
-        groupClass="px-2.5 pt-3 pb-1 text-xs text-muted-foreground"
-        itemClass="group min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center rounded-(--radius-nav) px-2.5 py-1.5 hover:bg-accent focus:bg-accent"
+        groupClass="px-3 pt-2 pb-1 text-xs text-muted-foreground"
+        // The highlight follows the pointer and the keys, so there is one.
+        itemClass="group min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center rounded-(--radius-nav) px-3 py-1 focus:bg-accent"
         renderItem={(entry) => {
           const item = () => byId(entry.id);
-          return (
-            <View class="min-w-0 flex-1 gap-1.5">
-              <View class="min-w-0 flex-row items-center gap-2">
-                <ModelMark id={entry.id} />
+          const line = (
+            <View class="w-full min-w-0 flex-row items-center gap-2">
+              <ModelMark id={entry.id} />
+              <View class="min-w-0 flex-1 flex-row items-center gap-2">
                 {/* The heading of the uncensored ones says it already. */}
-                <Text class="min-w-0 flex-1 text-sm text-foreground">{item()?.group === "uncensored" ? item()?.model.name.replace(" Uncensored", "") : item()?.model.name}</Text>
-                <If when={item()?.note}>{(note) => <Text class="shrink-0 text-xs text-muted-foreground">{t(note())}</Text>}</If>
-                <If when={entry.id === current()}><Icon source={icons.check} /></If>
-                <If when={!props.beside}>
-                  <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={t("models.details", { name: item()?.model.name ?? "" })}
-                    onPress={() => toggle(entry.id)}
-                    class="size-(--height-button) pointer-coarse:size-(--touch) -my-1.5 -mr-2 pointer-coarse:-ml-2 shrink-0 items-center justify-center rounded-(--radius-control) hover:bg-muted"><Icon source={icons.info} muted /></View>
-                </If>
+                <Text class="min-w-0 shrink text-sm text-foreground">{item()?.group === "uncensored" ? item()?.model.name.replace(" Uncensored", "") : item()?.model.name}</Text>
+                <TeeMark />
               </View>
-              <If when={!props.beside && about() === entry.id ? item() : undefined}>{(shown) => <View class="pl-8 pb-2"><Facts of={shown()} /></View>}</If>
+              <If when={item()?.note}>{(note) => <Text class="shrink-0 text-xs text-muted-foreground">{t(note())}</Text>}</If>
+              <If when={entry.id === current()}><Icon source={icons.check} /></If>
+              {/* Nothing hovers on a touch screen, however wide it is. */}
+              <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={t("models.details", { name: item()?.model.name ?? "" })}
+                onPress={() => toggle(entry.id)}
+                class={`size-(--height-button) pointer-coarse:size-(--touch) -my-1 -mr-2 pointer-coarse:-ml-2 shrink-0 items-center justify-center rounded-(--radius-control) hover:bg-muted pointer-coarse:hover:bg-transparent ${props.beside ? "hidden pointer-coarse:flex" : ""}`}><Icon source={icons.info} muted /></View>
+            </View>
+          );
+          if (props.beside) return (
+            <HoverCard class="min-w-0 flex-1" open={about() === entry.id} onOpenChange={({ reason }) => { if (reason === "cancel") leave(); }} openDelay={Infinity} placement="left" align="start" offset={20} margin={8} trigger={line}
+              {...popup("w-76 rounded-(--radius-popup) border border-border bg-popover p-3 shadow-lg")}>
+              <View testID="model-facts" class="gap-2">
+                <Text class="text-sm font-semibold text-foreground">{item()?.model.fullName}</Text>
+                <If when={item()}>{(shown) => <Facts of={shown()} />}</If>
+              </View>
+            </HoverCard>
+          );
+          return (
+            <View class="min-w-0 flex-1 gap-1">
+              {line}
+              <If when={about() === entry.id ? item() : undefined}>{(shown) => <View class="pb-2 pl-8"><Facts of={shown()} /></View>}</If>
             </View>
           );
         }}
         empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">{t("models.noMatch")}</Text>}
       />
       {props.foot}
-      </View>
-      <If when={props.beside ? byId(about()) : undefined}>
-        {(shown) => (
-          <View accessibilityLiveRegion="polite" class="w-72 gap-3 border-r border-border p-4">
-            <Text class="text-sm font-semibold text-foreground">{shown().model.name}</Text>
-            <Facts of={shown()} />
-          </View>
-        )}
-      </If>
     </View>
   );
 }
 
+/** What is known of a model. The service lists only those that the gateway holds to its signed list of checked hardware (`held` in link.rs), so where it runs is the same for all. */
+const factsOf = ({ model }: ListedModel) => [
+  { term: t("models.runsIn"), value: t("models.secureHardware"), secure: true },
+  { term: t("models.maker"), value: model.maker },
+  { term: t("models.reads"), value: t(model.acceptsImages ? "models.textAndImages" : "models.textOnly") },
+  { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: formatCompact(model.contextLength) }) },
+  { term: t("models.price"), value: model.price && t("models.priceValue", { input: shortCurrency(model.price.input), output: shortCurrency(model.price.output) }) },
+].filter(({ value }) => value);
+
 function Facts(props: { of: ListedModel }) {
-  // Read inside: one view stays as the pointer goes from one model to the next.
-  const facts = () => {
-    const { model } = props.of;
-    return [
-      { term: t("models.fullName"), value: model.fullName !== model.name && model.fullName },
-      { term: t("models.maker"), value: model.maker },
-      { term: t("models.reads"), value: t(model.acceptsImages ? "models.textAndImages" : "models.textOnly") },
-      { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: formatCompact(model.contextLength) }) },
-      { term: t("models.price"), value: model.price && t("models.priceValue", { input: currency(model.price.input), output: currency(model.price.output) }) },
-    ];
-  };
   return (
-    <View class="gap-3">
-      <If when={props.of.about}>{(text) => <Text class="text-xs leading-5 text-muted-foreground">{t(text())}</Text>}</If>
-      <View class="gap-1.5">
-        <Each of={facts().filter(({ value }) => value)} key={({ term }) => term}>
+    <View class="gap-2">
+      <If when={props.of.about}>{(text) => <Text class="text-xs leading-4 text-muted-foreground">{t(text())}</Text>}</If>
+      <View class="gap-1">
+        <Each of={factsOf(props.of)} key={({ term }) => term}>
           {(fact) => (
-            <View class="flex-row gap-3">
-              <Text class="w-16 shrink-0 text-xs leading-5 text-muted-foreground">{fact().term}</Text>
-              <Text class="min-w-0 flex-1 text-xs leading-5 text-foreground">{fact().value}</Text>
+            <View class="flex-row gap-2">
+              <Text class="w-14 shrink-0 text-xs leading-4 text-muted-foreground">{fact().term}</Text>
+              <Text class={`min-w-0 flex-1 text-xs leading-4 ${"secure" in fact() ? "text-success" : "text-foreground"}`}>{fact().value}</Text>
             </View>
           )}
         </Each>

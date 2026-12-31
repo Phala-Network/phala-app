@@ -34,6 +34,7 @@ const compactFormat = inLanguage((language) => new Intl.NumberFormat(language, {
 const compactMoneyFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", notation: "compact" }));
 const countFormat = inLanguage((language) => new Intl.NumberFormat(language));
 const currencyFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6 }));
+const dollarsFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", maximumFractionDigits: 0 }));
 const centsFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD" }));
 const significantFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", maximumSignificantDigits: 4 }));
 
@@ -70,6 +71,11 @@ export function formatCompactMoney(value: number): string {
 /** A price or one request's cost, exact to six decimals and at least two: $0.40, $0.000035. The CLI's `usd` writes the same figures. */
 export function currency(value: number): string {
   return currencyFormat().format(value);
+}
+
+/** The same without the cents of whole dollars, for a line with several prices: $2, $0.30. */
+export function shortCurrency(value: number): string {
+  return Number.isInteger(value) ? dollarsFormat().format(value) : currency(value);
 }
 
 /**

@@ -113,6 +113,8 @@ export interface AccountDevice {
   onForgotten?(notice: (account: string) => void): () => void;
   /** Keys that this device gave up and the providers could not delete. There is at least one. */
   onKeysLeft?: TellKeysLeft;
+  /** The user gave a sign-in up that has left a key, as `AnswerLost` says. The page may show something else by now. */
+  onAnswerLost?(): void;
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;
@@ -123,6 +125,8 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   /** The provider whose sign-in page is open in the browser. */
   const waiting = signal<AccountProvider | undefined>(undefined);
   const error = signal<TextKey | undefined>(undefined);
+  /** A sign-in that was given up, until it is known whether it made a key. */
+  const givenUp = signal<AbortController | undefined>(undefined);
   /** While the account is signed out. Nothing of it may be shown or written any more. */
   const leaving = signal(false);
   let attempt: AbortController | undefined;
@@ -174,18 +178,20 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   })();
 
   const cancel = () => {
+    if (waiting()) givenUp.set(attempt);
     attempt?.abort();
     choosing()?.answer();
     waiting.set(undefined);
   };
   return {
-    account, loading, waiting, error, leaving, cancel, choosing, refresh,
+    account, loading, waiting, ending: () => Boolean(givenUp()), error, leaving, cancel, choosing, refresh,
     clearsAllCopies: device.clearsAllCopies ?? false,
 
     /** Resolves to whether it signed in. The account in use stays until the new one is ready. */
     async signIn(provider: AccountProvider, adding?: Adding): Promise<boolean> {
       attempt?.abort();
-      const { signal } = (attempt = new AbortController());
+      const mine = (attempt = new AbortController());
+      const { signal } = mine;
       error.set(undefined);
       waiting.set(provider);
       try {
@@ -199,9 +205,12 @@ export function createAccountStore(service: AccountService, device: AccountDevic
         if (!signal.aborted) {
           waiting.set(undefined);
           error.set(failure instanceof AnswerLost ? "signIn.answerLost" : "signIn.failed");
+        } else if (failure instanceof AnswerLost) {
+          device.onAnswerLost?.();
         }
         return false;
       } finally {
+        if (givenUp() === mine) givenUp.set(undefined);
         // A key that was made for nothing is one too.
         gaveUpKeys();
       }

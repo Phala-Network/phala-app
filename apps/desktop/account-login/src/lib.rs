@@ -200,7 +200,8 @@ impl Drop for LoginState {
 #[derive(Clone, Default)]
 struct Making {
     key: Arc<OnceLock<String>>,
-    /// Asks no more. A request on its way still gets its answer, which can be the key.
+    /// Asks no more, or once where an answer was lost. A request on its way still gets its
+    /// answer, which can be the key.
     stop: CancellationToken,
 }
 
@@ -355,17 +356,20 @@ impl PendingLogin {
     }
 
     /// Gives the sign-in up, and tells the key that Phala made for it. RedPill makes one only
-    /// for `credential`.
-    pub async fn unused_key(mut self) -> Option<(ServiceProvider, String)> {
+    /// for `credential`. Fails when Phala made one whose answer was lost.
+    pub async fn unused_key(mut self) -> Result<Option<(ServiceProvider, String)>, Error> {
         let provider = self.profile.provider;
         if self.saved || provider != ServiceProvider::Phala {
-            return None;
+            return Ok(None);
         }
         self.making.stop.cancel();
         if let LoginState::Authorizing(task) = &mut self.state {
-            let _ = task.await;
+            let lost = Error::account(Text::AccountAnswerLost);
+            if matches!(task.await, Ok(Err(error)) if error == lost) {
+                return Err(lost);
+            }
         }
-        Some((provider, self.making.key.get()?.clone()))
+        Ok(self.making.key.get().map(|key| (provider, key.clone())))
     }
 
     pub async fn cancel(&mut self) -> Result<(), Error> {

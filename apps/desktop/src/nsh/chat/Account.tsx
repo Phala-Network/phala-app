@@ -47,6 +47,7 @@ function SignInChoices(props: { account: AccountStore; onDone?: () => void }) {
           </View>
         )}
       </If>
+      <If when={account.ending()}><Text role="status" class="text-center text-sm text-muted-foreground">{t("signIn.ending")}</Text></If>
       <If when={account.error()}>{(error) => <Text role="alert" class="text-center text-sm text-destructive">{t(error())}</Text>}</If>
     </View>
   );

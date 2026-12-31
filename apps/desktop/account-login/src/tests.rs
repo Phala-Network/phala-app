@@ -1013,7 +1013,7 @@ async fn a_key_that_comes_after_the_cancel_or_without_an_account_is_not_lost() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(pending.poll("login").await.is_err());
-    assert_eq!(pending.unused_key().await, key());
+    assert_eq!(pending.unused_key().await, Ok(key()));
 
     // The request is on its way when the user cancels.
     let (asked, answer) = (
@@ -1032,21 +1032,31 @@ async fn a_key_that_comes_after_the_cancel_or_without_an_account_is_not_lost() {
     let cancelled = tokio::spawn(pending.unused_key());
     tokio::task::yield_now().await;
     answer.notify_one();
-    assert_eq!(cancelled.await.unwrap(), key());
+    assert_eq!(cancelled.await.unwrap(), Ok(key()));
 
-    // Phala is away and asked for a long pause, which the cancel does not wait for.
-    let (base, calls, _server) = phala_mock(&["503"]).await;
-    let pending = phala_login(base, valid());
-    while calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-        tokio::time::sleep(Duration::from_millis(5)).await;
+    // An answer was lost, and Phala asked for a long pause. The cancel does not wait for that,
+    // and asks once more what became of the key.
+    let lost = || Err(crate::Error::account(Text::AccountAnswerLost));
+    for (answers, outcome) in [
+        (&["503"][..], Ok(key())),
+        (&["503", "expired_token"], lost()),
+        (&["503", "authorization_pending"], Ok(None)),
+        (&["503", "503"], Ok(None)),
+    ] {
+        let (base, calls, _server) = phala_mock(answers).await;
+        let pending = phala_login(base, valid());
+        while calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let cancelled = timeout(Duration::from_secs(5), pending.unused_key()).await;
+        assert_eq!(cancelled.unwrap(), outcome, "{answers:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
-    let cancelled = timeout(Duration::from_secs(5), pending.unused_key()).await;
-    assert_eq!(cancelled.unwrap(), None);
 
     // Nobody agreed, and it is not asked again.
     let (base, calls, _server) = phala_mock(&["authorization_pending"; 64]).await;
     let pending = phala_login(base, valid());
-    assert_eq!(pending.unused_key().await, None);
+    assert_eq!(pending.unused_key().await, Ok(None));
     let asked = calls.load(std::sync::atomic::Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), asked);

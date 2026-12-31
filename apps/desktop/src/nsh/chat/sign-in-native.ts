@@ -81,8 +81,10 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       await cancelling;
       const { id } = await api.beginAccountLogin(profile);
       let cancelled: Promise<void> | undefined;
+      let answerLost = false;
+      const isLost = (error: unknown) => error instanceof ServiceError && error.code?.code === "accountAnswerLost";
       // Once: it lasts until a key that is still on its way is there to be ended.
-      const cancel = () => (cancelling = cancelled ??= api.cancel(id).catch(console.error));
+      const cancel = () => (cancelling = cancelled ??= api.cancel(id).catch((error) => { answerLost = isLost(error); console.error(error); }));
       signal.addEventListener("abort", cancel, { once: true });
       try {
         signal.throwIfAborted();
@@ -122,7 +124,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
       } catch (error) {
         await cancel();
-        if (error instanceof ServiceError && error.code?.code === "accountAnswerLost") throw new AnswerLost(error.message);
+        if (answerLost || isLost(error)) throw new AnswerLost("Phala made a key that never came here.");
         throw error;
       } finally {
         signal.removeEventListener("abort", cancel);

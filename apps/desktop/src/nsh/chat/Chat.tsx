@@ -93,6 +93,9 @@ export function Chat(props: Shown) {
     clearsAllCopies: device.clearsAllCopies, otherAccounts: device.otherAccounts,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
     onKeysLeft: tellKeysLeft,
+    onAnswerLost: () => notify(t("signIn.answerLost"), "danger", {
+      label: t("signOut.openKeys"), onPress: () => void props.setup.accounts.openKeys("phala").catch(console.error),
+    }),
   });
   const model = signal<string | undefined>(undefined);
   void Storage.getItem(MODEL).catch(() => null).then((saved) => model.set(saved ?? ""));

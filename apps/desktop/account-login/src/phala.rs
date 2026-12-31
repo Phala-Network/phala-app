@@ -5,6 +5,8 @@ use super::*;
 /// The longest pause after a lost answer. Phala's approval page takes the app
 /// for disconnected after 35 seconds without a request.
 const MAX_PAUSE: u64 = 30;
+/// How long a sign-in that was given up waits for its last answer.
+const LAST_ANSWER: Duration = Duration::from_secs(5);
 
 /// Waits for the user's approval, then for the account, until the device code expires.
 pub(super) async fn phala(
@@ -34,17 +36,16 @@ pub(super) async fn phala(
 
 /// Repeats a request while the service is out of reach or temporarily
 /// unavailable, with growing pauses (RFC 8628 §3.5) and at least `Retry-After`.
-/// Also returns whether an earlier answer was lost.
+/// `lost` tells afterwards whether an answer was lost.
 async fn answered(
-    request: reqwest::RequestBuilder,
+    request: &reqwest::RequestBuilder,
     interval: u64,
     making: &Making,
-) -> Result<(StatusCode, Value, bool), Error> {
+    lost: &mut bool,
+) -> Result<(StatusCode, Value), Error> {
     let mut pause = interval;
-    let mut lost = false;
     loop {
-        let attempt = request.try_clone().ok_or("Cannot repeat account request")?;
-        let wait = match receive(attempt).await {
+        let wait = match receive(again(request)?).await {
             Ok((
                 StatusCode::BAD_GATEWAY
                 | StatusCode::SERVICE_UNAVAILABLE
@@ -55,19 +56,23 @@ async fn answered(
             Ok((status, headers, bytes)) => {
                 let data = decode(status, &bytes)?;
                 if protocol_error(&data) != Some("temporarily_unavailable") {
-                    return Ok((status, data, lost));
+                    return Ok((status, data));
                 }
                 retry_after(&headers)
             }
             Err(RequestError::Rejected(error)) => return Err(error),
             Err(RequestError::Unanswered(_)) => None,
         };
-        lost = true;
+        *lost = true;
         pause = (pause * 2).min(MAX_PAUSE).max(interval);
         making
             .pause(Duration::from_secs(pause).max(wait.unwrap_or_default()))
             .await?;
     }
+}
+
+fn again(request: &reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, Error> {
+    Ok(request.try_clone().ok_or("Cannot repeat account request")?)
 }
 
 /// `Retry-After` in seconds or as a date (RFC 9110 §10.2.3).
@@ -94,18 +99,32 @@ pub(super) async fn approved_key(
     making: &Making,
     base: &str,
 ) -> Result<String, Error> {
+    let request = client
+        .post(desktop_core::endpoint(base, &["api", "v1", "auth", "device", "token"])?)
+        .json(&json!({"device_code":device,"client_id":"private-ai-proxy","grant_type":"urn:ietf:params:oauth:grant-type:device_code"}));
+    // Kept for good: a poll can be pending while an earlier one still makes the key.
     let mut lost = false;
     loop {
-        making.pause(Duration::from_secs(interval)).await?;
-        let (status, data, lost_before) = answered(client.post(desktop_core::endpoint(base, &["api", "v1", "auth", "device", "token"])?)
-            .json(&json!({"device_code":device,"client_id":"private-ai-proxy","grant_type":"urn:ietf:params:oauth:grant-type:device_code"})), interval, making).await?;
-        // Kept for good: a poll can be pending while an earlier one still makes the key.
-        lost |= lost_before;
+        let answer = async {
+            making.pause(Duration::from_secs(interval)).await?;
+            answered(&request, interval, making, &mut lost).await
+        };
+        let mut last = false;
+        let (status, data) = match answer.await {
+            // Given up, but the lost answer may have been the key: asks once more.
+            Err(_) if lost && making.stop.is_cancelled() => {
+                last = true;
+                timeout(LAST_ANSWER, request_json(again(&request)?))
+                    .await
+                    .map_err(|_| Error::account(Text::AccountTimedOut))??
+            }
+            answer => answer?,
+        };
         if !status.is_success() {
             match protocol_error(&data) {
-                Some("authorization_pending") => continue,
+                Some("authorization_pending") if !last => continue,
                 // RFC 8628 §3.5: 5 more seconds for this and every later request.
-                Some("slow_down") => {
+                Some("slow_down") if !last => {
                     interval += 5;
                     continue;
                 }
@@ -131,8 +150,8 @@ async fn key_account(
     making: &Making,
     base: &str,
 ) -> Result<Credential, Error> {
-    let (status, metadata, _) = answered(
-        client
+    let (status, metadata) = answered(
+        &client
             .get(desktop_core::endpoint(
                 base,
                 &["api", "v1", "private_ai", "self"],
@@ -141,6 +160,7 @@ async fn key_account(
             .bearer_auth(&key),
         interval,
         making,
+        &mut false,
     )
     .await?;
     if !status.is_success() {

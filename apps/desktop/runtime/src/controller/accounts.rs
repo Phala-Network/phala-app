@@ -42,10 +42,13 @@ impl DesktopRuntime {
             // The key may still be on its way. Nobody waits for that.
             tokio::spawn(async move {
                 let phala = pending.phala.clone();
-                if let Some((provider, key)) = pending.unused_key().await {
-                    if runtime.end_key(provider, &key, &phala).await.is_err() {
-                        tracing::warn!("The key of a cancelled sign-in could not be ended");
-                    }
+                let ended = match pending.unused_key().await {
+                    Ok(Some((provider, key))) => runtime.end_key(provider, &key, &phala).await,
+                    Ok(None) => Ok(()),
+                    Err(error) => Err(error.into()),
+                };
+                if ended.is_err() {
+                    tracing::warn!("The key of a cancelled sign-in could not be ended");
                 }
             });
         }
@@ -217,11 +220,17 @@ impl DesktopRuntime {
         })
     }
 
-    pub async fn cancel_chat_login(&self, id: &str) -> Option<(ServiceProvider, String)> {
+    pub async fn cancel_chat_login(
+        &self,
+        id: &str,
+    ) -> Result<Option<(ServiceProvider, String)>, Error> {
         let mut slot = self.account_login.lock().await;
-        let pending = slot.take_if(|pending| pending.presentation.id == id)?;
+        let pending = slot.take_if(|pending| pending.presentation.id == id);
         drop(slot);
-        pending.unused_key().await
+        match pending {
+            Some(pending) => Ok(pending.unused_key().await?),
+            None => Ok(None),
+        }
     }
 
     /// Ends a key at its provider, unless a profile uses it.

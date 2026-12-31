@@ -179,8 +179,9 @@ once per backend version.
   never ended, no key ends while one is made, and the chat is an installation of its
   own beside the profiles. A cancelled sign-in changes nothing, and a key that still
   comes for it ends. The desktop signs in with the code of the profiles
-  (`runtime/src/account_login.rs`), so it asks again after a broken connection too, and
-  says so when a key of Phala was made but its answer was lost.
+  (`account-login`), so it asks again after a broken connection too, and
+  says so when a key of Phala was made but its answer was lost. A sign-in that is given
+  up after a lost answer asks once more for that, five seconds at most.
   Browser tabs tell each other of every change (`BroadcastChannel`).
 - The settings of the chat service name all its instances in `addresses`. The first that
   answers says which instances there are; the app then uses any that answers, and passes

@@ -159,3 +159,25 @@ test("a sign-in whose answer was lost says that a key is left, and one that expi
   expect(await failing("accountExpired")).toBe("signIn.failed");
   expect(await failing("accountAnswerLost", true)).toBeUndefined();
 });
+
+test("giving a sign-in up says that it is ending, and tells of a key only when it is known", async () => {
+  let answered = (_: Error) => {};
+  const { start } = device({
+    pollAccountLogin: async () => null,
+    cancel: () => new Promise((_, reject) => { answered = reject; }),
+  });
+  let told = 0;
+  const store = createAccountStore(start(), { forget: async () => {}, onAnswerLost: () => { told++; } });
+  const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
+  await pause(5);
+  const signingIn = store.signIn("phala");
+  await pause(5);
+  store.cancel();
+  // The user can choose again at once.
+  expect([store.waiting(), store.ending(), told]).toEqual([undefined, true, 0]);
+  await pause(1_100);
+  expect([store.ending(), told]).toEqual([true, 0]);
+  answered(new ServiceError("English", { code: "accountAnswerLost" }));
+  expect(await signingIn).toBe(false);
+  expect([store.ending(), told, store.error()]).toEqual([false, 1, undefined]);
+});

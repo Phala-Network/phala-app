@@ -28,6 +28,7 @@
   "signIn.choose": "Your chats belong to the account you choose. The two accounts are separate.",
   "signIn.browser": "Continue in your browser",
   "signIn.finish": "Finish signing in to %{provider} on the page that opened.",
+  "signIn.ending": "Ending the last sign-in…",
   "signIn.unread": "Your account could not be read. Sign in again.",
   "signIn.failed": "The sign-in did not finish. Try again.",
   "signIn.answerLost": "Sign-in was approved, but the answer was lost. Delete the newest unused key in the Phala console, then sign in again.",

@@ -75,7 +75,7 @@ pub(crate) async fn dispatch(
                 .await,
         ),
         Command::CancelChatLogin { id } => {
-            respond::<rpc::CancelChatLogin, crate::Error>(Ok(runtime.cancel_chat_login(&id).await))
+            respond::<rpc::CancelChatLogin, _>(runtime.cancel_chat_login(&id).await)
         }
         Command::GetChatBalance { provider, key } => {
             respond::<rpc::GetChatBalance, _>(account_login::account_balance(&provider, &key).await)

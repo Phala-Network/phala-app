@@ -52,8 +52,12 @@ async fn until(what: &str, mut happened: impl FnMut() -> bool) {
 }
 
 async fn until_saved(device: &Device, chat: &ChatOnDevice, reply: Uuid, word: &str) {
+    let has_word = async || {
+        let stored = chat.find(device, reply).await;
+        stored.is_some_and(|stored| chat.open(&stored).unwrap().to_string().contains(word))
+    };
     let saved = async {
-        while !chat.read(device, reply).await.to_string().contains(word) {
+        while !has_word().await {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };

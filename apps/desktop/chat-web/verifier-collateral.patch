@@ -10,7 +10,7 @@ diff --git a/src/report.ts b/src/report.ts
  import { computeKeysetDigest, computeReportData } from './digest.js';
  import { fromHex, sha256Hex, toHex } from './crypto.js';
  import { findDstackEvent, parseDstackEventLog, replayDstackRtmr3 } from './dstack-event-log.js';
-@@ -166,6 +166,16 @@ export async function verifyComposeMeasurement(
+@@ -166,6 +166,20 @@ export async function verifyComposeMeasurement(
    };
  }
  
@@ -19,15 +19,19 @@ diff --git a/src/report.ts b/src/report.ts
 + * hold. They only explain a failure: a quote never passes because of them.
 + */
 +function collateralTimes({ tcb_info, qe_identity }: { tcb_info: string; qe_identity: string }): number[] {
-+  const statements = [tcb_info, qe_identity].map((text) => JSON.parse(text) as { issueDate: string; nextUpdate: string });
-+  const seconds = (name: 'issueDate' | 'nextUpdate') => statements.map((statement) => Math.floor(Date.parse(statement[name]) / 1000));
-+  return [Math.max(...seconds('issueDate')), Math.min(...seconds('nextUpdate'))].filter(Number.isFinite);
++  try {
++    const statements = [tcb_info, qe_identity].map((text) => JSON.parse(text) as { issueDate: string; nextUpdate: string });
++    const seconds = (name: 'issueDate' | 'nextUpdate') => statements.map((statement) => Math.floor(Date.parse(statement[name]) / 1000));
++    return [Math.max(...seconds('issueDate')), Math.min(...seconds('nextUpdate'))].filter(Number.isFinite);
++  } catch {
++    return [];
++  }
 +}
 +
  /**
   * §9.1 check 1 (id-1): verify the TDX quote to the Intel vendor root with
   * @phala/dcap-qvl — it fetches collateral from the default Phala PCCS (override
-@@ -174,12 +184,15 @@ export async function verifyComposeMeasurement(
+@@ -174,12 +188,15 @@ export async function verifyComposeMeasurement(
   * status is reported, never gated on: §9.1(1) does not require it, and §8.3
   * treats freshness as a claim for policy. A pass here makes the RTMR3 that {@link verifyComposeMeasurement}
   * replays against authentic, so the two together prove genuine TEE + which code.
@@ -45,7 +49,7 @@ diff --git a/src/report.ts b/src/report.ts
    // §4.2: tee_type selects the evidence format; this verifier implements tdx.
    if (report.attestation.tee_type !== 'tdx') {
      return {
-@@ -195,11 +208,35 @@ export async function verifyQuote(
+@@ -195,11 +212,35 @@ export async function verifyQuote(
    if (!/^[0-9a-f]{64}$/.test(reportDataHex)) {
      return { ok: false, detail: 'report_data is not 32 bytes of lowercase hex' };
    }
@@ -84,7 +88,7 @@ diff --git a/src/report.ts b/src/report.ts
    }
    // A verified SGX quote must not satisfy a tdx report: bind the verified
    // report type before reading its report_data.
-@@ -217,6 +254,7 @@ export async function verifyQuote(
+@@ -217,6 +258,7 @@ export async function verifyQuote(
    if (!rd || rd.length !== 64 || !slot.every((b, i) => b === rd[i])) {
      return { ok: false, status: verified.status, detail: 'quote report_data does not bind the report' };
    }

@@ -54,7 +54,9 @@ Phala uses ordinary inference keys. Each authorization creates a new key named
 with its `client_id`. There is no activation, remote cancellation, automatic key
 expiry or installation binding. Cancelling login, replacing a key or removing a
 profile only discards local credentials; unused keys must be managed in the Phala
-dashboard. New keys do not inherit the previous key's budget.
+dashboard. The keys of the chat are different: the runtime
+ends them with `POST /oauth/revoke` and then checks that `/private_ai/self` refuses
+them, because an older server gives the same answer without ending them. New keys do not inherit the previous key's budget.
 
 RedPill device profiles derive an installation UUID from the local installation
 (the owner-only `installation-id` file, written once and atomically) and
@@ -147,7 +149,8 @@ profile settings or hold the authorization lock during network requests. The ren
 Loading and unavailable states never masquerade as a zero balance. Balance
 failures stay local to this display and
 cannot interrupt protection. RedPill shows weekly subscription usage as a
-percentage with the reset time. Balance-funded profiles and older servers
+percentage with the reset time, and so does Phala for a key that its plan pays.
+The profile list shows the same for each signed-in profile. Balance-funded profiles and older servers
 continue to show the organization's credit balance in USD. The local API
 relays RedPill's subscription refusals and reset times to agents, and the
 Usage view records the documented refusal messages. Saved app keys require current live Clerk

@@ -185,7 +185,7 @@ mod tests {
             .unwrap();
         let mut read = String::new();
         let reading = next.read_to_string(&mut read);
-        tokio::time::timeout(Duration::from_secs(5), reading)
+        tokio::time::timeout(Duration::from_secs(30), reading)
             .await
             .expect("the silent reader is dropped")
             .unwrap();

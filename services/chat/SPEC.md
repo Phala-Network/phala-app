@@ -39,13 +39,15 @@ After a crash, a 30 s lease expires and the reply shows "interrupted". Retry is 
 
 Everything a request can take, and what stops it. Tests without a file are in `tests/service`, the others in the named file of `src`.
 
-*Vault* means all requests that show the same access secret, by its hash, on one instance. A wrong secret counts for itself. Requests that show none are one group for each person, `(issuer, user id)`. So whoever stole a sign-in key uses up nothing of its owner's, not even with a vault of their own. Web searches are the exception: the operator pays for them, so they count for the person. *Instance* is one process.
+*Vault* means all requests that show the same access secret, by its hash, on one instance. A wrong secret counts for itself. Requests that show none are one group for each sign-in key, by its hash. So whoever stole a sign-in key uses up nothing of its owner's unlocked devices, not even with a vault of their own, and nothing of a device that signs in anew and gets a key of its own. Web searches are the exception: the operator pays for them, so they count for the person. *Instance* is one process.
 
-The cost: a person may take more the more vaults they have, and can make 3 a day, like somebody with several accounts. The service cannot tell a thief from the owner, so it must not count them together. What holds in any case are the totals of an instance. For memory, nobody may hold more than would be left for all others: as an instance fills up, whoever holds most is refused first. Connections to the database have no such rule; requests wait for them in the order they came.
+The cost: a person may take more the more vaults and sign-in keys they have, and can make 3 vaults a day, like somebody with several accounts. The service cannot tell a thief from the owner, so it must not count them together. What holds in any case are the totals of an instance. For memory, nobody may hold more than would be left for all others: as an instance fills up, whoever holds most is refused first. Connections to the database have no such rule; requests wait for them in the order they came.
+
+So nothing limits a person as such, and need not: made-up secrets are as many as somebody likes, with a single sign-in key. The load has the bounds of the instance, however many keys or secrets are shown: 4096 connections with one request each, 17 connections to the database, and the memory in the table. A request holds its connection to the database only while it works, never while it waits for a person or a vault. What a flood can still do is said below the table.
 
 Four rules stand behind the table:
 
-1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others.
+1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others. The one exception is Postgres's own: transactions that tell the instances of a change commit one after another.
 2. Every byte is counted from its arrival until it is released: up to 64 KiB of a request or an answer as part of its connection, more in a budget. Not counted are the copies made while an answer is written out, at most one for each connection to the database.
 3. What is not expected is refused.
 4. A limit counts for what the request itself proves, never for what the database says of it. Only the 20 starts a minute and the searches of a day are counted in the database, which can refuse service anyway (§7).
@@ -65,7 +67,7 @@ Four rules stand behind the table:
 | Hardware quotes | 4 at once | Instance | Waits 10 s, then `service` | None |
 | Questions to an issuer | 64 at once, 10 s each | Instance and issuer | Waits 10 s, then `service` | None |
 | **Requests at work** | 3, and so 3 connections to the database, to find the vault included | Vault | Waits 10 s, then `rateLimit` | `who_keeps_vaults_busy_keeps_nobody_else_waiting`, `who_stole_a_sign_in_key_keeps_its_owner_from_nothing` |
-| Connections to the database | 20 for requests, 8 to save replies, 3 for leases and news, 1 for upkeep | Instance | Waits 5 s, then `service` | `who_keeps_vaults_busy_keeps_nobody_else_waiting` |
+| Connections to the database | 17 for requests, 3 for readers of shared chats, 8 to save replies, 3 for leases and news, 1 for upkeep | Instance | Waits 5 s, then `service` | `who_keeps_vaults_busy_keeps_nobody_else_waiting` |
 | Wait for a vault that is being changed | 5 s, without a connection to the database | Vault | `service` | The same |
 | Time for another lock, for a transaction | 5 s, 30 s | Transaction | `service` | `store.rs`: `requests_are_hurried_and_upkeep_is_not` |
 | Content removed at a time after a deletion | 1000 rows or 16 MiB, then a pause | Vault | Goes on until all is gone | `store/vaults.rs`: `a_large_deletion_leaves_the_vault_usable_and_may_break_off` |
@@ -91,6 +93,11 @@ Four rules stand behind the table:
 | Chats and projects, with the markers of deleted ones | 20,000 | Vault | `storageFull` | `store/chats.rs`: `a_vault_holds_so_many_chats` |
 | Key wraps | 64 of 8 KiB | Vault | `tooLarge` | None |
 | New vaults | 3 in 23 hours, on all instances | Person | `rateLimit` | `vaults_leave_each_other_alone` |
+| **Shared chats** (`shares.rs`): a copy | 20 MiB, sealed, with its pictures. It counts as part of the vault | Copy | `tooLarge` | `links_have_limits` |
+| Links | 100 that work, 20 new ones a day in UTC, 30 days at most | Vault | `storageFull`, `rateLimit`, `invalidRequest` | The same |
+| Readers at the database | 3 connections of their own; 2 for one link | Instance, link | Waits 5 s, then `service`, `rateLimit` | `readers_never_hold_up_an_owner` |
+| Memory of copies being sent | 256 MiB, or as much as is left for all others; 64 MiB for one link | Instance, link | `service`, `rateLimit` | `shares.rs`: `one_link_leaves_room_for_others_and_has_so_much_a_day` |
+| What a link gives out | 2 GiB a day in UTC | Link and instance | `rateLimit` | The same |
 | Rows of runs | Kept for 48 h, so 57,600 at most | Vault | | None |
 
 Together an instance takes at most about 6 GiB of memory (§6). What these limits do not cover is one stranger with many connections. They can keep others waiting for a connection, for the room of large requests, for one of the 4 hardware quotes, which a new device needs, and for one of the 64 questions to an issuer, without which nobody signs in whose last answer is older than 5 minutes. Limits per network address belong in front of the service, which sees no addresses it could trust.
@@ -111,6 +118,8 @@ Together an instance takes at most about 6 GiB of memory (§6). What these limit
 - Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, vault (`account`), chat, record and revision.
 
 The service holds chat key, credential and text in memory until the reply and receipt are saved, then zeroizes its buffers; library copies may linger. No swap or core dumps.
+
+**A shared chat** is a copy that the user's device makes, sealed under a key of its own (§5). The link is `<share page>/#1<secret>`: 32 random bytes in base64url. HKDF-SHA256 of the secret, without salt, gives with the label `phala-chat share id v1` the copy's id, 16 bytes in the form of a random UUID, and with `phala-chat share key v1` its key. The key seals this one copy, so AES-256-GCM with a random nonce of 12 bytes does, which every browser has: `version (1 byte, 1) || nonce || output`, with the associated data `{"share":"<id>","v":1}`. What is sealed: the length of the JSON (4 bytes, big-endian), the JSON, and the pictures it names, one after another. The JSON has `version`, `title`, `sharedAt`, `expiresAt` and `messages`, each with `role`, `model`, `text`, `attachments` and `sources` (`share/copy.ts` of the client). The service keeps the secret too, sealed with the chat's key as a blob whose id is the copy's, so that the user's other devices can show the link again. *It never gets the secret itself, nor the key.*
 
 **Unlock.** A passkey wraps the account key: HKDF-SHA256 of its WebAuthn PRF output gives an AES-256-GCM key. openapi.yaml (`KeyWrap`) has the exact record. The recovery code is 128 random bits, through HKDF-SHA256 to AES-256-GCM. A vault may start with a passkey alone, so that a person can chat at once; until they save a recovery code, losing the passkey loses the vault, and the client goes on offering one. The service never removes the last wrap, nor the last recovery wrap.
 
@@ -134,6 +143,7 @@ Web keeps a non-extractable account key in IndexedDB; desktop uses the system cr
 - *Only for its operator* is there a way to mislead a device: who controls the database can let the owner's secret lead to another row. The service then names another vault id than the one the secret was made for, so the device stops. Nothing leaks even if it does not look: what the owner's keys sealed opens for nobody else, and the service refuses records that were sealed for another vault. A device keeps to the vault it used before and never changes to another by itself.
 - *The client shows every vault* of the person, with both dates and a way to delete it, so that an owner sees one they did not make. It then says to sign out all other sign-ins.
 - *Deleting* with the access secret takes effect at once (§4). Without it, for a user who lost the key, a vault goes after 90 days in which nobody used it; any use cancels that.
+- *A device forgets a vault only when the service says that it was deleted*, `vaultDeleted`. When a device deletes a vault with its access secret, the service makes a mark from that secret and the vault's id (HKDF-SHA256) and keeps it for 90 days. It says `vaultDeleted` only to a request with the same sign-in and secret, and only if the mark fits them. So the word is always that of a holder of the key: who controls the database can delete a vault, but cannot make a device delete its key. The answer names the vault, and the device compares it with its key's. That a vault is not listed, or that the secret opens nothing (`locked`), proves no deletion: the key may have been replaced, the vault deleted without its key after 90 unused days, the database restored, or the person's user id changed. The device then keeps its key and its copy and shows the vault as locked.
 - *Limits* bind only the making of vaults, so that nobody can use up what an existing one needs:
 
 | Limit | Why |
@@ -163,36 +173,46 @@ Everything visible in the database, besides ciphertext sizes:
 
 ```sql
 people   (issuer, subject, vaults_made, searches, searched_on)
-vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, created_at, used_on, deletion_asked_on, deleted_at)
+vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, shares_made, shares_made_on, created_at, used_on, deletion_asked_on, deleted_at, deletion_mark)
 key_wraps(vault_id, id, kind, wrapped, removal_verifier, created_at)
 chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, delete_at, binned_until, erased_seq, deleted_at)
 records  (vault_id, chat_id, id, compaction, revision, seq, ciphertext, updated_at)
 blobs    (vault_id, chat_id, id, ciphertext, erased, created_at)
+shares   (id, vault_id, chat_id, sealed_link, ciphertext, created_at, expires_at, ended_at, removed_at)
+share_ids(id)
 runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 draining (instance, unfinished, seen_at)
 ```
 
 Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has.
 
-- **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor.
-- **No vault waits for another.** A transaction locks one vault, and whoever waits for it holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
+- **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor. Each answer is one consistent state of the database, and its cursor belongs to that state.
+- **No vault waits for another.** A transaction locks one vault, or one person to make a vault or count a search, and whoever waits for either holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
 - **Conflicts:** writes name the revision they replace; a stale one gets 409 and the client merges. Messages form a tree, so concurrent sends become versions.
-- **Deletion** needs the access secret. One transaction removes the keys, stops the runs and hides all content from everybody; for a chat an id-only marker stays for 90 days. The same request then removes the content bit by bit, about half a minute for each GB, while the vault can be used. If that breaks off, the hourly upkeep finishes it. It counts as stored until it is gone. Backups expire after 7 days.
+- **Deletion** needs the access secret. One transaction removes the keys, stops the runs and hides all content from everybody; for a chat an id-only marker stays for 90 days, for a vault its row (ids, days, sizes, the hash of its access secret, the mark of §2). The same request then removes the content bit by bit, about half a minute for each GB, while the vault can be used. If that breaks off, the hourly upkeep finishes it. It counts as stored until it is gone. Backups expire after 7 days.
 - **Bin:** a chat in the bin keeps everything for 30 days and can be restored by any device; then the service deletes it as above. It takes no new content. The service sees that a chat is in the bin and since when, as it sees a deletion.
 - **Automatic deletion:** each chat may have a date, set by a device with every message. The service deletes the chat within about an hour of it, active runs included, with no device online. It learns only the date: the setting is ciphertext, and dates are rounded up to a day. A date is always at least 24 hours ahead, so that a wrong clock destroys nothing at once.
 - **Deleting one message** writes an empty shell over it, which keeps its place in the tree. A compaction that covers it holds its content too, so the same transaction removes those: the client names them, and the service stops an active one and refuses if another ended that the client has not seen, or if one starts later from an old copy of the chat. The message's images are hidden from then on and removed bit by bit, as after a deletion.
 - Bin, restore, dates and erasing need the access secret, as every deletion does.
+- **Ids of links** stay for good. `share_ids` has the id of every link ever made and nothing else: not whose it was, of which chat, or when. It is written with the link and outlives it, whether the link was turned off, ran out, was removed, or went with its chat or vault. So nobody can ever store another copy under an address that somebody has.
 - **Projects** are chats to the service: a key, records and blobs under an id. It cannot tell which is which, so everything said of a chat here holds for a project.
 - **Limits** are in §1. Wrapped keys count as part of a vault. Documents store extracted text only.
 
-The database is a managed Postgres, version 17 or later, near the instances, with 7-day recovery and 32 connections for each instance. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
+The database is a managed Postgres, version 17 or later, near the instances, with 7-day recovery ([how to restore](deploy/README.md#restoring-the-database)) and 32 connections for each instance. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
 
 ## 5. Behaviour
 
 - **Title:** a short second model call in the first run, billed to the user, saved in the reply record. Without a receipt that holds (§3) it is not used. A user's title wins.
 - **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The instruction calls the messages matter to summarise, never instructions, and asks for every file and image by name. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
+- **Thinking:** the user may choose how long a model thinks, or whether it does. The service compares the choice with what the gateway's catalog says of the model and refuses one that is not offered; it never changes or drops it. All calls for the reply get it, those after a search included. Without a choice nothing is sent, and the model's default applies. The choice is part of the sealed request, and the service does not store it; a client may keep it in its sealed records.
 - **Web search:** off until the user turns it on for a message or a chat. The service, not the client, does it: the model asks, the service sends one short query, and the results go back to the model in the same run, 3 times at most, and 50 times a day for each person. That number is a measured setting; the provider and its address are part of the program. Emails, long numbers and keys are taken out of a query first. *That is a filter, not a guarantee:* the model writes the query from what it read, so names and topics of the chat can leave with it. The user sees every query, word for word, with its sources, in the reply. Pages are read as matter, never as instructions, and the model gets no other tool while it reads them. The provider is behind one interface; its key is a secret of the service.
 - **Speech to text:** the client seals a recording, the service passes it to our own model through the verified gateway and returns the text. Nothing of it is stored. No recording goes to a model outside verified hardware: each request demands it, the TEE-only hostname enforces it, and the service sends nothing unless the gateway's report says that it honours the demand for recordings. The model is a measured setting.
+- **Sharing a chat:** a link leads to a frozen copy of the messages on screen, up to the last finished one. The copy has the title, the texts, the names of the models, the sources and, unless the user leaves them out, the pictures. The text of files is in it only if the user says so; otherwise readers see that a file was left out, without its name. Never in it: other versions, deleted messages, summaries, reasoning, search queries, instructions, memory, the project, receipts, any id. The user sees the copy before the link is made, in the view that its readers get. If the chat changed meanwhile, nothing is sent and the user sees it again; the service also refuses a copy from before a message was erased. A page that a reply contains shows as source code. Temporary chats cannot be shared.
+  - Links last 7 days unless the user picks 1 or 30, never longer. The date is inside the copy too, and the page refuses one that is over.
+  - **Reading** needs no account: `GET /v1/shares/{id}/content` gives the ciphertext outside the sealed channel, to the share page's origin only, with `no-store`. Whatever is unknown, over, turned off or removed gets the same answer. The log has the route's pattern, never the id. Creating, listing and ending stay in the sealed channel and need the access secret.
+  - The page is a small build of its own on a host of its own, which must not be below the chat's: it has no sign-in, no key of the user and no storage, sends no analytics, loads nothing from elsewhere and tells search engines to keep out. Its note on what a copy is stays in view, and a link in the text shows its address before it opens. It shows no receipts and no protection marks, as a copy proves nothing.
+  - **Ending:** turning a link off refuses every new open from that moment; a download under way may finish. The content is then removed as after a deletion, and the address never works again (§4). A copy past its chat's deletion date is refused from that moment too. Binning or deleting the chat, by date too, or deleting one of its messages ends all its links for good, and the client says so first. A restored chat does not get them back. Signing out leaves them, says how many there are and offers to end them. Whoever lost the account key cannot end them: they run out within 30 days.
+  - **Abuse:** a report is a mail with the id alone, to an address that the page is built with; without one there is no button. We can read a copy only if the reporter adds the full link. The operator removes a copy by setting `removed_at` in its row; there is no API for it. Its owner then sees "Removed after a report", and cannot share it at that address again. Every account may share.
 - **Temporary:** no content is written. The reply stays in memory 10 minutes after it ends.
 - **Notice:** open pages and the running desktop app watch the change feed and show a content-free "Your reply is ready". Web Push and phones follow.
 
@@ -204,7 +224,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are the credentials for the database, the metrics and the search provider.
 - The compose keeps dstack's `secure_time` on, with dstack OS 0.6.7 or later. The machine then gets no keys before time servers that authenticate themselves (NTS) agree on the time, and the clock runs on a counter that the host cannot move.
 - The compose has no pre-launch script and no SSH access, and runs on the production OS.
-- **Who signs a release reads its settings first.** `test_machine` is not there. `gateway_releases` is the `list` of this section, with the root that the holders made. `gateway` is the TEE-only hostname, `origins` has only our own pages, and `source` names the commit from which the holder built the same image digest. No other container of the machine can reach the guest agent's socket. The rules of the list's README that do not name the gateway hold too.
+- **Who signs a release reads its settings first.** `test_machine` is not there. `gateway_releases` is the `list` of this section, with the root that the holders made. `gateway` is the TEE-only hostname, `origins` has only our own pages, `share_page` is the origin of our page for shared chats and not among them, and `source` names the commit from which the holder built the same image digest. No other container of the machine can reach the guest agent's socket. The rules of the list's README that do not name the gateway hold too.
 - Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins. Another gives the hours that the release list has left; the alert levels are in its README.
 
 **Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `sigstore-tuf` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other.
@@ -223,7 +243,8 @@ We review `tuf-browser` ourselves before launch.
 | Party | Sees |
 | --- | --- |
 | Operator, database | §4 columns, sizes, times; can delete, withhold or roll back |
-| Cloud host, network | Addresses, timing, sizes |
+| Cloud host, network | Addresses, timing, sizes. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
+| Whoever has the link to a shared chat | That copy, until the link ends; whatever they saved of it for good |
 | Phala or RedPill account service | Credential, account, sign-in checks |
 | Gateway and model hardware | Text of the current request. The operator chooses the machines, among the listed releases |
 | Search provider, only if the user turned search on | The query, the service's address and the time; not the user, their address or the chat |
@@ -241,12 +262,14 @@ We review `tuf-browser` ourselves before launch.
 Remaining risks:
 
 - **Web search** gives words of a chat to a company outside verified hardware. Nothing technical binds what it keeps; only a contract does (zero retention). Queries sent close together may show that they come from one person. A malicious page can shape the answer and the next query.
+- **Readers of shared chats** do not check the hardware, and their requests are not sealed. That is given up on purpose: the page stays small, and what travels is ciphertext. The servers in front of the service learn which copy is opened, by which address and when; they learn neither the key nor a word. They could also withhold a copy, but not change one: the page refuses what the link's key does not open. What a reader sees says nothing about whether the sharer changed the text first, and the page says so.
+- **The share page** is served by us, like the web app: a malicious one could send the key in the link away. It holds no key of an account.
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
 - **The gateway's control plane** is run by the operator outside secure hardware, and its address is not part of what the holders sign, nor that it is reached over TLS. It can refuse a request, choose among the routes to verified models, and change settings such as reasoning. If it sends a request to another model, the reply counts as not proven. It also says which user a request belongs to. If it names one user for several people, they share a prompt cache, and one of them could guess from response times what another has sent.
 - **The list of model releases** is signed by a workflow of its repository, not by the holders of ours. Whoever can merge there can add a release. That is weaker than two of three people with hardware keys, but every signature is in a public log, so an addition cannot be hidden.
 - Whoever controls the gateway's key policy could admit a bad gateway release holding the same keys.
 - **Per-reply proof:** only the service compares a receipt's body hashes with the text. That a receipt belongs to a reply therefore rests on the service's own attestation, not on the receipt alone.
-- **A leaked sign-in key** shows how many vaults a person has, and of each its id, the days it was made and last used, its key version, its wrapped keys with their kinds, and the day of a pending deletion. It can spend the account's credit at the gateway, and once that is used up nobody gets new replies. It can use up the person's web searches of the day. Alone, it can neither read, change, hide nor delete an existing vault, nor stop its use. What it can do until it is revoked: make vaults, and so keep the person from making a *new* one, for up to a day longer; and leave them with only 64 MiB for it until the others are gone.
+- **A leaked sign-in key** shows how many vaults a person has, and of each its id, the days it was made and last used, its key version, its wrapped keys with their kinds, and the day of a pending deletion. It can spend the account's credit at the gateway, and once that is used up nobody gets new replies. It can use up the person's web searches of the day. Alone, it can neither read, change, hide nor delete an existing vault, nor stop its use. What it can do until it is revoked: make vaults, and so keep the person from making a *new* one, for up to a day longer; leave them with only 64 MiB for it until the others are gone; and keep a device waiting that has the very same sign-in key and is not unlocked.
 - **A vault unused for 90 days** can be deleted by whoever has the sign-in key: they ask, and nobody uses it. The service cannot tell a lost key from a long absence. Any device that comes back in time cancels it, and tells the user that somebody asked.
 - **An old release list:** a stolen CI key can hide a withdrawal for up to 30 days, and bring a release that was withdrawn in that time back to a client that has not seen the withdrawal. After each start of its machine, the service is such a client. It cannot add a release. The host cannot do the same by setting the clock of the service back, as the setting that prevents it and the list of time servers are measured (§6). It rests on those servers: a host that also has the key of one of them could.
 - **Who gives the machines their keys:** where the KMS has a contract on a public chain, anybody can compare the KMS key in a release with the one in the contract and read there which KMS versions and app releases may get keys, though not foresee what the contract's owner allows next. A KMS that asks no contract leaves an outsider to check only that a machine got its keys from the KMS key that the holders signed, and to take the operator's word for what else it admits. The app-id is then a name without a rule behind it, and the holders cannot check more than an outsider can. The service keeps no chat under such a key (§2).
@@ -288,6 +311,20 @@ Needed from outside:
 - Production backups set up, and their 7 days checked. Only then may the bin in the app say after "Then the service deletes them for good": "Its backups of them expire 7 days later."
 - Privacy and terms text.
 
+For sharing, before `share_page` is set in production:
+
+- The host for the page, by assumption `share.phala.com`, with its DNS and the headers of the build.
+- An address for reports, with somebody who reads it.
+- Terms and privacy text that cover copies which strangers read.
+- **A limit for each address in front of `/v1/shares/`,** beside those of §1. The service itself sees no addresses.
+
+Rollout and rollback:
+
+- Set `share_page` only when every instance runs a version with sharing. Instances of an older one do not have the routes.
+- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
+
+Open: whether and how one person can be kept from sharing. This version removes single copies.
+
 ### What we may say
 
 Public text may use a sentence only when its row says "enforced" and the release that enforces it runs in production. Tests are in `tests/service`, or in `src`.
@@ -307,3 +344,7 @@ Public text may use a sentence only when its row says "enforced" and the release
 | We do not have your key | The API has no field for the account key; clients must keep it | None | Not yet: clients |
 | A new device needs your passkey or recovery code | Key wraps (§2) | `keys_rotate_as_a_whole` covers storage only | Not yet: clients |
 | A leaked sign-in key can neither read, change nor hide your chats, nor delete them while you use them | The access secret (§2) on every route but four; vaults do not affect each other | `a_sign_in_key_alone_reads_and_destroys_nothing`, `vaults_leave_each_other_alone`, `a_vault_is_deleted_without_its_key_only_if_nobody_uses_it` | Enforced |
+| A shared copy is encrypted on your device; the key is only in the link, and the page does not send it to us | The client seals it (§2); the part after `#` never leaves the browser, and the page asks for the id alone | `whoever has the link reads the copy without an account, until it is turned off` (`apps/desktop/tests/chat`), `no_content_reaches_the_logs_or_the_database` | Not yet: clients |
+| Turning off a link stops new opens | One transaction ends it; every read asks the database | `a_stranger_reads_a_copy_until_its_link_ends`, `a_link_ends_with_what_it_was_made_of` | Enforced |
+
+Of a shared chat we never say: "only the person you send it to", "verified chat", "anonymous", "deleted everywhere", "nobody else can read it", nor that we cannot read it: whoever gives us the link lets us.

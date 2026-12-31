@@ -5,9 +5,10 @@ import { versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { Remembered } from "./MemorySheet";
-import { createUnfolded, DeletedMessage, makingRoom, type MessageActions, modelName, Reply, SentMessage, type Version } from "./Messages";
+import { createUnfolded, DeletedMessage, type Edits, makingRoom, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 import { type Found, findMatches, lineIn } from "./find";
 import { FindBar, type FindField } from "./FindBar";
+import { modelName } from "./models";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { QUOTE_KEYS } from "./shortcuts";
@@ -46,6 +47,7 @@ export function Transcript(props: {
   /** Whether this chat is open and shows the message with this id. */
   shown: (id: string) => boolean;
   places: Places;
+  edits: Edits;
   actions: MessageActions;
   /** Hands out what opens the search in this chat. */
   onFind: (find: () => void) => void;
@@ -254,7 +256,7 @@ export function Transcript(props: {
                       actions={props.actions}
                     />
                   }>
-                    <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} actions={props.actions} />
+                    <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} edits={props.edits} actions={props.actions} />
                   </If>
                 </If>
                 <If when={role() === "assistant" && !message().erased ? message().parentId : undefined}>

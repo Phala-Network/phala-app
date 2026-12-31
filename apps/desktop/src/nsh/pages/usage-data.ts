@@ -1,5 +1,6 @@
 import type { UsagePage } from "../../shared/contracts";
-import { formatDay, type UsageMetric } from "../../shared/lib/format";
+import { type UsageMetric } from "../../shared/lib/format";
+import { formatDay } from "../../shared/lib/intl";
 import { t } from "../i18n";
 
 export const DATE_PRESETS = ["24h", "7d", "30d", "90d", "all"] as const;

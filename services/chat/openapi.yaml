@@ -34,6 +34,14 @@ info:
     marked with `account` alone. Without the secret of one of the user's vaults
     the answer is `locked`.
 
+    With the secret of a vault of theirs that was deleted with this secret in the last
+    90 days it is `vaultDeleted` (410), and `vault` names it. Only then does a client delete its
+    key and copy, and only if that is the vault its key is for. `locked` never means
+    a deletion: the key was replaced, the vault went without its key after 90 unused
+    days, the deletion is longer ago, the database was restored, or the sign-in is
+    another person's. The client keeps what it has and
+    shows it as locked, whether or not `GET /v1/vaults` lists the vault.
+
     A vault has three requests at work at a time, and so have all requests of a
     person that show no secret. More of them wait, and get `rateLimit` after 10
     seconds. A request that waits for changes, or follows a
@@ -151,9 +159,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [vaults, more]
+                required: [vaults, more, sharing]
                 properties:
                   more: {type: boolean}
+                  sharing: {type: boolean, description: "Whether links to copies of chats are offered. A device that has no vault open cannot ask for the features."}
                   vaults:
                     type: array
                     items:
@@ -284,7 +293,7 @@ paths:
       operationId: deleteVault
       tags: [sealed]
       summary: Cancel all its runs and delete everything in it
-      description: For the vault whose access secret is shown, in the same way as `deleteChat`.
+      description: For the vault whose access secret is shown, in the same way as `deleteChat`. Repeating it is `vaultDeleted`, so a client whose first answer was lost learns that it is done.
       responses:
         "204": {description: Gone from the live database. Backups expire on their own schedule.}
         default: {$ref: "#/components/responses/Error"}
@@ -325,6 +334,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  reasoning: {type: object, description: "A run takes `RunStart.reasoning`. It has no members yet."}
                   search:
                     type: object
                     description: Web search in a run (`RunStart.search`).
@@ -340,6 +350,14 @@ paths:
                       model: {type: string, description: Its id in `GET /v1/models`, which has the price.}
                       maxBytes: {type: integer}
                       maxSeconds: {type: integer}
+                  shares:
+                    type: object
+                    description: "Links to copies of chats: `PUT /v1/shares/{share}`."
+                    required: [page, maxBytes, maxDays]
+                    properties:
+                      page: {type: string, format: uri, description: The origin of the page that shows them. A link is this and `/#1` with the secret.}
+                      maxBytes: {type: integer, description: Of a sealed copy.}
+                      maxDays: {type: integer, description: How long a link may work.}
         default: {$ref: "#/components/responses/Error"}
   /v1/transcriptions:
     post:
@@ -470,10 +488,11 @@ paths:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
         - {name: chat, in: query, description: Only this chat., schema: {$ref: "#/components/schemas/Id"}}
         - {name: summaries, in: query, description: "Of the records only `StoredSummary`, `StoredProject` and `StoredSettings`.", schema: {type: boolean, default: false}}
+        - {name: whole, in: query, description: "The cursor is from a page before in the same read, which began at 0. Then it is never `resync`. A client that was closed or got no answer in between leaves it out: the database may have been restored.", schema: {type: boolean, default: false}}
         - {name: wait, in: query, description: Seconds to wait for a change when there is none., schema: {type: integer, minimum: 0, maximum: 50, default: 0}}
       responses:
         "200":
-          description: Changes in order. The client repeats the call while `more` is true.
+          description: Changes in order, as one consistent state that `cursor` belongs to. The client repeats the call while `more` is true.
           content:
             application/json:
               schema:
@@ -485,7 +504,7 @@ paths:
                   chats: {type: array, items: {$ref: "#/components/schemas/Chat"}}
                   records: {type: array, items: {$ref: "#/components/schemas/Record"}}
         "410":
-          description: The cursor is older than the deletion markers. The client reads everything again from 0.
+          description: The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}:
@@ -699,6 +718,90 @@ paths:
         "204": {description: Deleted.}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/shares:
+    get:
+      operationId: listShares
+      tags: [sealed]
+      summary: The links to copies of chats that have not ended, the newest first
+      responses:
+        "200":
+          description: The links, without the copies.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shares]
+                properties:
+                  shares: {type: array, items: {$ref: "#/components/schemas/Share"}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: endShares
+      tags: [sealed]
+      summary: End all links
+      description: As for one. Without any it changes nothing.
+      responses:
+        "204": {description: Ended.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/shares/{share}:
+    parameters: [{$ref: "#/components/parameters/Share"}]
+    put:
+      operationId: createShare
+      tags: [sealed]
+      summary: Store a sealed copy of a chat for whoever has its link
+      description: >-
+        SPEC.md §2 has the form of the copy and how its id and key come from the
+        link. Repeating it with the same `sealed_link` changes nothing while the link works.
+        An id is used once: however its link ended, nobody can store a copy under it
+        again. The chat must exist and not be in the bin. All its links end when it is
+        binned or deleted, or when one of its messages is erased.
+      parameters:
+        - {name: chat, in: query, required: true, schema: {$ref: "#/components/schemas/Id"}}
+        - {name: sealed_link, in: query, required: true, description: "The link's secret, sealed with the chat's key as a blob with this id: 73 bytes in lowercase hex.", schema: {type: string, pattern: "^[0-9a-f]{146}$"}}
+        - {name: expires_at, in: query, required: true, description: Ahead by 30 days at most., schema: {type: string, format: date-time}}
+        - {name: read_to, in: query, required: true, description: The cursor up to which the client had read this chat's changes when it made the copy., schema: {type: integer, minimum: 0}}
+      requestBody:
+        required: true
+        content: {application/octet-stream: {}}
+      responses:
+        "204": {description: Stored. From now on the link works.}
+        "409":
+          description: The id was used before, or a message of the chat was erased after `read_to`.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: endShare
+      tags: [sealed]
+      summary: End a link for good
+      description: >-
+        Nobody gets the copy from then on; an answer under way may finish. The content is
+        then removed. A link that is unknown or has ended is no error.
+      responses:
+        "204": {description: Ended.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/shares/{share}/content:
+    parameters: [{$ref: "#/components/parameters/Share"}]
+    get:
+      operationId: readShare
+      tags: [outer]
+      security: []
+      summary: The sealed copy, for whoever knows its id
+      description: >-
+        The one content served outside the sealed channel: it is ciphertext, and its key
+        is only in the link. Web pages get it at the origin of `shares.page` alone. The
+        answer is never cached. A service without `shares.page` does not have it. `HEAD`
+        is refused with 405.
+      responses:
+        "200":
+          description: The ciphertext.
+          content: {application/octet-stream: {}}
+        "404":
+          description: Unknown, over, ended or removed. The answer does not tell which.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          description: The link is read too often now, or was today.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/runs:
     get:
       operationId: activeRuns
@@ -734,7 +837,8 @@ paths:
         has 4 runs on this instance; `rateLimit` for more than 20 starts
         in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
         its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
-        object with a `role`, or JSON is nested more than 64 levels deep.
+        object with a `role`, or JSON is nested more than 64 levels deep;
+        `reasoningUnsupported` when the model does not offer the `reasoning` asked for.
 
         A reply that fills its record ends with `finish` and `truncated`.
 
@@ -788,11 +892,27 @@ paths:
           with `search` is `invalidRequest`, and so is `search` when
           `GET /v1/features` has none.
 
+        **Thinking.** `reasoning` says how long the model thinks, for this run: every
+        call it makes for the reply has it, also after a search, and the call for a
+        title does not. `GET /v1/models` says what a model offers.
+
+        - With a list `reasoning.supported_efforts`, `effort` is one of its values.
+          `none` is no thinking, and is refused if `reasoning.mandatory` is true.
+        - Without a list, and with `reasoning.mandatory` false, `enabled` turns
+          thinking on or off.
+        - Anything else is `reasoningUnsupported`: a choice is never changed or
+          ignored. Without `reasoning` the model's default applies. `compaction` with
+          `reasoning` is `invalidRequest`.
+        - The service does not store the choice. A run that continues a reply has to send it again,
+          or the model's default applies to the rest.
+
         When to ask for a compaction: after a reply whose last call's `usage` (input and output,
         the last of `responses`) is over three quarters of the model's `context_length`, for all but the last two questions
-        and their replies. The next message then never has to wait. After
-        `contextTooLong`, for example with a smaller model, the client compacts a
-        part that fits and then sends again.
+        and their replies. The next message then never has to wait. While a compaction
+        counts, the next one waits until the messages it would newly cover have added a
+        tenth of `context_length`: else a chat that stays that full would pay for one with
+        every reply. After `contextTooLong`, for example with a smaller model, the client
+        compacts a part that fits at once and then sends again.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/RunStart"}}}
@@ -927,6 +1047,7 @@ components:
   parameters:
     Vault: {name: vault, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
     Chat: {name: chat, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    Share: {name: share, in: path, required: true, description: "Made from the link's secret.", schema: {$ref: "#/components/schemas/Id"}}
     Run:
       name: run
       in: path
@@ -987,6 +1108,17 @@ components:
         `phala-chat chat keys v1|{vault id}|{key_version}`, 32 bytes. The
         associated data is the chat id in UTF-8. The service cannot check any of
         it and stores what it gets.
+    Share:
+      type: object
+      required: [id, chat_id, sealed_link, bytes, created_at, expires_at, removed]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        chat_id: {$ref: "#/components/schemas/Id"}
+        sealed_link: {type: string, description: "As in `PUT /v1/shares/{share}`."}
+        bytes: {type: integer}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        removed: {type: boolean, description: The operator took the copy away after a report. Nobody gets it any more.}
     ChatKey:
       type: object
       required: [wrapped_key, key_version]
@@ -1063,6 +1195,11 @@ components:
           items: {type: object, required: [role], properties: {role: {type: string}}}
         title: {type: boolean, default: false, description: Also write a title into the reply record.}
         search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
+        reasoning:
+          description: "How long the model thinks, by the user's choice. Absent: the model's default. Only sent if `GET /v1/features` has `reasoning`."
+          oneOf:
+            - {type: object, required: [effort], additionalProperties: false, properties: {effort: {type: string, description: "One of the model's `reasoning.supported_efforts`."}}}
+            - {type: object, required: [enabled], additionalProperties: false, properties: {enabled: {type: boolean}}}
         parts:
           type: array
           description: "Temporary chats only, ignored otherwise: the reply so far, when this run continues it. At most 1 MiB."
@@ -1368,6 +1505,7 @@ components:
         pinned: {type: boolean}
         archived: {type: boolean, description: Listed apart from the other chats.}
         search: {type: boolean, description: The user turned web search on for this chat. Absent when it is off.}
+        thinking: {type: object, additionalProperties: {type: string}, description: "How long each model thinks in this chat, by the model's id: a value of its `reasoning.supported_efforts`, or `on` or `off` for a model without that list. Empty for the model's default."}
         project: {$ref: "#/components/schemas/Id", description: The project the chat is in. An unknown id counts as none.}
         imported:
           type: object
@@ -1509,6 +1647,7 @@ components:
         - accountUnsupported
         - forbidden
         - locked
+        - vaultDeleted
         - notFound
         - invalidRequest
         - conflict
@@ -1522,6 +1661,7 @@ components:
         - resync
         - contextTooLong
         - modelUnavailable
+        - reasoningUnsupported
         - verification
         - timeout
         - service
@@ -1537,3 +1677,4 @@ components:
             message: {type: string, description: Fixed text that never repeats request content.}
             retry_after: {type: integer, description: Seconds.}
         run: {$ref: "#/components/schemas/Run"}
+        vault: {$ref: "#/components/schemas/Id", description: "With `vaultDeleted`: which one."}

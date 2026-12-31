@@ -4,7 +4,8 @@ import { navigate, state } from "../session";
 import { Button, Icon, icons, Section } from "../ui";
 import type { AppState, VerificationCheck } from "../../shared/contracts";
 import { detailWithoutWarning, hasLiveVerification } from "../../shared/lib/protection";
-import { formatTimestamp, hardwareName, shorten } from "../../shared/lib/format";
+import { hardwareName, shorten } from "../../shared/lib/format";
+import { formatTimestamp } from "../../shared/lib/intl";
 import { Notice, Row } from "./controls";
 import { isKey, serviceText, t } from "../i18n";
 
@@ -91,13 +92,11 @@ export function Privacy(): JSX.Element {
     <View>
       <Each of={facts(state())} key={(fact) => fact.title}>
         {(fact) => <Row title={fact().title} description={fact().detail} leading={
-          <View class={`size-5 items-center justify-center rounded-full ${fact().ok ? "bg-brand" : "bg-warning/10"}`}>
-            <Icon source={fact().ok ? icons.check : icons.lockOpen} size={12} color={token(fact().ok ? "brand-foreground" : "warning")} />
-          </View>
+          <View class="h-5 justify-center self-start"><Icon source={fact().ok ? icons.check : icons.lockOpen} color={token(fact().ok ? "success" : "warning")} /></View>
         } />}
       </Each>
     </View>
-    <Text class="mt-3 text-xs text-muted-foreground">{`${passed("id-5") ? t("privacy.custodyPassed") : t("privacy.custodyUnknown")}${t("language.sentenceSpace")}${t("privacy.limits")}`}</Text>
+    <Text class="mt-3 text-sm text-muted-foreground">{t("privacy.limits", { custody: t(passed("id-5") ? "privacy.custodyPassed" : "privacy.custodyUnknown") })}</Text>
     <View class="mt-3 flex-row justify-end">
       <Button label={t("privacy.openUsage")} onPress={() => navigate("usage")} />
     </View>
@@ -128,7 +127,7 @@ export function Privacy(): JSX.Element {
                 check().status === "pass" && check().warning ? detailWithoutWarning(check().detail, check().warning ?? "") : check().detail,
               ].filter(Boolean).join("\n")}
             >
-              <Text class={`text-xs font-semibold ${STATUS_CLASS[checkTone(check())]}`}>{check().status === "pass" && check().warning ? t("privacy.passWarning") : t(`privacy.${check().status}`)}</Text>
+              <Text class={`text-sm ${STATUS_CLASS[checkTone(check())]}`}>{check().status === "pass" && check().warning ? t("privacy.passWarning") : t(`privacy.${check().status}`)}</Text>
             </Row>}
           </Each>
         </Section>

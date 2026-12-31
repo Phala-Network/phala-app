@@ -10,9 +10,12 @@ on:
       - 'apps/desktop/chat-web/**'
       - 'apps/desktop/package-lock.json'
       - 'apps/desktop/scripts/stage-chat.mjs'
+      - 'apps/desktop/scripts/stage-share.mjs'
+      - 'apps/desktop/scripts/web-headers.mjs'
       - 'apps/desktop/src/nsh/chat/**'
       - 'apps/desktop/src/nsh/ui/**'
       - 'apps/desktop/tests/chat/**'
+      - 'apps/desktop/tests/preview/**'
       - 'services/chat/**'
   push:
     branches:
@@ -25,9 +28,12 @@ on:
       - 'apps/desktop/chat-web/**'
       - 'apps/desktop/package-lock.json'
       - 'apps/desktop/scripts/stage-chat.mjs'
+      - 'apps/desktop/scripts/stage-share.mjs'
+      - 'apps/desktop/scripts/web-headers.mjs'
       - 'apps/desktop/src/nsh/chat/**'
       - 'apps/desktop/src/nsh/ui/**'
       - 'apps/desktop/tests/chat/**'
+      - 'apps/desktop/tests/preview/**'
       - 'services/chat/**'
 
 permissions:
@@ -67,7 +73,7 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - name: Send, leave, come back and read
         run: cargo run --locked --example local
 
@@ -88,6 +94,8 @@ jobs:
           COPY . /opt/nsh
           ENV PATH=/opt/nsh/bin:$PATH
           END
+      - name: Try to get out of a preview
+        run: CHAT_IMAGE=chat-tests apps/desktop/tests/preview/run.sh
       - run: CHAT_IMAGE=chat-tests apps/desktop/tests/chat/run.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

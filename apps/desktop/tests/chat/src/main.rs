@@ -20,6 +20,9 @@ use sqlx::{PgPool, postgres::PgConnectOptions};
 use test_hardware::{Machine, Vendor};
 use tokio::net::{TcpListener, UnixListener};
 
+/// Where `playwright.config.mjs` serves the page that shows shared chats.
+const SHARE_PAGE: &str = "http://localhost:8124";
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -84,6 +87,7 @@ async fn main() {
                 per_day: 50,
             }),
             origins: vec![web.parse().unwrap()],
+            share_page: Some(SHARE_PAGE.parse().unwrap()),
             timing: Timing::default(),
         };
         let router = chat_service::start(config, database.clone()).await.unwrap();
@@ -96,8 +100,8 @@ async fn main() {
             "address": instances[0],
             "releases": { "service": [service_release], "gateway": [gateway_release] },
             "signIn": {
-                "phala": { "client": "test", "scope": "chat", "authorize": at("/phala/authorize"), "token": at("/phala/token"), "account": at("/phala/self") },
-                "redpill": { "client": "test", "scope": "chat", "authorize": at("/redpill/authorize"), "token": at("/redpill/token"), "account": at("/redpill/account"), "key": at("/redpill/key") },
+                "phala": { "client": "test", "scope": "chat", "authorize": at("/phala/authorize"), "token": at("/phala/token"), "account": at("/phala/self"), "revoke": at("/phala/revoke"), "resource": at("/phala") },
+                "redpill": { "client": "test", "scope": "chat", "authorize": at("/redpill/authorize"), "token": at("/redpill/token"), "account": at("/redpill/account"), "key": at("/redpill/key"), "balance": at("/redpill/balance") },
             },
         },
         "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },

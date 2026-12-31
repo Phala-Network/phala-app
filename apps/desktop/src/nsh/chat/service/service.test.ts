@@ -1,9 +1,11 @@
 // Which requests go out again, and that every answer is read to its end.
 import { expect, test } from "nsh/test";
 import { ChatError } from "../engine/types";
-import { type SealedReply, type ServicePlatform, Unanswered } from "./channel";
+import { dated, NotVerified, type SealedReply, type ServicePlatform, Unanswered } from "./channel";
+import type { VaultChats } from "./chats";
 import { newAccountKey, holdKey } from "./keys";
-import { createService, type Service } from "./service";
+import { createService, inVault, type Service, type VaultService } from "./service";
+import { serviceTransport } from "./transport";
 import { deleteVault } from "./vaults";
 
 const instance = "https://chat.example";
@@ -23,6 +25,37 @@ function answering(...answers: (SealedReply | ChatError)[]) {
     }),
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
   return { sent, service: createService(platform, instance, "one") };
+}
+
+/** Machines whose channels keep a proof as the real ones do: for its key, until it is too old. */
+function machines(...listed: string[]) {
+  const world = { now: 0, key: 1, fault: undefined as ChatError | undefined, accepting: listed, proofs: [] as string[] };
+  const platform = {
+    openChannel: (origin: string) => {
+      let held: { key: number; until: number } | undefined;
+      const proven = dated(async () => {
+        if (world.fault) throw world.fault;
+        if (!held || held.key !== world.key || world.now >= held.until) {
+          held = { key: world.key, until: world.now + 100 };
+          world.proofs.push(new URL(origin).hostname);
+        }
+        return held;
+      }, () => world.now);
+      return {
+        async confirm(_signal: AbortSignal, report: (proof: { at: number }) => void) { report({ at: (await proven()).at }); },
+        async send() { await proven(); return empty().answer; },
+      };
+    },
+  } as unknown as ServicePlatform;
+  const fetched = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ instances: listed.map((url) => ({ url, accepting: world.accepting.includes(url) })) }))) as unknown as typeof fetch;
+  const service = createService(platform, listed[0]!, "one");
+  const check = async (again: boolean) => {
+    let at: number | undefined;
+    await service.verify(new AbortController().signal, (proof) => { at = proof.at; }, again);
+    return at;
+  };
+  return { world, service, check, ask: () => service.send({ method: "GET", path: "/one" }), end: () => { globalThis.fetch = fetched; } };
 }
 
 /** Tells whether somebody read to its end. */
@@ -58,12 +91,54 @@ test("it goes out no third time, and not again when that would cost twice, an an
   expect(left.sent.length).toBe(1);
 });
 
+test("the start takes the proof that opened the chats, with its own time", async () => {
+  const { world, check, ask, end } = machines("https://a.example");
+  await ask();
+  world.now = 5;
+  expect(await check(false)).toBe(0);
+  expect(world.proofs).toEqual(["a.example"]);
+  end();
+});
+
+test("the service proves itself anew when asked to, for another key or machine, after silence or a failed proof, and when the proof is too old", async () => {
+  const [a, b] = ["https://a.example", "https://b.example"];
+  const anew = async (change: (setting: ReturnType<typeof machines>) => unknown, again = false) => {
+    const setting = machines(a);
+    await setting.ask();
+    setting.world.now = 5;
+    await change(setting);
+    const at = await setting.check(again);
+    setting.end();
+    return { at, proofs: setting.world.proofs.length };
+  };
+  const fresh = { at: 5, proofs: 2 };
+  expect(await anew(() => {}, true)).toEqual(fresh);
+  expect(await anew(({ world }) => { world.key++; })).toEqual(fresh);
+  for (const fault of [new Unanswered(), new NotVerified("another release")]) {
+    expect(await anew(async ({ world, ask }) => {
+      world.fault = fault;
+      await expect(ask()).rejects.toThrow(fault.message);
+      world.fault = undefined;
+    })).toEqual(fresh);
+  }
+  expect(await anew(({ world }) => { world.now = 100; })).toEqual({ at: 100, proofs: 2 });
+
+  const { world, service, check, ask, end } = machines(a, b);
+  await ask();
+  const [first] = world.proofs;
+  world.accepting = [a, b].filter((url) => new URL(url).hostname !== first);
+  expect(await service.leaveDraining()).toBe(true);
+  await check(false);
+  expect([...world.proofs].sort()).toEqual(["a.example", "b.example"]);
+  end();
+});
+
 test("a vault is deleted only when that is certain", async () => {
   const vault = "01941a00-0000-7000-8000-000000000001";
   const key = await holdKey(newAccountKey(), { vault, version: 1 });
   const json = (status: number, value: object): SealedReply => ({ status, body: new Response(JSON.stringify(value)).body! });
   const locked = () => json(403, { error: { kind: "locked", message: "Locked." } });
-  const page = (more: boolean, ...ids: string[]) => json(200, { more, vaults: ids.map((id) => ({ id, created_on: "2026-12-30", used_on: "2026-12-30", key_version: 1, wraps: [] })) });
+  const deleted = (id: string) => json(410, { error: { kind: "vaultDeleted", message: "Deleted." }, vault: id });
   const lost = () => new Unanswered();
   const remove = async (...answers: (SealedReply | ChatError)[]) => {
     const { sent, service } = answering(...answers);
@@ -71,12 +146,34 @@ test("a vault is deleted only when that is certain", async () => {
     return { result: await deleteVault(here, key).catch((error: Error) => error.message), requests: sent.length };
   };
   expect(await remove(empty().answer)).toEqual({ result: true, requests: 1 });
-  // Without a lost answer it only means that the key is not the vault's.
+  // Another device was first.
+  expect(await remove(deleted(vault))).toEqual({ result: true, requests: 1 });
+  // It only means that the key is not the vault's.
   expect(await remove(locked())).toEqual({ result: "Locked.", requests: 1 });
   expect(await remove(lost(), empty().answer)).toEqual({ result: true, requests: 2 });
-  expect(await remove(lost(), locked(), page(true, "a"), page(false, "b"))).toEqual({ result: true, requests: 4 });
-  expect(await remove(new ChatError("interrupted", "cut"), locked(), page(false))).toEqual({ result: true, requests: 3 });
-  expect(await remove(lost(), locked(), page(true, "a"), page(false, vault))).toEqual({ result: "Locked.", requests: 4 });
-  expect(await remove(lost(), locked(), page(true, "a"), lost(), lost())).toEqual({ result: false, requests: 5 });
+  expect(await remove(lost(), deleted(vault))).toEqual({ result: true, requests: 2 });
+  expect(await remove(new ChatError("interrupted", "cut"), deleted(vault))).toEqual({ result: true, requests: 2 });
+  expect(await remove(lost(), locked())).toEqual({ result: false, requests: 2 });
+  expect(await remove(lost(), deleted("another"))).toEqual({ result: false, requests: 2 });
   expect(await remove(lost(), lost())).toEqual({ result: false, requests: 2 });
+});
+
+test("a message goes out without its level of thinking when an instance does not know that yet, and any other refusal stands", async () => {
+  const refused = (kind: string): SealedReply => ({ status: 400, body: new Response(JSON.stringify({ error: { kind, message: kind } })).body! });
+  const begun = (): SealedReply => ({ status: 201, body: new Response(JSON.stringify({ instance, started_at: 5 })).body! });
+  const start = async (thinking: string | undefined, ...answers: SealedReply[]) => {
+    const asked: unknown[] = [];
+    const vault = inVault(answering(...answers).service, Promise.resolve("secret"), () => {});
+    const transport = serviceTransport({
+      service: {} as Service, chats: {} as VaultChats, platform: {} as ServicePlatform,
+      inVault: { ...vault, open: (ask) => { asked.push((ask.body as { reasoning?: unknown }).reasoning); return vault.open({ ...ask, instance }); } } as VaultService,
+    });
+    const result = await transport.start({ id: "run", model: "m", messages: [], thinking }, new AbortController().signal).catch((error: ChatError) => error.kind);
+    return { result, asked };
+  };
+  const started = { startedAt: 5, created: true, withoutThinking: false };
+  expect(await start("max", begun())).toEqual({ result: started, asked: [{ effort: "max" }] });
+  expect(await start("off", refused("invalidRequest"), begun())).toEqual({ result: { ...started, withoutThinking: true }, asked: [{ enabled: false }, undefined] });
+  expect(await start("max", refused("reasoningUnsupported"))).toEqual({ result: "reasoningUnsupported", asked: [{ effort: "max" }] });
+  expect(await start(undefined, refused("invalidRequest"))).toEqual({ result: "invalidRequest", asked: [undefined] });
 });

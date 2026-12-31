@@ -9,7 +9,7 @@ const { values: { "test-root": testRoot }, positionals: [settings] } = parseArgs
 const root = path.resolve(import.meta.dirname, "../../..");
 const app = path.join(root, ".nsh/desktop");
 await rm(app, { recursive: true, force: true });
-for (const source of ["src", "assets", "brand", "src-tauri/icons", "node_modules/@lobehub/icons-static-svg", "node_modules/pdfjs-dist"]) {
+for (const source of ["src", "assets", "brand", "src-tauri/icons", "node_modules/@lobehub/icons-static-svg", "node_modules/pdfjs-dist", "node_modules/@mermaid-js"]) {
   await cp(path.join(root, source), path.join(app, source), { recursive: true, filter: (file) => path.basename(file) !== ".nsh" });
 }
 await cp(path.join(import.meta.dirname, "desktop.test.ts"), path.join(app, "desktop.test.ts"));

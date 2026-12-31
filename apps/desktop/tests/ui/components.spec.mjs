@@ -62,3 +62,18 @@ test("model copy stays separate from price clicks and keyboard activation", asyn
   await table.getByRole("button", { name: "Example. View details" }).press("Space");
   await expect(page.getByRole("dialog", { name: "Model details" })).toBeVisible();
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("fields have room for a finger, and text that Safari does not zoom in on", async ({ page }) => {
+    const height = async (locator) => (await locator.boundingBox()).height;
+    const name = page.getByRole("textbox", { name: "Profile name" });
+    const provider = page.getByRole("combobox", { name: "Provider" });
+    await expect(name).toHaveCSS("font-size", "16px");
+    expect(await height(name.locator(".."))).toBe(44);
+    expect(await height(provider)).toBe(44);
+    await provider.tap();
+    expect(await height(page.getByRole("option", { name: "Phala" }))).toBeGreaterThanOrEqual(44);
+  });
+});

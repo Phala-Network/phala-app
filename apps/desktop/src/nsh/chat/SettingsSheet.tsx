@@ -1,12 +1,13 @@
-import { cleanup, keymap, platform, signal, Text, untracked, View } from "nsh";
+import { cleanup, keymap, platform, signal, untracked, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
-import { type Account, type AccountStore, allowance } from "./account-store";
+import { Button, icons, Muted, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
+import { type Account, type AccountStore, payerOf } from "./account-store";
+import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, languageOptions } from "../language";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { enterKey, lockAfter, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
@@ -38,8 +39,10 @@ export function SettingsSheet(props: {
   vault?: VaultStore;
   onImport: () => void;
   onSaveCode: () => void;
+  onPayer: () => void;
   onSignOut: () => void;
   onMemory: () => void;
+  onLinks: () => void;
   onArchive: () => void;
   onBin: () => void;
   onClose: () => void;
@@ -71,14 +74,14 @@ export function SettingsSheet(props: {
             mark={<AccountAvatar account={props.account} />}>
             <Button label={t("common.signOut")} onPress={() => { props.onClose(); props.onSignOut(); }} />
           </SettingRow>
-          <SettingRow title={`${t("account.workspace")}: ${props.account.workspace}`} description={t("account.workspaceAbout")} />
-          <SettingRow title={t("settings.plan")} description={allowance(props.account)} last>
+          <SettingRow title={t("common.pair", { name: t("payer.title"), value: payerOf(props.account).workspace })} description={aboutPayer(payerOf(props.account))} last>
+            <If when={props.accounts.severalPayers}><Button label={t("payer.change")} onPress={props.onPayer} /></If>
             <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
           </SettingRow>
         </Section>
         <Section plain title={t("settings.instructions")}>
           <View class="gap-2">
-            <Text class="px-0.5 text-sm text-muted-foreground">{t("settings.instructionsAbout")}</Text>
+            <Muted text={t("settings.instructionsAbout")} />
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
               onChange={instructions.set} />
           </View>
@@ -144,10 +147,15 @@ export function SettingsSheet(props: {
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>
           </If>
-          <SettingRow title={t("auto.title")} description={next() ? `${t("auto.about")} ${t("auto.next", next()!)}` : t("auto.about")}>
+          <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && t("auto.next", next()!))}>
             <Select compact label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
+          <If when={store.links.offer()}>
+            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} onPress={props.onLinks} />
+            </SettingRow>
+          </If>
           <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} onPress={props.onArchive} />
           </SettingRow>

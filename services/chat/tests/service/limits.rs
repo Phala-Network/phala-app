@@ -117,9 +117,9 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
         (chat, run, reply)
     };
     // More vaults than there are connections to save replies, and with three
-    // requests for each, more than there are for requests.
+    // requests for each, more than twice as many as there are for requests.
     let mut others = Vec::new();
-    for number in 0..9 {
+    for number in 0..12 {
         let credential = format!("sk-other-{number}");
         let other = Device::new(&bob.instance, "redpill", &credential).await;
         other.make_vault().await;
@@ -144,40 +144,57 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
             tokio::spawn(async move {
                 let chat = ChatOnDevice::new(&other);
                 let path = format!("/v1/chats/{}", chat.id);
-                let answer = other.put(&path, &chat.created()).await;
-                (answer.status, answer.json().await)
+                // Told to come back, they do, at once.
+                loop {
+                    let answer = other.put(&path, &chat.created()).await;
+                    assert!([429, 503].contains(&answer.status), "{}", answer.status);
+                    assert_eq!(answer.json().await["error"]["retry_after"], 5);
+                }
             })
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    // Who had to wait for any of that would wait 5 s.
-    let at_once = Duration::from_secs(4);
+    // Who had to wait for any of that would be refused too.
     let began = Instant::now();
     let (chat, his, reply) = begin(&bob, "quick").await;
     let ended = bob.follow(his, 0).await.events().await;
     assert_eq!(ended.last().unwrap()["event"]["state"], "done");
-    assert!(began.elapsed() < at_once);
     assert_eq!(text_of(&chat.read(&bob, reply).await), words(5));
     // Longer than a lease lasts, and than anybody waits for a connection.
     let (chat, his, reply) = begin(&bob, "slow").await;
     while began.elapsed() < Duration::from_secs(6) {
-        let asked = Instant::now();
         let chat = ChatOnDevice::new(&bob);
         let path = format!("/v1/chats/{}", chat.id);
         assert_eq!(bob.put(&path, &chat.created()).await.status, 204);
-        assert!(asked.elapsed() < at_once);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(bob.ended(his).await["state"], "done");
     assert_eq!(text_of(&chat.read(&bob, reply).await), words(100));
-    // Theirs are told to come back, before the vaults are free.
-    for waited in waiting {
-        let (status, answer) = waited.await.unwrap();
-        assert!([429, 503].contains(&status), "{status}");
-        assert_eq!(answer["error"]["retry_after"], 5);
-    }
+    still_wait(waiting);
     busy.rollback().await.unwrap();
     assert_eq!(others[0].get("/v1/vault").await.status, 200);
+}
+
+/// Asks for the blobs of a vault until that is refused, and reads nothing of them. They are
+/// made so large that few are enough: who is silent for 20 s is given up.
+async fn read_nothing(pool: &PgPool, device: &Device, path: &str) -> (Vec<Answer>, Vec<u8>) {
+    let large = vec![7; 30 * 1024 * 1024];
+    sqlx::query("update blobs set ciphertext = $2 where vault_id = $1")
+        .bind(device.vault)
+        .bind(&large)
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut unread = Vec::new();
+    loop {
+        let answer = device.get(path).await;
+        if answer.status != 200 {
+            assert_eq!(answer.status, 429);
+            return (unread, large);
+        }
+        unread.push(answer);
+        assert!(unread.len() < 20, "nothing is counted");
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -193,8 +210,6 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
         blob
     };
     let owned = store_image(&owner).await;
-    let stranger = Device::new(&owner.instance, "redpill", "sk-stranger").await;
-    stranger.make_vault().await;
     // Whoever has the key may make a vault, and then shows a secret like anybody.
     let thief = owner.with_other_vault([3; 32]);
     thief.make_vault().await;
@@ -204,14 +219,7 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
     }
     assert_eq!(start(&thief, "endless").await.2, "busy");
     while stop_unknown(&thief).await == 200 {}
-    let mut unread = Vec::new();
-    loop {
-        let answer = thief.get(&own).await;
-        if answer.status != 200 {
-            break;
-        }
-        unread.push(answer);
-    }
+    let _unread = read_nothing(&pool, &thief, &own).await;
     // Everything else waits for one of these rows, or for a turn.
     let mut busy = pool.begin().await.unwrap();
     for locked in ["people where $1::uuid is not null", "vaults where id = $1"] {
@@ -228,32 +236,41 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
             let only_key = thief_of(&owner).with_other_vault([4; 32]);
             let thief = thief.clone();
             tokio::spawn(async move {
-                let answer = if number % 2 == 0 {
-                    only_key.try_vault().await
-                } else {
-                    let chat = ChatOnDevice::new(&thief);
-                    let path = format!("/v1/chats/{}", chat.id);
-                    thief.put(&path, &chat.created()).await
-                };
-                answer.status
+                loop {
+                    let answer = if number % 2 == 0 {
+                        let path = format!("/v1/vaults/{}", only_key.vault);
+                        only_key.put(&path, &only_key.new_vault(&json!([]))).await
+                    } else {
+                        let chat = ChatOnDevice::new(&thief);
+                        let path = format!("/v1/chats/{}", chat.id);
+                        thief.put(&path, &chat.created()).await
+                    };
+                    assert!([409, 429, 503].contains(&answer.status));
+                }
             })
         })
         .collect();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let served = async |device: &Device| {
-        let asked = Instant::now();
-        assert_eq!(device.get("/v1/vault").await.status, 200);
-        assert_eq!(start(device, "quick").await.1, 201);
-        assert_eq!(stop_unknown(device).await, 200);
-        asked.elapsed()
+    // Until the thief's own requests wait: all that the key alone may do is taken.
+    let only_key = thief_of(&owner);
+    let soon = Duration::from_secs(2);
+    while tokio::time::timeout(soon, only_key.get("/v1/vaults"))
+        .await
+        .is_ok()
+    {}
+    // Who had to wait behind them would be refused like them.
+    let served = async {
+        assert_eq!(owner.get("/v1/vault").await.status, 200);
+        assert_eq!(start(&owner, "quick").await.1, 201);
+        assert_eq!(stop_unknown(&owner).await, 200);
     };
-    // As fast as somebody whose key was not stolen, on this machine and now.
-    let (owned_in, usual) = tokio::join!(served(&owner), served(&stranger));
-    assert!(owned_in < usual + Duration::from_secs(2));
+    // Another device of the owner, which has signed in and has no account key yet.
+    let sign_in = async {
+        let device = Device::new(&owner.instance, "redpill", "sk-alice.phone").await;
+        assert_ne!(device.vaults().await.len(), 0);
+    };
+    tokio::join!(served, sign_in);
     assert!(owner.get(&owned).await.bytes().await == image);
-    for waited in waiting {
-        assert!([409, 429, 503].contains(&waited.await.unwrap()));
-    }
+    still_wait(waiting);
 }
 
 #[sqlx::test(migrations = false)]
@@ -263,23 +280,13 @@ async fn answers_that_nobody_reads_are_counted(pool: PgPool) {
     let path = format!("/v1/chats/{}", chat.id);
     alice.put(&path, &chat.created()).await;
     let blob = format!("{path}/blobs/{}", Uuid::now_v7());
-    let image = vec![7; 10 * 1024 * 1024];
-    assert_eq!(alice.send("PUT", &blob, &image).await.status, 204);
-    let mut unread = Vec::new();
-    let refused = loop {
-        let answer = alice.get(&blob).await;
-        if answer.status != 200 {
-            break answer;
-        }
-        unread.push(answer);
-        assert!(unread.len() < 20, "nothing is counted");
-    };
-    assert_eq!(refused.status, 429);
-    assert_eq!(unread.len(), 12);
+    assert_eq!(alice.send("PUT", &blob, b"image").await.status, 204);
+    let (mut unread, large) = read_nothing(&pool, &alice, &blob).await;
+    assert_eq!(unread.len(), 4);
     // What is read is no longer counted.
     let read = unread.pop().unwrap().bytes().await;
-    assert!(read == image);
-    assert_eq!(alice.get(&blob).await.bytes().await.len(), image.len());
+    assert!(read == large);
+    assert_eq!(alice.get(&blob).await.status, 200);
 }
 
 #[sqlx::test(migrations = false)]

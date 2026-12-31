@@ -2,16 +2,23 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 
-export const newUser = () => `user-${randomUUID().slice(0, 8)}`;
+export const newUser = (kind = "user") => `${kind}-${randomUUID().slice(0, 8)}`;
 export const encrypted = (page) => page.getByRole("button", { name: /^Encrypted\. About this conversation/ });
 export const composer = (page) => page.getByRole("textbox", { name: "Message", exact: true });
 export const reply = (page, state) => page.getByRole("button", { name: `${state}. About this reply` });
 
-export async function signIn(page, user, provider = "RedPill") {
+/** On the provider's page. What pays is asked there by Phala alone. */
+export async function agree(page, user, { workspace, funding } = {}) {
+  await page.getByLabel("User", { exact: true }).fill(user);
+  if (workspace) await page.getByLabel("Workspace").selectOption(workspace);
+  if (funding) await page.getByLabel("Pay with").selectOption(funding);
+  await page.getByRole("button", { name: "Agree" }).click();
+}
+
+export async function signIn(page, user, provider = "RedPill", choice = undefined) {
   await page.goto("/");
   await page.getByRole("button", { name: `Continue with ${provider}` }).click();
-  await page.getByLabel("User", { exact: true }).fill(user);
-  await page.getByRole("button", { name: "Agree" }).click();
+  await agree(page, user, choice);
 }
 
 /** Where passkeys do not work, the code is the only way. */
@@ -26,8 +33,12 @@ export async function declinePasskey(page) {
 }
 
 /** Makes the user's first chats, and returns the recovery code. */
-export async function setUp(page, user, provider) {
-  await signIn(page, user, provider);
+export async function setUp(page, user, provider, choice) {
+  await signIn(page, user, provider, choice);
+  return firstChats(page);
+}
+
+export async function firstChats(page) {
   await withCode(page).click();
   const code = await recoveryCode(page);
   await page.getByRole("button", { name: "I have saved it" }).click();

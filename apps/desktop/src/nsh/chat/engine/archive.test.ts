@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { idleService } from "./fake-service";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, encode, recordsOf } from "./stored";
 import type { Conversation } from "./types";

@@ -114,7 +114,7 @@ async fn vaults_are_apart_and_need_a_sign_in_key(pool: PgPool) {
         assert_eq!(answer.json().await["error"]["kind"], kind, "{credential}");
     }
     assert_eq!(alice.send("DELETE", "/v1/vault", b"").await.status, 204);
-    assert_eq!(alice.get("/v1/changes").await.status, 403);
+    assert_eq!(alice.get("/v1/changes").await.status, 410);
     assert!(alice.vaults().await.is_empty());
     assert_eq!(replies(&upstream), 1);
 }
@@ -146,6 +146,9 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     });
     let record = json!({ "revision": 2, "ciphertext": "AAAA" });
     let removal = json!({ "removal_secret": BASE64.encode(b"removal") });
+    let (share, in_a_week) = (Uuid::new_v4(), shares::in_days(7));
+    let link = shares::path(share, id, &in_a_week);
+    assert_eq!(device.send("PUT", &link, b"a copy").await.status, 204);
     let refused = [
         ("GET", "/v1/vault".to_owned(), &none),
         ("DELETE", "/v1/vault".into(), &none),
@@ -163,6 +166,10 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("PUT", format!("/v1/chats/{id}/blobs/{new}"), &none),
         ("GET", format!("/v1/chats/{id}/blobs/{new}"), &none),
         ("DELETE", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("GET", "/v1/shares".into(), &none),
+        ("DELETE", "/v1/shares".into(), &none),
+        ("PUT", shares::path(new, id, &in_a_week), &none),
+        ("DELETE", format!("/v1/shares/{share}"), &none),
         ("GET", "/v1/runs".into(), &none),
         ("PUT", format!("/v1/runs/{new}"), &temporary),
         ("GET", format!("/v1/runs/{run}"), &none),
@@ -175,7 +182,8 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     ];
     let stored = async || -> Vec<String> {
         let rows = "select t::text from vaults t union all select t::text from key_wraps t
-             union all select t::text from chats t union all select t::text from runs t order by 1";
+             union all select t::text from chats t union all select t::text from runs t
+             union all select t::text from shares t order by 1";
         sqlx::query_scalar(rows).fetch_all(&pool).await.unwrap()
     };
     // Leases and saved replies go on changing; what is there does not.
@@ -303,6 +311,79 @@ async fn vaults_leave_each_other_alone(pool: PgPool) {
     assert_eq!(writes(&new).await, 204);
     assert_eq!(limit(&owner).await, full);
     assert_eq!(owner.vaults().await.len(), 6);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_who_had_the_key_learns_that_a_vault_was_deleted(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&owner);
+    let (run, _, start) = chat.first_run("quick", "Hello");
+    owner.put_run(run, &start).await;
+    owner.ended(run).await;
+    let kind = async |device: &Device, method: &str, path: &str| {
+        let answer = device.send(method, path, b"").await;
+        let status = answer.status;
+        let answer = answer.json().await;
+        let kind = answer["error"]["kind"].as_str().unwrap().to_owned();
+        (status, kind, answer["vault"].as_str().map(str::to_owned))
+    };
+    let locked = (403, "locked".to_owned(), None);
+    assert_eq!(owner.send("DELETE", "/v1/vault", b"").await.status, 204);
+
+    let deleted = (
+        410,
+        "vaultDeleted".to_owned(),
+        Some(owner.vault.to_string()),
+    );
+    for (method, path) in [
+        ("GET", "/v1/vault"),
+        ("DELETE", "/v1/vault"),
+        ("GET", "/v1/changes"),
+    ] {
+        assert_eq!(kind(&owner, method, path).await, deleted, "{method} {path}");
+    }
+    // Another key, no key, another person with the same key.
+    let bob = Device::stranger(&owner.instance, "redpill", "sk-bob").await;
+    let mut bob = bob.with_key(Some(Sha256::digest("sk-alice").into()), 1);
+    bob.vault = owner.vault;
+    assert_eq!(bob.access_verifier(), owner.access_verifier());
+    let no_key = owner.with_key(None, 1);
+    for other in [thief_of(&owner), no_key, bob] {
+        assert_eq!(kind(&other, "GET", "/v1/vault").await, locked);
+    }
+    assert!(owner.vaults().await.is_empty());
+    let path = format!("/v1/vaults/{}/deletion", owner.vault);
+    assert_eq!(kind(&owner, "POST", &path).await.0, 404);
+
+    // Nothing but the row that says so is left, and it is no vault of theirs.
+    for table in ["chats", "records", "blobs", "runs", "key_wraps"] {
+        let count = sqlx::AssertSqlSafe(format!("select count(*) from {table}"));
+        let count: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+    let new = owner.with_other_vault([9; 32]);
+    new.make_vault().await;
+    assert_eq!(new.get("/v1/vault").await.status, 200);
+
+    // Without the owner's mark it is no word of theirs: neither for a vault that the
+    // database calls deleted, nor with the mark of another one, nor without the row.
+    let say = "update vaults set deleted_at = now(),
+         deletion_mark = (select deletion_mark from vaults where id = $1) where id <> $1";
+    sqlx::query(say)
+        .bind(owner.vault)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kind(&new, "GET", "/v1/vault").await, locked);
+    for change in [
+        "update vaults set deletion_mark = null",
+        "delete from vaults",
+    ] {
+        sqlx::query(change).execute(&pool).await.unwrap();
+        for device in [&owner, &new] {
+            assert_eq!(kind(device, "GET", "/v1/vault").await, locked, "{change}");
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]

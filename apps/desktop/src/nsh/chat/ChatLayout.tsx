@@ -1,27 +1,67 @@
 // The list of chats and the open chat: side by side where there is room, else
-// two pages of a stack. iOS and Android draw the header of a page and take care
-// of the way back; elsewhere the page brings its own header.
-import { platform, safeAreaInsets, Text, View, type JSX } from "nsh";
-import { createNavStack, NavPage, NavStack } from "nsh/base";
+// the chat with the list in a side menu, as in other chat apps. iOS and Android
+// draw the header of the page; elsewhere the page brings its own.
+import { Image, platform, safeAreaInsets, signal, Storage, Text, View, type JSX } from "nsh";
+import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
+import phala from "../assets/service-phala.svg";
 import { IconButton, icons, isMobileApp } from "../ui";
+import { Notifications } from "../ui/Notifications";
 import { windowMaterial } from "../ui/platform";
 import { UnreadDot } from "./ConversationList";
 import { t } from "./i18n";
+import type { AppPage } from "./surround";
 
-/** The stack starts in the chat, with the list one step back. */
-export function createChatNavigation() {
-  const stack = createNavStack<"list" | "chat">(["list", "chat"]);
+const HIDDEN = "chat.sidebarHidden";
+
+export function createChatNavigation(onChat?: () => void) {
+  const menu = signal(false);
+  /** Whether the user put the sidebar away, where it stands beside the chat. */
+  const hidden = signal(false);
+  void Storage.getItem(HIDDEN).then((value) => hidden.set(value === "1"), () => {});
   return {
-    stack,
-    openChat: () => { if (!stack.routes().includes("chat")) stack.push("chat"); },
+    stack: createNavStack<"chat">(["chat"]),
+    menu,
+    hidden: () => hidden(),
+    toggleSidebar() {
+      hidden.set(!hidden());
+      void Storage.setItem(HIDDEN, hidden() ? "1" : "0").catch(() => {});
+    },
+    openChat: () => { onChat?.(); menu.set(false); },
   };
 }
 
 /** Android has a bar in the app's colours. iOS keeps its own material. */
 const HEADER = platform.os === "android" ? "bg-background text-foreground tint-foreground" : "tint-foreground";
 /** iOS gives views 36 pt in the middle of its 44 pt capsule. Taller ones start there too, and so sit too low. */
-const HEADER_RIGHT = `flex-row items-center ${platform.os === "ios" ? "h-9 ps-1" : ""}`;
+const HEADER_ITEM = `flex-row items-center ${platform.os === "ios" ? "h-9 ps-1" : ""}`;
+
+/** The header of a page where the system draws none. `edge`: nothing is beside it, so the buttons of the window are over it. */
+export function Bar(props: { edge?: boolean; children?: JSX.Element }) {
+  return (
+    <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border" style={{ paddingLeft: (props.edge ? titleBar().left : 0) + 8, paddingRight: titleBar().right + 8 }}>
+      {props.children}
+    </View>
+  );
+}
+
+export function BarTitle(props: { text: string }) {
+  return <Text role="header" accessibilityLevel={1} class="min-w-0 flex-1 truncate pl-2 text-sm font-semibold text-foreground">{props.text}</Text>;
+}
+
+/** Something needs the user. The label beside it says so in words. */
+export const AttentionDot = (props: { class?: string }) => <View accessibilityElementsHidden class={`size-2 rounded-full bg-warning ${props.class ?? ""}`} />;
+
+/** Above a sidebar: whose app this is, after the buttons of the window, and what puts the sidebar away. */
+export function SidebarTop(props: { children?: JSX.Element }) {
+  return (
+    <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-2 pr-2" style={{ paddingLeft: titleBar().left ? titleBar().left + 8 : 18 }}>
+      <Image src={phala} accessibilityElementsHidden class="size-5" />
+      <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Phala</Text>
+      {props.children}
+    </View>
+  );
+}
 
 export function ChatLayout(props: {
   wide: boolean;
@@ -29,49 +69,69 @@ export function ChatLayout(props: {
   title: string;
   /** Whether a reply ended in a chat that is not open. */
   unread: boolean;
+  /** Something in the sidebar needs the user, which has to show where it is away. */
+  attention?: boolean;
   list: () => JSX.Element;
   chat: () => JSX.Element;
+  onCreate: () => void;
+  /** Another page of the app around the chat, in its place. */
+  page?: AppPage;
   /** Before the title, and what belongs to it. Only where the page draws its header. */
   heading: () => JSX.Element;
   /** At the end of the header. */
   trailing: () => JSX.Element;
 }) {
-  const { stack } = props.navigation;
+  const { stack, menu } = props.navigation;
   const insets = safeAreaInsets();
-  const Bar = (bar: { children?: JSX.Element }) => (
-    <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-2" style={{ paddingRight: titleBar().right + 8 }}>
-      {bar.children}
+  const away = () => props.wide && props.navigation.hidden();
+  const title = () => props.page?.title() ?? props.title;
+  const heading = () => <If when={props.page} else={props.heading()}>{(page) => <BarTitle text={page().title()} />}</If>;
+  const trailing = () => <If when={props.page} else={props.trailing()}>{(page) => <>{page().trailing(() => props.wide && !away())}</>}</If>;
+  const content = () => <If when={props.page} else={props.chat()}>{(page) => <>{page().view()}</>}</If>;
+  const toggle = () => (
+    <View>
+      <IconButton ghost label={t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft} onPress={props.navigation.toggleSidebar} />
+      <If when={away() && props.attention}><AttentionDot class="absolute right-1 top-1" /></If>
     </View>
   );
-  const back = () => (
+  const opener = () => (
     <View>
-      <IconButton ghost label={props.unread ? t("page.conversationsUnread") : t("list.chats")} icon={icons.chevronLeft} onPress={() => stack.pop()} />
-      <If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>
+      <IconButton ghost label={t(props.attention ? "page.menuAttention" : props.unread ? "page.menuUnread" : "page.menu")} icon={icons.menu} onPress={() => menu.set(true)} />
+      <If when={props.attention} else={<If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>}><AttentionDot class="absolute right-1 top-1" /></If>
     </View>
   );
   return (
     <View class="flex-1" classList={{ "bg-background": !(props.wide && windowMaterial()) }} style={{ paddingTop: isMobileApp && !props.wide ? 0 : insets().top }}>
-      <If when={props.wide} else={
+      <If when={props.wide} else={<>
         <NavStack state={stack} class="min-h-0 flex-1">
-          {(page) => page === "list" ? (
-            <NavPage title={t("list.chats")} headerBackTitle={platform.os === "android" && props.unread ? t("page.conversationsUnread") : t("list.chats")} headerClass={HEADER}
-              header={<Bar><Text role="header" accessibilityLevel={1} class="min-w-0 flex-1 truncate pl-3 text-sm font-semibold text-foreground">{t("list.chats")}</Text></Bar>}
-              class="flex-1 bg-background" style={{ paddingBottom: insets().bottom }}>
-              {props.list()}
-            </NavPage>
-          ) : (
-            <NavPage title={props.title} headerClass={HEADER} headerRight={<View class={HEADER_RIGHT}>{props.trailing()}</View>}
-              header={<Bar>{back()}{props.heading()}{props.trailing()}</Bar>} class="flex-1 bg-background">
-              {props.chat()}
+          {() => (
+            <NavPage title={title()} headerClass={HEADER} headerLeft={<View class={HEADER_ITEM}>{opener()}</View>} headerRight={<View class={HEADER_ITEM}>{trailing()}</View>}
+              header={<Bar edge>{opener()}{heading()}{trailing()}</Bar>} class="flex-1 bg-background">
+              {content()}
             </NavPage>
           )}
         </NavStack>
-      }>
+        {/* Escape, a press beside it and the Back of Android close it. */}
+        <Sheet open={menu()} side="left" accessibilityLabel={t("list.chats")} onOpenChange={({ open }) => menu.set(open)}
+          popupClass="w-80 max-w-[85%] bg-background" backdropClass="bg-neutral-950/40">
+          <View class="min-h-0 flex-1" style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}>
+            <Notifications inSheet />
+            <SidebarTop />
+            {props.list()}
+          </View>
+        </Sheet>
+      </>}>
         <View class="min-h-0 flex-1 flex-row">
-          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 border-r border-border">{props.list()}</View>
-          <View role="region" accessibilityLabel={props.title} class="min-w-0 flex-1 bg-background">
-            <Bar>{props.heading()}{props.trailing()}</Bar>
-            {props.chat()}
+          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 border-r border-border" classList={{ hidden: away() }}>
+            <SidebarTop>{toggle()}</SidebarTop>
+            {props.list()}
+          </View>
+          <View role="region" accessibilityLabel={title()} class="min-w-0 flex-1 bg-background">
+            <Bar edge={away()}>
+              <If when={away()}>{toggle()}<IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={() => props.onCreate()} /></If>
+              {heading()}{trailing()}
+            </Bar>
+            {content()}
           </View>
         </View>
       </If>

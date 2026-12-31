@@ -10,6 +10,7 @@ mod program;
 mod proof;
 mod runs;
 mod search;
+mod shares;
 mod vaults;
 
 use std::io::Write;
@@ -41,13 +42,31 @@ fn replies(upstream: &Upstream) -> usize {
 }
 
 async fn until(what: &str, mut happened: impl FnMut() -> bool) {
-    for _ in 0..200 {
-        if happened() {
-            return;
+    let wait = async {
+        while !happened() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let waited = tokio::time::timeout(PATIENCE, wait).await;
+    assert!(waited.is_ok(), "this did not happen: {what}");
+}
+
+async fn until_saved(device: &Device, chat: &ChatOnDevice, reply: Uuid, word: &str) {
+    let saved = async {
+        while !chat.read(device, reply).await.to_string().contains(word) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let saved = tokio::time::timeout(PATIENCE, saved).await;
+    saved.expect("the text is saved");
+}
+
+/// Ends those who ask again and again, none of whom got what they asked for.
+fn still_wait(waiting: Vec<tokio::task::JoinHandle<()>>) {
+    for waits in waiting {
+        assert!(!waits.is_finished());
+        waits.abort();
     }
-    panic!("this did not happen: {what}");
 }
 
 #[sqlx::test(migrations = false)]
@@ -104,7 +123,7 @@ async fn two_devices_converge(pool: PgPool) {
     // pages may wait than requests may be at work.
     let wait = |device: &Device| {
         let device = device.clone();
-        tokio::spawn(async move { device.changes("wait=30").await })
+        tokio::spawn(async move { device.changes("wait=50").await })
     };
     let waiting = wait(&phone);
     let mut pages = Vec::new();
@@ -113,7 +132,7 @@ async fn two_devices_converge(pool: PgPool) {
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(laptop.put(&chat_path, &chat.created()).await.status, 204);
-    let heard = tokio::time::timeout(Duration::from_secs(5), waiting)
+    let heard = tokio::time::timeout(PATIENCE, waiting)
         .await
         .unwrap()
         .unwrap();
@@ -365,7 +384,15 @@ async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
     assert!(!refused.json().await.to_string().contains("planted"));
 
     let mut stored = String::new();
-    for table in ["vaults", "key_wraps", "chats", "records", "blobs", "runs"] {
+    for table in [
+        "vaults",
+        "key_wraps",
+        "chats",
+        "records",
+        "blobs",
+        "runs",
+        "shares",
+    ] {
         let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "select t::text from {table} t"
         )))

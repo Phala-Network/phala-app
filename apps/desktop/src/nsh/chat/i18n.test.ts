@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { setLocale } from "nsh/i18n";
-import { t, type TextKey } from "./i18n";
+import { countText, sentences, t, type TextKey } from "./i18n";
 import en from "./locales/en.json" with { type: "json" };
 import zh from "./locales/zh.json" with { type: "json" };
 
@@ -16,5 +16,17 @@ test("every Chinese reads Chinese, and any other language English", () => {
     setLocale(locale);
     expect([locale, t("page.newChat")]).toEqual([locale, text]);
   }
+  setLocale(null);
+});
+
+test("counts and sentences follow the language", () => {
+  const texts = () => [countText("list.unreadable", 1), countText("list.unreadable", 2048), t("bin.count", { count: 2048 }), sentences(t("bin.emptyAbout"), undefined, t("erase.temporary"))];
+  setLocale("en");
+  expect(texts()).toEqual([
+    "1 chat was saved by another version of this app and cannot be shown.", "2,048 chats were saved by another version of this app and cannot be shown.", "Chats that can be restored: 2,048",
+    "Every chat in the bin is deleted for good. It is deleted at once. This cannot be undone.",
+  ]);
+  setLocale("zh-CN");
+  expect(texts()[3]).toEqual("回收站中的所有聊天都将被永久删除。它会立即删除，且无法撤销。");
   setLocale(null);
 });

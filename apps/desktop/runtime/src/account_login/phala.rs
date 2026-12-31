@@ -12,6 +12,7 @@ pub(super) async fn phala(
     device: String,
     interval: u64,
     expires: SystemTime,
+    making: &Making,
     base: &str,
 ) -> Result<Credential, Error> {
     let left = || {
@@ -21,12 +22,12 @@ pub(super) async fn phala(
     };
     let key = timeout(
         left(),
-        approved_key(&client, device, interval, expires, base),
+        approved_key(&client, device, interval, expires, making, base),
     )
     .await
     .map_err(|_| Error::account(Text::AccountExpired))??;
     // The key exists by now, and nothing here will use it.
-    timeout(left(), key_account(&client, key, interval, base))
+    timeout(left(), key_account(&client, key, interval, making, base))
         .await
         .map_err(|_| Error::account(Text::AccountAnswerLost))?
 }
@@ -37,6 +38,7 @@ pub(super) async fn phala(
 async fn answered(
     request: reqwest::RequestBuilder,
     interval: u64,
+    making: &Making,
 ) -> Result<(StatusCode, Value, bool), Error> {
     let mut pause = interval;
     let mut lost = false;
@@ -62,7 +64,9 @@ async fn answered(
         };
         lost = true;
         pause = (pause * 2).min(MAX_PAUSE).max(interval);
-        tokio::time::sleep(Duration::from_secs(pause).max(wait.unwrap_or_default())).await;
+        making
+            .pause(Duration::from_secs(pause).max(wait.unwrap_or_default()))
+            .await?;
     }
 }
 
@@ -87,13 +91,14 @@ pub(super) async fn approved_key(
     device: String,
     mut interval: u64,
     expires: SystemTime,
+    making: &Making,
     base: &str,
 ) -> Result<String, Error> {
     let mut lost = false;
     loop {
-        tokio::time::sleep(Duration::from_secs(interval)).await;
+        making.pause(Duration::from_secs(interval)).await?;
         let (status, data, lost_before) = answered(client.post(desktop_core::endpoint(base, &["api", "v1", "auth", "device", "token"])?)
-            .json(&json!({"device_code":device,"client_id":"private-ai-proxy","grant_type":"urn:ietf:params:oauth:grant-type:device_code"})), interval).await?;
+            .json(&json!({"device_code":device,"client_id":"private-ai-proxy","grant_type":"urn:ietf:params:oauth:grant-type:device_code"})), interval, making).await?;
         // Kept for good: a poll can be pending while an earlier one still makes the key.
         lost |= lost_before;
         if !status.is_success() {
@@ -112,10 +117,9 @@ pub(super) async fn approved_key(
                 _ => return Err(account_error(status, &data)),
             }
         }
-        return Ok(desktop_core::config::validate_api_key(&string(
-            &data,
-            "access_token",
-        )?)?);
+        let key = desktop_core::config::validate_api_key(&string(&data, "access_token")?)?;
+        making.key.get_or_init(|| key.clone());
+        return Ok(key);
     }
 }
 
@@ -124,6 +128,7 @@ async fn key_account(
     client: &Client,
     key: String,
     interval: u64,
+    making: &Making,
     base: &str,
 ) -> Result<Credential, Error> {
     let (status, metadata, _) = answered(
@@ -135,6 +140,7 @@ async fn key_account(
             .timeout(Duration::from_secs(5))
             .bearer_auth(&key),
         interval,
+        making,
     )
     .await?;
     if !status.is_success() {
@@ -146,18 +152,17 @@ async fn key_account(
             .ok_or(Error::account("Account: Missing workspace identity"))?,
         "name",
     )?;
-    let account = string(
-        metadata
-            .get("user")
-            .ok_or(Error::account("Account: Missing account identity"))?,
-        "username",
-    )?;
+    let user = metadata
+        .get("user")
+        .ok_or(Error::account("Account: Missing account identity"))?;
+    let account = string(user, "username")?;
     let auth = ProfileAuth::OAuth {
-        account_id: account.clone(),
+        // The name can change. A server that is not up to date gives only that.
+        account_id: string(user, "id").unwrap_or_else(|_| account.clone()),
         account_name: Some(account),
         images: None,
-        funding: None,
-        overflow_to_credits: None,
+        funding: serde_json::from_value(metadata["funding"].clone()).ok(),
+        overflow_to_credits: metadata["overflow_to_credits"].as_bool(),
         scope: Some(Box::new(AccountScope {
             workspace: Some(workspace),
             workspace_slug: Some(string(

@@ -10,9 +10,9 @@ import type { AppearanceSetting } from "../SettingsSheet";
 import { type ChatHost, createChatStore } from "../store";
 import { lastSelected, rememberSelected } from "../tab";
 import { VaultPage } from "../VaultPage";
-import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleStorage } from "./mock";
+import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleShares, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
-import { samples, suggestions } from "./samples";
+import { samples } from "./samples";
 import { type SampleVaultState, sampleVault } from "./vault";
 
 const MODEL = "chat.model";
@@ -34,7 +34,7 @@ const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long"];
 function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onVault?: (state: SampleVaultState) => void; onSignOut?: () => void; onRestart?: () => void }) {
   return (
     <Menu align="end" trigger={
-      <View role="button" focusable accessibilityLabel={t("demo.label")} hitSlop={8} class="h-7 shrink-0 flex-row items-center gap-1 rounded-full bg-warning/15 px-2.5 hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring">
+      <View role="button" focusable accessibilityLabel={t("demo.label")} hitSlop={8} class="h-7 shrink-0 flex-row items-center gap-1 rounded-(--radius-control) bg-warning/15 px-2.5 hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring">
         <Icon source={icons.flaskConical} size={12} color={toneColor("warning")} />
         <Text class="text-xs font-medium text-warning">{t("demo.label")}</Text>
       </View>
@@ -78,6 +78,7 @@ function Chat(props: {
     device: Storage,
     transport,
     storage,
+    shares: sampleShares(),
     selected: lastSelected(),
     model: props.model,
     onModelChange: props.onModel,
@@ -125,7 +126,6 @@ function Chat(props: {
         active={props.active}
         show={props.show}
         sample={t("demo.sample")}
-        suggestions={suggestions()}
         corner={corner()}
       />
     </If>
@@ -135,8 +135,8 @@ function Chat(props: {
 /** What this device remembers of the demo. */
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
-export function ChatDemo(props: { model: string; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost }) {
-  const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral")), {
+export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost }) {
+  const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral"), props.signedIn), {
     async forget(account) {
       const drafts = await props.host.openDevice?.(account);
       for (const { chat } of await drafts?.heads() ?? []) await drafts?.remove(chat);

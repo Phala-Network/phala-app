@@ -2,7 +2,7 @@ import { computed, linkedSignal, resource, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Select } from "nsh/base";
 import { api } from "../session";
-import { Field, Muted } from "../ui";
+import { Field, Muted, PICKER, PICKER_LIST, PickerItem } from "../ui";
 import type { ListenConfig } from "../../shared/contracts";
 import { AuthoredError } from "../../shared/lib/error-message";
 import { listenerDraft, listenerPort, localAddressKind, type ListenerDraft } from "../../shared/lib/local-api-config";
@@ -65,10 +65,11 @@ export function ListenerFields<Draft extends ListenerDraft>(props: {
         items={suggestions().map((address) => ({ value: address, title: nameOf(address) ? `${address} · ${nameOf(address)}` : address }))}
         value={suggestions().includes(props.value.listenAddress) ? props.value.listenAddress : null}
         onChange={({ value }) => { if (value) update("listenAddress", value); }}
-        trigger={<View class="h-9 flex-row items-center rounded-(--radius-control) border border-input bg-muted px-3 hover:bg-accent"><Text class="text-sm text-foreground">{t("listener.chooseShort")}</Text></View>}
-        popupClass="min-w-64 rounded-lg border border-border bg-popover shadow-lg"
-        searchClass="h-9 px-3 text-sm text-popover-foreground"
-        itemClass="px-3 py-1.5 text-sm text-popover-foreground hover:bg-accent focus:bg-accent"
+        trigger={<View class={PICKER}><Text class="text-sm text-foreground">{t("listener.chooseShort")}</Text></View>}
+        {...PICKER_LIST}
+        align="end"
+        popupClass={`min-w-64 ${PICKER_LIST.popupClass}`}
+        renderItem={(item) => <PickerItem title={item.title} />}
       />
       <View class="w-28 @max-[440px]/listener:grow">
         <Field disabled={props.disabled} label={t("listener.port")} value={props.value.port} placeholder="4180" onChange={(next) => update("port", next)} />

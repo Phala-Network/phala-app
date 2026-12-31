@@ -79,9 +79,9 @@ pub struct Shown {
     pub nonce: Option<String>,
     /// The paths whose header it obeys.
     pub obeys_header_at: Vec<&'static str>,
+    /// Whether its reports are still to come.
+    pub reports_late: bool,
     /// When it confirmed its list of model releases, in Unix seconds.
-    /// How long a report takes.
-    pub report_after: Duration,
     pub list_verified_at: Option<u64>,
 }
 
@@ -95,7 +95,7 @@ impl Shown {
             nonce: None,
             obeys_header_at: vec!["/v1/audio/transcriptions"],
             list_verified_at: Some(now()),
-            report_after: Duration::ZERO,
+            reports_late: false,
         }
     }
 
@@ -171,7 +171,7 @@ pub struct Upstream {
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
 /// `poor` (no credit), `strayed` (its receipt names another model) and `untitled`
 /// (its titles have no receipt).
-/// A credential `sk-<name>` belongs to the user `<name>`.
+/// A credential `sk-<name>` belongs to the user `<name>`, and so does each `sk-<name>.<sign-in>`.
 pub async fn upstream() -> Upstream {
     let issuers = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gateway = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -195,8 +195,27 @@ pub async fn upstream() -> Upstream {
             "/v1/models",
             get(async || {
                 let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
-                let ids = ["Quick", "optional", "slow", "unlisted"];
-                Json(json!({ "data": ids.map(entry) }))
+                let mut entries = ["Quick", "optional", "slow", "unlisted"]
+                    .map(entry)
+                    .to_vec();
+                let thinking = [
+                    (
+                        "Curious",
+                        json!({ "mandatory": false, "supported_efforts": ["high", "none"] }),
+                    ),
+                    (
+                        "strayed",
+                        json!({ "mandatory": true, "supported_efforts": ["high", "none"] }),
+                    ),
+                    ("untitled", json!({ "mandatory": false })),
+                    ("noisy", json!({ "mandatory": true })),
+                    (
+                        "broken",
+                        json!({ "mandatory": false, "supported_efforts": "high" }),
+                    ),
+                ];
+                entries.extend(thinking.map(|(id, how)| json!({ "id": id, "reasoning": how })));
+                Json(json!({ "data": entries }))
             }),
         )
         .layer(middleware::from_fn_with_state(upstream.clone(), hear))
@@ -224,8 +243,9 @@ async fn attestation(
     headers: HeaderMap,
 ) -> Json<Value> {
     assert!(!headers.contains_key(header::AUTHORIZATION));
-    let report_after = upstream.shown.lock().unwrap().report_after;
-    tokio::time::sleep(report_after).await;
+    while upstream.shown.lock().unwrap().reports_late {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     Json(upstream.shown.lock().unwrap().report(&query["nonce"]))
 }
 
@@ -257,7 +277,8 @@ async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
 
 fn user(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    Some(value.strip_prefix("Bearer sk-")?.to_owned())
+    let name = value.strip_prefix("Bearer sk-")?;
+    Some(name.split('.').next()?.to_owned())
 }
 
 async fn redpill_account(headers: HeaderMap) -> Response {
@@ -455,7 +476,7 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         }
         let mut reason = model.strip_prefix("finish:").unwrap_or("stop");
         let (mut words, pace) = match model.as_str() {
-            "slow" => (100, 20),
+            "slow" => (100, 50),
             "endless" => (usize::MAX, 20),
             _ => (5, 1),
         };
@@ -467,13 +488,13 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
             (words, reason) = (0, "tool_calls");
         }
         for word in 0..words {
-            tokio::time::sleep(Duration::from_millis(pace)).await;
             let text = if model == "noisy" {
                 "\u{1}".repeat(64 * 1024)
             } else {
                 format!("word{word} ")
             };
             yield event(delta(json!({ "content": text })));
+            tokio::time::sleep(Duration::from_millis(pace)).await;
         }
         if model == "broken" {
             yield event(json!({ "error": { "message": "PLANTED upstream text", "code": "internal" } }));
@@ -498,9 +519,15 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
 
 // --- Instances ---
 
+pub const SHARE_PAGE: &str = "https://share.example.com";
+
+/// Longer than anything takes, on a slow machine too. It ends a test that hangs, and
+/// proves nothing about speed.
+pub const PATIENCE: Duration = Duration::from_secs(30);
+
 pub fn quick_timing() -> Timing {
     Timing {
-        lease: Duration::from_secs(2),
+        lease: Duration::from_secs(4),
         renew_every: Duration::from_millis(300),
         save_every: Duration::from_millis(200),
         ..Timing::default()
@@ -554,6 +581,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             per_day: 50,
         }),
         origins: Vec::new(),
+        share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,
     }
 }
@@ -941,14 +969,17 @@ impl Device {
 
     /// Waits until the run is over.
     pub async fn ended(&self, run: Uuid) -> Value {
-        for _ in 0..200 {
-            let answer = self.get(&format!("/v1/runs/{run}")).await.json().await;
-            if answer["state"] != "running" {
-                return answer;
+        let ended = async {
+            loop {
+                let answer = self.get(&format!("/v1/runs/{run}")).await.json().await;
+                if answer["state"] != "running" {
+                    return answer;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("the run did not end");
+        };
+        let ended = tokio::time::timeout(PATIENCE, ended).await;
+        ended.expect("the run ends")
     }
 }
 

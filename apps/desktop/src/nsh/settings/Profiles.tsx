@@ -9,9 +9,10 @@ import {
   type ConfidentialProfileInput, type LoginPresentation, type ServiceProvider,
 } from "../../shared/contracts";
 import { AuthoredError } from "../../shared/lib/error-message";
-import { formatMoney, serviceHost } from "../../shared/lib/format";
+import { serviceHost } from "../../shared/lib/format";
+import { formatMoney } from "../../shared/lib/intl";
 import { activeProfile, profileIsAvailable } from "../../shared/lib/protection";
-import { followBalance, weeklyUsage } from "../pages/account-balance";
+import { followBalance, weeklyUsage, whatIsLeft } from "../pages/account-balance";
 import { openAllowed } from "../web-links";
 import { confirm, failure, List, Notice, operation, Row, Toggle } from "./controls";
 import { countText, t } from "../i18n";
@@ -129,11 +130,12 @@ export function Profiles(props: { onClose: () => void }): JSX.Element {
                   disabled={busy()}
                   onPress={() => select(profile())}
                 >
-                  <If when={providerMark(profile().provider)}>{(mark) => <BrandMark large source={mark()} />}</If>
+                  <If when={providerMark(profile().provider)}>{(mark) => <View class="size-6 items-center justify-center"><BrandMark large source={mark()} /></View>}</If>
                   <View class="min-w-0 flex-1 gap-0.5">
-                    <Text class="text-sm font-semibold text-card-foreground">{profile().name}</Text>
+                    <Text class="text-sm font-medium text-card-foreground">{profile().name}</Text>
                     <If when={profileScope(profile())}>{(scope) => <Text class="text-sm text-card-foreground">{scope()}</Text>}</If>
-                    <Text class="text-xs text-muted-foreground">{`${serviceHost(profile().remoteUrl)} · ${profileIsAvailable(profile(), state()) ? t("settings.ready") : connectionRequirement(profile())}`}</Text>
+                    <Text class="text-sm text-muted-foreground">{`${serviceHost(profile().remoteUrl)} · ${profileIsAvailable(profile(), state()) ? t("settings.ready") : connectionRequirement(profile())}`}</Text>
+                    <If when={profile().auth.kind === "oauth" && profile().credentialSaved}><ProfileLeft profile={profile()} /></If>
                   </View>
                   <If when={profile().id === state().activeProfileId}><Icon source={icons.check} color={toneColor("success")} /></If>
                 </PressTarget>
@@ -232,6 +234,16 @@ function accountLogin(onError: (error: unknown) => void) {
     /** The saved profile took the authorization. */
     consume: () => { stop(); login.set(undefined); details.set(undefined); },
   };
+}
+
+/** What its account has left to pay with, once the provider has said it. */
+function ProfileLeft(props: { profile: ConfidentialProfile }): JSX.Element {
+  const balance = resource(() => props.profile.id, (profileId) => api.getAccountBalance({ kind: "profile", profileId }));
+  const left = () => {
+    const value = balance.error() ? undefined : balance();
+    return value ? whatIsLeft(props.profile, value) : undefined;
+  };
+  return <If when={left()}>{(text) => <Text class="text-sm text-muted-foreground">{text()}</Text>}</If>;
 }
 
 function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew: boolean; startAfterSave: boolean; onClose: () => void }): JSX.Element {
@@ -460,7 +472,8 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
       </View>
       <If when={!provider().presetUrl}>
         <Field disabled={working() || frozen()} label={t("profile.endpoint")} value={draft().remoteUrl} placeholder="https://" onChange={(remoteUrl) => draft.set({ ...draft(), remoteUrl })} />
-        <View class="flex-row flex-wrap items-center gap-1">
+        {/* The link's room to press reaches into the gaps, so that the line sits as close to its field as the other notes. */}
+        <View class="-my-2.5 flex-row flex-wrap items-center">
           <Muted text={t("profile.needsAci")} />
           <Button label={t("profile.aboutAci")} variant="link" size="sm" trailingIcon={icons.externalLink} onPress={() => void ops.run(() => api.openAboutLink("aci"))} />
         </View>
@@ -520,8 +533,8 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
             <Avatar name={name()} src={accountAuth()?.images?.organization} accessibilityLabel="" class="size-8 rounded-full"
               imageClass="rounded-full" fallbackClass="items-center justify-center rounded-full bg-muted text-xs text-muted-foreground" />
             <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-xs text-muted-foreground">{provider().workspaces ? t("profile.organization") : t("profile.workspace")}</Text>
-              <Text class="text-sm font-semibold text-foreground">{name()}</Text>
+              <Text class="text-sm text-muted-foreground">{provider().workspaces ? t("profile.organization") : t("profile.workspace")}</Text>
+              <Text class="text-sm font-medium text-foreground">{name()}</Text>
             </View>
           </View>
           <View class="flex-row gap-2">

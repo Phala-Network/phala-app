@@ -23,19 +23,19 @@ export function Choices(): JSX.Element {
   return (
     <If when={question()}>
       {(asked) => {
-        const only = () => asked().actions[0]!;
+        const only = () => asked().actions[0];
         // As it opens rather than in `onOpen`: a quick Return would find nothing.
         const focus = (node: ViewRef) => queueMicrotask(() => node.focus());
         return (
           // No fade: a question asked again at once would show beside the last one leaving.
           <Dialog open role="alertdialog" animation="none" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
             onOpenChange={({ open }) => { if (!open) asked().answer(); }}
-            class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-card p-5 shadow-md" backdropClass="bg-neutral-950/40">
+            class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-popover p-5 shadow-md" backdropClass="bg-neutral-950/40">
             <View class="gap-2">
-              <Text role="header" class="text-base font-semibold text-foreground">{asked().title}</Text>
+              <Text role="header" class="text-base font-medium text-foreground">{asked().title}</Text>
               <Text class="text-sm leading-5 text-muted-foreground">{asked().description}</Text>
             </View>
-            <If when={asked().actions.length === 1} else={
+            <If when={asked().actions.length < 2} else={
               <View class="gap-2">
                 <Each of={asked().actions} key={({ id }) => id}>
                   {(action) => <Button wide size="md" variant={action().role === "destructive" ? "danger" : "outline"} label={action().label} onPress={() => asked().answer(action().id)} />}
@@ -44,8 +44,8 @@ export function Choices(): JSX.Element {
               </View>
             }>
               <View class="flex-row flex-wrap justify-end gap-2">
-                <Button size="md" ref={(node) => { if (only().role === "destructive") focus(node); }} label={asked().cancel} onPress={() => asked().answer()} />
-                <Button size="md" ref={(node) => { if (only().role !== "destructive") focus(node); }} variant={only().role === "destructive" ? "danger" : "primary"} label={only().label} onPress={() => asked().answer(only().id)} />
+                <Button size="md" ref={(node) => { if (!only() || only()?.role === "destructive") focus(node); }} label={asked().cancel} onPress={() => asked().answer()} />
+                <If when={only()}>{(action) => <Button size="md" ref={(node) => { if (action().role !== "destructive") focus(node); }} variant={action().role === "destructive" ? "danger" : "primary"} label={action().label} onPress={() => asked().answer(action().id)} />}</If>
               </View>
             </If>
           </Dialog>

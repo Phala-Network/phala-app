@@ -139,6 +139,22 @@ async fn a_request_the_service_refused_to_open_is_not_sent_again() {
 }
 
 #[tokio::test]
+async fn a_proof_holds_until_its_keys_expire() {
+    let service = Service::start().await;
+    let channel = channel(&service);
+    service.set(Fault::Brief);
+    channel.confirm().await.unwrap();
+    let first = channel.proof().unwrap().at;
+    channel.confirm().await.unwrap();
+    assert_eq!(channel.proof().unwrap().at, first);
+    assert_eq!(service.seen(), [REPORT]);
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    channel.confirm().await.unwrap();
+    assert!(channel.proof().unwrap().at > first);
+    assert_eq!(service.seen(), [REPORT, REPORT]);
+}
+
+#[tokio::test]
 async fn a_service_that_stays_silent_is_given_up() {
     let service = Service::start().await;
     let channel = channel(&service);

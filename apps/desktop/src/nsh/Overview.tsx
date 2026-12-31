@@ -1,11 +1,12 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
-import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
+import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, LeadText, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
-import { formatCount, maskClientKey } from "../shared/lib/format";
+import { maskClientKey } from "../shared/lib/format";
+import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
-import { followBalance, weeklyUsage } from "./pages/account-balance";
+import { followBalance, showsPlan, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { LocalApiExamples } from "./pages/local-api-examples";
@@ -208,7 +209,6 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   }));
   const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
   followBalance(() => props.enabled, balances);
-  const funding = () => props.profile.auth.kind === "oauth" ? props.profile.auth.funding : undefined;
   const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
   const openBilling = async (value: AccountBalance) => {
     const slug = scopeSlug(value);
@@ -222,7 +222,7 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   return (
     <If when={balance()}>
       {(value) => (
-        <If when={value().subscriptionInactive || funding() === "subscription" || value().balanceUsd == null} else={
+        <If when={showsPlan(props.profile, value())} else={
           <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) }) : undefined}>
             <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
@@ -310,9 +310,9 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
  */
 function GettingStarted(): JSX.Element {
   const steps = () => [
-    [t("overview.step.profile"), t("overview.step.profileText")],
-    [t("overview.step.start"), t("overview.step.startText")],
-    [t("overview.step.connect"), t("overview.step.connectText")],
+    { step: t("overview.step.profile"), text: t("overview.step.profileText") },
+    { step: t("overview.step.start"), text: t("overview.step.startText") },
+    { step: t("overview.step.connect"), text: t("overview.step.connectText") },
   ];
   return (
     <View class={`${SUMMARY_CARD} gap-2`}>
@@ -322,10 +322,7 @@ function GettingStarted(): JSX.Element {
           {(step, index) => (
             <View class="flex-row gap-1.5">
               <Text class="w-5 text-sm font-semibold text-muted-foreground">{`${index() + 1}.`}</Text>
-              <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-                <Text class="font-medium text-foreground">{`${t("overview.step.title", { step: step()[0] })}${t("language.sentenceSpace")}`}</Text>
-                {step()[1]}
-              </Text>
+              <LeadText class="text-sm" text={t("overview.step", step())} />
             </View>
           )}
         </Each>
@@ -366,7 +363,7 @@ function SessionFigure(props: { label: string; value: string }) {
   return (
     <View class="min-w-0 justify-end gap-1 @max-[340px]/session:flex-row @max-[340px]/session:items-center @max-[340px]/session:justify-between">
       <Text class="text-xs text-muted-foreground">{props.label}</Text>
-      <Text class="shrink text-2xl font-semibold text-foreground @max-[388px]/session:text-xl @max-[340px]/session:text-base" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</Text>
+      <Text class="shrink text-2xl font-semibold tracking-tight text-foreground @max-[388px]/session:text-xl @max-[340px]/session:text-base" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</Text>
     </View>
   );
 }

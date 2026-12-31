@@ -1,10 +1,9 @@
 // The words of the proxy pages in each language. The chat has its own, so that
 // phones do not carry these.
-import { locale } from "nsh";
 import { addTranslations, t as translate } from "nsh/i18n";
 import { SERVICE_TEXTS, type TextCode } from "../shared/contracts";
 import { AuthoredError, ServiceError } from "../shared/lib/error-message";
-import { followLanguage, formatCount } from "../shared/lib/format";
+import { countText as countedText } from "./count-text";
 import english from "./locales/en.json" with { type: "json" };
 import zh from "./locales/zh.json" with { type: "json" };
 
@@ -20,7 +19,6 @@ const PREFIX = "app.";
 const prefixed = (texts: Record<TextKey, string>) => Object.fromEntries(Object.entries(texts).map(([key, text]) => [PREFIX + key, text]));
 /** `zh` also serves zh-CN, zh-TW and every other Chinese. */
 addTranslations({ en: prefixed(en), zh: prefixed(zh) });
-followLanguage(locale);
 
 /** The text in the language the app shows. Call it where the text is shown, so that it follows a change. */
 export const t = (key: TextKey, values?: Values): string => translate(PREFIX + key, values);
@@ -31,7 +29,7 @@ type CountKey = TextKey extends infer Key ? Key extends `${infer Name}.other` ? 
 
 /** A text with a count in it: "1 record", "2,048 records". */
 export const countText = (key: CountKey, count: number, values?: Values): string =>
-  t(`${key}.${count === 1 ? "one" : "other"}` as TextKey, { ...values, count: formatCount(count) });
+  countedText(translate, PREFIX + key, count, values);
 
 /** A text of the background service: translated by its code, or its English where this app does not know the code. */
 export function serviceText(text: string, code: TextCode | undefined): string {

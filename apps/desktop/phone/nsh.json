@@ -20,6 +20,7 @@
     "picker": true,
     "share": true,
     "notifications": true,
+    "webview": { "hosts": [] },
     "openUrl": { "schemes": ["https", "http", "mailto"] }
   },
   "fileTypes": [{

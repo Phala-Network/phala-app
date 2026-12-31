@@ -103,6 +103,30 @@ pub struct Usage {
     pub output_tokens: u64,
 }
 
+/// How long the model thinks, as the gateway takes it.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reasoning {
+    Effort(String),
+    /// For a model that has no efforts to choose from.
+    Enabled(bool),
+}
+
+impl Reasoning {
+    /// Whether the model offers it, by its entry in the gateway's catalog.
+    fn is_offered(&self, entry: &Value) -> bool {
+        let offer = &entry["reasoning"];
+        match (self, offer.get("supported_efforts")) {
+            (Self::Effort(effort), Some(Value::Array(efforts))) => {
+                efforts.iter().any(|offered| offered == effort)
+                    && (effort != "none" || offer["mandatory"] != true)
+            }
+            (Self::Enabled(_), None) => offer["mandatory"] == false,
+            _ => false,
+        }
+    }
+}
+
 /// Why the model stopped writing.
 #[derive(Debug, PartialEq)]
 pub struct Finish {
@@ -176,6 +200,26 @@ impl Gateway {
         let is_held = |id: &str| held.contains(&id.to_ascii_lowercase());
         data.retain(|entry| entry["id"].as_str().is_some_and(is_held));
         Ok(data)
+    }
+
+    /// Refuses a setting that the model does not offer. The gateway may pass it on
+    /// all the same.
+    pub async fn check_reasoning(
+        &self,
+        credential: &str,
+        model: &str,
+        reasoning: &Reasoning,
+    ) -> Result<()> {
+        let models = self.models(credential).await?;
+        let is_asked = |entry: &&Value| {
+            let id = entry["id"].as_str();
+            id.is_some_and(|id| id.eq_ignore_ascii_case(model))
+        };
+        let entry = models.iter().find(is_asked);
+        if !reasoning.is_offered(entry.ok_or(ErrorKind::ModelUnavailable)?) {
+            return Err(ErrorKind::ReasoningUnsupported);
+        }
+        Ok(())
     }
 
     /// Asks the model that the body names. Dropping the reply closes the
@@ -346,11 +390,18 @@ impl Gateway {
 pub struct ReplyRequest {
     /// Its JSON as far as the last message.
     opening: Zeroizing<Vec<u8>>,
+    /// Absent, the model's default applies.
+    pub reasoning: Option<Reasoning>,
 }
 
 impl ReplyRequest {
     /// `messages` is a JSON list that is not empty.
-    pub fn new(model: &str, messages: &RawValue, added: Option<Value>) -> Self {
+    pub fn new(
+        model: &str,
+        messages: &RawValue,
+        added: Option<Value>,
+        reasoning: Option<Reasoning>,
+    ) -> Self {
         let head = format!(r#"{{"model":{},"messages":"#, json!(model));
         let messages = messages.get();
         let messages = messages.strip_suffix(']').unwrap_or(messages);
@@ -358,6 +409,7 @@ impl ReplyRequest {
         let opening = [head.as_bytes(), messages.as_bytes(), added.as_bytes()].concat();
         Self {
             opening: Zeroizing::new(opening),
+            reasoning,
         }
     }
 
@@ -379,6 +431,9 @@ impl ReplyRequest {
             // Without one, the gateway would make its routing key from the content.
             "prompt_cache_key": cache_key,
         });
+        if let Some(reasoning) = &self.reasoning {
+            rest["reasoning"] = json!(reasoning);
+        }
         if let Some(tool) = tool {
             rest["tools"] = json!([tool]);
             rest["parallel_tool_calls"] = false.into();

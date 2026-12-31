@@ -13,7 +13,7 @@ export function Queue(props: { store: ChatStore }) {
   };
   return (
     <If when={unsent.queue().length}>
-      <View role="group" accessibilityLabel={t("queue.title")} class="rounded-3xl border border-border bg-card py-1.5">
+      <View role="group" accessibilityLabel={t("queue.title")} class="rounded-(--radius-composer) border border-border bg-card py-1.5">
         <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-1 pl-4 pr-2">
           <Text role="status" class="min-w-0 flex-1 basis-40 text-xs leading-4" classList={{ "text-warning": Boolean(unsent.hold()), "text-muted-foreground": !unsent.hold() }}>{about()}</Text>
           <If when={unsent.hold()}><Button size="xs" label={t("queue.go")} disabled={!props.store.ready()} onPress={() => unsent.sendQueued()} /></If>
@@ -49,7 +49,7 @@ function Row(props: { store: ChatStore; item: Queued; index: number; count: numb
       <If when={props.item.attachments.length}><Icon source={icons.paperclip} size={14} muted /></If>
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{text().replace(/\s+/g, " ")}</Text>
       <ActionMenu placement="top" align="end" label={t("queue.options", { text: text() })} sections={actions()}
-        class="size-8 pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        class="size-(--height-icon) pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
         <Icon source={icons.ellipsis} />
       </ActionMenu>
     </View>

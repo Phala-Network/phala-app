@@ -6,7 +6,7 @@ use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{RunKind, Writer, cost};
+use super::{RunKind, Writer, cost, snapshot};
 use crate::crypto::OVERHEAD;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -87,6 +87,9 @@ pub struct Changes {
 pub struct ChangesFilter {
     pub chat: Option<Uuid>,
     pub summaries: bool,
+    /// The cursor is from a read that began at 0 and goes on, so it misses no
+    /// deletion.
+    pub whole: bool,
 }
 
 fn as_base64_option<S: Serializer>(
@@ -105,15 +108,15 @@ pub async fn changes(
     filter: ChangesFilter,
     room: impl FnOnce(usize) -> Result<()>,
 ) -> Result<Changes> {
-    // Read first: every change up to `seq` is visible to the queries below, and
-    // a later one gets a higher number.
+    // What is saved meanwhile has a number after `seq`, and is in the next answer.
+    let mut tx = snapshot(pool).await?;
     let (seq, purged): (i64, i64) =
-        sqlx::query_as("select seq, purged_seq from vaults where id = $1")
+        sqlx::query_as("select seq, purged_seq from vaults where id = $1 and deleted_at is null")
             .bind(vault)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?
             .ok_or(ErrorKind::NotFound)?;
-    if after > 0 && after < purged {
+    if after > 0 && after < purged && !filter.whole {
         return Err(ErrorKind::Resync.into());
     }
     let index: Vec<(i64, i64)> = sqlx::query_as(
@@ -130,7 +133,7 @@ pub async fn changes(
     .bind(filter.chat)
     .bind(filter.summaries)
     .bind(CHANGES_PAGE as i64 + 1)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut bytes = 0;
     let mut taken = 0;
@@ -160,7 +163,7 @@ pub async fn changes(
     .bind(after)
     .bind(last)
     .bind(filter.chat)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let records = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{RECORD} where vault_id = $1 and seq > $2 and seq <= $3
@@ -173,10 +176,11 @@ pub async fn changes(
     .bind(last)
     .bind(filter.chat)
     .bind(filter.summaries)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Changes {
-        cursor: if more { last } else { last.max(seq) },
+        cursor: if more { last } else { seq },
         more,
         chats,
         records,
@@ -502,6 +506,74 @@ mod tests {
             assert_eq!(reads("blobs").await > before.0, read, "the blob");
             assert_eq!(reads("records").await > before.1, read, "the record");
         }
+    }
+
+    /// A reply is saved again and again while it is written.
+    #[sqlx::test]
+    async fn what_is_saved_during_a_read_is_in_the_next_one(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        let (chat, id) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        writer.write_record(chat, id, 1, b"first").await.unwrap();
+        writer.commit().await.unwrap();
+        // Room is made after the changes are listed and before their content is read.
+        let save = |_| {
+            let options = (*pool.connect_options()).clone();
+            let save = async move {
+                let pool = PgPoolOptions::new().connect_with(options).await.unwrap();
+                let mut writer = Writer::begin(&pool, vault).await.unwrap();
+                writer.write_record(chat, id, 2, b"second").await.unwrap();
+                writer.commit().await.unwrap();
+            };
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let saved = std::thread::spawn(move || runtime.block_on(save));
+            saved.join().unwrap();
+            Ok(())
+        };
+        let read = changes(&pool, vault, 0, ChangesFilter::default(), save);
+        let page = read.await.unwrap();
+        let revisions = |page: &Changes| -> Vec<Option<i64>> {
+            page.records.iter().map(|record| record.revision).collect()
+        };
+        assert_eq!(revisions(&page), [Some(1)]);
+        assert_eq!(page.cursor, page.records[0].seq);
+        let next = changes(&pool, vault, page.cursor, ChangesFilter::default(), |_| {
+            Ok(())
+        });
+        assert_eq!(revisions(&next.await.unwrap()), [Some(2)]);
+    }
+
+    #[sqlx::test]
+    async fn who_was_away_for_long_reads_everything_once(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        // More than a page of chats, and the marker of a later deletion is gone.
+        for statement in [
+            "insert into chats (vault_id, id, wrapped_key, key_version, seq)
+             select $1, gen_random_uuid(), 'x', 1, seq from generate_series(1, 1200) seq",
+            "update vaults set seq = 1201, purged_seq = 1201 where id = $1",
+        ] {
+            let statement = sqlx::query(statement).bind(vault);
+            statement.execute(&pool).await.unwrap();
+        }
+        let read = async |after: i64, whole: bool| {
+            let filter = ChangesFilter {
+                whole,
+                ..ChangesFilter::default()
+            };
+            changes(&pool, vault, after, filter, |_| Ok(())).await
+        };
+        let mut page = read(0, false).await.unwrap();
+        let mut chats = page.chats.len();
+        assert!(page.more);
+        let stored = read(page.cursor, false).await;
+        assert_eq!(stored.unwrap_err().kind, ErrorKind::Resync);
+        while page.more {
+            page = read(page.cursor, true).await.unwrap();
+            chats += page.chats.len();
+        }
+        assert_eq!((chats, page.cursor), (1200, 1201));
+        assert!(read(page.cursor, false).await.is_ok());
     }
 
     #[sqlx::test]

@@ -37,6 +37,7 @@ import globe from "./icons/globe.svg";
 import image from "./icons/image.svg";
 import info from "./icons/info.svg";
 import layoutGrid from "./icons/layout-grid.svg";
+import link from "./icons/link.svg";
 import listChecks from "./icons/list-checks.svg";
 import loaderCircle from "./icons/loader-circle.svg";
 import lockOpen from "./icons/lock-open.svg";
@@ -47,10 +48,12 @@ import listMinus from "./icons/list-minus.svg";
 import listPlus from "./icons/list-plus.svg";
 import messageCircle from "./icons/message-circle.svg";
 import messageCircleDashed from "./icons/message-circle-dashed.svg";
+import menu from "./icons/menu.svg";
 import mic from "./icons/mic.svg";
 import monitor from "./icons/monitor.svg";
 import moon from "./icons/moon.svg";
 import network from "./icons/network.svg";
+import panelLeft from "./icons/panel-left.svg";
 import paperclip from "./icons/paperclip.svg";
 import pencil from "./icons/pencil.svg";
 import pinOff from "./icons/pin-off.svg";
@@ -75,6 +78,7 @@ import upload from "./icons/upload.svg";
 import users from "./icons/users.svg";
 import wifiOff from "./icons/wifi-off.svg";
 import volume from "./icons/volume-2.svg";
+import wallet from "./icons/wallet.svg";
 import x from "./icons/x.svg";
 
 export const icons = {
@@ -115,6 +119,7 @@ export const icons = {
   info,
   keyboard,
   layoutGrid,
+  link,
   listChecks,
   listMinus,
   listPlus,
@@ -124,10 +129,12 @@ export const icons = {
   logOut,
   messageCircle,
   messageCircleDashed,
+  menu,
   mic,
   monitor,
   moon,
   network,
+  panelLeft,
   paperclip,
   pencil,
   pin,
@@ -152,6 +159,7 @@ export const icons = {
   users,
   wifiOff,
   volume,
+  wallet,
   x,
 };
 

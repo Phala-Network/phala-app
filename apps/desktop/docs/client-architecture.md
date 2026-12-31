@@ -80,12 +80,21 @@ once per backend version.
 
 - Each build target has its own entry file, and `scripts/features.json` lists
   the features it may contain. The released desktop app (`src/nsh/App.tsx`) and
-  the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat as
-  the first page and is for development only (`npm run dev:chat`). The web
+  the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat and
+  is for development only (`npm run dev:chat`). There a new chat is the home:
+  `src/nsh/home` puts the proxy's pages beside the one sidebar, the list of chats
+  (`Home.tsx`). Its entry "Protection" (`ProtectionPage.tsx`) holds all that the proxy does
+  now, and marks that something needs the user (`state.ts`); Usage opens from the
+  account menu. The app opens with the page that was open last (`lastPage`). Chat knows
+  of them only through `chat/surround.ts`, which the web and phone apps leave
+  empty. `scripts/stage-home.mjs` makes a web app of it with sample data, for
+  previews and `tests/ui/home.spec.mjs`; `?scene=` in its address chooses the state. The web
   app (`src/nsh/chat/app/App.tsx`, staged by `scripts/stage-chat.mjs`) contains
   Chat and no proxy code, and so does the phone app (`phone/App.tsx`, staged by
-  `scripts/stage-phone.mjs`). `npm run check:features` builds all four and fails
-  when a bundle contains a module of a feature it does not list.
+  `scripts/stage-phone.mjs`). The page for shared chats
+  (`src/nsh/chat/share/page`, staged by `scripts/stage-share.mjs`) is a build of
+  its own without sign-in, keys or stored chats. `npm run check:features` builds
+  all five and fails when a bundle contains a module of a feature it does not list.
 - Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
   sends only the text. PDFs are parsed apart from the chat, by pdf.js in
   a worker of the browser and by `ext/pdf-reader` elsewhere: on the desktop a
@@ -108,9 +117,44 @@ once per backend version.
   settings offer to delete them and start over (`KeyLost`).
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
-  (`VaultDevice.forget`). An expired sign-in deletes nothing.
-- `scripts/stage-chat.mjs --service` writes `_headers` beside the web app: what its
-  server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
+  (`VaultDevice.forget`). The desktop and phone apps delete the copies of all
+  accounts then; the others keep their keys and read their chats again. An expired
+  sign-in deletes nothing. A chat key goes by itself only when the service says that
+  its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
+  While chats are locked, a device that has their key can still read its copy, as if
+  the service could not be reached.
+- "Paid by" is the list of ways to pay that the user approved: a workspace with its
+  plan or its balance (`account-store.ts`, `Payers.tsx`). Each has a key of its own,
+  and a switch counts from the next request; a running reply finishes on the key it
+  began with. In the browser `sign-in-web.ts` keeps the keys sealed; on the desktop
+  they stay in Rust (`ext/chat-host/src/sign_in.rs`), which also says which one pays.
+  Phala's page asks what pays, for RedPill the app does (`payer-choice.ts`). Another
+  person who comes back is a change of account. The app never pays from the balance
+  by itself. A key that is given up ends at the provider at once, or 31 minutes after
+  it last paid, when no reply can be using it, and on signing out always at once.
+  On the desktop a key of Phala has ended when its account request refuses it, and one
+  of RedPill when the request to end it succeeds. Where that fails the app
+  says so once, with a button to the provider's keys page, and tries again.
+  RedPill gives the same key again for the same person, workspace, payment and
+  installation, as long as it works. So a key that any way to pay or a profile has is
+  never ended, no key ends while one is made, and the chat is an installation of its
+  own beside the profiles. A cancelled sign-in changes nothing, and a key that still
+  comes for it ends. Browser tabs tell each other of every change (`BroadcastChannel`).
+- `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers`
+  beside their app: what its server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
+- What a reply made (a page, a drawing, a Mermaid diagram or a document) opens beside
+  the chat (`src/nsh/chat/preview`). It is derived from the messages, so nothing more is
+  stored or sent. Its source is hostile: `frame.html` shows it in a web view without an
+  origin, takes out scripts and everything that could load or link, and its policy
+  refuses the rest. This holds in every app and browser. Scripts run only in `run.html`,
+  after the user asks, and only where the browser also blocks WebRTC and name lookups by
+  the `Connection-Allowlist` header: the web app in Chromium 152 or newer on a computer,
+  if its server sends that header. A policy alone does not stop these, so do not offer
+  scripts anywhere else. Neither frame is cached. What is too large to draw is shown as
+  source. `find.ts` reads every reply as it is drawn, so it only scans forward: its time
+  grows with the length of the text and no faster. After a change to the script in `frame.html` run
+  `node src/nsh/chat/preview/hash.mjs --write`. `tests/preview/run.sh` tries to get out
+  in three browsers.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue
@@ -164,6 +208,43 @@ once per backend version.
 - Core tests are grouped by behavior. Layout, color and asset-name assertions are
   excluded; authorization, recovery, ownership, accounting and cache isolation
   remain covered. Self-spawned tests retain explicit, checked test selectors.
+
+## Texts and languages
+
+Every text on a screen comes from a locale file: `src/nsh/locales/` for the
+proxy pages, `src/nsh/chat/locales/` for Chat, which phones carry alone. Names
+such as Phala and GitHub are the only exception.
+
+To add a text:
+
+1. Look for a text that already says it. If there is none, add the key to
+   `en.json` and `zh.json` of that part, at the same place.
+2. Write whole sentences with places for values, `"Resets %{date}"`. Never join
+   translated pieces: other languages order and space them differently. A part
+   in the foreground color is marked `**so**` and shown with `LeadText`.
+3. Give a text with a count the keys `name.one` and `name.other`, and show it
+   with `countText("name", count)`.
+4. Write dates, figures, money and lists with `src/shared/lib/intl.ts`, which
+   follows the shown language.
+
+`npm run check` fails for a text written into the code
+(`scripts/screen-texts.test.mjs`), and the locale tests for a key or a value
+that one language lacks. `tests/ui/languages.spec.mjs` opens the main pages in a
+made-up language with longer texts; the preview shows it with `?lang=en-XA`.
+
+To add a language:
+
+1. Copy both `en.json` files to the language's tag, such as `pl.json`, and
+   translate them. Besides `one` and `other`, a count may have the forms the
+   language needs, such as `name.few` and `name.many`.
+2. Add the file to `addTranslations` and to the test in both `i18n.ts` and
+   `i18n.test.ts`; the test then has to allow the extra count forms.
+3. Add the language to `src/nsh/language.ts`, under its own name, and to
+   `locales` in every `nsh.json`, so that the native app carries its dates.
+
+The native app's engine has no `Intl.PluralRules` (NSH 0.10) and knows only
+`one` and `other` there, which is enough for English and Chinese. A language
+with more forms needs them added in `pluralForm` first; the web has them all.
 
 ## Lifecycle
 

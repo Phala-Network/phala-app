@@ -89,7 +89,7 @@ async fn an_instance_that_is_asked_to_end_finishes_its_replies(pool: PgPool) {
     let events = events.events().await;
     assert_eq!(events.last().unwrap()["event"]["state"], "done");
     assert_eq!(late.events().await.last(), events.last());
-    let ended = tokio::time::timeout(Duration::from_secs(30), child.wait());
+    let ended = tokio::time::timeout(PATIENCE, child.wait());
     assert!(ended.await.expect("it ends").unwrap().success());
 
     let next = Instance::start(&upstream().await, &pool).await;
@@ -104,6 +104,7 @@ async fn a_reply_that_takes_too_long_is_interrupted_at_once(pool: PgPool) {
     let (run, reply, start) = chat.first_run("endless", "Hello");
     let started = device.put_run(run, &start).await;
     assert_eq!(started.status, 201);
+    until_saved(&device, &chat, reply, "word5").await;
     ask_to_end(&child).await;
     assert!(child.wait().await.unwrap().success());
     let state: String = sqlx::query_scalar("select state::text from runs")
@@ -118,7 +119,7 @@ async fn a_reply_that_takes_too_long_is_interrupted_at_once(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_planned_update_interrupts_no_reply_however_long(pool: PgPool) {
-    // The reply takes 2 s, and the process would give it 1 s.
+    // The reply takes 5 s, and the process would give it 1 s.
     let (mut child, device) = process_with_vault(&pool, 1).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("slow", "Hello");
@@ -214,7 +215,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
     real["test_machine"] = false.into();
     real["gateway_releases"] =
         json!({ "list": { "url": "https://127.0.0.1:1", "root": {}, "state": "/nowhere" } });
-    let ended = tokio::time::timeout(Duration::from_secs(10), start(real).wait_with_output());
+    let ended = tokio::time::timeout(PATIENCE, start(real).wait_with_output());
     let ended = ended.await.expect("it stops").unwrap();
     assert_eq!(ended.status.code(), Some(1));
     let said = String::from_utf8(ended.stderr).unwrap();
@@ -224,14 +225,15 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
         "http://{address}/v1/aci/attestation?nonce={}",
         "ab".repeat(32)
     );
-    let mut status = None;
-    for _ in 0..100 {
-        if let Ok(answer) = reqwest::get(&report).await {
-            status = Some(answer.status());
-            break;
+    let answers = async {
+        loop {
+            if let Ok(answer) = reqwest::get(&report).await {
+                return answer.status();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(status, Some(reqwest::StatusCode::OK));
+    };
+    let status = tokio::time::timeout(PATIENCE, answers).await;
+    assert_eq!(status.expect("it answers"), reqwest::StatusCode::OK);
     std::fs::remove_file(&file).unwrap();
 }

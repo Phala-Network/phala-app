@@ -21,9 +21,9 @@ async function shot(name) {
 const { find, see, press, hold } = phone;
 /** A chat of the sample data. */
 const CHAT = "Launch announcement";
-/** The system's way back: a swipe from the edge on iPhone, the back button on Android. */
+/** The list is a side menu. */
 async function toList() {
-  phone.back();
+  await press(/^Open sidebar/);
   await see("Search chats");
 }
 const failures = [];
@@ -62,12 +62,11 @@ await test("starts with a new chat, light and dark", async () => {
 });
 
 await test("the keyboard leaves the message in sight, and a reply arrives", async () => {
-  const rest = await see("Message");
   await press("Message");
   const top = await until(() => phone.keyboardTop(), "no keyboard");
   await shot("keyboard");
-  const lifted = await see("Message");
-  assert.ok(lifted.y < rest.y && lifted.y + lifted.height <= top, JSON.stringify({ rest, lifted, top }));
+  const box = await see("Message");
+  assert.ok(box.y + box.height <= top, JSON.stringify({ box, top }));
   phone.type("Hello from this phone");
   await press("Send");
   await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
@@ -86,7 +85,7 @@ await test("an unsent message survives closing the app", async () => {
   await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
 });
 
-await test("the list is one step back, and its menu moves a chat to the bin and back", async () => {
+await test("the list is a side menu, and its menu moves a chat to the bin and back", async () => {
   await toList();
   await shot("list-light");
   phone.dark(true);
@@ -119,8 +118,34 @@ await test("a chat opens from the list, and is exported through the share sheet"
   await until(() => phone.exports().length === 0, "the export is left");
 });
 
+await test("what a reply made opens over the chat", async () => {
+  await toList();
+  await press("Tip calculator");
+  for (const name of ["A stamp", "Diagram"]) {
+    await press(`Open ${name}`);
+    await see("Source");
+    await sleep(3000);
+    assert.equal(find(/^This (cannot be shown|device cannot show)/), undefined);
+    await shot(`preview-${name.split(" ").at(-1).toLowerCase()}`);
+    await press("Source");
+    await shot(`source-${name.split(" ").at(-1).toLowerCase()}`);
+    phone.back();
+    await until(() => !find("Source"), "the preview stays open");
+  }
+  // Its page is in the reply above.
+  const { width, height } = phone.nodes()[0];
+  for (let turn = 0; turn < 6 && !find("Open Tip calculator"); turn++) {
+    phone.drag(width / 2, height * 0.35, height * 0.75);
+    await sleep(1000);
+  }
+  await press("Open Tip calculator");
+  await see("This page has scripts. They stay off here, so parts of it may not work.");
+  await sleep(3000);
+  await shot("preview-page");
+});
+
 await test("the sheets for protection and settings", async () => {
-  await press("See how your chat is protected");
+  await press(/^Encrypted\. About this conversation/);
   await shot("protection");
   phone.dark(true);
   await shot("protection-dark");

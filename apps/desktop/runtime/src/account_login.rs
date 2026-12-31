@@ -12,7 +12,10 @@ use phala::*;
 pub(crate) use redpill::transition_credential;
 use redpill::*;
 
-use std::time::{Duration, SystemTime};
+use std::{
+    sync::{Arc, OnceLock},
+    time::{Duration, SystemTime},
+};
 
 use axum::http::{HeaderMap, StatusCode};
 use reqwest::Client;
@@ -22,6 +25,7 @@ use tokio::{
     task::JoinHandle,
     time::{timeout, Instant},
 };
+use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
 
@@ -43,6 +47,9 @@ const VERIFICATION_ORIGIN: &str = "https://accounts.redpill.ai";
 const KEY_URL: &str = "https://service.redpill.ai/api/oauth/key";
 const ACCOUNT_URL: &str = "https://service.redpill.ai/api/oauth/account";
 const PHALA_API: &str = "https://cloud-api.phala.com";
+/// RedPill gives the same key again for the same installation. No profile can have this ID,
+/// so none shares its key with the chat, and ends it.
+pub(crate) const CHAT_INSTALLATION: &str = "the chat";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Clone)]
@@ -73,6 +80,7 @@ impl Authorization {
     async fn issue(
         &self,
         profile: &ConfidentialProfileInput,
+        installation: &str,
         workspace_id: Option<i64>,
         funding: Option<AccountFunding>,
         overflow_to_credits: Option<bool>,
@@ -118,7 +126,7 @@ impl Authorization {
                     .ok_or("Choose a workspace before saving")?;
                 let client = client()?;
                 let request = KeyRequest {
-                    installation_id: installation_id(&profile.id)?.to_string(),
+                    installation_id: installation_id(installation)?.to_string(),
                     name: &profile.name,
                     workspace_id: selected,
                     funding,
@@ -189,12 +197,30 @@ impl Drop for LoginState {
     }
 }
 
+/// What is known of a sign-in of Phala while it goes on: what comes after the key can fail.
+#[derive(Clone, Default)]
+struct Making {
+    key: Arc<OnceLock<String>>,
+    /// Asks no more. A request on its way still gets its answer, which can be the key.
+    stop: CancellationToken,
+}
+
+impl Making {
+    async fn pause(&self, pause: Duration) -> Result<(), Error> {
+        tokio::select! {
+            () = self.stop.cancelled() => Err("The sign-in was cancelled.".into()),
+            () = tokio::time::sleep(pause) => Ok(()),
+        }
+    }
+}
+
 pub(crate) struct PendingLogin {
     pub presentation: LoginPresentation,
     profile: ConfidentialProfileInput,
     state: LoginState,
     deadline: Instant,
     saved: bool,
+    making: Making,
 }
 
 impl PendingLogin {
@@ -209,6 +235,7 @@ impl PendingLogin {
             state: LoginState::Authorizing(worker),
             deadline: Instant::now() + LOGIN_TIMEOUT,
             saved: false,
+            making: Making::default(),
         }
     }
 
@@ -256,6 +283,7 @@ impl PendingLogin {
         &mut self,
         id: &str,
         profile: &ConfidentialProfileInput,
+        installation: &str,
         workspace_id: Option<i64>,
         funding: Option<AccountFunding>,
         overflow_to_credits: Option<bool>,
@@ -276,7 +304,13 @@ impl PendingLogin {
             return Err("Balance use is only available with Subscription billing".into());
         }
         let credential = authorization
-            .issue(profile, workspace_id, funding, overflow_to_credits)
+            .issue(
+                profile,
+                installation,
+                workspace_id,
+                funding,
+                overflow_to_credits,
+            )
             .await?;
         // Save retries reuse this authorization’s issued key.
         *authorization = Authorization::Inference(credential.clone());
@@ -312,6 +346,20 @@ impl PendingLogin {
 
     pub fn mark_saved(&mut self) {
         self.saved = true;
+    }
+
+    /// Gives the sign-in up, and tells the key that Phala made for it. RedPill makes one only
+    /// for `credential`.
+    pub async fn unused_key(mut self) -> Option<(ServiceProvider, String)> {
+        let provider = self.profile.provider;
+        if provider != ServiceProvider::Phala {
+            return None;
+        }
+        self.making.stop.cancel();
+        if let LoginState::Authorizing(task) = &mut self.state {
+            let _ = task.await;
+        }
+        Some((provider, self.making.key.get()?.clone()))
     }
 
     pub async fn cancel(&mut self) -> Result<(), Error> {
@@ -350,17 +398,51 @@ pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(),
     }
 }
 
-/// One that is gone already is fine.
+/// Ends a key of the chat at its provider, or fails. One that is gone already is fine.
 pub(crate) async fn end_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
-    transition_credential(&provider, key, "revoke")
+    let http = client()?;
+    let (revoke, account) = match provider {
+        // RFC 7009. A server that takes only the keys of the web sign-in answers the same, and
+        // does nothing. Its account request looks at the same records, so it knows at once.
+        ServiceProvider::Phala => {
+            let revoke = desktop_core::endpoint(PHALA_API, &["oauth", "revoke"])?;
+            let account = desktop_core::endpoint(PHALA_API, &["api", "v1", "private_ai", "self"])?;
+            (
+                http.post(revoke).form(&[("token", key)]),
+                Some(http.get(account).bearer_auth(key)),
+            )
+        }
+        // Its answer comes when it is done. What is asked with an ended key says 403, as for a
+        // key that may not see the account.
+        _ => (http.delete(KEY_URL).bearer_auth(key), None),
+    };
+    timeout(Duration::from_secs(5), end_at(revoke, account))
         .await
-        .map(drop)
+        .map_err(|_| "The provider did not answer in time.")?
+}
+
+/// `account` is refused once the key has ended. Without it the answer itself tells.
+async fn end_at(
+    revoke: reqwest::RequestBuilder,
+    account: Option<reqwest::RequestBuilder>,
+) -> Result<(), Error> {
+    let failed = || Error::account("Account: The key could not be deleted.");
+    let revoked = revoke.send().await.map_err(|_| failed())?.status();
+    let ended = match account {
+        Some(account) => {
+            let refused = account.send().await.map_err(|_| failed())?.status();
+            refused == StatusCode::UNAUTHORIZED
+        }
+        None => revoked.is_success(),
+    };
+    ended.then_some(()).ok_or_else(failed)
 }
 
 pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {
     profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)?.remote_url;
     let client = client()?;
     let id = Uuid::new_v4().to_string();
+    let making = Making::default();
     let (url, user_code, worker) = match profile.provider {
         ServiceProvider::Phala => {
             let requested = SystemTime::now();
@@ -383,8 +465,9 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
             let url = trusted_url(url, "https://cloud.phala.com")?.to_string();
             let expires = requested + Duration::from_secs(seconds(&data, "expires_in", 900)?);
             let interval = seconds(&data, "interval", 30)?;
+            let making = making.clone();
             let worker = tokio::spawn(async move {
-                phala(client, device, interval, expires, PHALA_API)
+                phala(client, device, interval, expires, &making, PHALA_API)
                     .await
                     .map(Authorization::Inference)
             });
@@ -428,11 +511,11 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
             return Err("Account sign-in is only available for Phala and RedPill.".into())
         }
     };
-    Ok(PendingLogin::new(
-        LoginPresentation { id, url, user_code },
-        profile,
-        worker,
-    ))
+    let presentation = LoginPresentation { id, url, user_code };
+    Ok(PendingLogin {
+        making,
+        ..PendingLogin::new(presentation, profile, worker)
+    })
 }
 
 #[cfg(test)]

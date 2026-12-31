@@ -1039,6 +1039,7 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   const code = await setUp(page, user);
   await send(page, "Before");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  const accounts = () => page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name).filter((name) => name !== "phala-chat-device"));
   expect(await accounts()).toHaveLength(1);
   const tab = await context.newPage();
   await tab.goto("/");

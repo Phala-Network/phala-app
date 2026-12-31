@@ -4,7 +4,8 @@ import { expect, test } from "nsh/test";
 import { memoryValues, plainStorage } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import type { SealedReply, ServicePlatform } from "./service/channel";
-import { type AccountKey, holdKey, newAccountKey } from "./service/keys";
+import { type AccountKey, holdKey, type KeyWrap, newAccountKey } from "./service/keys";
+import { newRecoveryCode, wrapWithCode } from "./service/recovery";
 import { createVaultStore, type VaultDevice, type VaultStore } from "./vault-store";
 
 const ADDRESS = "https://chat.example";
@@ -38,7 +39,7 @@ async function setup(options: { key: boolean; refusal?: { status: number; kind: 
   } as Partial<VaultDevice> as VaultDevice;
   const real = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ instances: [{ url: ADDRESS, accepting: true }] }))) as typeof fetch;
-  const store = createVaultStore({ account: "one", name: "One", address: ADDRESS, platform, device });
+  const store = createVaultStore({ account: "one", name: "One", address: ADDRESS, platform, device, askLoss: async () => undefined });
   const settled = async () => {
     for (let tries = 0; store.state().state === "checking" && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
     return store.state().state;
@@ -101,6 +102,10 @@ async function byHand() {
   const keyOf = (vault: string) => holdKey(newAccountKey(), { vault, version: 1 });
   let kept: AccountKey | undefined = await keyOf(FIRST);
   const opened: string[] = [];
+  /** What the user says when asked about the loss, and what was kept at each question. */
+  const answers: ("replace" | "read" | undefined)[] = [];
+  const questions: (string | undefined)[] = [];
+  const vaultNow = () => kept?.vault;
   const asked: { path: string; answer: (status: number, value: object) => void }[] = [];
   const platform = {
     openChannel: () => ({
@@ -112,6 +117,7 @@ async function byHand() {
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
   const device = {
     readKey: async () => kept,
+    writeKey: async (_account, key) => { kept = key; },
     removeKey: async () => { kept = undefined; },
     openCopy: (_account, vault) => { opened.push(vault); return memoryValues(); },
     openDrafts: async () => plainStorage(memoryValues()),
@@ -120,7 +126,7 @@ async function byHand() {
   globalThis.fetch = (async () => new Response(JSON.stringify({ instances: [{ url: ADDRESS, accepting: true }] }))) as typeof fetch;
   let store!: VaultStore;
   const leave = mount(() => {
-    store = createVaultStore({ account: "one", name: "One", address: ADDRESS, platform, device });
+    store = createVaultStore({ account: "one", name: "One", address: ADDRESS, platform, device, askLoss: async () => { questions.push(vaultNow()); return answers.shift(); } });
     return null;
   });
   const until = async (done: () => unknown) => {
@@ -133,7 +139,7 @@ async function byHand() {
   };
   const list = (...ids: string[]) => ({ more: false, vaults: ids.map((id) => ({ id, created_on: "2026-12-30", used_on: "2026-12-30", key_version: 1, wraps: [] })) });
   return {
-    store, leave, until, next, list, opened, asked, vault: () => kept?.vault,
+    store, leave, until, next, list, opened, asked, answers, questions, vault: vaultNow,
     write: async (vault: string) => { kept = await keyOf(vault); },
     end: () => { leave(); globalThis.fetch = real; },
   };
@@ -192,6 +198,7 @@ test("while the chats are locked their copy can be read, and the service is not 
   const state = store.state();
   if (state.state !== "open") throw new Error("The copy is not open.");
   expect([state.reading, state.session.vault, store.onlyHere()]).toEqual([true, FIRST, true]);
+  await expect(state.session.transport.listModels(new AbortController().signal)).rejects.toThrow("could not be reached");
   await expect(state.session.transport.verify(new AbortController().signal, () => {})).rejects.toThrow("could not be reached");
   await expect(state.session.storage.write({ chat: SECOND, id: SECOND, revision: 1, data: "{}" })).rejects.toThrow();
   expect([asked.length, vault()]).toEqual([0, FIRST]);
@@ -200,6 +207,42 @@ test("while the chats are locked their copy can be read, and the service is not 
   (await next("/v1/vault"))(200, { id: FIRST });
   await until(() => store.state().state === "open");
   expect(store.onlyHere()).toBe(false);
+  end();
+});
+
+test("the key to a copy is replaced by that of other chats only when the user says so", async () => {
+  const { store, next, list, vault, until, answers, questions, asked, end } = await byHand();
+  const code = newRecoveryCode();
+  const raw = newAccountKey();
+  const other = list(SECOND);
+  const others = { ...other, vaults: other.vaults.map((listed) => ({ ...listed, wraps: [] as KeyWrap[] })) };
+  others.vaults[0]!.wraps.push(await wrapWithCode(code, SECOND, raw));
+  const locked = async () => {
+    (await next("/v1/vaults"))(200, others);
+    (await next("/v1/vault"))(403, LOCKED);
+    await until(() => store.state().state === "locked");
+  };
+  const unlock = async (answer: "replace" | "read" | undefined) => {
+    answers.push(answer);
+    const done = store.unlockWithCode(code);
+    (await next("/v1/vault"))(200, { id: SECOND });
+    await done;
+  };
+  await locked();
+  const before = store.state();
+  await unlock(undefined);
+  expect([store.state(), vault(), store.error()]).toEqual([before, FIRST, undefined]);
+  // Nor does anything happen when new chats are given up at the question.
+  answers.push(undefined);
+  await store.startNew();
+  expect([store.state(), vault(), asked.length]).toEqual([before, FIRST, 0]);
+  await unlock("read");
+  const reading = store.state();
+  expect([reading.state === "open" && reading.session.vault, store.onlyHere(), vault()]).toEqual([FIRST, true, FIRST]);
+  store.retry();
+  await locked();
+  await unlock("replace");
+  expect([store.state().state, vault(), questions]).toEqual(["open", SECOND, [FIRST, FIRST, FIRST, FIRST]]);
   end();
 });
 

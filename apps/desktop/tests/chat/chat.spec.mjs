@@ -274,6 +274,13 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(before.getByText("You are reading the copy on this device.")).toBeVisible();
   await expect(before.getByText("You said: After")).toHaveCount(0);
   await before.getByRole("button", { name: "Back", exact: true }).click();
+  // Other chats would take the place of its key: it asks, and nothing happens without a yes.
+  await before.getByRole("button", { name: "I cannot open these chats" }).click();
+  await withCode(before).click();
+  await expect(before.getByText("Give up the copy on this device?")).toBeVisible();
+  await before.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(before.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await before.getByRole("button", { name: "Back", exact: true }).click();
   await unlock(before, code);
   await before.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(before.getByText("You said: After")).toBeVisible();

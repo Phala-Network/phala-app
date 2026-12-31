@@ -88,6 +88,15 @@ test("a long message in a new chat keeps Send above the keyboard", async () => {
   expect(send.y + send.height).toBeLessThanOrEqual(852 - 336);
 }, 60_000);
 
+test("a long message in large text keeps Send above the edges of a phone's screen", async () => {
+  const app = await open(ENTRY, { platform: "android", width: 411, height: 914, fontScale: 1.5, safeArea: { top: 52, bottom: 24 } });
+  await app.waitFor("id:composer", { timeout: 20_000 });
+  await app.type("id:composer", Array(9).fill("A line.").join("\n"));
+  const send = app.layout("role:button[Send]");
+  if (!send) throw new Error("not on screen");
+  expect(send.y + send.height).toBeLessThanOrEqual(914 - 24);
+}, 60_000);
+
 test("a right click on a desktop opens the system's menu, and Undo brings a chat back", async () => {
   const app = await start("windows");
   await app.rightClick(`text:${TITLE}`);

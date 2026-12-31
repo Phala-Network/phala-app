@@ -388,13 +388,15 @@ const { id } = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../
 /** `build` is "test" for the app or "probe": each has an id of its own beside the real app. */
 export function device(platform, build) {
   const phone = { android, ios }[platform](`${id}.${build}`);
-  const matches = (label) => typeof label === "string" ? (node) => node.label === label : (node) => label.test(node.label);
+  /** By the label or, as `{ id }`, by the `testID`. */
+  const matches = (label) => typeof label === "string" ? (node) => node.label === label
+    : label.id ? (node) => node.id === label.id : (node) => label.test(node.label);
   const visible = ({ width, height }) => width > 0 && height > 0;
   let known = 0;
   return Object.assign(phone, {
     find: (label) => phone.nodes().filter(visible).find(matches(label)),
     see: (label, seconds) => until(() => phone.find(label),
-      () => `${label} in ${JSON.stringify(phone.nodes().map((node) => node.label).filter(Boolean))}`, seconds),
+      () => `${label.id ?? label} in ${JSON.stringify(phone.nodes().map((node) => node.label).filter(Boolean))}`, seconds),
     async press(label, seconds) {
       const { x, y, width, height } = await phone.see(label, seconds);
       phone.tapAt(x + width / 2, y + height / 2);

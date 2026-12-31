@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { BUSY_LIMIT, createBusy } from "./code-colors-web";
+import { BUSY_LIMIT, createBusy } from "./code-colors-time";
 
 test("time spent on colors comes back slowly, and no more than was spent", () => {
   const MINUTE = 60_000;

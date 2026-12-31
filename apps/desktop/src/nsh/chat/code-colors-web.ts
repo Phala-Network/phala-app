@@ -4,6 +4,7 @@
 // long or takes too long stays plain, as all does where no worker can start.
 import { host } from "nsh";
 import type { CodeColors, Pieces } from "./code-colors";
+import { BUSY_LIMIT, createBusy } from "./code-colors-time";
 import { coloredAs } from "./code-language";
 import thread from "./service/web/colors.js?url";
 import program from "./service/web/colors.wasm?url";
@@ -18,10 +19,6 @@ const LONGEST = 30_000;
 const START_LIMIT = 60;
 /** Without a line done. */
 const STILL_LIMIT = 8;
-/** For all code of the page together. While it is used up, code stays plain. */
-export const BUSY_LIMIT = 60;
-/** Given back in a minute, for a page that stays open all day. */
-const REFILL = 2;
 /** After so many pieces that were stopped, those that NSH may not color either stay plain. */
 const STOPS = 2;
 const KEPT = 200;
@@ -37,18 +34,6 @@ let last: Promise<unknown> = Promise.resolve();
 
 const address = async (asset: string) => String(await host.call("asset.url", asset));
 
-/** The seconds of work done, of which some are given back with the time. */
-export function createBusy(now = performance.now()) {
-  let busy = 0;
-  return {
-    at(time = performance.now()) {
-      busy = Math.max(0, busy - (time - now) / 60_000 * REFILL);
-      now = time;
-      return busy;
-    },
-    add(seconds: number) { busy += seconds; },
-  };
-}
 const busy = createBusy();
 
 /**

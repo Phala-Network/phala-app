@@ -36,6 +36,8 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
     if (!text || unknown() || isFull() || isKnown(text)) return;
     change([...memories(), made(text)]);
     added.set("");
+    // The keyboard may still be composing a word, and NSH would keep showing it: end that, so the field shows that it is empty.
+    field?.commitComposition();
   };
   const edit = ({ id, text }: Memory) => { edited.set(text); editing.set(id); };
   const end = (id: string) => { changed = id; editing.set(undefined); };

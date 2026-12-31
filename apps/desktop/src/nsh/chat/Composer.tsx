@@ -76,6 +76,8 @@ export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttac
 /** What the field changes instead of the draft. */
 export interface Editing {
   text: string;
+  /** Keeps what is written, which the field may be taken away from and given back to. */
+  write: (text: string) => void;
   /** They stay as they are. */
   attachments: readonly Attachment[];
   /** Says what is being changed. */
@@ -96,13 +98,12 @@ export interface MessageField {
 export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   cleanup(() => problems.set([]));
-  const edited = signal(props.editing?.text ?? "");
   let input: InputRef | undefined;
   const box = signal<ViewRef | undefined>(undefined);
 
-  const text = () => props.editing ? edited() : store.unsent.draft().text;
+  const text = () => props.editing ? props.editing.text : store.unsent.draft().text;
   const setText = (value: string) => {
-    if (props.editing) edited.set(value);
+    if (props.editing) props.editing.write(value);
     else store.unsent.writeDraft((draft) => ({ ...draft, text: value }));
   };
   props.onField?.({

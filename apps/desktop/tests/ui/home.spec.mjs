@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 /** On a busy machine the app takes longer to start than a check waits. */
 const started = (page) => expect(page.getByRole("button").first()).toBeVisible({ timeout: 20_000 });
-const open = async (page, { app = "home", scene = "home", width = 1052, height = 844, theme = "light" } = {}) => {
+const open = async (page, { app = "home", scene = "home", phase = "", width = 1052, height = 844, theme = "light" } = {}) => {
   const root = resolve(import.meta.dirname, "../../.nsh/ui", app);
   await page.route("https://home.test/**", async (route) => {
     const { pathname } = new URL(route.request().url());
@@ -14,7 +15,7 @@ const open = async (page, { app = "home", scene = "home", width = 1052, height =
   });
   await page.setViewportSize({ width, height });
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto(`https://home.test/?scene=${scene}&theme=${theme}&lang=en`);
+  await page.goto(`https://home.test/?scene=${scene}&theme=${theme}&lang=en&phase=${phase}`);
   await started(page);
 };
 const reload = async (page) => { await page.reload(); await started(page); };
@@ -109,6 +110,102 @@ test("the switch in the sidebar turns Protection off and on, and leaves the page
   await expect(main(page)).toBeChecked();
 });
 
+// Every state of protection: whether the switch is green, whether it is on, the words under the name, and the mark.
+const STATES = {
+  protected: [true, true, "", false],
+  notProtected: [false, false, "", false],
+  profileRequired: [false, undefined, "", false],
+  starting: [false, false, "Starting…", false],
+  reconnecting: [false, true, "Reconnecting…", false],
+  verifyingConfiguration: [false, false, "Verifying configuration…", false],
+  verifying: [false, true, "Verifying…", false],
+  configurationVerified: [false, false, "Configuration verified", false],
+  appUpdated: [false, true, "Restart required", true],
+  localApiUnavailable: [false, true, "Local API unavailable", true],
+  verificationFailed: [false, true, "Verification failed", true],
+  interrupted: [false, true, "Protection interrupted", true],
+  apiKeyRequired: [false, true, "API key needed", true],
+  // From a service newer than the app.
+  somethingNew: [false, true, "Something new", true],
+};
+
+test("the states of protection below are all there are", () => {
+  const [, names] = /type ProtectionPhase = (.*);/.exec(readFileSync(resolve(import.meta.dirname, "../../src/shared/contracts.generated.ts"), "utf8"));
+  expect(Object.keys(STATES).sort()).toEqual([...names.matchAll(/"(\w+)"/g)].map(([, name]) => name).concat("somethingNew").sort());
+});
+
+for (const [phase, [green, on, words, mark]] of Object.entries(STATES)) {
+  test(`the sidebar shows protection as it is: ${phase}`, async ({ page }) => {
+    await open(page, { phase });
+    const sidebar = page.getByRole("navigation");
+    const isGreen = (found) => found.evaluate((element) => [element, ...element.querySelectorAll("*")].some((part) => {
+      const [red, green, blue] = getComputedStyle(part).backgroundColor.match(/[\d.]+/g).map(Number);
+      return green > red + 20 && green > blue + 20;
+    }));
+    const look = async (found) => {
+      if (on === undefined) return expect(found).toHaveCount(0);
+      await expect(found).toBeChecked({ checked: on });
+      expect(await isGreen(found)).toBe(green);
+    };
+    await look(beside(page));
+    if (words) await expect(sidebar.getByText(words, { exact: true })).toBeVisible();
+    else await expect(sidebar.getByText("Not protected", { exact: true })).toHaveCount(0);
+    await expect(place(page)).toHaveAccessibleName(`Protection: ${words || (phase === "protected" ? "Protected" : "Not protected")}`);
+    await expect(sidebar.getByRole("img", { name: words || "Needs attention", exact: true })).toHaveCount(mark ? 1 : 0);
+    // Its page looks the same.
+    await place(page).click();
+    await expect(box(page)).toHaveCount(0);
+    await look(main(page));
+    if (words) await expect(sidebar.getByText(words, { exact: true })).toBeVisible();
+  });
+}
+
+test("an open form stays when a new chat is asked for, which comes when it closes", async ({ page }) => {
+  await open(page);
+  await place(page).click();
+  await button(page, "Local API settings").click();
+  const form = page.getByRole("dialog");
+  await expect(form).toBeVisible();
+  await page.keyboard.press("Control+Shift+O");
+  await expect(form).toBeVisible();
+  await expect(box(page)).toHaveCount(0);
+  await form.getByRole("button", { name: "Close" }).first().click();
+  await expect(box(page)).toBeVisible();
+});
+
+test("a wish for a reply and a changed queued message survive a look at Protection", async ({ page }) => {
+  await open(page);
+  const chat = page.getByRole("navigation").getByRole("button", { name: "Flat sourdough", exact: true });
+  const away = async () => {
+    await place(page).click();
+    await expect(main(page)).toBeVisible();
+    await chat.click();
+  };
+  await chat.click();
+  await page.getByRole("button", { name: "Regenerate" }).last().click();
+  await page.getByRole("menuitem", { name: "Say what to change…" }).click();
+  await box(page).fill("Shorter");
+  await away();
+  await expect(page.getByText("Say what the new answer should do differently.", { exact: false })).toBeVisible();
+  await expect(box(page)).toHaveValue("Shorter");
+  // Another chat has nothing of it.
+  await page.getByRole("navigation").getByRole("button", { name: "The quadratic formula", exact: true }).click();
+  await expect(box(page)).toHaveValue("");
+  await chat.click();
+  await expect(box(page)).toHaveValue("");
+  // While a reply is written, a message waits.
+  await box(page).fill("Write a long story");
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Stop the reply")).toBeVisible();
+  await box(page).fill("And then?");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Options for And then?", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await box(page).fill("And then what?");
+  await away();
+  await expect(box(page)).toHaveValue("And then what?");
+});
+
 test("a message turns the home into a chat, and New chat brings the home back", async ({ page }) => {
   await open(page);
   // Until then a message waits as a draft.
@@ -156,9 +253,9 @@ test("the app opens with the page that was open last", async ({ page }) => {
 });
 
 test("what is wrong shows beside a new chat, also without the sidebar, and its page has the way out", async ({ page }) => {
-  for (const scene of ["fault", "tool", "stopped"]) {
+  for (const [scene, words] of [["fault", "Verification failed"], ["tool", "Needs attention"], ["stopped", "Background service stopped"]]) {
     await open(page, { scene });
-    await expect(place(page), scene).toHaveAccessibleName("Protection: Needs attention");
+    await expect(place(page), scene).toHaveAccessibleName(`Protection: ${words}`);
   }
   await page.keyboard.press("Control+Shift+S");
   await button(page, "Show or hide the sidebar, Protection needs your attention").click();

@@ -35,7 +35,7 @@ for (const [target, { entry, features, without }] of Object.entries(targets)) {
       const feature = featureOf(module);
       if (feature && !features.includes(feature)) failures.push(`${target}: ${module} belongs to "${feature}"`);
     }
-    // The page for strangers has nothing of an account.
+    // Releases have no sample data, and the page for strangers has nothing of an account.
     if (without) for (const module of modules) if (new RegExp(without).test(module)) failures.push(`${target}: ${module} has no place here`);
     for (const feature of features) {
       if (!modules.some((module) => featureOf(module) === feature)) failures.push(`${target}: nothing of "${feature}" is bundled`);

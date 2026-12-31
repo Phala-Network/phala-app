@@ -9,17 +9,17 @@ import { Models } from "../Models";
 import { Overview } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
 import { ProtectionStatus, ProtectionSwitch } from "../pages/protection";
-import { lastPage, navigate, page, protectionPages, titleOf, type Page } from "../session";
+import { lastPage, navigate, page, protectionPages, state, titleOf, type Page } from "../session";
 import { Settings } from "../Settings";
 import { Link, List, SectionTitle } from "../settings/controls";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { Icon, icons, PressTarget, toneColor } from "../ui";
+import { Icon, icons, PressTarget, TONE_TEXT, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
 import { t } from "../i18n";
-import { failing, needsAttention, protectionWord, usesProxy } from "./state";
+import { needsAttention, protectionState, protectionWord, usesProxy } from "./state";
 
 /** As wide as the chat page draws it. */
 const SIDEBAR = 256;
@@ -76,10 +76,12 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
   const unfolded = () => protectionPages.value() === "shown";
   // Whoever is on one of its pages sees them all. They stay in view until the arrow puts them away.
   effect(() => { if (inProtection()) untracked(() => protectionPages.set("shown")); });
+  const open = () => { protectionPages.set("shown"); props.request("overview"); };
   const Protection = () => <>
-    <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-2" classList={{ "bg-accent": here(), "hover:bg-muted": !here() }}>
+    <View class="rounded-(--radius-nav)" classList={{ "bg-accent": here(), "hover:bg-muted": !here() }}>
+    <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center pr-2">
       <PressTarget accessibilityLabel={t("home.entry", { state: protectionWord() })} accessibilityState={{ current: here() ? "page" : undefined }}
-        onPress={() => { protectionPages.set("shown"); props.request("overview"); }} class="h-full min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius-nav) pl-3">
+        onPress={open} class="h-full min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius-nav) pl-3">
         <Icon source={icons.shield} />
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": here() }}>{titleOf("overview")}</Text>
       </PressTarget>
@@ -90,7 +92,12 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
       <If when={needsAttention()}>
         <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionWord()} class="mr-1.5"><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
       </If>
-      <ProtectionSwitch small failing={failing()} />
+      <ProtectionSwitch small />
+    </View>
+    {/* The name of the button above says it, too. */}
+    <If when={protectionState()}>
+      {(words) => <View accessibilityElementsHidden onPress={open} focusable={false} class="pb-2 pl-9.5 pr-2"><Text class={`text-xs ${TONE_TEXT[state().protection.tone]}`}>{words()}</Text></View>}
+    </If>
     </View>
     <If when={unfolded()}>
       <View class="gap-0.5 pl-6.5">
@@ -102,7 +109,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
   const around: Surround = {
     places: Protection, page: shown, attention: needsAttention, onUsage: openUsage,
     foot: () => <View class="px-2"><RestartButton sidebar /></View>,
-    onChat: () => navigate("chat"),
+    onChat: () => props.request("chat"),
     onSettings: () => navigate("settings"),
     signIn() {
       signIn.set(true);

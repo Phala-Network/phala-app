@@ -14,7 +14,7 @@ import { ProtectionStatus, ProtectionSwitch } from "../pages/protection";
 import { lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, state, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
+import { Hint, Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
@@ -93,7 +93,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
         <Icon source={unfolded() ? icons.chevronDown : icons.chevronRight} size={12} muted />
         <View class="ml-auto flex-row items-center gap-1.5">
           <If when={needsAttention()}>
-            <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionWord()}><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
+            <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionState() ? undefined : <Hint label={protectionWord()} />}><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
           </If>
           <RowControl><ProtectionSwitch small /></RowControl>
         </View>

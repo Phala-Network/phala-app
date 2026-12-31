@@ -68,7 +68,7 @@ export function UsageChart(props: { page: UsagePage; metric: UsageMetric; bounds
           {(entry) => (
             <View class="max-w-full flex-row items-center gap-1.5 @max-[480px]/usage:w-full">
               <View class="size-2 rounded-full" style={{ backgroundColor: token(entry().color) }} />
-              <Text class="min-w-0 shrink truncate text-xs text-muted-foreground" tooltip={entry().label}>{entry().label}</Text>
+              <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{entry().label}</Text>
               <If when={shown()}>
                 <Text class="text-xs text-foreground @max-[480px]/usage:ml-auto" style={{ fontVariant: ["tabular-nums"] }}>{formatUsageValue(props.metric, Number(shown()?.[entry().key] ?? 0))}</Text>
               </If>

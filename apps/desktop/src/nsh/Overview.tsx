@@ -1,7 +1,7 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
-import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, LeadText, LIT, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
+import { Button, providerMark, CardHeader, Divider, Empty, Hint, Icon, IconButton, icons, LeadText, LIT, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
@@ -223,7 +223,7 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
     <If when={balance()}>
       {(value) => (
         <If when={showsPlan(props.profile, value())} else={
-          <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) }) : undefined}>
+          <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? <Hint label={t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) })} /> : undefined}>
             <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
             }>

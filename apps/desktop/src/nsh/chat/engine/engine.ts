@@ -311,10 +311,10 @@ export function createChatEngine(options: EngineOptions) {
       const current = seen && state().projects.find(({ id }) => id === seen.id);
       if (seen && !current) throw new ChatError("notFound", "The project was deleted.");
       const trimmed = { ...draft, name: draft.name.trim(), instructions: draft.instructions.trim() };
-      const { files, ...project } = current ? mergeProject<ProjectDraft>(seen, current, trimmed) : trimmed;
+      const { name, instructions, files } = current ? mergeProject<ProjectDraft>(seen, current, trimmed) : trimmed;
       const added = new Map(files.flatMap((file) => file.text === undefined ? [] : [[file.id, file.text] as const]));
       const saved = await records.saveProject({
-        id: newId(), createdAt: now(), ...current, ...project,
+        id: newId(), createdAt: now(), ...current, name, instructions,
         files: files.map(({ text: _, ...file }) => file),
       }, added);
       publish({ ...state(), projects: [...state().projects.filter(({ id }) => id !== saved.id), saved] });

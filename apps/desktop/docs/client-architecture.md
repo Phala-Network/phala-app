@@ -123,6 +123,16 @@ once per backend version.
   its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
   While chats are locked, a device that has their key can still read its copy, as if
   the service could not be reached.
+- "Paid by" is the list of ways to pay that the user approved: a workspace with its
+  plan or its balance (`account-store.ts`, `Payers.tsx`). Each has a key of its own,
+  and a switch counts from the next request; a running reply finishes on the key it
+  began with. In the browser `sign-in-web.ts` keeps the keys sealed; on the desktop
+  they stay in Rust (`ext/chat-host/src/sign_in.rs`), which also says which one pays.
+  Phala's page asks what pays, for RedPill the app does (`payer-choice.ts`). Another
+  person who comes back is a change of account. The app never pays from the balance
+  by itself. A key that is given up ends at the provider 31 minutes later, when no
+  reply can be using it, and on signing out at once. Phala cannot end the desktop's
+  keys yet: see [Account login](account-login.md).
 - `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers`
   beside their app: what its server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like

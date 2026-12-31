@@ -23,7 +23,8 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.press("text:Paid by");
   await app.waitFor("label:Test, Balance $12.40", long);
   await app.press("role:button[Add another…]");
-  await app.waitFor("text:You said: Hello from the desktop", long);
+  // The list closes with it, and the menu's foot tells what pays.
+  await app.waitFor("text:Studio", long);
   await app.press("label:/^Account: /");
   await app.press("text:Paid by");
   await app.waitFor("label:Studio, Balance $12.40", long);

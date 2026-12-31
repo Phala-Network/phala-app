@@ -18,8 +18,10 @@ const LONGEST = 30_000;
 const START_LIMIT = 60;
 /** Without a line done. */
 const STILL_LIMIT = 8;
-/** For all code of the page together. What comes after it stays plain. */
-const BUSY_LIMIT = 60;
+/** For all code of the page together. While it is used up, code stays plain. */
+export const BUSY_LIMIT = 60;
+/** Given back in a minute, for a page that stays open all day. */
+const REFILL = 2;
 /** After so many pieces that were stopped, those that NSH may not color either stay plain. */
 const STOPS = 2;
 const KEPT = 200;
@@ -30,11 +32,24 @@ export interface Answer { value?: Pieces; time: number }
 const found = new Map<string, Pieces | undefined>();
 let worker: Promise<Worker> | undefined;
 let stopped = 0;
-let busy = 0;
 /** One piece of code after the other, so that each has its own time. */
 let last: Promise<unknown> = Promise.resolve();
 
 const address = async (asset: string) => String(await host.call("asset.url", asset));
+
+/** The seconds of work done, of which some are given back with the time. */
+export function createBusy(now = performance.now()) {
+  let busy = 0;
+  return {
+    at(time = performance.now()) {
+      busy = Math.max(0, busy - (time - now) / 60_000 * REFILL);
+      now = time;
+      return busy;
+    },
+    add(seconds: number) { busy += seconds; },
+  };
+}
+const busy = createBusy();
 
 /**
  * What the worker finds, and the seconds it took. It is given up after `limit`
@@ -64,16 +79,19 @@ function ask(running: Worker, message: object, limit: number, left: number): Pro
 async function start(): Promise<Worker> {
   const [script, ...addresses] = await Promise.all([thread, program, rules].map(address));
   const running = new Worker(script!, { type: "module" });
-  if ((await ask(running, { program: addresses[0], rules: addresses[1] }, START_LIMIT, START_LIMIT)).value) return running;
+  const { value, seconds } = await ask(running, { program: addresses[0], rules: addresses[1] }, START_LIMIT, START_LIMIT);
+  // The first one may wait for a slow connection. Those after a stop find all in the browser's cache.
+  if (stopped) busy.add(seconds);
+  if (value) return running;
   running.terminate();
   throw new Error("No colors for code");
 }
 
 async function find(language: string, code: string): Promise<Pieces | undefined> {
-  if (code.length > LONGEST || busy >= BUSY_LIMIT || (stopped >= STOPS && !coloredAs(language, code))) return undefined;
+  if (code.length > LONGEST || (stopped >= STOPS && !coloredAs(language, code))) return undefined;
   const running = await (worker ??= start());
-  const { value, seconds } = await ask(running, { language, code }, STILL_LIMIT, BUSY_LIMIT - busy);
-  busy += seconds;
+  const { value, seconds } = await ask(running, { language, code }, STILL_LIMIT, Math.max(STILL_LIMIT, BUSY_LIMIT - busy.at()));
+  busy.add(seconds);
   if (!value) {
     running.terminate();
     worker = undefined;
@@ -90,6 +108,8 @@ export const workerColors: CodeColors = {
     const key = keyOf(language, code);
     const next = last.then(async () => {
       if (found.has(key)) return found.get(key);
+      // Not kept, so that it is tried again when it comes into view later.
+      if (busy.at() >= BUSY_LIMIT) return undefined;
       const pieces = await find(language, code);
       if (found.size >= KEPT) found.delete(found.keys().next().value!);
       found.set(key, pieces);

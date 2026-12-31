@@ -107,20 +107,22 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place }): J
   );
 }
 
-export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Element; place?: Place }): JSX.Element {
+export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Element; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
   return <>
     <SheetScroll place={props.place}>{props.children}</SheetScroll>
     <If when={props.footer}>
       {(footer) => <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1.5": isLow() }}>
-        {footer()}
+        {/* Beside the button, and not in the content, which may be scrolled away. */}
+        <If when={props.problem}>{(problem) => <Text role="alert" class="min-w-0 flex-1 basis-60 text-sm text-destructive">{problem()}</Text>}</If>
+        <View class="max-w-full flex-row flex-wrap items-center justify-end gap-2">{footer()}</View>
       </View>}
     </If>
   </>;
 }
 
-export function Sheet(props: FrameProps & { /** A button that closes it, unless given. None with `null`, where everything takes effect at once. */ footer?: JSX.Element | null; place?: Place }): JSX.Element {
+export function Sheet(props: FrameProps & { /** A button that closes it, unless given. None with `null`, where everything takes effect at once. */ footer?: JSX.Element | null; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
-    <SheetContent place={props.place} footer={props.footer === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : props.footer}>
+    <SheetContent place={props.place} problem={props.problem} footer={props.footer === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : props.footer}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

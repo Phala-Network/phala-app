@@ -666,6 +666,45 @@ for (const [width, lines] of [[1280, [4]], [250, [2, 2]]]) {
   });
 }
 
+test("what could not be saved is said beside the button, on a low screen too", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Nothing can be saved", { exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await list.getByRole("button", { name: "New project", exact: true }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("The garden");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The project could not be saved." })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("The garden");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await list.getByRole("button", { name: "Options for Launch announcement" }).click();
+  await page.getByRole("menuitem", { name: "Share…" }).click();
+  await page.getByRole("button", { name: "Create link" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The link could not be made." })).toBeInViewport({ ratio: 1 });
+});
+
+test("chats that cannot be read are not said to be none", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Chats cannot be read", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Open sidebar. Your saved chats could not be read." })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog").getByText("Your saved chats could not be read.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Data", exact: true }).click();
+  await expect(settings.getByText("Your saved chats could not be read.")).toHaveCount(2);
+  for (const none of ["No links are active.", "No chats are archived.", "The bin is empty."]) await expect(settings.getByText(none)).toHaveCount(0);
+  // Real ones may be hidden, so the way to them stays.
+  await settings.getByRole("button", { name: "Open: Shared links" }).click();
+  await expect(page.getByRole("dialog", { name: "Shared links" }).getByText("Your links could not be read.")).toBeVisible();
+});
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.

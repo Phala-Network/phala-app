@@ -70,6 +70,9 @@ export function SidebarTop(props: { children?: JSX.Element }) {
   );
 }
 
+/** At the corner of the picture of a button, which is larger for a finger. */
+const DOT = "absolute right-1 top-1 pointer-coarse:right-2.5 pointer-coarse:top-2.5";
+
 export function ChatLayout(props: {
   wide: boolean;
   navigation: ReturnType<typeof createChatNavigation>;
@@ -78,6 +81,8 @@ export function ChatLayout(props: {
   unread: boolean;
   /** Something in the sidebar needs the user, which has to show where it is away. */
   attention?: boolean;
+  /** What went wrong with the chats, which the sidebar says too. */
+  trouble?: string;
   /** Takes what stands above it, which goes with the list where little height is left. */
   list: (top?: () => JSX.Element) => JSX.Element;
   chat: () => JSX.Element;
@@ -101,14 +106,14 @@ export function ChatLayout(props: {
   const content = () => <If when={props.page} else={props.chat()}>{(page) => <>{page().view()}</>}</If>;
   const toggle = () => (
     <View>
-      <IconButton ghost label={t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft} onPress={props.navigation.toggleSidebar} />
-      <If when={away() && props.attention}><AttentionDot class="absolute right-1 top-1" /></If>
+      <IconButton ghost label={away() && props.trouble ? `${t("page.sidebar")}. ${props.trouble}` : t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft} onPress={props.navigation.toggleSidebar} />
+      <If when={away() && (props.attention || props.trouble)}><AttentionDot class={DOT} /></If>
     </View>
   );
   const opener = () => (
     <View>
-      <IconButton ghost label={t(props.attention ? "page.menuAttention" : props.unread ? "page.menuUnread" : "page.menu")} icon={icons.menu} onPress={() => menu.set(true)} />
-      <If when={props.attention} else={<If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>}><AttentionDot class="absolute right-1 top-1" /></If>
+      <IconButton ghost label={props.trouble ? `${t("page.menu")}. ${props.trouble}` : t(props.attention ? "page.menuAttention" : props.unread ? "page.menuUnread" : "page.menu")} icon={icons.menu} onPress={() => menu.set(true)} />
+      <If when={props.attention || props.trouble} else={<If when={props.unread}><UnreadDot class={DOT} /></If>}><AttentionDot class={DOT} /></If>
     </View>
   );
   return (

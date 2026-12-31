@@ -316,7 +316,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().state === "failed" ? t("list.failed") : store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />

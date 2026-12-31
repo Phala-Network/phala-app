@@ -41,6 +41,7 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
   const reading = signal<Reading | undefined>(undefined);
   const problems = signal<readonly string[]>([]);
   const saving = signal(false);
+  const failed = signal(false);
 
   const add = async () => {
     problems.set([]);
@@ -70,16 +71,17 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
   const save = async () => {
     if (!name().trim() || saving() || reading()) return;
     saving.set(true);
+    failed.set(false);
     try {
       props.onSaved(await store.engine.saveProject({ name: name(), instructions: instructions(), files: files() }, project));
       props.onClose();
     } catch {
-      problems.set([t("project.failed")]);
+      failed.set(true);
       saving.set(false);
     }
   };
   return (
-    <Sheet open title={t(project ? "project.edit" : "project.new")} onClose={props.onClose} footer={<>
+    <Sheet open title={t(project ? "project.edit" : "project.new")} onClose={props.onClose} problem={failed() ? t("project.failed") : undefined} footer={<>
       <Button label={t("common.cancel")} onPress={props.onClose} />
       <Button variant="primary" label={t(project ? "common.save" : "project.create")} loading={saving()} disabled={!name().trim() || Boolean(reading())} onPress={() => void save()} />
     </>}>

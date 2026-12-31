@@ -70,7 +70,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
             </View>
           );
         }}
-        empty={<Text class="px-4 py-8 text-center text-sm text-muted-foreground">{query().trim() ? t("search.none") : t("list.empty")}</Text>}
+        empty={<Text class="px-4 py-8 text-center text-sm text-muted-foreground">{t(props.store.history().state === "failed" ? "list.failed" : !listed() ? "list.loading" : query().trim() ? "search.none" : "list.empty")}</Text>}
       />
     </Dialog>
   );

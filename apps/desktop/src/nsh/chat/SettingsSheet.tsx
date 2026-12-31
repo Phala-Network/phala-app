@@ -115,6 +115,8 @@ export function ChatSettings(props: ChatSettingsProps) {
     return dates.length ? { date: dayOf(first), count: dates.filter((date) => date === first).length } : undefined;
   };
   const empty = () => !store.conversations().length;
+  /** That there are none is known only once they were read. */
+  const none = (key: "archive.none" | "bin.none") => store.history().state === "ready" ? t(key) : store.history().state === "failed" ? t("list.failed") : undefined;
   /** A button that opens a list, and has the focus again when the settings come back from it. */
   const opens = (list: SettingsList) => ({
     ref: (button: ViewRef) => { if (props.list === list) requestAnimationFrame(() => button.focus()); },
@@ -216,14 +218,14 @@ export function ChatSettings(props: ChatSettingsProps) {
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
           <If when={store.links.offer()}>
-            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
+            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : store.links.known() && t("share.none")}>
               <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} disabled={store.links.known()?.length === 0} {...opens("links")} />
             </SettingRow>
           </If>
-          <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
+          <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : none("archive.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} {...opens("archive")} />
           </SettingRow>
-          <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
+          <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : none("bin.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} disabled={!store.bin().length} {...opens("bin")} />
           </SettingRow>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>

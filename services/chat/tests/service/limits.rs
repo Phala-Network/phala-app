@@ -9,7 +9,7 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let start_run = async |start: &Value| {
         let answer = device.put_run(Uuid::now_v7(), start).await;
-        (answer.status, answer.json().await["error"]["kind"].clone())
+        (answer.status, answer.kind().await)
     };
     // A temporary reply that would stay in memory.
     let part = json!({ "type": "text", "text": "x".repeat(1024 * 1024) });
@@ -65,15 +65,14 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
     let blob = format!("{other}/blobs/{}", Uuid::now_v7());
     assert_eq!(device.send("PUT", &blob, b"small").await.status, 204);
     assert_eq!(stored_bytes().await, 60 + 2 * 4096);
-    assert_eq!(device.send("DELETE", &blob, b"").await.status, 204);
+    assert_eq!(device.delete(&blob).await.status, 204);
     assert_eq!(stored_bytes().await, 60 + 4096);
-    device.send("DELETE", &other, b"").await;
+    device.delete(&other).await;
     assert_eq!(stored_bytes().await, 0);
 
     // A reply is cut off where its record is full, however it is written.
     let (run, reply, start) = chat.first_run("noisy", "Hello");
-    device.put_run(run, &start).await;
-    device.ended(run).await;
+    device.run(run, &start).await;
     let sealed = chat.stored(&device, reply).await;
     let size = sealed["ciphertext"].as_str().unwrap().len() / 4 * 3;
     assert!((300_000..1024 * 1024).contains(&size), "{size}");
@@ -143,7 +142,7 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
         .map(|other| {
             tokio::spawn(async move {
                 let chat = ChatOnDevice::new(&other);
-                let path = format!("/v1/chats/{}", chat.id);
+                let path = chat.path();
                 // Told to come back, they do, at once.
                 loop {
                     let answer = other.put(&path, &chat.created()).await;
@@ -163,9 +162,7 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
     // Longer than a lease lasts, and than anybody waits for a connection.
     let (chat, his, reply) = begin(&bob, "slow").await;
     while began.elapsed() < Duration::from_secs(6) {
-        let chat = ChatOnDevice::new(&bob);
-        let path = format!("/v1/chats/{}", chat.id);
-        assert_eq!(bob.put(&path, &chat.created()).await.status, 204);
+        ChatOnDevice::made(&bob).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(bob.ended(his).await["state"], "done");
@@ -180,7 +177,7 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
 async fn read_nothing(pool: &PgPool, device: &Device, path: &str) -> Vec<Answer> {
     sqlx::query("update blobs set ciphertext = $2 where vault_id = $1")
         .bind(device.vault)
-        .bind(vec![7; 30 * 1024 * 1024])
+        .bind(vec![7_u8; 30 * 1024 * 1024])
         .execute(pool)
         .await
         .unwrap();
@@ -201,9 +198,8 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
     let (_upstream, _home, owner) = setup(&pool).await;
     let image = vec![7; 10 * 1024 * 1024];
     let store_image = async |device: &Device| {
-        let chat = ChatOnDevice::new(device);
-        let path = format!("/v1/chats/{}", chat.id);
-        assert_eq!(device.put(&path, &chat.created()).await.status, 204);
+        let chat = ChatOnDevice::made(device).await;
+        let path = chat.path();
         let blob = format!("{path}/blobs/{}", Uuid::now_v7());
         assert_eq!(device.send("PUT", &blob, &image).await.status, 204);
         blob
@@ -241,7 +237,7 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
                         only_key.put(&path, &only_key.new_vault(&json!([]))).await
                     } else {
                         let chat = ChatOnDevice::new(&thief);
-                        let path = format!("/v1/chats/{}", chat.id);
+                        let path = chat.path();
                         thief.put(&path, &chat.created()).await
                     };
                     assert!([409, 429, 503].contains(&answer.status));
@@ -342,7 +338,7 @@ async fn what_the_service_does_not_know_is_refused(pool: PgPool) {
     });
     let wrapped = wrap("passkey", b"removal");
     let wrap_path = format!("/v1/keys/1/wraps/{}", wrapped["id"].as_str().unwrap());
-    let chat_path = format!("/v1/chats/{}", chat.id);
+    let chat_path = chat.path();
     let requests = [
         ("PUT", format!("/v1/runs/{run}"), start),
         (
@@ -410,15 +406,11 @@ async fn an_event_without_an_end_is_not_collected(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("flood", "Hello");
-    device.put_run(run, &start).await;
-    let end = device.ended(run).await;
+    let end = device.run(run, &start).await;
     assert_eq!(
         (&end["state"], &end["error"]),
         (&json!("failed"), &json!("service"))
     );
     assert_eq!(chat.read(&device, reply).await["status"], "error");
-    until("the connection closes", || {
-        upstream.calls.lock().unwrap().abandoned == 1
-    })
-    .await;
+    until_stopped(&upstream).await;
 }

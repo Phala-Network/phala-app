@@ -14,9 +14,8 @@ mod search;
 mod shares;
 mod vaults;
 
-use std::io::Write;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use aci_ohttp::OHTTP_GATEWAY_PATH;
@@ -52,6 +51,11 @@ async fn until(what: &str, mut happened: impl FnMut() -> bool) {
     assert!(waited.is_ok(), "this did not happen: {what}");
 }
 
+async fn until_stopped(upstream: &Upstream) {
+    let stopped = || upstream.calls.lock().unwrap().abandoned == 1;
+    until("the call of the model ends", stopped).await;
+}
+
 async fn until_saved(device: &Device, chat: &ChatOnDevice, reply: Uuid, word: &str) {
     let saved = async {
         while !chat.read(device, reply).await.to_string().contains(word) {
@@ -75,8 +79,7 @@ async fn moved_or_edited_ciphertext_fails(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("quick", "Hello");
-    device.put_run(run, &start).await;
-    device.ended(run).await;
+    device.run(run, &start).await;
     let stored = chat.stored(&device, reply).await;
     assert!(chat.open(&stored).is_some());
     let mut elsewhere = stored.clone();
@@ -151,7 +154,7 @@ async fn two_devices_converge(pool: PgPool) {
     let elsewhere = Instance::start(&upstream, &pool).await;
     let phone = laptop.at(elsewhere.address).await;
     let chat = ChatOnDevice::new(&laptop);
-    let chat_path = format!("/v1/chats/{}", chat.id);
+    let chat_path = chat.path();
     let summary = format!("{chat_path}/records/{}", chat.id);
     let write = |revision: i64, title: &str| json!({ "revision": revision, "ciphertext": chat.seal(chat.id, revision, &json!({ "title": title })) });
 
@@ -203,7 +206,7 @@ async fn two_devices_converge(pool: PgPool) {
     let mut padded = b"sealed image".to_vec();
     padded.resize(4096, 0);
     assert_eq!(answer.bytes().await, padded);
-    assert_eq!(laptop.send("DELETE", &chat_path, b"").await.status, 204);
+    assert_eq!(laptop.delete(&chat_path).await.status, 204);
     let after = phone.changes(&format!("after={}", seen["cursor"])).await;
     assert_eq!(after["chats"][0]["deleted"], true);
     assert!(after["chats"][0].get("wrapped_key").is_none());
@@ -260,7 +263,7 @@ async fn start(device: &Device, model: &str) -> (Uuid, u16, Value) {
     let start = json!({ "model": model, "messages": content });
     let answer = device.put_run(run, &start).await;
     let status = answer.status;
-    (run, status, answer.json().await["error"]["kind"].clone())
+    (run, status, answer.kind().await)
 }
 
 /// Whoever has a sign-in key, and nothing else of its user.
@@ -313,7 +316,7 @@ async fn a_recording_comes_back_as_text(pool: PgPool) {
         ("?prompt=x", "audio/webm", b"1", "invalidRequest"),
     ] {
         let refused = device.transcribe(query, media_type, recording).await;
-        assert_eq!(refused.json().await["error"]["kind"], kind);
+        assert_eq!(refused.kind().await, kind);
     }
     let without = |config: &mut Config| config.transcription_model = None;
     let without = Instance::start_with(&upstream, &pool, without).await;
@@ -329,7 +332,7 @@ async fn a_recording_comes_back_as_text(pool: PgPool) {
     let home = Instance::start(&upstream, &pool).await;
     let device = device.at(home.address).await;
     let refused = device.transcribe("", "audio/webm", b"1").await;
-    assert_eq!(refused.json().await["error"]["kind"], "verification");
+    assert_eq!(refused.kind().await, "verification");
     assert_eq!(device.get("/v1/models").await.status, 200);
     assert!(upstream.calls.lock().unwrap().recordings.is_empty());
 }
@@ -411,26 +414,12 @@ async fn a_browser_may_send_sealed_requests_from_our_pages_only(pool: PgPool) {
     }
 }
 
-#[derive(Clone, Default)]
-struct Lines(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Lines {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// Everything any part of the process logs, at the finest level.
-fn logged() -> Lines {
-    static LINES: OnceLock<Lines> = OnceLock::new();
+fn logged() -> Written {
+    static LINES: OnceLock<Written> = OnceLock::new();
     LINES
         .get_or_init(|| {
-            let lines = Lines::default();
+            let lines = Written::default();
             let writer = lines.clone();
             tracing_subscriber::fmt()
                 .with_max_level(tracing::Level::TRACE)
@@ -449,8 +438,7 @@ async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
     device.make_vault().await;
     let chat = ChatOnDevice::new(&device);
     let (run, _, start) = chat.first_run("quick", "a planted question");
-    device.put_run(run, &start).await;
-    device.ended(run).await;
+    device.run(run, &start).await;
     // A temporary chat, and requests that fail.
     let temporary = Uuid::now_v7();
     let mut secret = start.clone();

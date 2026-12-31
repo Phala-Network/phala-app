@@ -187,12 +187,11 @@ async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
         device.try_vault().await;
         let models = device.get("/v1/models").await;
         assert_eq!(models.status, 502, "{case}");
-        assert_eq!(models.json().await["error"]["kind"], "verification");
+        assert_eq!(models.kind().await, "verification");
         let start =
             json!({ "model": "quick", "messages": [{ "role": "user", "content": "Hello" }] });
         let run = Uuid::now_v7();
-        device.put_run(run, &start).await;
-        let ended = device.ended(run).await;
+        let ended = device.run(run, &start).await;
         assert_eq!(ended["error"], "verification", "{case}");
         assert_eq!(upstream.calls.lock().unwrap().heard, 0, "{case}");
     }
@@ -223,8 +222,7 @@ async fn a_receipt_that_names_another_model_proves_nothing(pool: PgPool) {
     let (_, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("strayed", "Hello");
-    device.put_run(run, &start).await;
-    assert_eq!(device.ended(run).await["state"], "done");
+    assert_eq!(device.run(run, &start).await["state"], "done");
     let stored = chat.read(&device, reply).await;
     assert_eq!(text_of(&stored), words(5));
     assert!(stored["responses"][0].get("receipt").is_none());
@@ -266,7 +264,7 @@ async fn a_quote_that_no_hardware_signed_is_refused(pool: PgPool) {
     let instance = Instance::start_with(&upstream, &pool, vendor).await;
     let device = Device::new(instance.address, "redpill", "sk-alice").await;
     let models = device.get("/v1/models").await;
-    assert_eq!(models.json().await["error"]["kind"], "verification");
+    assert_eq!(models.kind().await, "verification");
     assert_eq!(upstream.calls.lock().unwrap().heard, 0);
 }
 

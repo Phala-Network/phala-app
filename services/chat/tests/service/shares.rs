@@ -20,21 +20,10 @@ async fn share(device: &Device, share: Uuid, chat: Uuid, copy: &[u8]) -> (u16, V
     let made = device
         .send("PUT", &path(share, chat, &in_days(7)), copy)
         .await;
-    let status = made.status;
-    let kind = match status {
-        204 => Value::Null,
-        _ => made.json().await["error"]["kind"].clone(),
-    };
-    (status, kind)
-}
-
-async fn a_chat(device: &Device) -> ChatOnDevice {
-    let chat = ChatOnDevice::new(device);
-    let made = device
-        .put(&format!("/v1/chats/{}", chat.id), &chat.created())
-        .await;
-    assert_eq!(made.status, 204);
-    chat
+    match made.status {
+        204 => (204, Value::Null),
+        status => (status, made.kind().await),
+    }
 }
 
 /// Somebody with a link and a browser, and nothing else.
@@ -54,7 +43,7 @@ async fn listed(device: &Device) -> Vec<Value> {
 async fn a_stranger_reads_a_copy_until_its_link_ends(pool: PgPool) {
     let logged = logged();
     let (_, _home, device) = setup(&pool).await;
-    let chat = a_chat(&device).await;
+    let chat = ChatOnDevice::made(&device).await;
     let features = device.get("/v1/features").await.json().await;
     assert_eq!(features["shares"]["page"], SHARE_PAGE);
     let copy = b"a sealed copy".repeat(20_000);
@@ -126,12 +115,12 @@ async fn a_stranger_reads_a_copy_until_its_link_ends(pool: PgPool) {
     // Only the owner ends it, and it counts as stored until then.
     let other = Device::new(&device.instance, "redpill", "sk-bob").await;
     other.make_vault().await;
-    assert_eq!(other.send("DELETE", &end, b"").await.status, 204);
+    assert_eq!(other.delete(&end).await.status, 204);
     assert!(listed(&other).await.is_empty());
     assert_eq!(open(&device.instance, id).await.status(), 200);
     assert_eq!(stored().await, before + copy.len());
     for _ in 0..2 {
-        assert_eq!(device.send("DELETE", &end, b"").await.status, 204);
+        assert_eq!(device.delete(&end).await.status, 204);
     }
     assert_eq!(refusal(id.to_string()).await, unknown);
     assert_eq!(stored().await, before);
@@ -154,7 +143,7 @@ async fn a_stranger_reads_a_copy_until_its_link_ends(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn a_link_ends_for_good_with_the_bin_and_an_erasure(pool: PgPool) {
     let (_, _home, device) = setup(&pool).await;
-    let chat = a_chat(&device).await;
+    let chat = ChatOnDevice::made(&device).await;
     let id = Uuid::new_v4();
     assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
     let bin = format!("/v1/chats/{}/bin", chat.id);
@@ -162,7 +151,7 @@ async fn a_link_ends_for_good_with_the_bin_and_an_erasure(pool: PgPool) {
     assert_eq!(open(&device.instance, id).await.status(), 404);
     let late = share(&device, Uuid::new_v4(), chat.id, b"copy").await;
     assert_eq!(late, (409, json!("binned")));
-    assert_eq!(device.send("DELETE", &bin, b"").await.status, 200);
+    assert_eq!(device.delete(&bin).await.status, 200);
     assert_eq!(open(&device.instance, id).await.status(), 404);
 
     let id = Uuid::new_v4();
@@ -177,9 +166,7 @@ async fn a_link_ends_for_good_with_the_bin_and_an_erasure(pool: PgPool) {
     shell["id"] = json!(message);
     let erasure = json!({ "read_to": read_to, "messages": [shell] });
     let erase = format!("/v1/chats/{}/erase", chat.id);
-    let erased = device
-        .send("POST", &erase, erasure.to_string().as_bytes())
-        .await;
+    let erased = device.post_json(&erase, &erasure).await;
     assert_eq!(erased.status, 204);
     assert_eq!(open(&device.instance, id).await.status(), 404);
     // A copy from before that may hold the message, and is refused.
@@ -196,7 +183,7 @@ async fn an_address_is_used_once(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let stranger = Device::new(&device.instance, "redpill", "sk-bob").await;
     stranger.make_vault().await;
-    let theirs = a_chat(&stranger).await;
+    let theirs = ChatOnDevice::made(&stranger).await;
     let run = async |statement: &'static str| {
         sqlx::query(statement).execute(&pool).await.unwrap();
     };
@@ -216,12 +203,12 @@ async fn an_address_is_used_once(pool: PgPool) {
         done.await.expect("the upkeep removes it");
     };
     for end in ["one", "all", "removed", "expiry", "date", "chat", "vault"] {
-        let chat = a_chat(&device).await;
+        let chat = ChatOnDevice::made(&device).await;
         let id = Uuid::new_v4();
         assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
         assert_eq!(open(&device.instance, id).await.status(), 200);
         let delete = async |path: String| {
-            assert_eq!(device.send("DELETE", &path, b"").await.status, 204);
+            assert_eq!(device.delete(&path).await.status, 204);
         };
         match end {
             "one" => delete(format!("/v1/shares/{id}")).await,
@@ -245,14 +232,14 @@ async fn an_address_is_used_once(pool: PgPool) {
                 assert_eq!(open(&device.instance, id).await.status(), 404);
                 upkeep().await;
             }
-            "chat" => delete(format!("/v1/chats/{}", chat.id)).await,
+            "chat" => delete(chat.path()).await,
             _ => delete("/v1/vault".into()).await,
         }
         assert_eq!(left().await, 0, "{end}");
         let taken = share(&stranger, id, theirs.id, b"another").await;
         assert_eq!(taken, (409, json!("conflict")), "{end}");
         if end != "vault" {
-            let own = a_chat(&device).await;
+            let own = ChatOnDevice::made(&device).await;
             let taken = share(&device, id, own.id, b"copy").await;
             assert_eq!(taken, (409, json!("conflict")), "{end}");
         }
@@ -263,7 +250,7 @@ async fn an_address_is_used_once(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn links_have_limits(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
-    let chat = a_chat(&device).await;
+    let chat = ChatOnDevice::made(&device).await;
     let id = Uuid::new_v4();
     let large = vec![7; 20 * MIB + 1];
     assert_eq!(
@@ -285,7 +272,7 @@ async fn links_have_limits(pool: PgPool) {
     assert_eq!(device.send("PUT", &valid, b"").await.status, 400);
     assert_eq!(device.send("PUT", &valid, &large[1..]).await.status, 204);
     // The id belongs to another link.
-    let taken = share(&device, id, a_chat(&device).await.id, b"copy").await;
+    let taken = share(&device, id, ChatOnDevice::made(&device).await.id, b"copy").await;
     assert_eq!(taken, (409, json!("conflict")));
     let other = device.with_other_vault([3; 32]);
     other.make_vault().await;
@@ -297,7 +284,7 @@ async fn links_have_limits(pool: PgPool) {
         let next = Uuid::new_v4();
         assert_eq!(share(&device, next, chat.id, b"copy").await.0, 204);
         let end = format!("/v1/shares/{next}");
-        assert_eq!(device.send("DELETE", &end, b"").await.status, 204);
+        assert_eq!(device.delete(&end).await.status, 204);
     }
     let next = async || share(&device, Uuid::new_v4(), chat.id, b"copy").await;
     assert_eq!(next().await, (429, json!("rateLimit")));
@@ -334,7 +321,7 @@ async fn links_have_limits(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn readers_never_hold_up_an_owner(pool: PgPool) {
     let (_, _home, device) = setup(&pool).await;
-    let chat = a_chat(&device).await;
+    let chat = ChatOnDevice::made(&device).await;
     let id = Uuid::new_v4();
     assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
     let copy = vec![7; 20 * MIB];
@@ -346,7 +333,7 @@ async fn readers_never_hold_up_an_owner(pool: PgPool) {
     // An owner who waited for readers would be refused at some point.
     let served = async || {
         for _ in 0..5 {
-            a_chat(&device).await;
+            ChatOnDevice::made(&device).await;
         }
         assert_eq!(start(&device, "quick").await.1, 201);
     };

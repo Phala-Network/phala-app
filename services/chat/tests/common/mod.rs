@@ -31,7 +31,7 @@ use chat_service::{
     Config, GatewayRelease, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
     Timing,
 };
-use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use futures_util::io::{AllowStdIo, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
 use hkdf::Hkdf;
 use rcgen::PublicKeyData;
@@ -343,6 +343,15 @@ impl Drop for Watch {
 }
 
 impl Upstream {
+    /// An answer with its receipt.
+    fn proven(&self, model: &str, sent: &Bytes, answer: &Value) -> Response {
+        let id = Uuid::new_v4().to_string();
+        let answer = answer.to_string();
+        let hashes = (Sha256::digest(sent), Sha256::digest(&answer));
+        self.issue_receipt(id.clone(), model, hashes.0, hashes.1);
+        ([("x-receipt-id", id)], answer).into_response()
+    }
+
     /// Of `strayed` it says that another model answered.
     fn issue_receipt(
         &self,
@@ -401,15 +410,7 @@ async fn transcriptions(
     assert!(fields.is_empty(), "the file comes last");
     let answer =
         json!({ "text": "A planted sentence.", "usage": { "type": "duration", "seconds": 3 } });
-    let answer = answer.to_string();
-    let id = Uuid::new_v4().to_string();
-    upstream.issue_receipt(
-        id.clone(),
-        &model,
-        Sha256::digest(&body),
-        Sha256::digest(&answer),
-    );
-    ([("x-receipt-id", id)], answer).into_response()
+    upstream.proven(&model, &body, &answer)
 }
 
 /// The call of a model that wants to search for the last message of the user, in
@@ -494,14 +495,10 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
     let model = request["model"].as_str().unwrap().to_owned();
     if request["stream"] != true {
         let answer = json!({ "choices": [{ "message": { "content": "\nA planted title\n" } }] });
-        let answer = answer.to_string();
         if model == "untitled" {
-            return answer.into_response();
+            return Json(answer).into_response();
         }
-        let id = Uuid::new_v4().to_string();
-        let hashes = (Sha256::digest(&body), Sha256::digest(&answer));
-        upstream.issue_receipt(id.clone(), &model, hashes.0, hashes.1);
-        return ([("x-receipt-id", id)], answer).into_response();
+        return upstream.proven(&model, &body, &answer);
     }
     upstream.calls.lock().unwrap().replies.push(request.clone());
     if model == "poor" {
@@ -734,6 +731,11 @@ impl Answer {
         serde_json::from_slice(&self.bytes().await).unwrap()
     }
 
+    /// The kind of a refusal.
+    pub async fn kind(self) -> Value {
+        self.json().await["error"]["kind"].take()
+    }
+
     /// The next piece of content; none at its end.
     async fn piece(&mut self) -> io::Result<Option<Vec<u8>>> {
         let length = varint(&mut self.body).await?;
@@ -851,7 +853,7 @@ impl Device {
         path: &str,
         body: &[u8],
         date: SystemTime,
-    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+    ) -> (Vec<u8>, Sealed) {
         self.seal_message(&self.message(method, path, body, date))
             .await
     }
@@ -893,10 +895,7 @@ impl Device {
         Self::open(self.post(sealed).await, &request).await
     }
 
-    pub async fn seal_message(
-        &self,
-        message: &bhttp::Message,
-    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+    pub async fn seal_message(&self, message: &bhttp::Message) -> (Vec<u8>, Sealed) {
         let mut plain = Vec::new();
         message
             .write_bhttp(bhttp::Mode::KnownLength, &mut plain)
@@ -904,14 +903,11 @@ impl Device {
         self.seal_plain(&plain).await
     }
 
-    pub async fn seal_plain(
-        &self,
-        plain: &[u8],
-    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+    pub async fn seal_plain(&self, plain: &[u8]) -> (Vec<u8>, Sealed) {
         let written = Written::default();
         let mut request = ohttp::ClientRequest::from_encoded_config(&self.config)
             .unwrap()
-            .encapsulate_stream(written.clone())
+            .encapsulate_stream(AllowStdIo::new(written.clone()))
             .unwrap();
         request.write_all(plain).await.unwrap();
         request.close().await.unwrap();
@@ -930,10 +926,7 @@ impl Device {
             .unwrap()
     }
 
-    pub async fn open(
-        response: reqwest::Response,
-        request: &ohttp::stream::ClientRequest<Written>,
-    ) -> Answer {
+    pub async fn open(response: reqwest::Response, request: &Sealed) -> Answer {
         assert_eq!(response.status(), 200);
         let bytes = response
             .bytes_stream()
@@ -980,6 +973,20 @@ impl Device {
 
     pub async fn put(&self, path: &str, body: &Value) -> Answer {
         self.send("PUT", path, body.to_string().as_bytes()).await
+    }
+
+    pub async fn post_json(&self, path: &str, body: &Value) -> Answer {
+        self.send("POST", path, body.to_string().as_bytes()).await
+    }
+
+    pub async fn delete(&self, path: &str) -> Answer {
+        self.send("DELETE", path, b"").await
+    }
+
+    /// Starts a run and waits until it is over.
+    pub async fn run(&self, run: Uuid, start: &Value) -> Value {
+        self.put_run(run, start).await;
+        self.ended(run).await
     }
 
     /// Starts a run, or asks for one that was started.
@@ -1072,34 +1079,23 @@ impl Device {
     }
 }
 
-/// Collects what is sealed.
+/// Collects what is written.
 #[derive(Clone, Default)]
-pub struct Written(Arc<Mutex<Vec<u8>>>);
+pub struct Written(pub Arc<Mutex<Vec<u8>>>);
 
-impl futures_util::io::AsyncWrite for Written {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-        bytes: &[u8],
-    ) -> std::task::Poll<io::Result<usize>> {
+impl io::Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
-        std::task::Poll::Ready(Ok(bytes.len()))
+        Ok(bytes.len())
     }
 
-    fn poll_flush(
-        self: Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-
-    fn poll_close(
-        self: Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
+
+/// Opens the answer to one request.
+type Sealed = ohttp::stream::ClientRequest<AllowStdIo<Written>>;
 
 fn gateway_url(instance: &str) -> String {
     format!("{instance}/.well-known/ohttp-gateway")
@@ -1131,6 +1127,18 @@ impl ChatOnDevice {
             id: Uuid::now_v7(),
             key,
         }
+    }
+
+    /// Makes the chat without a run.
+    pub async fn made(device: &Device) -> Self {
+        let chat = Self::new(device);
+        let made = device.put(&chat.path(), &chat.created()).await;
+        assert_eq!(made.status, 204);
+        chat
+    }
+
+    pub fn path(&self) -> String {
+        format!("/v1/chats/{}", self.id)
     }
 
     pub fn created(&self) -> Value {

@@ -339,6 +339,7 @@
   "memory.open": "打开列表",
   "memory.tooMuch": "最多 %{count} 行，每行最多 %{length} 个字符。",
   "settings.general": "通用",
+  "settings.messages": "消息",
   "settings.theme": "主题",
   "settings.system": "跟随系统",
   "settings.light": "浅色",

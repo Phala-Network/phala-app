@@ -44,7 +44,7 @@ export interface ChatSettingsProps {
   appearance: AppearanceSetting;
   /** The key to the chats, where the service keeps them. */
   vault?: VaultStore;
-  /** The app around the chat has the settings for its language and look. */
+  /** The app around the chat has general settings of its own, with the language and the look. */
   inApp?: boolean;
   onOpen: (part: SettingsPart) => void;
   onSignOut: () => void;
@@ -117,7 +117,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} {...opens("memory")} />
         </SettingRow>
       </Section>
-      <Section title={t("settings.general")}>
+      <Section title={t(props.inApp ? "settings.messages" : "settings.general")}>
         <If when={!props.inApp}>
           <SettingRow title={t("settings.language")}>
             <View class="max-w-48 items-end">

@@ -77,8 +77,8 @@ export function ValueRow(props: { title: string; description?: string; value?: s
   </View>;
 }
 
-/** A row that opens a dialog or a link (`SettingsLink`); an `action` row works in place, without a chevron. */
-export function Link(props: { title: string; description?: string; mark?: ImageAsset; external?: boolean; action?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
+/** A row that opens a dialog or a link (`SettingsLink`). */
+export function Link(props: { title: string; description?: string; mark?: ImageAsset; external?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
   // The rule is as wide as the page; what answers a press reaches a little over it at both sides.
   return <View class="border-b border-border last:border-b-0"><PressTarget
     role={props.external ? "link" : undefined}
@@ -92,7 +92,7 @@ export function Link(props: { title: string; description?: string; mark?: ImageA
       <Text class="text-sm font-medium text-card-foreground">{props.title}</Text>
       <If when={Boolean(props.description)}><Text class="text-sm text-muted-foreground">{props.description ?? ""}</Text></If>
     </View>
-    <If when={!props.action}><Icon source={props.external ? icons.externalLink : icons.chevronRight} muted /></If>
+    <Icon source={props.external ? icons.externalLink : icons.chevronRight} muted />
   </PressTarget></View>;
 }
 

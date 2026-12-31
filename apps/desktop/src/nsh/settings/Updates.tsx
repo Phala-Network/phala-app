@@ -139,8 +139,12 @@ export function Advanced(props: { bare?: boolean }): JSX.Element {
         </If>
       </Row>}
     </If>
-    <Link action title={ops.busy() ? t("updates.exporting") : t("updates.export")} disabled={ops.busy() || resettingSettings()} onPress={() => void ops.run(() => api.saveDiagnosticsExport())} />
-    <Link action title={resettingSettings() ? t("updates.resetting") : t("updates.reset")} disabled={locked() || ops.busy()} onPress={() => void confirmReset()} />
+    <Row title={t("updates.export")}>
+      <Button label={t("updates.exportButton")} accessibilityLabel={ops.busy() ? t("updates.exporting") : t("updates.export")} loading={ops.busy()} disabled={ops.busy() || resettingSettings()} onPress={() => void ops.run(() => api.saveDiagnosticsExport())} />
+    </Row>
+    <Row title={t("updates.reset")}>
+      <Button label={t("updates.resetButton")} accessibilityLabel={resettingSettings() ? t("updates.resetting") : t("updates.reset")} loading={resettingSettings()} disabled={locked() || ops.busy()} onPress={() => void confirmReset()} />
+    </Row>
   </List>;
   return <View classList={{ "mt-6": !props.bare }}>
     <If when={!props.bare} else={list()}>

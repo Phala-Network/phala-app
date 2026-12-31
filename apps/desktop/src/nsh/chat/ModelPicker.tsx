@@ -7,12 +7,15 @@ import type { ChatStore } from "./store";
 
 /** The list and the details beside it, with the margins. */
 const WIDE = 720;
+/** The least height the list is of use in: the search, a few models and how long they think. */
+const LEAST = 300;
 
-export function ModelPicker(props: { store: ChatStore; /** The message box around it. The list opens above it, so that the text stays in view. */ box?: ViewRef }) {
+export function ModelPicker(props: { store: ChatStore; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef }) {
   const { store } = props;
   const open = signal(false);
-  /** The height above the message box. */
+  /** The height beside the message box. */
   const room = signal<number | undefined>(undefined);
+  const inSheet = signal(isPhone);
   const label = () => store.models().length ? modelName(store.models(), store.model()) : t(store.channel().state === "verifying" ? "models.loading" : "models.none");
   /** Said only when it is not the usual one. */
   const thinking = () => {
@@ -20,7 +23,15 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
     return level && t(level.name === "thinking.off" ? "thinking.none" : level.name === "thinking.on" ? "thinking.title" : level.name);
   };
   const narrow = () => windowSize().width < 480;
-  const show = (next: boolean) => open.set(next && store.models().length > 0);
+  /** Beside the box, on the side with more room. A sheet where neither has enough, and in a narrow window, as in the phone app: the keyboard would cover a list below the box of a new chat. */
+  const show = async (next: boolean) => {
+    if (!next || !store.models().length) { open.set(false); return; }
+    const at = isPhone || narrow() ? undefined : await props.box?.measure();
+    const above = at?.pagePosition.y ?? 0;
+    const below = at ? windowSize().height - above - at.bounds.size.height : 0;
+    inSheet.set(Math.max(above, below) < LEAST);
+    open.set(true);
+  };
   const button = (onPress?: () => void) => (
     <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
       class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
@@ -34,14 +45,12 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
     </View>
   );
   const list = (beside: boolean) => <ModelList store={store} beside={beside} foot={<Thinking store={store} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
-  if (isPhone) return <>
-    {button(() => show(true))}
-    <If when={open()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>
-  </>;
-  return (
+  const sheet = <If when={open() && inSheet()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>;
+  if (isPhone) return <>{button(() => void show(true))}{sheet}</>;
+  return <>
     <Popover
-      open={open()}
-      onOpenChange={({ open: next }) => show(next)}
+      open={open() && !inSheet()}
+      onOpenChange={({ open: next }) => void show(next)}
       anchor={props.box} placement="top" align="end" offset={6} margin={8}
       onPosition={({ available }) => room.set(available.height)}
       popupStyle={{ maxHeight: room() }}
@@ -50,7 +59,8 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
     >
       {list(windowSize().width >= WIDE)}
     </Popover>
-  );
+    {sheet}
+  </>;
 }
 
 /** How long the chosen model thinks. */
@@ -112,7 +122,7 @@ export function ModelList(props: {
       <Command
         ref={(list) => { if (byId(current())) list.highlight(current()); }}
         class="min-h-0 shrink"
-        autoFocus={!isPhone}
+        autoFocus={!isPhone && windowSize().width >= 480}
         items={listed().map(({ model, group, note }) => ({
           id: model.id, label: [model.name, note && t(note)].filter(Boolean).join(", "),
           keywords: [model.id, model.maker ?? "", model.description ?? ""], group: t(`models.group.${group}`), checked: model.id === current(),

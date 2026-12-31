@@ -26,36 +26,29 @@ impl DesktopRuntime {
             .map_err(|_| "Account sign-in is no longer active.".into())
     }
 
-    /// Takes the sign-in out of the slot. Its caller has to end the key that was made for it.
-    pub(super) async fn give_up(
-        &self,
-        slot: &mut Option<PendingLogin>,
-    ) -> Result<Option<PendingLogin>, Error> {
-        let Some(pending) = slot.as_mut() else {
-            return Ok(None);
-        };
-        let key = self.load_profile_key(pending.profile_id())?;
-        pending.protect_saved_key(key.as_deref()).await;
-        pending.cancel().await?;
-        Ok(slot.take())
-    }
-
+    /// Gives up the sign-in in progress, and ends the key that was made for it.
     async fn cancel_pending(
         self: &Arc<Self>,
         slot: &mut Option<PendingLogin>,
     ) -> Result<(), Error> {
-        let Some(pending) = self.give_up(slot).await? else {
+        let Some(pending) = slot.as_mut() else {
             return Ok(());
         };
-        let runtime = self.clone();
-        // Its key may still be on the way. Nobody waits for that.
-        tokio::spawn(async move {
-            if let Some((provider, key)) = pending.unused_key().await {
-                if runtime.end_key(provider, &key).await.is_err() {
-                    tracing::warn!("The key of a cancelled sign-in could not be ended");
+        let key = self.load_profile_key(pending.profile_id())?;
+        pending.protect_saved_key(key.as_deref()).await;
+        pending.cancel().await?;
+        if let Some(pending) = slot.take() {
+            let runtime = self.clone();
+            // The key may still be on its way. Nobody waits for that.
+            tokio::spawn(async move {
+                let phala = pending.phala.clone();
+                if let Some((provider, key)) = pending.unused_key().await {
+                    if runtime.end_key(provider, &key, &phala).await.is_err() {
+                        tracing::warn!("The key of a cancelled sign-in could not be ended");
+                    }
                 }
-            }
-        });
+            });
+        }
         Ok(())
     }
 
@@ -234,13 +227,18 @@ impl DesktopRuntime {
     }
 
     /// Ends a key at its provider, unless a profile uses it.
-    pub async fn end_key(&self, provider: ServiceProvider, key: &str) -> Result<(), Error> {
+    pub async fn end_key(
+        &self,
+        provider: ServiceProvider,
+        key: &str,
+        phala: &str,
+    ) -> Result<(), Error> {
         let snapshot = self.settings.cleanup_snapshot()?;
         let snapshot = snapshot.ok_or("The profiles cannot be read now.")?;
         if snapshot.holds_key(key) {
             return Ok(());
         }
-        crate::account_login::end_key(provider, key).await
+        crate::account_login::end_key(provider, key, phala).await
     }
 
     pub async fn account_details(&self, profile_id: String) -> Result<AccountLoginDetails, Error> {

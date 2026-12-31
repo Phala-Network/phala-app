@@ -958,7 +958,8 @@ async fn a_key_has_ended_only_when_the_provider_says_so() {
 }
 
 /// A sign-in at a Phala that answers with `app`.
-fn phala_login(base: String) -> PendingLogin {
+pub(crate) fn phala_login(base: String) -> PendingLogin {
+    let phala = base.clone();
     let making = Making::default();
     let seen = making.clone();
     let worker = tokio::spawn(async move {
@@ -979,6 +980,7 @@ fn phala_login(base: String) -> PendingLogin {
     };
     PendingLogin {
         making,
+        phala,
         ..PendingLogin::new(presentation, profile, worker)
     }
 }

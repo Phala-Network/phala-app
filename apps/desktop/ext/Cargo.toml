@@ -1,0 +1,5 @@
+# One lock file for the hosts that the phone app shares. `pap-host` and `pdf-reader`
+# are workspaces of their own.
+[workspace]
+members = ["chat-host", "phone-host"]
+resolver = "2"

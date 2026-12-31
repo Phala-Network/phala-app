@@ -6,8 +6,6 @@ license = "Apache-2.0"
 edition = "2021"
 publish = false
 
-[workspace]
-
 [features]
 # The test helpers, and trust in the mock service's test hardware. No release build compiles it.
 mock-service = ["account-login/test-support", "chat-host/test-root"]

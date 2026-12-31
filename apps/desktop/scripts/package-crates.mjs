@@ -1,8 +1,9 @@
+// Packages are built from the crates of a lock file in the repository, which RustSec audits.
+//   node scripts/package-crates.mjs <app> <lock file>   checks an app after `nsh package`
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-const audited = path.resolve(import.meta.dirname, "../packaging/nsh/Cargo.lock");
-const generated = (project) => path.join(project, ".nsh/rust-describe/Cargo.lock");
+const generated = (app) => path.join(app, ".nsh/rust-describe/Cargo.lock");
 
 /** The crates from a registry or Git in a lock file, each with its version and checksum. */
 const fetched = (lock) => lock.replaceAll("\r", "").split("[[package]]\n")
@@ -15,12 +16,14 @@ export function unauditedCrates(audited, built) {
 }
 
 /** NSH generates a Cargo workspace and leaves a lock file alone that is already there. */
-export async function useAuditedCrates(project) {
-  await mkdir(path.dirname(generated(project)), { recursive: true });
-  await copyFile(audited, generated(project));
+export async function useAuditedCrates(app, lock) {
+  await mkdir(path.dirname(generated(app)), { recursive: true });
+  await copyFile(lock, generated(app));
 }
 
-export async function checkAuditedCrates(project) {
-  const other = unauditedCrates(await readFile(audited, "utf8"), await readFile(generated(project), "utf8"));
-  if (other.length) throw new Error(`Built with crates that packaging/nsh/Cargo.lock does not have:\n${other.join("\n")}`);
+export async function checkAuditedCrates(app, lock) {
+  const other = unauditedCrates(await readFile(lock, "utf8"), await readFile(generated(app), "utf8"));
+  if (other.length) throw new Error(`Built with crates that ${lock} does not have:\n${other.join("\n")}`);
 }
+
+if (import.meta.main) await checkAuditedCrates(process.argv[2], process.argv[3]);

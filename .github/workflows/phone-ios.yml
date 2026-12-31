@@ -14,10 +14,12 @@ on:
       - apps/desktop/chat-recorder/**
       - apps/desktop/chat-records/**
       - apps/desktop/hardware-check/**
+      - apps/desktop/ext/Cargo.*
       - apps/desktop/ext/chat-host/**
       - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**
       - apps/desktop/phone/**
+      - apps/desktop/scripts/package-crates.mjs
       - apps/desktop/scripts/stage-*.mjs
       - apps/desktop/src/nsh/chat/**
       - services/chat/fixtures/sealed.json
@@ -75,11 +77,12 @@ jobs:
           rustup target add aarch64-apple-ios-sim
           npm ci --ignore-scripts
           (cd ext/phone-host && cargo build --locked --example mock-service --features mock-service)
-          cp ext/phone-host/target/debug/examples/mock-service "$RUNNER_TEMP/"
+          cp ext/target/debug/examples/mock-service "$RUNNER_TEMP/"
           node scripts/stage-phone.mjs
           phone/share/build.sh .nsh/phone
           nsh package .nsh/phone --target ios-simulator --out "$RUNNER_TEMP/chat"
           (cd .nsh/probe && nsh package . --target ios-simulator --out "$RUNNER_TEMP/probe")
+          for app in phone probe; do node scripts/package-crates.mjs ".nsh/$app" phone/Cargo.lock; done
           tar -czf "$RUNNER_TEMP/apps.tar.gz" -C "$RUNNER_TEMP" chat probe mock-service
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !steps.built.outputs.found }}

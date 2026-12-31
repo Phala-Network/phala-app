@@ -5,7 +5,7 @@ import { Icon, type IconSource } from "../ui";
 export function StartPage(props: { corner?: JSX.Element; children?: JSX.Element }) {
   return (
     <View class="flex-1 bg-background pt-[env(safe-area-inset-top)]" style={{ paddingBottom: keyboardFrame().height }}>
-      <Scroll class="min-h-0 flex-1" contentClass="min-h-full">
+      <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled" contentClass="min-h-full">
         <View class="h-12 flex-row items-center justify-end px-2">{props.corner}</View>
         <View class="w-full max-w-sm grow items-center justify-center gap-6 self-center px-4 pb-16 pt-4">{props.children}</View>
       </Scroll>

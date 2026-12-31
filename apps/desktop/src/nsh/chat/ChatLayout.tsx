@@ -135,7 +135,7 @@ export function ChatLayout(props: {
         <NavStack state={stack} class="min-h-0 flex-1">
           {(route) => route === "settings" ? (
             <NavPage title={t("common.settings")} headerClass={HEADER} onDismiss={props.onSettingsClose} class="flex-1 bg-background">
-              <Scroll class="flex-1"><View class="px-4 pt-4" style={{ paddingBottom: insets().bottom + 16 }}>{props.settings()}</View></Scroll>
+              <Scroll class="flex-1" keyboardShouldPersistTaps="handled"><View class="px-4 pt-4" style={{ paddingBottom: insets().bottom + 16 }}>{props.settings()}</View></Scroll>
             </NavPage>
           ) : (
             <NavPage title={title()} headerClass={HEADER} headerLeft={<View class={HEADER_ITEM}>{opener()}</View>} headerRight={<View class={HEADER_ITEM}>{trailing()}</View>}

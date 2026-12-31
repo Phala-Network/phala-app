@@ -57,7 +57,7 @@ export function Panes<Name extends string>(props: {
         </Scroll>
       </If>
       <If when={shown()} else={
-        <Scroll class="min-h-0 flex-1">
+        <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled">
           <View role="group" accessibilityLabel={props.label} class="px-2 py-2">
             <Each of={props.panes} key={({ name }) => name}>
               {(pane) => (

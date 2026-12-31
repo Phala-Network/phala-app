@@ -158,6 +158,30 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("a reply whose check has failed says so also while it goes on", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Reply cut off", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Encrypted. About this reply's encryption" })).toBeVisible({ timeout: 20_000 });
+  // The demo has no reply that is both cut off and not verified, so its record is changed.
+  const changed = await page.evaluate(() => {
+    const keys = Object.keys(localStorage).filter((key) => localStorage[key].includes('"truncated":true') && localStorage[key].includes('"verification":{"state":"verified"'));
+    for (const key of keys) localStorage[key] = localStorage[key].replace('"verification":{"state":"verified"', '"verification":{"state":"failed"');
+    return keys.length;
+  });
+  expect(changed).toBe(1);
+  await page.reload();
+  const mark = page.getByRole("button", { name: "Not verified. About this reply's encryption" });
+  await expect(mark).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  const stop = page.getByRole("button", { name: "Stop the reply" });
+  await expect(stop).toBeVisible();
+  // Looked at once, as waiting would also find the mark of the ended reply.
+  expect([await mark.isVisible(), await page.getByRole("button", { name: "Copy reply" }).count(), await stop.isVisible()]).toEqual([true, 0, true]);
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await expect(mark).toBeVisible();
+});
+
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

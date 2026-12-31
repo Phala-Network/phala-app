@@ -285,8 +285,13 @@ export function Reply(props: {
     : props.message.status === "interrupted" ? props.temporary
       ? t("message.temporaryLost")
       : t("message.interrupted") : undefined;
+  /** What the check has found. While the reply is written there is only a failure to tell, of the part it goes on from. */
+  const proof = () => {
+    const found = proofOf(props.message);
+    return streaming() && found?.state !== "failed" ? undefined : found;
+  };
   /** The reply whose check has yet to end. */
-  const unchecked = computed(() => !streaming() && proofOf(props.message)?.state === "verifying" ? props.message.id : undefined);
+  const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
   /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
   const slow = signal(false);
   effect(() => {
@@ -338,20 +343,22 @@ export function Reply(props: {
           </View>
         )}
       </If>
-      <If when={!streaming()}>
+      <If when={!streaming() || proof()}>
         <View class="-ml-2 flex-row flex-wrap items-center">
-          <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
-          <If when={text()}>
-            <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
-              onPress={() => void copyReply(props.message)} />
+          <If when={!streaming()}>
+            <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
+            <If when={text()}>
+              <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
+                onPress={() => void copyReply(props.message)} />
+            </If>
+            <If when={reading() || (text() && props.aloud.available(props.message))}>
+              <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+                onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
+            </If>
+            <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
+            <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
           </If>
-          <If when={reading() || (text() && props.aloud.available(props.message))}>
-            <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
-              onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
-          </If>
-          <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
-          <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
-          <If when={proofOf(props.message)}>
+          <If when={proof()}>
             {(verification) => (
               <View classList={{ invisible: verification().state === "verifying" && !slow() }}>
                 <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />

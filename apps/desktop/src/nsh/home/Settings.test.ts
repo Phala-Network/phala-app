@@ -48,7 +48,7 @@ test("on a Mac the settings are a window beside the open chat, and what changes 
 test("a dialog of the settings shows in their window once, and goes with it", async () => {
   const app = await start("macos");
   // Buttons have the system's menus, too.
-  await app.press("label:Account: Alex Chen");
+  await app.press("label:/^Account: /");
   await app.chooseMenuItem("Settings");
   await inSettings(app);
   await app.press("text:Connections");
@@ -113,7 +113,7 @@ test("on Windows they are a page of the only window", async () => {
 
 test("a notice shows once, in the window in use, and stays when that one closes", async () => {
   const app = await start("macos");
-  await app.press("label:Account: Alex Chen");
+  await app.press("label:/^Account: /");
   await app.chooseMenuItem("Settings");
   await inSettings(app);
   await app.press("text:Chat");

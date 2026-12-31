@@ -139,6 +139,25 @@ test("the keyboard keeps its place when a chat leaves the list", async ({ page }
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
+for (const width of [390, 1280]) {
+  test(`a reply tells whether it is proven once it has ended, beside what can be done with it, at a width of ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    const mark = page.getByRole("button", { name: /About this reply/ });
+    const copy = page.getByRole("button", { name: "Copy reply" });
+    await ask(page);
+    await expect(page.getByRole("heading", { name: /^Reply by/ })).toBeVisible();
+    await expect(mark).toHaveCount(0);
+    await expect(copy).toBeVisible({ timeout: 20_000 });
+    // It has its place from the start, so nothing moves when it shows.
+    const before = await copy.boundingBox();
+    await expect(mark).toHaveAccessibleName("Encrypted. About this reply's encryption");
+    const [after, place] = [await copy.boundingBox(), await mark.boundingBox()];
+    expect(after).toEqual(before);
+    expect([place.x > after.x, Math.round(place.y + place.height / 2), place.x + place.width < width]).toEqual([true, Math.round(after.y + after.height / 2), true]);
+  });
+}
+
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

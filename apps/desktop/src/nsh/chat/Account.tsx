@@ -4,7 +4,7 @@ import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
 import { type Account, type AccountProvider, type AccountStore, payerOf } from "./account-store";
-import { whatIsLeft } from "./account-usage";
+import { planOrPlace, whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
 import { PayerSheet } from "./Payers";
 import { StartPage } from "./StartPage";
@@ -64,11 +64,11 @@ export function SignInSheet(props: { account: AccountStore; title: string; descr
   );
 }
 
-export function AccountAvatar(props: { account: Account }) {
+export function AccountAvatar(props: { account: Account; small?: boolean }) {
   // Grows with the initials.
-  const size = () => 32 * Math.min(2, fontScale());
+  const size = () => (props.small ? 24 : 32) * Math.min(2, fontScale());
   return <Avatar name={props.account.name} accessibilityLabel="" class="shrink-0 rounded-full" style={{ width: size(), height: size() }}
-    fallbackClass="items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground" />;
+    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent-active pt-0.5 text-[10px] leading-4" : "bg-muted text-xs"}`} />;
 }
 
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
@@ -76,6 +76,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
   const switching = signal(false);
   const paying = signal(false);
   const payer = () => payerOf(props.account);
+  const paidBy = () => planOrPlace(payer());
   const around = Around();
   const sections = () => [
     { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
@@ -92,15 +93,15 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
     ] },
   ];
   return (
-    <View class="border-t border-border p-2">
-      <ActionMenu placement="top" label={t("account.label", { name: props.account.name })} sections={sections()}
-        class="min-h-12 w-full flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-        <AccountAvatar account={props.account} />
-        <View class="min-w-0 flex-1">
-          <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>
-          <Text class="truncate text-xs text-muted-foreground">{payer().workspace}</Text>
+    <View class="border-t border-border px-2 py-1">
+      <ActionMenu placement="top" label={t("account.label", { name: [props.account.name, ...new Set([paidBy(), payer().workspace])].filter(Boolean).join(", ") })} sections={sections()}
+        class="min-h-(--height-nav) pointer-coarse:min-h-(--touch) w-full flex-row items-center gap-1.5 rounded-(--radius-nav) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        <AccountAvatar small account={props.account} />
+        <View class="min-w-0 shrink flex-row items-center gap-1">
+          <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{props.account.name}</Text>
+          <If when={paidBy()}>{(name) => <Text class="max-w-[60%] shrink-0 truncate text-sm text-muted-foreground">{props.account.name ? `· ${name()}` : name()}</Text>}</If>
         </View>
-        <Icon source={icons.chevronsUpDown} muted />
+        <Icon source={icons.chevronDown} size={12} muted />
       </ActionMenu>
       <If when={paying()}><PayerSheet store={store} account={props.account} onClose={() => paying.set(false)} /></If>
       <If when={switching()}><SignInSheet account={store} title={t("account.switch")} description={t("account.switchAbout")} onClose={() => switching.set(false)} /></If>

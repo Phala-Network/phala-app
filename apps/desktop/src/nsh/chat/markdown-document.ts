@@ -9,8 +9,8 @@ const CELL = 2;
 /** The most of the others that a letter can add. */
 const LETTER = 5;
 /** What a name in brackets, or an image by such a name, takes on top once a later line says where it leads. */
-const NAMED = 4;
-const NAMED_IMAGE = 15;
+const NAMED = 5;
+const NAMED_IMAGE = 16;
 /** This much takes about a second on a desktop. */
 const MOST_TO_DRAW = 12_000;
 const MOST_LISTS_WITHIN = 100;

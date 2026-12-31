@@ -217,7 +217,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           </SettingRow>
           <If when={store.links.offer()}>
             <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
-              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} {...opens("links")} />
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} disabled={store.links.known()?.length === 0} {...opens("links")} />
             </SettingRow>
           </If>
           <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>

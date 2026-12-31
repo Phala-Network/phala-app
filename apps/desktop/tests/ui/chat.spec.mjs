@@ -629,6 +629,27 @@ test("a notice shows once, in the sheet on top, when the settings open over the 
   expect(await page.evaluate(() => window.most)).toBe(1);
 });
 
+test("shared links offer to end them all only while there are some", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const data = async () => { await page.keyboard.press("Control+,"); await page.getByRole("tab", { name: "Data", exact: true }).click(); };
+  await data();
+  await expect(page.getByRole("button", { name: "Open: Shared links" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Share…" }).click();
+  await page.getByRole("button", { name: "Create link" }).click();
+  await page.getByRole("button", { name: "Shared links", exact: true }).click();
+  const links = page.getByRole("dialog", { name: "Shared links" });
+  await links.getByRole("button", { name: "Turn off all links" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Turn off all links" }).click();
+  await expect(links.getByText("No links are active.")).toBeVisible();
+  await expect(links.getByRole("button", { name: "Turn off all links" })).toHaveCount(0);
+  // The keys still reach the sheet, though the button that had the focus is gone.
+  await page.keyboard.press("Escape");
+  await expect(links).toHaveCount(0);
+});
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.

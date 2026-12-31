@@ -53,8 +53,8 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
 
   let command: CommandRef | undefined;
   let highlighted: string | undefined;
-  /** The chat that was the first when the rows were last shown. */
-  let first: string | undefined;
+  /** The highlight was on the first row when it last moved. */
+  let onFirst = false;
   /** The chats whose rows are drawn, in and near the view. */
   const drawn = new Set<string>();
   /** Changes with the rows, and not with every word of a reply being written. */
@@ -66,8 +66,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
       const there = results().filter(({ conversation }) => drawn.has(conversation.id));
       const same = there.find(({ conversation }) => conversation.id === highlighted);
       // Whoever has not left the first row is still on it when another chat gets there.
-      const row = (same && highlighted === first ? results()[0] : same) ?? there[Math.floor(there.length / 2)] ?? results()[0];
-      first = results()[0]?.conversation.id;
+      const row = (same && onFirst ? results()[0] : same) ?? there[Math.floor(there.length / 2)] ?? results()[0];
       if (row) command?.highlight(rowId(row));
     }));
   });
@@ -87,7 +86,10 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         accessibilityLabel={t("list.chats")}
         searchAccessibilityLabel={t("list.search")}
         onCancel={props.onClose}
-        onHighlightChange={({ highlighted: id }) => { highlighted = id?.split(" ")[0]; }}
+        onHighlightChange={({ highlighted: id }) => {
+          highlighted = id?.split(" ")[0];
+          onFirst = highlighted === results()[0]?.conversation.id;
+        }}
         onSelect={({ id }) => {
           const result = results().find((current) => rowId(current) === id);
           if (!result) return;

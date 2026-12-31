@@ -884,23 +884,22 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
 });
 
-test("whoever has not moved in the search is on the first chat found, also when another tab puts a new one there", async ({ page, context }) => {
-  const other = await context.newPage();
-  await route(other);
+test("whoever has not moved in the search is on the first chat found, also when one found later comes before it", async ({ page }) => {
   await open(page);
-  await open(other);
+  // One has this in its title. The one above it has it in its text, which is read a moment after the search opens.
+  await page.evaluate(() => new MutationObserver((_, observer) => {
+    const field = document.querySelector('[placeholder="Search titles and messages"]');
+    if (!field) return;
+    observer.disconnect();
+    field.focus();
+    document.execCommand("insertText", false, "heat");
+  }).observe(document, { childList: true, subtree: true }));
   await page.keyboard.press("Control+k");
-  await page.keyboard.type("heat pump");
   const found = page.getByRole("dialog").getByRole("option");
   await expect(found).toHaveCount(2);
-  await other.getByRole("textbox", { name: "Message", exact: true }).fill("Is a heat pump loud?");
-  await other.keyboard.press("Enter");
-  await expect(found).toHaveCount(3);
-  await expect(found.first()).toHaveAccessibleName(/loud/);
-  await expect(found.first()).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("Is a heat pump loud?", { exact: true }).last()).toBeVisible();
+  // The page has the rows in the order they came, not as they stand.
+  const newer = await found.filter({ hasText: "Questions for the week" }).getAttribute("id");
+  await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", newer);
 });
 
 test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {

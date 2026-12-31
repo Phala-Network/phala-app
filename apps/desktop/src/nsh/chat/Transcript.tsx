@@ -277,7 +277,7 @@ export function Transcript(props: {
           ref={list}
           each={props.messages}
           keyExtractor={(message) => message.id}
-          estimatedItemSize={160}
+          estimatedItemSize={600}
           initialScrollAtEnd
           keyboardDismissMode="interactive"
           // The next step of the glide would end the reader's own scrolling before it shows in the position.

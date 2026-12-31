@@ -83,15 +83,91 @@ test("the question before signing out shows in the window that asked, once, and 
   expect(app.shows("text:Sign out?")).toBe(false);
 }, 90_000);
 
-test("a sheet opens from the settings of Chat, and stays", async () => {
+/** The sheets of Chat's settings: the part, the button, and the sheet's own title. */
+const SHEETS = [
+  ["Account", "role:button[Change]", "Paid by"],
+  ["Account", "role:button[Replace]", "Save your recovery code"],
+  ["Chat", "label:Open: What is remembered", "What is remembered"],
+  ["Data", "label:Import chats", "Import chats"],
+  ["Data", "label:Open: Shared links", "Shared links"],
+  ["Data", "label:Open: Archived chats", "Archived chats"],
+  ["Data", "label:Open: Bin", "Bin"],
+  ["Account", "role:button[Sign out]", "Sign out?"],
+] as const;
+
+test("every sheet opens from the settings of Chat, in their window, and stays until it is closed", async () => {
   for (const platform of ["macos", "windows"] as const) {
     const app = await start(platform);
+    const system = platform === "macos";
+    const choose = (item: string) => system ? app.chooseMenuItem(item) : app.press(`text:${item}`);
+    app.onDialog(() => "Make a new code");
+    // The lists open only with something in them.
+    await app.press("text:The quadratic formula");
+    await app.press("role:button[Share…]");
+    await app.press("role:button[Create link]");
+    await app.waitFor("text:The link is ready.");
+    await app.keyboard.press("Escape");
+    for (const [title, item] of [["Flat sourdough", "Archive"], ["Tip calculator", "Move to the bin"]] as const) {
+      await app.press(`label:Options for ${title}`);
+      await choose(item);
+      await app.waitUntil(() => !app.shows(`label:Options for ${title}`));
+    }
     await app.keyboard.press("mod+,");
-    await app.press("text:Account");
-    await app.press("role:button[Change]");
-    await app.waitFor("role:dialog");
-    await app.press("label:Close");
+    if (system) await inSettings(app);
+    for (const [part, button, title] of SHEETS) {
+      await app.press(`role:tab[${part}]`);
+      await app.press(button);
+      if (!system && button.endsWith("[Replace]")) await app.press("role:button[Make a new code]");
+      await app.waitFor(`role:dialog[${title}]`);
+      expect([title, app.count("role:dialog")]).toEqual([title, 1]);
+      await app.keyboard.press("Escape");
+      await app.waitUntil(() => app.count("role:dialog") === 0);
+    }
+    if (system) await app.window("settings").pressClose();
+  }
+}, 90_000);
+
+test("the settings stay with the open chats when these are opened anew", async () => {
+  const signedIn = async (app: App) => { await app.press("role:button[Continue with Phala]"); await app.waitFor("text:· Alex's workspace", { timeout: 10_000 }); };
+  const WAYS: Record<string, (app: App, choose: (item: string) => Promise<unknown>) => Promise<unknown>> = {
+    "a new recovery code": async (app) => {
+      await app.press("role:button[Replace]");
+      if (!app.dialogs().length) await app.press("role:button[Make a new code]");
+      await app.press("role:button[I wrote it down]");
+    },
+    "another account": async (app, choose) => {
+      await app.press("role:tab[Chat]");
+      await app.type("label:Custom instructions", "Of the first account");
+      await app.press("label:/^Account: /");
+      await choose("Switch account");
+      await signedIn(app);
+      // The part that is open is that of the other account, too.
+      if (!app.shows("role:tab[Chat]")) await app.keyboard.press("mod+,");
+      await app.waitUntil(() => app.value("label:Custom instructions") === "");
+      await app.press("role:tab[Account]");
+    },
+    "signing in again": async (app) => {
+      await app.press("role:button[Sign out]");
+      if (!app.dialogs().length) await app.press("role:dialog >> role:button[Sign out]");
+      await app.waitFor("text:Sign in to Chat to change its settings.");
+      if (app.shows("role:button[Sign In]")) await app.press("role:button[Sign In]");
+      await signedIn(app);
+    },
+  };
+  for (const platform of ["macos", "windows"] as const) for (const [way, replace] of Object.entries(WAYS)) {
+    const app = await start(platform);
+    const system = platform === "macos";
+    app.onDialog(({ buttons }) => buttons.at(-1)!);
+    await app.keyboard.press("mod+,");
+    await app.press("role:tab[Account]");
+    await replace(app, (item) => system ? app.chooseMenuItem(item) : app.press(`text:${item}`));
     await app.waitUntil(() => app.count("role:dialog") === 0);
+    if (!app.shows("role:tab[Account]")) await app.keyboard.press("mod+,");
+    await app.waitFor("role:tab[Account]");
+    const account = way === "a new recovery code" ? "RedPill" : "Phala";
+    expect([platform, way, app.shows("text:Open your chats to change their settings."), app.shows(`text:${account} · alex@example.com`)]).toEqual([platform, way, false, true]);
+    await app.press("role:button[Change]");
+    await app.waitFor("role:dialog[Paid by]");
   }
 }, 90_000);
 

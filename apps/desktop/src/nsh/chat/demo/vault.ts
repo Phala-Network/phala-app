@@ -1,5 +1,5 @@
 // The key to the sample chats: every step answers as the service would, and nothing is made or sent.
-import { batch, signal } from "nsh";
+import { batch, platform, signal } from "nsh";
 import type { ChatSession, ChatSet, VaultState, VaultStore, VaultTrouble } from "../vault-store";
 import { t } from "../i18n";
 import { hasCodeForm } from "../service/recovery";
@@ -33,6 +33,8 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     const current = state();
     if (current.state === "open") state.set({ ...current, ...change });
   };
+  /** A code in place of the one before: the chats open anew with it. */
+  let replacing = false;
   /** New chats have just begun with a passkey. */
   let begun = false;
   const skipPasskey = () => amend({ canAddPasskey: false });
@@ -67,13 +69,15 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     offerCode: () => act(() => amend({ code: CODE })),
     codeSaved: () => act(() => {
       const current = state();
-      if (current.state === "open") amend({ code: undefined, codeMissing: false, canAddPasskey: !current.codeMissing });
+      if (replacing) amend({ session: { ...session }, code: undefined, canAddPasskey: platform.os === "web" });
+      else if (current.state === "open") amend({ code: undefined, codeMissing: false, canAddPasskey: !current.codeMissing });
       else begin({ canAddPasskey: true });
+      replacing = false;
     }),
     readWays: async () => {},
-    replaceCode: () => amend({ code: CODE }),
+    replaceCode() { replacing = true; amend({ code: CODE }); },
     back() {
-      begun = false;
+      begun = replacing = false;
       if (state().state === "open") amend({ code: undefined });
       else state.set(locked());
     },

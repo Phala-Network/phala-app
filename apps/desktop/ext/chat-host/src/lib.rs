@@ -42,6 +42,12 @@ fn module(registry: &mut Registry) {
     registry.module::<voices::LocalVoices>();
 }
 
+/// Work that may take a while, away from the window's thread. Nothing when it broke off.
+async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let done = chat_channel::on_network(async { tokio::task::spawn_blocking(work).await });
+    done.await.ok()?.ok()
+}
+
 fn failure(code: &'static str, message: impl ToString) -> JsError {
     JsError::Error(message.to_string()).with_code(code)
 }

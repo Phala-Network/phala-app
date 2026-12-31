@@ -1,3 +1,7 @@
+# With the stand-ins of the browser run, for one lock file. The service ships none of them.
+[workspace]
+members = ["../../apps/desktop/tests/chat"]
+
 [package]
 name = "phala-chat-service"
 version = "0.1.0"
@@ -11,8 +15,8 @@ publish = false
 name = "chat_service"
 
 [features]
-# For the tests and the local example alone: a gateway whose quote no hardware
-# signed. Cannot be built without debug assertions.
+# For the tests alone: a gateway whose quote no hardware signed.
+# Cannot be built without debug assertions.
 stand-ins = []
 
 [dependencies]

@@ -81,165 +81,16 @@ once per backend version.
 ## Module boundaries
 
 - Each build target has its own entry file, and `scripts/features.json` lists
-  the features it may contain. The released desktop app (`src/nsh/App.tsx`) and
-  the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat and
-  is for development only (`npm run dev:chat`). There a new chat is the home:
-  `src/nsh/home` puts the proxy's pages beside the one sidebar, the list of chats
-  (`Home.tsx`). Its entry "Protection" (`ProtectionPage.tsx`) holds all that the proxy does
-  now, and marks that something needs the user (`state.ts`); Usage opens from the
-  account menu. The app opens with the page that was open last (`lastPage`). Chat knows
-  of them only through `chat/surround.ts`, which the web and phone apps leave
-  empty. `scripts/stage-home.mjs` makes a web app of it with sample data, for
-  previews and `tests/ui/home.spec.mjs`; `?scene=` in its address chooses the state. The web
-  app (`src/nsh/chat/app/App.tsx`, staged by `scripts/stage-chat.mjs`) contains
-  Chat and no proxy code, and so does the phone app (`phone/App.tsx`, staged by
-  `scripts/stage-phone.mjs`). The page for shared chats
-  (`src/nsh/chat/share/page`, staged by `scripts/stage-share.mjs`) is a build of
-  its own without sign-in, keys or stored chats. `npm run check:features` builds
-  all five and fails when a bundle contains a module of a feature it does not list.
-- Chat reads the text of documents on the device (`src/nsh/chat/documents`) and
-  sends only the text. PDFs are parsed apart from the chat, by pdf.js in
-  a worker of the browser and by `ext/pdf-reader` elsewhere: on the desktop a
-  program of its own with limits on memory and time, on phones a thread that
-  refuses files over 20 MB or 500 pages. On Linux the program also gives up
-  files and network before it reads the PDF. On macOS it asks the system for the
-  same, which no test has confirmed yet. On Windows nothing keeps it from the
-  user's files or the network. Do not claim a sandbox for macOS or Windows. `npm run dev:chat` builds the program;
-  releases do not contain it. Word, PowerPoint and Excel files are zipped XML, read by
-  `office.ts` in the app itself, with limits on their entries, unpacked size and
-  time.
-- A picture for a chat goes out with at most 2048 pixels on its longer side,
-  upright and without its metadata, however it was added (`chat/attachments.ts`).
-  A smaller one keeps its pixels. A larger one is made smaller before it is sealed:
-  by the browser on the web (`picture-web.ts`), by the program or thread that reads
-  PDFs elsewhere, and by the system for a phone's photo picker and camera. What is
-  transparent stays PNG, the rest becomes JPEG, and of a large animation the
-  first picture is left. The limits are 50 MB and 200 megapixels (60 on phones)
-  before, and 10 MB after. A progressive JPEG takes two to three times the memory,
-  so it may have only a half to a third of these megapixels. One that came another
-  way, such as with an imported or a shared chat, is not shown when it says it has
-  more megapixels than that.
-- In a browser a worker finds the colors of code (`code-colors-web.ts`), with the
-  parser of NSH as WebAssembly (`chat-colors`) and NSH's own rules. NSH would do it
-  on the page's thread. Code stays plain if the worker gets no line of it done for
-  8 seconds, and once all code of the page has taken 60, of which 2 come back each
-  minute. Elsewhere NSH does it itself, off the window's thread. A new version of NSH
-  needs `chat-colors` and the names in `code-language.ts` to follow;
-  `chat-web/build.mjs` stops until they do.
-- `hardware-check` decides whether a machine's hardware proof holds: `dcap-qvl` with
-  a stricter comparison of dates and issuer. `aci-client` uses it for the installed apps, the
-  CLI and the chat service. For the web app `hardware-check/web.sh` builds it as WebAssembly, and it
-  runs in the worker that checks a report (`chat-web/report-thread.ts`). It is one version of one
-  library everywhere, for now a commit, as said in its `Cargo.toml`. Only builds
-  for tests, with the feature `test-root`, can trust another root certificate than the
-  vendor's; `chat-web/build.mjs` stops when a build to be shipped could. If its program cannot be
-  loaded or breaks, nothing is proven and nothing is sent.
-- Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
-  `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
-  A sent message stays a draft until its chat has stored it. In the browser the
-  key is not extractable and lives in IndexedDB (`device-web.ts`). On the
-  desktop and on phones Rust seals each value with a key in the system's key store
-  (`device-native.ts`, `ext/chat-host/src/sealed_values.rs`). Where a platform has
-  no such store, or it is locked, drafts stay in memory and the app says so:
-  nothing is written unsealed. When its key is gone while files remain, the
-  settings offer to delete them and start over (`KeyLost`).
-- In the browser the copy of the chats may fail, and the chats go on (`device-web.ts`,
-  `roomy` in `engine/storage.ts`). Without room, changes to the copy stay in memory until the
-  page closes, and the app says so once. A damaged part is read from the service
-  again. When the browser deletes the databases of an open page, the page goes back to the
-  sign-in. A version that changes the form of the databases raises their number: a tab with an
-  older version lets them go and asks for a reload.
-- What the user sets of a chat in the list (name, pin, archive, project, web search, thinking)
-  is noted on the device at once, sealed, and sent again after a reload (`HeadNote` in
-  `engine/stored.ts`). The note has only the fields that changed and when, never when the chat
-  was used or is to be deleted. Of two changes to one field in tabs of one browser the later
-  one counts. Between devices the one that reaches the service last counts: a change made
-  offline, possibly days ago, replaces a newer one of another device when it is sent.
-  Fields that only the other device changed stay.
-  The instructions for all chats, "use memory" and each memory that was added or deleted are noted
-  the same way (`SettingsNote`). Memories are joined by id. A deletion leaves the id in
-  the sealed settings for a year (`forgotten`), so a deleted memory does not come back,
-  whichever answer was lost and however many tabs send. An edited memory, and one that "Undo"
-  brings back, is a new one with a new id. Versions before `forgotten` keep the field but
-  add no ids to it.
-- Signing out of Chat deletes the account key, the encrypted copy of the chats,
-  drafts, queued messages and their key from the device, and other tabs notice
-  (`VaultDevice.forget`). The desktop and phone apps delete the copies of all
-  accounts then; the others keep their keys and read their chats again. The browser
-  leaves other accounts as they are, and offers to delete them all (`AccountDevice.otherAccounts`). An expired
-  sign-in deletes nothing. A chat key goes by itself only when the service says that
-  its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
-  While chats are locked, a device that has their key can still read its copy, as if
-  the service could not be reached.
-- "Paid by" is the list of ways to pay that the user approved: a workspace with its
-  plan or its balance (`account-store.ts`, `Payers.tsx`). Each has a key of its own,
-  and a switch counts from the next request; a running reply finishes on the key it
-  began with. In the browser `sign-in-web.ts` keeps the keys sealed; on the desktop
-  they stay in Rust (`ext/chat-host/src/sign_in.rs`), which also says which one pays.
-  Phala's page asks what pays, for RedPill the app does (`payer-choice.ts`). Another
-  person who comes back is a change of account. The app never pays from the balance
-  by itself. A key that is given up ends at the provider at once, or 31 minutes after
-  it last paid, when no reply can be using it, and on signing out always at once.
-  On the desktop a key of Phala has ended when its account request refuses it, and one
-  of RedPill when the request to end it succeeds. Where that fails the app
-  says so once, with a button to the provider's keys page, and tries again.
-  RedPill gives the same key again for the same person, workspace, payment and
-  installation, as long as it works. So a key that any way to pay or a profile has is
-  never ended, no key ends while one is made, and the chat is an installation of its
-  own beside the profiles. A cancelled sign-in changes nothing, and a key that still
-  comes for it ends. The desktop signs in with the code of the profiles
-  (`account-login`), so it asks again after a broken connection too, and
-  says so when a key of Phala was made but its answer was lost. A sign-in that is given
-  up after a lost answer asks once more for that, five seconds at most.
-  Browser tabs tell each other of every change (`BroadcastChannel`).
-- The settings of the chat service name all its instances in `addresses`. The first that
-  answers says which instances there are; the app then uses any that answers, and passes
-  over one that did not for a minute (`service/service.ts`). Whichever it is proves itself
-  before anything is sent to it. The web app can reach no others, so publish it with a new
-  instance's address before that instance is used.
-- `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers` and
-  `404.html` beside their app: what its server has to send. Both go into the served folder
-  after `nsh package`. The tests' server (`tests/chat/serve.mjs`) sends the same. A browser
-  keeps the files that NSH names after their content for good. It asks again for the page,
-  the manifest and the release list, and keeps neither the preview's frames nor the
-  answer for a missing file.
-- What a reply made (a page, a drawing, a Mermaid diagram or a document) opens beside
-  the chat (`src/nsh/chat/preview`). It is derived from the messages, so nothing more is
-  stored or sent. Its source is hostile: `frame.html` shows it in a web view without an
-  origin, takes out scripts and everything that could load or link, and its policy
-  refuses the rest. This holds in every app and browser. Scripts run only in `run.html`,
-  after the user asks, and only where the browser also blocks WebRTC and name lookups by
-  the `Connection-Allowlist` header: the web app in Chromium 152 or newer on a computer,
-  if its server sends that header. A policy alone does not stop these, so do not offer
-  scripts anywhere else. Neither frame is cached. What is too large to draw is shown as
-  source. `find.ts` reads every reply as it is drawn, so it only scans forward: its time
-  grows with the length of the text and no faster. After a change to the script in `frame.html` run
-  `node src/nsh/chat/preview/hash.mjs --write`. `tests/preview/run.sh` tries to get out
-  in three browsers.
-- Messages written during a reply wait in a queue (`unsent.ts`), kept like
-  drafts. One goes when the reply before it is whole. After a reply that was
-  stopped, failed or cut off, or that ended while the app was closed, the queue
-  waits for the user, unless its first message was written after Stop. What is sent while the connection is being proven waits in the
-  same queue: it goes by itself once the proof has passed and the models are known, to the
-  model shown by then. Until that nothing of it leaves the device. This permission belongs to
-  the single message and is never stored. It ends when a proof fails, when a reply is stopped,
-  at a reload, when its chat goes into the bin, or when the user leaves the new chat it was
-  written in. Then the message waits for the user, or for the end of a reply that is still
-  being written. Before a message goes, the device notes that it is on its way, so that it does
-  not go twice when the app closes in that moment. One written while a reply runs is different:
-  if a proof fails and a later one passes before that reply ends, it goes after the reply
-  without being asked for again, but never without a proof that passed.
-- Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can
-  undo for 30 days. The service deletes it then, not the client. A chat in the
-  bin can be read, and saves nothing until it is restored.
-- What is done to all chats (`toAll` in `store.ts`) begins with the service's own
-  list, as a device may not know every chat. Without a connection nothing is done.
-  It counts as done only once the service has done it for each chat.
-- Deleting a message (`ChatStorage.erase`) is final. Only its place in the tree
-  stays, for the messages after it. Images that no other message has and every
-  summary that covers it go in the same step.
-- What was written for a chat and not sent goes before the chat is deleted for good
-  (`clear` in `unsent.ts`). Where the device cannot remove it, nothing is deleted, and the app says so.
+  the features it may contain; `npm run check:features` builds all five and fails
+  when a bundle has a module of another feature. The released desktop app
+  (`src/nsh/App.tsx`) and the web UI it serves contain the proxy pages alone.
+  `AppWithChat.tsx` adds Chat, for development only (`npm run dev:chat`):
+  `src/nsh/home` puts the proxy's pages beside the list of chats. Chat knows of them
+  only through `chat/surround.ts`. Three apps have Chat and no proxy code: the web app
+  (`src/nsh/chat/app`), the phone app (`phone`) and the page for shared chats
+  (`src/nsh/chat/share/page`), which has no sign-in, keys or stored chats either.
+  `scripts/stage-*.mjs` put each of them into a folder of its own; `stage-home.mjs`
+  makes a web app of the desktop's with sample data, for previews and tests.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through
@@ -283,6 +134,69 @@ once per backend version.
 - Core tests are grouped by behavior. Layout, color and asset-name assertions are
   excluded; authorization, recovery, ownership, accounting and cache isolation
   remain covered. Self-spawned tests retain explicit, checked test selectors.
+
+## Chat
+
+What the service does, stores and sees, and which claims hold, is in its
+[SPEC](../../../services/chat/SPEC.md). Of the app (`src/nsh/chat`):
+
+- **Hardware proofs.** `hardware-check` decides whether one holds: `dcap-qvl` with a
+  stricter comparison of dates and issuer. `aci-client` uses it for the installed apps,
+  the CLI and the chat service, and `hardware-check/web.sh` builds it as WebAssembly
+  for the web app, where a worker runs it (`chat-web/report-thread.ts`). Only builds for
+  tests, with the feature `test-root`, can trust another root certificate than the
+  vendor's; `chat-web/build.mjs` stops when a build to be shipped could. If it cannot be
+  loaded or breaks, nothing is proven and nothing is sent.
+- **Instances.** The settings name them in `addresses`. The app uses any that answers
+  (`service/service.ts`), and each proves itself before anything is sent to it. The web
+  app can reach no others, so publish it with a new address before that is used.
+- **What stays on the device.** Drafts, queued messages and the account key are sealed:
+  in the browser with a key in IndexedDB that cannot be extracted (`device-web.ts`),
+  elsewhere by Rust with one in the system's key store (`device-native.ts`,
+  `ext/chat-host/src/sealed_values.rs`). Without such a store they stay in memory and
+  the app says so; nothing is written unsealed. The copy of the chats is the service's
+  ciphertext. It may fail or be deleted, and is then read again.
+- **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
+  or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
+  by itself after the proof. That permission belongs to the one message, is never
+  stored, and ends with a failed proof, a stopped reply or a reload. The device
+  notes that a message is on its way before it goes, so that it does not go twice.
+  Before a chat is deleted for good, what was not sent goes first; where the device
+  cannot remove it, nothing is deleted and the app says so.
+- **Changes to the list and to memory** are noted on the device, sealed, until the
+  service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
+  that changed are sent, and of two changes the one that reaches the service last
+  counts. The id of a deleted memory stays for a year (`forgotten`), so that no other
+  device brings it back.
+- **Ways to pay** ("Paid by", `account-store.ts`, `Payers.tsx`). Each has a key of its
+  own; a switch counts from the next request, and the app never pays from the balance
+  by itself. On the desktop the keys stay in Rust (`ext/chat-host/src/sign_in.rs`), and
+  the sign-in is that of the profiles (`account-login`). A key
+  that is given up ends at the provider once no reply can be using it, on signing out at
+  once; where that fails the app says so. RedPill gives the same key again for the same
+  person, workspace, payment and installation, so one that is still used anywhere is
+  never ended, and none ends while one is made.
+- **Signing out** deletes the account's keys, drafts, queue and copy of the chats from the
+  device; the installed apps delete the copies of all accounts. An expired sign-in deletes
+  nothing, and a vault's key goes by itself only when the service says `vaultDeleted`.
+- **Files and pictures.** Documents are read on the device and only their text is sent.
+  PDFs are parsed apart from the chat: by pdf.js in a worker, on phones in a thread, and
+  on the desktop by the program `ext/pdf-reader`, which gives up files and network on
+  Linux. On macOS it asks for the same, which no test has confirmed yet, and on Windows
+  nothing keeps it from either, so do not claim a sandbox for these two. Releases do not contain
+  it. Pictures go out upright, without their metadata and with at most 2048 pixels on
+  the longer side (`attachments.ts`).
+- **Preview** (`preview`). What a reply made is hostile. `frame.html` shows it without an origin,
+  scripts or anything that could load. Scripts run only in `run.html`, after the user
+  asks, and only where the server sends `Connection-Allowlist` and the browser obeys it
+  (Chromium 152 on a computer): a policy alone stops neither WebRTC nor name lookups, so
+  do not offer scripts anywhere else. After a change to the script in `frame.html` run
+  `node src/nsh/chat/preview/hash.mjs --write`.
+- **Colors of code** come from NSH, and in a browser from a worker with the same parser
+  (`chat-colors`). A new version of NSH needs `chat-colors` and `code-language.ts` to
+  follow; `chat-web/build.mjs` stops until they do.
+- **Web server.** `stage-chat.mjs --service` and `stage-share.mjs` write `_headers` and
+  `404.html`, which go into the served folder after `nsh package`.
 
 ## Texts and languages
 

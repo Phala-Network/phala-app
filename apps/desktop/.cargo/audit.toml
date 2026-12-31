@@ -3,6 +3,9 @@ ignore = [
     # desktop-core -> pgp -> rsa. The updater parses a pinned public certificate
     # and verifies signatures. It performs no RSA private-key operations, so
     # Marvin's private-key timing leak is unreachable. https://github.com/rpgp/rpgp/issues/257
+    #
+    # Native Shell's JavaScript engine -> quickjs-jit-stdlib -> rsa, for
+    # WebCrypto. The app runs its own scripts alone, and none of them uses RSA.
     "RUSTSEC-2023-0071",
 
     # desktop-core -> pgp -> {cx448, elliptic-curve 0.13} -> crypto-bigint 0.5.
@@ -30,9 +33,8 @@ ignore = [
     # https://github.com/harfbuzz/ttf-parser/issues/217
     "RUSTSEC-2026-0192",
 
-    # chat-host -> nsh-platform-android -> nsh-base -> syntect and
-    # chat-colors -> syntect still depend on bincode in its latest release. This
-    # advisory reports maintenance status. Only Android and the web app compile
-    # it, for data that is part of the program.
+    # Native Shell -> nsh-base -> syntect and chat-colors -> syntect still depend
+    # on bincode in its latest release. This advisory reports maintenance status.
+    # It reads syntax definitions that are part of the program.
     "RUSTSEC-2025-0141",
 ]

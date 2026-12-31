@@ -8,10 +8,7 @@ on:
       - 'apps/desktop/AppWithChat.tsx'
       - 'apps/desktop/scripts/picture-windows.ps1'
       - 'apps/desktop/src/nsh/shell.tsx'
-      - 'apps/desktop/src/nsh/theme.json'
-      - 'apps/desktop/src/nsh/ui/**'
       - 'apps/desktop/src/nsh/chat/ChatLayout.tsx'
-      - 'apps/desktop/src/nsh/home/Settings.tsx'
 
 permissions:
   contents: read

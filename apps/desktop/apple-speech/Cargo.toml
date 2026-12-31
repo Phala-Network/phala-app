@@ -1,6 +1,6 @@
 [package]
 name = "apple-speech"
-version.workspace = true
+version = "0.0.0"
 description = "Speech to text and text to speech by the iPhone or Mac itself"
 license = "Apache-2.0"
 edition = "2021"

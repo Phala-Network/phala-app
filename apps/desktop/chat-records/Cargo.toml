@@ -1,6 +1,6 @@
 [package]
 name = "chat-records"
-version.workspace = true
+version = "0.0.0"
 description = "Encryption of what a chat holds, the same on every platform"
 license = "Apache-2.0"
 edition = "2021"

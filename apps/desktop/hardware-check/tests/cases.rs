@@ -51,6 +51,20 @@ fn answer(proof: &Proof, case: &Case) -> Option<Accepted> {
     };
     let quote = hex::decode(case.quote.as_ref().unwrap_or(&proof.quote)).unwrap();
     let report = root.verify(&quote, &collateral, case.now).ok()?;
+    if proof.name == "gateway" {
+        // What the machine measured and stated stands at these places of its quote.
+        let machine = report.report.as_td10().unwrap();
+        let measured = [
+            &machine.mr_td[..],
+            &machine.rt_mr0,
+            &machine.rt_mr1,
+            &machine.rt_mr2,
+            &machine.rt_mr3,
+            &machine.report_data,
+        ];
+        let quoted = [&quote[184..232], &quote[376..632]];
+        assert_eq!(measured.concat(), quoted.concat());
+    }
     let mut advisories = report.advisory_ids;
     advisories.sort();
     let status = report.status;

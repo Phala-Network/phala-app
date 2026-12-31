@@ -1,6 +1,6 @@
 [package]
 name = "account-types"
-version.workspace = true
+version = "0.0.0"
 description = "What the apps and their services say about accounts of Phala and RedPill"
 license = "Apache-2.0"
 edition = "2021"

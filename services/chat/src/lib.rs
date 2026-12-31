@@ -2,7 +2,7 @@
 //! their chats as ciphertext. `SPEC.md` has the design, `openapi.yaml` the API.
 //!
 //! An instance starts only on hardware that can prove itself, and sends nothing
-//! to a gateway that did not. `examples/local.rs` runs it against stand-ins.
+//! to a gateway that did not.
 
 #[cfg(all(feature = "stand-ins", not(debug_assertions)))]
 compile_error!("`stand-ins` skips a check of the hardware: it is for tests only");

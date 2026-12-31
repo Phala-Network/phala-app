@@ -1,6 +1,6 @@
 [package]
 name = "chat-channel"
-version.workspace = true
+version = "0.0.0"
 description = "The sealed channel to the chat service, for every app that is not a web page"
 license = "Apache-2.0"
 edition = "2021"

@@ -40,17 +40,13 @@ test("release-please bumps every manifest that carries the app version", async (
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], { cwd: appRoot, encoding: "utf8" }));
   assert.equal(appVersion(), version);
   assert.equal((await read("package.json")).version, version);
-  // Every crate inherits the one workspace version.
   assert.ok(files.includes("Cargo.toml $.workspace.package.version"));
-  const locks = execFileSync("git", ["ls-files", ":/*Cargo.lock"], { cwd: appRoot, encoding: "utf8" }).trim().split("\n");
   for (const crate of metadata.packages) {
+    // A library that is only used here has no version of its own.
+    if (crate.version === "0.0.0") continue;
     assert.equal(crate.version, version, crate.name);
     assert.match(await readFile(crate.manifest_path, "utf8"), /^version\.workspace = true$/m, crate.name);
-    for (const lock of locks) {
-      if (!(await readFile(new URL(lock, appRoot), "utf8")).includes(`name = "${crate.name}"\nversion = "${version}"`)) continue;
-      const path = lock.startsWith("../../") ? lock.slice(5) : lock;
-      assert.ok(files.includes(`${path} $.package[?(@.name.value == '${crate.name}')].version`), `${crate.name} in ${path}`);
-    }
+    assert.ok(files.includes(`Cargo.lock $.package[?(@.name.value == '${crate.name}')].version`), crate.name);
   }
 });
 

@@ -1,6 +1,6 @@
 [package]
 name = "aci-client"
-version.workspace = true
+version = "0.0.0"
 description = "ACI relying party: report appraisal and TLS pinned to an attested key"
 license = "Apache-2.0"
 edition = "2021"

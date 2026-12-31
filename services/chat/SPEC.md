@@ -339,16 +339,6 @@ Rust, in `services/chat`: axum, tokio, sqlx, `ohttp`, RustCrypto, `sigstore-tuf`
 
 Web and desktop with text, images and everything above; not Web Push, phones or agent mode.
 
-| PR | Accepted when |
-| --- | --- |
-| 1. `aci-ohttp`, `aci-client` | Gateway and desktop tests pass unchanged |
-| 2. Attested skeleton, sign-in | Web and desktop verify a test CVM; a wrong release hash is refused |
-| 3. Storage, sync, keys | Two devices converge; swapped or edited ciphertext fails; deletion leaves no content |
-| 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |
-| 5. Release list | Expired, rolled-back and under-signed lists are refused |
-| 6. Client unlock, real transport | Real passkeys on the §2 matrix; recovery on every client |
-| 7. Production | An update after draining loses no reply, however long; on SIGTERM replies of up to 75 s finish; log scan finds no planted text; image rebuild matches |
-
 Needed from outside:
 
 - DNS for `chat.phala.com`. It is one configuration value; changing it later invalidates every passkey.

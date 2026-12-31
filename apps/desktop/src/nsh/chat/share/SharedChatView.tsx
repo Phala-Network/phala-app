@@ -75,7 +75,7 @@ function Attached(props: { part: SharedAttachment; open: boolean; onToggle: () =
   const omitted = () => props.part.type === "omitted" ? props.part : undefined;
   return <>
     <If when={picture()}>
-      {(part) => <Image src={part().dataUrl} accessibilityLabel={t("message.image")} style={{ width: 288, height: 216, borderRadius: 16, objectFit: "contain" }} class="max-w-full" />}
+      {(part) => <Image src={part().dataUrl} role="image" accessibilityLabel={t("message.image")} style={{ width: 288, height: 216, borderRadius: 16, objectFit: "contain" }} class="max-w-full" />}
     </If>
     <If when={file()}>
       {(part) => (

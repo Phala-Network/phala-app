@@ -36,7 +36,7 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
   return (
     <If when={file()} else={
       <View>
-        <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
+        <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} role="image" accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
         <If when={props.onRemove}>{(remove) => (
           // Small to the eye, so that the picture is seen, and with room for a finger.
           <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={t("attach.remove", { name: props.attachment.name })} onPress={() => remove()()}

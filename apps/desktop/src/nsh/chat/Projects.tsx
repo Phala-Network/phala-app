@@ -1,6 +1,6 @@
 // Projects: chats with a purpose in common, whose replies all follow the same instructions and read the same files.
 import { announce, signal, Text, View } from "nsh";
-import { Button, Field, Icon, icons, Label, PressTarget, Sheet, TextArea, type ActionSection } from "../ui";
+import { Button, Field, Icon, icons, Label, LIT, PressTarget, Sheet, TextArea, type ActionSection } from "../ui";
 import { confirmed } from "../ui/alert";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { pickFiles, readSource, roomFor } from "./attachments";
@@ -121,7 +121,7 @@ export function MoveSheet(props: { store: ChatStore; conversation: Conversation;
         <Each of={places()} key={({ id }) => id ?? ""}>
           {(place) => (
             <PressTarget role="radio" accessibilityLabel={place().name} accessibilityState={{ checked: place().id === current() }} onPress={() => move(place().id, place().name)}
-              class="min-h-(--height-row) flex-row items-center gap-2.5 -mx-3 rounded-(--radius-item) px-3 hover:bg-accent">
+              class={`min-h-(--height-row) flex-row items-center gap-2.5 -mx-3 rounded-(--radius-item) px-3 ${LIT}`}>
               <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{place().name}</Text>
               <If when={place().id === current()}><Icon source={icons.check} /></If>
             </PressTarget>

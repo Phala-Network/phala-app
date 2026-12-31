@@ -2,7 +2,7 @@
 import { cleanup, fontScale, type JSX, signal, Text, View } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
+import { ActionMenu, BrandMark, Button, Icon, icons, LIT_PLACE, providerMark, Sheet } from "../ui";
 import { type Account, type AccountProvider, type AccountStore, payerOf } from "./account-store";
 import { planOrPlace, whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
@@ -95,7 +95,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
   return (
     <View class="border-t border-border px-2 py-1">
       <ActionMenu placement="top" label={t("account.label", { name: [props.account.name, ...new Set([paidBy(), payer().workspace])].filter(Boolean).join(", ") })} sections={sections()}
-        class="min-h-(--height-nav) pointer-coarse:min-h-(--touch) w-full flex-row items-center gap-1.5 rounded-(--radius-nav) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        class={`min-h-(--height-nav) pointer-coarse:min-h-(--touch) w-full flex-row items-center gap-1.5 rounded-(--radius-nav) px-2 ${LIT_PLACE} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted`}>
         <AccountAvatar small account={props.account} />
         <View class="min-w-0 shrink flex-row items-center gap-1">
           <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{props.account.name}</Text>

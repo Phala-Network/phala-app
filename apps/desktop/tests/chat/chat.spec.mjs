@@ -181,7 +181,7 @@ test("back to a chat that is gone gives a new one, and forward still goes on", a
   await expect(rows).toHaveCount(1);
   await page.getByRole("button", { name: /^Account: / }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Open", exact: true }).last().click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Open: Bin" }).click();
   await page.getByRole("button", { name: /^Delete .* for good$/ }).click();
   await page.getByRole("button", { name: "Delete now" }).click();
   await expect(page.getByRole("button", { name: /^Delete .* for good$/ })).toHaveCount(0);
@@ -208,7 +208,7 @@ test("on a phone a chat chosen or put away in the side menu changes the address 
   const openMenu = () => page.getByRole("button", { name: /^Open sidebar/ }).click();
 
   await openMenu();
-  await (await row(page, /^A title from the model/, 1)).click();
+  await (await row(page, /^A title from the model/, 1)).click({ force: true });
   await said(page, "First");
   await expect(page).toHaveURL(first);
   await page.goBack();
@@ -314,7 +314,7 @@ test("a reply goes on while the page is closed, and another device follows it on
       await route.fulfill({ json: { instances: [instances[which]] }, headers: { "access-control-allow-origin": "*" } });
     });
     await other.reload();
-    await other.getByRole("button", { name: "A title from the model" }).first().click();
+    await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
     // Leaving while a proof is read would make the verifier try another address. The
     // instance with the run has a proof of its own, which is read before text comes from it.
@@ -328,9 +328,22 @@ test("a reply goes on while the page is closed, and another device follows it on
 
   const back = await context.newPage();
   await back.goto("/");
-  await back.getByRole("button", { name: "A title from the model" }).first().click();
+  await back.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(back.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(back, "Encrypted")).toHaveCount(2);
+});
+
+test("the button to the end of a chat comes far from it, and goes close to it", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "A line.\n\n".repeat(60));
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const transcript = page.getByTestId("transcript");
+  for (const [away, shown] of [[0, 0], [100, 0], [250, 1], [100, 1], [50, 0]]) {
+    await transcript.evaluate((list, left) => { list.scrollTop = list.scrollHeight - list.clientHeight - left; }, away);
+    // It would come or go with the next events of the page.
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(shown);
+  }
 });
 
 test("a new question goes to the other instance while one is drained for an update", async ({ page, request }) => {
@@ -365,7 +378,7 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
     await signIn(other, user);
     await unlock(other, code);
     await expect(encrypted(other)).toBeVisible();
-    await other.getByRole("button", { name: "A title from the model" }).first().click();
+    await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await alone(async () => {
       await send(other, "Meanwhile");
       await expect(other.getByText("You said: Meanwhile")).toBeVisible();
@@ -474,7 +487,7 @@ test("chats start with a passkey alone, and the code saved afterwards opens them
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: No code first")).toBeVisible();
 });
 
@@ -486,7 +499,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   const before = await newDevice(browser);
   await signIn(before, user);
   await unlock(before, old);
-  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(before.getByText("You said: Before")).toBeVisible();
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
@@ -504,7 +517,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
 
   // A device with the old key can still read its own copy, and gets nothing new.
   await before.getByRole("button", { name: "Read the copy on this device" }).click();
-  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(before.getByText("You said: Before")).toBeVisible();
   await expect(before.getByText("You are reading the copy on this device.")).toBeVisible();
   await expect(before.getByText("You said: After")).toHaveCount(0);
@@ -517,7 +530,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(before.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
   await before.getByRole("button", { name: "Back", exact: true }).click();
   await unlock(before, code);
-  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(before.getByText("You said: After")).toBeVisible();
 
   const other = await newDevice(browser);
@@ -526,7 +539,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await other.getByRole("button", { name: "Unlock" }).click();
   await expect(other.getByText("This code opens none of your chats.")).toBeVisible();
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: Before")).toBeVisible();
   await expect(other.getByText("You said: After")).toBeVisible();
 });
@@ -557,7 +570,7 @@ test("a project's file reaches the model, and is there again after a reload and 
   await signIn(other, user);
   await unlock(other, code);
   await other.getByRole("button", { name: "Shed", exact: true }).click();
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: Second I know the word lantern")).toBeVisible();
   await send(other, "Third");
   await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
@@ -659,7 +672,7 @@ test("a message deleted on one device is gone on the other at once", async ({ pa
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
   await page.getByRole("button", { name: "More actions" }).first().click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
@@ -710,7 +723,7 @@ test("a passkey opens the chats on a device without the key", async ({ page, bro
   await devtools.send("Storage.clearDataForOrigin", { origin: new URL(page.url()).origin, storageTypes: "all" });
   await signIn(page, user);
   await page.getByRole("button", { name: "Use passkey" }).click();
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Kept by a passkey")).toBeVisible();
 });
 
@@ -744,7 +757,7 @@ test("somebody with the user's sign-in cannot keep the user's passkey from openi
   await signIn(page, user);
   await page.getByRole("button", { name: "Use passkey" }).click();
   await page.getByRole("button", { name: "Later" }).click();
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Still mine")).toBeVisible();
 });
 
@@ -766,7 +779,7 @@ test("two devices that write to one chat at once keep both messages", async ({ p
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: The start")).toBeVisible();
 
   await Promise.all([composer(page).fill("From one"), composer(other).fill("From two")]);
@@ -903,7 +916,7 @@ test("a withdrawn release stays refused when an older list comes again", async (
     await page.reload();
     await read;
     // What is on this device can still be read.
-    await page.getByRole("button", { name: "A title from the model" }).first().click();
+    await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await expect(page.getByText("You said: Before")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Not verified/ }), list).toBeVisible();
     await expect(encrypted(page)).toHaveCount(0);
@@ -960,7 +973,7 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   await signIn(page, user);
   await unlock(page, code);
   await expect(composer(page)).toHaveValue("");
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Before")).toBeVisible();
 });
 
@@ -1347,7 +1360,7 @@ test("switching the account with a request under way keeps the chats, the key an
   await switchTo(second, first);
   // No code is asked for: the key is still here.
   await expect(encrypted(page)).toBeVisible();
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Of the first")).toBeVisible();
   // A message that never arrived is put before it.
   await expect(composer(page)).toHaveValue(/Half a thought$/);
@@ -1542,7 +1555,7 @@ test("a chat that changed is looked at again before it is shared, and its links 
   await expect(other.getByText("This device could not check your shared links.", { exact: false })).toBeVisible();
   await other.getByRole("button", { name: "Cancel", exact: true }).click();
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
   await other.getByRole("button", { name: "More actions" }).first().click();
   await other.getByRole("menuitem", { name: "Delete…" }).click();

@@ -1,7 +1,7 @@
 // What pays for the chat: the ways the user approved on this device, and adding another.
 import { signal, Text, View } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
-import { Button, Icon, IconButton, icons, Sheet } from "../ui";
+import { Button, Icon, IconButton, icons, LIT, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { type Account, type AccountStore, type Payer, payerOf } from "./account-store";
@@ -17,7 +17,7 @@ function PayerText(props: { workspace: string; about: string }) {
   );
 }
 
-const ROW = "min-h-(--height-row) min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius-item) px-3 py-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+const ROW = `min-h-(--height-row) min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius-item) px-3 py-2.5 ${LIT} focus-visible:ring-2 focus-visible:ring-ring`;
 
 export function PayerSheet(props: { store: AccountStore; account: Account; onClose: () => void }) {
   const { store } = props;

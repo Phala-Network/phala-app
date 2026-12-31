@@ -61,7 +61,7 @@ for (const colorScheme of ["light", "dark"]) {
     await open(page);
     await expect(page.getByRole("button", { name: "Why the orders query is slow", exact: true })).toBeVisible();
     await expectAccessible(page, "a new chat");
-    await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
+    await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
     await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
     await expectAccessible(page, "a chat");
     for (const [screen, keys, role, name] of [
@@ -90,7 +90,7 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
     await page.setViewportSize({ width, height });
     await open(page);
     if (width < 768) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
-    await page.getByRole("button", { name: "Tip calculator", exact: true }).click();
+    await page.getByRole("button", { name: "Tip calculator", exact: true }).click({ force: true });
     await page.getByRole("button", { name: "Open A stamp" }).press("Enter");
     const drawing = page.getByRole(place, { name: "Preview: A stamp" });
     await expect(drawing.frameLocator("iframe").getByRole("img", { name: "A stamp" })).toBeVisible();
@@ -124,6 +124,51 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
     await expect(preview).toBeHidden();
   });
 }
+
+test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const chat = page.getByRole("button", { name: "Flat sourdough", exact: true });
+  const options = page.getByRole("button", { name: "Options for Flat sourdough" });
+  await options.click();
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await expect(chat).not.toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Escape");
+  // The edge of the row beside its button.
+  const { x, width, y } = await chat.boundingBox();
+  await page.mouse.click(x + width - 1, y + 1);
+  await expect(chat).toHaveAttribute("aria-current", "page");
+  const field = page.getByRole("textbox", { name: "Message" });
+  await page.getByRole("heading", { name: "Flat sourdough" }).click();
+  await field.evaluate((element) => element.blur());
+  await expect(field).not.toBeFocused();
+  const add = await page.getByRole("button", { name: "Add", exact: true }).boundingBox();
+  await page.mouse.click(add.x + add.width + 60, add.y + add.height / 2);
+  await expect(field).toBeFocused();
+});
+
+test("a finger that rests on a chat opens its menu, and the row is not lit any more after it", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await route(page);
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+  const row = page.getByRole("button", { name: "Tip calculator", exact: true });
+  await expect(row).toBeVisible();
+  // The row around its button is what lights up.
+  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement).backgroundColor);
+  const before = await lit();
+  const { x, y } = await row.boundingBox();
+  const touch = await context.newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + 60, y: y + 20 }] });
+  await expect.poll(lit).not.toBe(before);
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeHidden();
+  await expect.poll(lit).toBe(before);
+  await context.close();
+});
 
 test("the keyboard keeps its place when a chat leaves the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -180,6 +225,43 @@ test("a reply whose check has failed says so also while it goes on", async ({ pa
   expect([await mark.isVisible(), await page.getByRole("button", { name: "Copy reply" }).count(), await stop.isVisible()]).toEqual([true, 0, true]);
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   await expect(mark).toBeVisible();
+});
+
+test("what can be done with an older message shows with the pointer or the keyboard at it, and a failed check always", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Reply not verified", { exact: true }).click();
+  const copies = page.getByRole("button", { name: "Copy reply" });
+  await expect(copies).toHaveCount(1, { timeout: 20_000 });
+  const opacity = (locator) => locator.evaluate((element) => { let all = 1; for (let each = element; each; each = each.parentElement) all *= Number(getComputedStyle(each).opacity); return all; });
+  const edit = page.getByRole("button", { name: "Edit message" }).first();
+  await page.mouse.move(5, 5);
+  expect([await opacity(copies), await opacity(edit)]).toEqual([1, 0]);
+  await ask(page);
+  await expect(copies).toHaveCount(2, { timeout: 20_000 });
+  const tops = await copies.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().top));
+  const older = copies.nth(tops.indexOf(Math.min(...tops)));
+  const failed = page.getByRole("button", { name: "Not verified. About this reply's encryption" });
+  await page.mouse.move(5, 5);
+  expect([await opacity(older), await opacity(failed.first()), await opacity(failed.last())]).toEqual([0, 1, 1]);
+  await older.focus();
+  expect(await opacity(older)).toBe(1);
+  await page.getByRole("textbox", { name: "Message" }).focus();
+  expect(await opacity(older)).toBe(0);
+  await older.hover();
+  expect(await opacity(older)).toBe(1);
+});
+
+test("code stands under its language and a button that copies it", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  await expect(page.getByTestId("transcript").getByText("sql", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Copy code" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("SELECT id, total");
 });
 
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
@@ -304,20 +386,21 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   await page.setViewportSize({ width: 360, height: 800 });
   await open(page);
   await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
-  await page.getByRole("button", { name: "Database for an online shop", exact: true }).click();
+  await page.getByRole("button", { name: "Database for an online shop", exact: true }).click({ force: true });
   /** The part around it that scrolls sideways. */
   const scroller = (inside) => inside.evaluateHandle((node) => {
     while (node && getComputedStyle(node).overflowX !== "auto") node = node.parentElement;
     return node;
   });
-  const box = (handle) => handle.evaluate((node) => ({ right: node.getBoundingClientRect().right, scrolls: node.scrollWidth > node.clientWidth }));
+  const box = (handle) => handle.evaluate((node) => ({ top: node.getBoundingClientRect().top, scrolls: node.scrollWidth > node.clientWidth }));
   await expect(page.getByText("Scroll sideways for more →")).toBeVisible();
   expect((await box(await scroller(page.getByText("Median write latency")))).scrolls).toBe(true);
   // The third column begins on the page: the first two leave room for it.
   expect((await page.getByText("Three regions at once").boundingBox()).x).toBeLessThan(340);
   const code = await box(await scroller(page.getByText("EXPLAIN")));
   expect(code.scrolls).toBe(true);
-  expect(code.right).toBeLessThanOrEqual((await page.getByRole("button", { name: "Copy code" }).boundingBox()).x);
+  const copy = await page.getByRole("button", { name: "Copy code" }).boundingBox();
+  expect(code.top).toBeGreaterThanOrEqual(copy.y + copy.height);
   const formula = await scroller(page.getByLabel(/text\{cost\}/));
   expect(await formula.evaluate((node) => { node.scrollLeft = 9999; return node.scrollLeft; })).toBeGreaterThan(0);
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
@@ -603,7 +686,7 @@ test("an answer is asked for again from the uncensored variant, which its head n
 test("a reply is asked for again with another level of thinking", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click();
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
   await page.getByRole("button", { name: "Regenerate" }).last().click();
   await page.getByRole("menuitem", { name: "Quick" }).click();
   // It shows once the reply is written.
@@ -679,7 +762,7 @@ test("from the empty message field, a key edits the last message and another reg
 test("on a computer one's own message is edited in its place, and the draft below stays", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
   const draft = page.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Not sent yet");
   const edit = page.getByRole("button", { name: "Edit message" }).first();
@@ -716,7 +799,7 @@ test("on a computer one's own message is edited in its place, and the draft belo
 test("an edit in its place stays while another chat is open, and sending it ends a wish for a reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  const chat = (name) => page.getByRole("button", { name, exact: true }).click();
+  const chat = (name) => page.getByRole("button", { name, exact: true }).click({ force: true });
   await chat("Flat sourdough");
   await page.getByRole("button", { name: "Edit message" }).first().click();
   const field = page.getByRole("textbox", { name: "Edit message" });

@@ -246,9 +246,9 @@ test("a wish for a reply and a changed queued message survive a look at Protecti
   const away = async () => {
     await place(page).click({ force: true });
     await expect(main(page)).toBeVisible();
-    await chat.click();
+    await chat.click({ force: true });
   };
-  await chat.click();
+  await chat.click({ force: true });
   await page.getByRole("button", { name: "Regenerate" }).last().click();
   await page.getByRole("menuitem", { name: "Say what to change…" }).click();
   await box(page).fill("Shorter");
@@ -256,9 +256,9 @@ test("a wish for a reply and a changed queued message survive a look at Protecti
   await expect(page.getByText("Say what the new answer should do differently.", { exact: false })).toBeVisible();
   await expect(box(page)).toHaveValue("Shorter");
   // Another chat has nothing of it.
-  await page.getByRole("navigation").getByRole("button", { name: "The quadratic formula", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
   await expect(box(page)).toHaveValue("");
-  await chat.click();
+  await chat.click({ force: true });
   await expect(box(page)).toHaveValue("");
   // While a reply is written, a message waits.
   await box(page).fill("Write a long story");
@@ -418,7 +418,7 @@ test("on a phone the list is a menu, which Escape closes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await button(page, "Open sidebar").click();
-  await menu.getByRole("button", { name: "Why the orders query is slow", exact: true }).click();
+  await menu.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
   await expect(menu).toBeHidden();
   await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
 });

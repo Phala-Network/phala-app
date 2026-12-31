@@ -69,6 +69,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
       if (current.state === "open") amend({ code: undefined, codeMissing: false, canAddPasskey: !current.codeMissing });
       else begin({ canAddPasskey: true });
     }),
+    readWays: async () => {},
     replaceCode: () => amend({ code: CODE }),
     back() {
       begun = false;

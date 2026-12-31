@@ -70,9 +70,11 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
   /** Not when the service gave no answer: that says nothing of the passkey, and all others would stop working. */
   const passkeyFails = () => !code() && ["passkeyRefused", "noPasskey", "passkeyUnfit"].includes(vault.error() ?? "");
   const makeInstead = async () => {
+    // A code that another device saved meanwhile would stop working too, and is the better way.
+    await vault.readWays();
+    if (vault.error() === "failed" || !open(vault)?.codeMissing) return;
     const description = sentences(t("vault.insteadAbout"), vault.canPasskey() && t("vault.insteadPasskey"));
     if (!await confirmed({ title: t("vault.insteadTitle"), description, confirm: t("vault.replaceConfirm"), cancel: t("common.cancel") })) return;
-    // Another device may have saved a code while the question stood.
     if (!open(vault)?.codeMissing) return;
     batch(() => { vault.error.set(undefined); instead.set(true); vault.replaceCode(); });
   };

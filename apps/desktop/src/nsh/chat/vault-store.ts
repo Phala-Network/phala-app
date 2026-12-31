@@ -460,6 +460,12 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       replacing = true;
       amend({ code: newRecoveryCode() });
     },
+    /** Reads again what opens the chats: another device may have saved a code. */
+    readWays: () => act(async () => {
+      await read();
+      const current = state();
+      if (current.state === "open") amend({ vaults: setsOf(current.session.vault), codeMissing: lacksCode(current.session.vault) });
+    }),
     /** Drops the code that is shown. */
     back() {
       atHand = undefined;

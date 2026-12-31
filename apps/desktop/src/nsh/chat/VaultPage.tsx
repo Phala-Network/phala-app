@@ -1,7 +1,7 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
 import { batch, effect, type InputRef, keymap, platform, setAccessibilityFocus, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Button, Disclosure, Field, Icon, icons, Value } from "../ui";
+import { Button, Disclosure, Field, Icon, icons, isCovered, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
 import { sentences, t } from "./i18n";
@@ -93,11 +93,15 @@ const ledTo = (trail: Trail, ...steps: Trail["from"][]) => (button: ViewRef) => 
   if (trail.from && steps.includes(trail.from)) requestAnimationFrame(() => { button.focus(); setAccessibilityFocus(button); });
 };
 
-/** One step back: also with Escape, and with the back button of Android. */
+/** One step back: also with Escape, and with the back button of Android. Over a question both are its own, and only end that. */
 function Back(props: { vault: VaultStore; onPress: () => void }) {
   const back = () => { if (!props.vault.busy()) props.onPress(); };
-  keymap.bind("escape", back, { when: "always" });
-  if (platform.os === "android") BackHandler.on("press", () => { back(); return true; });
+  effect(() => { if (!isCovered()) keymap.bind("escape", back, { when: "always" }); });
+  if (platform.os === "android") BackHandler.on("press", () => {
+    if (isCovered()) return false;
+    back();
+    return true;
+  });
   return <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={props.vault.busy()} onPress={back} />;
 }
 

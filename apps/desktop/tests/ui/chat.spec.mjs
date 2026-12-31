@@ -781,6 +781,24 @@ test.describe("before the chats", () => {
     await expect(button(page, "Lost your passkey and recovery code?")).toBeFocused();
   });
 
+  test("Escape on a question ends the question, and the step below stays", async ({ page }) => {
+    await show(page, "On another device");
+    await button(page, "Lost your passkey and recovery code?").click();
+    const step = page.getByRole("heading", { name: "Lost your passkey and recovery code?" });
+    for (const [press, title] of [
+      [page.getByRole("button", { name: /^Delete/ }).first(), "Delete these locked chats?"],
+      [button(page, "Sign out"), "Sign out and delete your chats from this device?"],
+    ]) {
+      await press.click();
+      await expect(page.getByRole("alertdialog", { name: title })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(step).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Unlock your chats" })).toBeVisible();
+  });
+
   test("a wrong code is told at the field, which keeps the focus", async ({ page }) => {
     await show(page, "On another device");
     await button(page, "Use recovery code").click();

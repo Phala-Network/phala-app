@@ -71,7 +71,7 @@ export function Transcript(props: {
   /** How much of it is in view, above its reply. */
   const shown = computed(() => {
     const question = heights()[resting() ?? ""] ?? 0;
-    return tall(question) ? TALL_SHOWN : question;
+    return tall(question) ? Math.min(question, TALL_SHOWN) : question;
   });
   /** The least height of the last reply, so that its question can rest at the top. */
   const room = computed(() => resting() && props.messages.at(-1)?.parentId === resting() ? Math.max(0, height() - shown() - PADDING) : 0);

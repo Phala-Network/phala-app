@@ -38,7 +38,7 @@ export type StoredProject = Omit<Project, "id"> & { kind: "project" };
 export const isProject = (stored: Head | StoredProject): stored is StoredProject => "kind" in stored && stored.kind === "project";
 
 /** The changes made here since `base`, on top of what another device wrote: its files too, one by one. */
-export function mergeProject(base: StoredProject, theirs: StoredProject, ours: StoredProject): StoredProject {
+export function mergeProject<T extends Pick<Project, "files">>(base: T, theirs: T, ours: T): T {
   return { ...changes(base, theirs, ours), files: mergeItems(base.files, theirs.files, ours.files) };
 }
 

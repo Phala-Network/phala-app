@@ -68,7 +68,7 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
     if (!name().trim() || saving() || reading()) return;
     saving.set(true);
     try {
-      props.onSaved(await store.engine.saveProject({ name: name(), instructions: instructions(), files: files() }, project?.id));
+      props.onSaved(await store.engine.saveProject({ name: name(), instructions: instructions(), files: files() }, project));
       props.onClose();
     } catch {
       problems.set([t("project.failed")]);

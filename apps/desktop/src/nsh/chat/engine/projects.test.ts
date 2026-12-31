@@ -44,12 +44,28 @@ test("a chat in a project is asked with its instructions and files, on every dev
 test("two devices change a project at the same time, and neither change is lost", async () => {
   const storage = memoryStorage();
   const first = await device(storage);
-  const { id } = await first.engine.saveProject({ name: "Kitchen", instructions: "", files: [file("a", "A"), file("b", "B")] });
+  const seen = await first.engine.saveProject({ name: "Kitchen", instructions: "", files: [file("a", "A"), file("b", "B")] });
   const second = await device(storage);
-  await first.engine.saveProject({ name: "New kitchen", instructions: "", files: [file("b"), file("c", "C")] }, id);
-  const merged = await second.engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [file("a"), file("b"), file("d", "D")] }, id);
+  await first.engine.saveProject({ name: "New kitchen", instructions: "", files: [file("b"), file("c", "C")] }, seen);
+  const merged = await second.engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [file("a"), file("b"), file("d", "D")] }, seen);
   expect([merged.name, merged.instructions, merged.files.map((found) => found.id)]).toEqual(["New kitchen", "Metric.", ["b", "c", "d"]]);
-  expect([await storage.readBlob(id, "a"), await storage.readBlob(id, "d")]).toEqual([undefined, "D"]);
+  expect([await storage.readBlob(seen.id, "a"), await storage.readBlob(seen.id, "d")]).toEqual([undefined, "D"]);
+});
+
+test("a project edited since an older one keeps what came to it meanwhile, and what is gone stays gone", async () => {
+  const storage = memoryStorage();
+  const { engine } = await device(storage);
+  const seen = await engine.saveProject({ name: "Kitchen", instructions: "", files: [file("a", "A"), file("b", "B")] });
+  // As another device leaves it while it is open here.
+  await engine.saveProject({ name: "New kitchen", instructions: "", files: [file("b"), file("c", "C")] }, seen);
+  const saved = await engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [file("a"), file("b"), file("d", "D")] }, seen);
+  expect([saved.name, saved.instructions, saved.files.map(({ id }) => id)]).toEqual(["New kitchen", "Metric.", ["b", "c", "d"]]);
+  expect([await storage.readBlob(seen.id, "c"), await storage.readBlob(seen.id, "d")]).toEqual(["C", "D"]);
+
+  engine.removeProject(seen.id);
+  await engine.saved();
+  await expect(engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [file("b")] }, seen)).rejects.toThrow();
+  expect((await device(storage)).projects()).toEqual([]);
 });
 
 test("a project is no chat: it stays when chats are deleted, and its chats stay when it is", async () => {

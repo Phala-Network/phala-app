@@ -82,6 +82,15 @@ test("two devices change the list at the same time, and neither change is lost",
   expect(second.memories()).toEqual(["b", "c", "d"]);
 });
 
+test("a list edited since an older one keeps what came to it meanwhile, and what is gone stays gone", async () => {
+  const { engine, memories } = await device(memoryStorage(), () => "");
+  const seen = [memory("a"), memory("b"), memory("c")];
+  // As it is once another device removed "a", and a reply added "d".
+  engine.setMemory({ memories: [memory("b"), memory("c"), memory("d")] });
+  engine.setMemory({ memories: [memory("a"), memory("new"), memory("c")] }, seen);
+  expect(memories()).toEqual(["new", "c", "d"]);
+});
+
 test("reads only the lines it asked for", () => {
   const list = [memory("Lives in Rome."), memory("Has a dog.")];
   expect(texts(withAnswer(list, "Sure!\nCHANGE 1 Lives in Lisbon.\nADD Has a dog.\nCHANGE 9 Is a pilot.\n  ADD Writes Rust.  ", memory))).toEqual(["Lives in Lisbon.", "Has a dog.", "Writes Rust."]);

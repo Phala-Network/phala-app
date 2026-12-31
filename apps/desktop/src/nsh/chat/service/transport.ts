@@ -80,7 +80,8 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       const run: WireRun = JSON.parse(fromUtf8(await readAll(reply.body)));
       instances.set(turn.id, run.instance);
       const created = reply.status === 201;
-      if (created && store) await chats.keepTurn(store);
+      // The service has the message, whatever becomes of this device's copy.
+      if (created && store) await chats.keepTurn(store).catch(console.error);
       return { startedAt: run.started_at, created, withoutThinking: thinking !== turn.thinking };
     },
     async *follow(id, after, signal) {

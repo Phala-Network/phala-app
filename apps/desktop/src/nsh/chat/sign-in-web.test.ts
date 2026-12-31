@@ -11,7 +11,7 @@ const held = (id: string) => ({ id, workspace: id, funding: "credits", place: id
 
 const person = { id: "redpill-1", provider: "redpill", name: "Alex" };
 
-let saved: string;
+let saved: string | undefined;
 let ended: string[];
 let refuse = false;
 /** What the provider answers when it does not have to delete anything. */
@@ -43,11 +43,11 @@ afterEach(() => {
   if (real.navigator) Object.defineProperty(globalThis, "navigator", real.navigator);
 });
 
-const storage = { readBlob: async () => saved, writeBlob: async (_: string, __: string, text: string) => { saved = text; } } as unknown as ChatStorage;
+const storage = { readBlob: async () => saved, writeBlob: async (_: string, __: string, text: string) => { saved = text; }, removeBlob: async () => { saved = undefined; } } as unknown as ChatStorage;
 const start = () => webSignIn(config, new URL("https://chat.example/"), Promise.resolve(storage));
 /** Lets the time pass that a reply can take at most. */
 const later = () => {
-  const state = JSON.parse(saved);
+  const state = JSON.parse(saved!);
   for (const one of state.dropped) one.after -= 31 * 60_000;
   saved = JSON.stringify(state);
 };
@@ -159,4 +159,14 @@ test("a key that is in use is never ended, and a refusal does not say that a key
   expect(ended).toEqual(["Bearer sk-3"]);
   refuse = true;
   expect(await service.signOut()).toEqual(["phala", "redpill"]);
+});
+
+test("on a device without room, or with what it kept damaged, signing out still takes the keys away", async () => {
+  const service = webSignIn(config, new URL("https://chat.example/"), Promise.resolve({ ...storage, writeBlob: () => Promise.reject(new DOMException("No room.", "QuotaExceededError")) }));
+  await service.restore();
+  expect(await service.signOut()).toEqual([]);
+  expect([saved, ended]).toEqual([undefined, ["Bearer sk-1", "Bearer sk-2"]]);
+  saved = "{";
+  await start().signOut();
+  expect(saved).toBeUndefined();
 });

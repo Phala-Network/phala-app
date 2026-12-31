@@ -2,7 +2,7 @@
 // devices have. SPEC.md §2 "Vaults" in services/chat has the rules. The words
 // "vault" and "account key" are for code only.
 import { batch, cleanup, signal } from "nsh";
-import type { ChatStorage, SharedValues } from "./engine/storage";
+import { type ChatStorage, NotKept, type SharedValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
 import { NotVerified, type ServicePlatform } from "./service/channel";
@@ -119,6 +119,8 @@ export type VaultTrouble =
   | "changed"
   /** Three new sets of chats within 23 hours. */
   | "limit"
+  /** The device could not store the key. */
+  | "notKept"
   | "failed";
 
 /** What opens the chats on a device without the key. `unknown`: they are not open here, or the service cannot be asked. */
@@ -356,7 +358,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       error.set(await task() ?? undefined);
     } catch (failure) {
       if (failure instanceof Tampered) show({ state: "tampered" });
-      else { console.error(failure); error.set("failed"); }
+      else { console.error(failure); error.set(failure instanceof NotKept ? "notKept" : "failed"); }
     } finally {
       // A yes is for this action, and for the code that is shown next.
       if (state().state !== "saveCode") givenUp = undefined;

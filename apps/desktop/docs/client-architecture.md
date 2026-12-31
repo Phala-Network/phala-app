@@ -115,6 +115,12 @@ once per backend version.
   no such store, or it is locked, drafts stay in memory and the app says so:
   nothing is written unsealed. When its key is gone while files remain, the
   settings offer to delete them and start over (`KeyLost`).
+- In the browser the copy of the chats may fail, and the chats go on (`device-web.ts`,
+  `roomy` in `engine/storage.ts`). Without room, changes to the copy stay in memory until the
+  page closes, and the app says so once. A damaged part is read from the service
+  again. When the browser deletes the databases of an open page, the page goes back to the
+  sign-in. A version that changes the form of the databases raises their number: a tab with an
+  older version lets them go and asks for a reload.
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
   (`VaultDevice.forget`). The desktop and phone apps delete the copies of all

@@ -56,13 +56,14 @@ export async function startNewChats(page, lost = "Lost your recovery code?") {
   await page.getByRole("button", { name: "Start new chats" }).click();
 }
 
-export async function unlock(page, code) {
+/** `opens`: the code is taken. */
+export async function unlock(page, code, opens = true) {
   // A passkey that works here comes first.
   await page.getByRole("button", { name: "Use recovery code" }).or(page.getByRole("textbox", { name: "Recovery code" })).waitFor();
   if (await page.getByRole("button", { name: "Use recovery code" }).isVisible()) await page.getByRole("button", { name: "Use recovery code" }).click();
   await page.getByRole("textbox", { name: "Recovery code" }).fill(code);
   await page.getByRole("button", { name: "Unlock" }).click();
-  await declinePasskey(page);
+  if (opens) await declinePasskey(page);
 }
 
 export async function useModel(page, name) {

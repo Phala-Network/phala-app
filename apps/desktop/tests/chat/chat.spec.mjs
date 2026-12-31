@@ -1247,6 +1247,94 @@ test("what is deleted without a connection stays away and is deleted later, what
   await expect(page.getByText("Deletions that have not reached your account yet")).toHaveCount(0);
 });
 
+/** Before the page's first start: gives what says whether there is room for what it writes, also after a reload. */
+async function withRoom(page) {
+  await page.addInitScript(() => {
+    const { put } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = function (...all) {
+      if (!localStorage.full) return put.apply(this, all);
+      const { transaction } = this;
+      const request = { error: new DOMException("No room.", "QuotaExceededError") };
+      setTimeout(() => { request.onerror?.(); try { transaction.abort(); } catch {} });
+      return request;
+    };
+  });
+  return (room) => page.evaluate((full) => { localStorage.full = full; }, room ? "" : "yes");
+}
+
+test("without room on the device chats go on, are told not to stay here, and are all there once there is room", async ({ page, browser }) => {
+  const user = newUser();
+  const room = await withRoom(page);
+  const code = await setUp(page, user);
+  await startChat(page, "Before");
+  await rename(page, "A title from the model", "Early");
+  await room(false);
+  await send(page, "Without room");
+  await said(page, "Without room");
+  await expect(page.getByRole("alert", { name: /^This device has no room left/ })).toBeVisible();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await startChat(page, "A new one");
+  await rename(page, "A title from the model", "Late");
+
+  await page.reload();
+  await said(page, "A new one");
+  await expect(chatRow(page, "Early")).toBeVisible();
+  await room(true);
+  await page.reload();
+  await chatRow(page, "Early").click({ force: true });
+  await said(page, "Without room");
+
+  const other = await newDevice(browser);
+  const otherRoom = await withRoom(other);
+  await signIn(other, user);
+  await expect(other.getByRole("heading", { name: "Unlock your chats" })).toBeVisible();
+  await otherRoom(false);
+  await unlock(other, code, false);
+  await expect(other.getByText(/^This device could not store the key to your chats/)).toBeVisible();
+  await otherRoom(true);
+  await other.getByRole("button", { name: "Unlock" }).click();
+  await declinePasskey(other);
+  await expect(chatRow(other, "Late")).toBeVisible();
+});
+
+test("a tab whose storage the browser took away or a newer version changed shows no chats that it cannot keep", async ({ page, context }) => {
+  await setUp(page, newUser());
+  const address = await startChat(page, "Before");
+  const tab = await context.newPage();
+  await tab.goto(address);
+  await said(tab, "Before");
+  // As a newer version does, which waits for the older one.
+  const names = await page.evaluate(async () => {
+    const names = (await indexedDB.databases()).map(({ name }) => name);
+    await Promise.all(names.map((name) => new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, 2);
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    })));
+    return names;
+  });
+  expect(names).toHaveLength(2);
+  for (const each of [page, tab]) {
+    await expect(each.getByRole("heading", { name: "Phala was updated in another tab" })).toBeVisible();
+    await expect(each.getByText("You said: Before")).toHaveCount(0);
+  }
+  // The older files are still what a reload gets here.
+  await tab.getByRole("button", { name: "Reload" }).click();
+  await expect(tab.getByRole("heading", { name: "Phala was updated in another tab" })).toBeVisible();
+  // Firefox calls it unhandled when work under a lock fails, whoever handles it.
+  errors.splice(0, errors.length, ...errors.filter((message) => message !== "This device could not store it."));
+});
+
+test("a page shows the sign-in again once the user deleted what the browser keeps of it", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium lets a test do it.");
+  await setUp(page, newUser());
+  await startChat(page, "Before");
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send("Storage.clearDataForOrigin", { origin: "http://localhost:8123", storageTypes: "all" });
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await expect(page.getByText("You said: Before")).toHaveCount(0);
+});
+
 test("all chats deleted for good without a connection are gone at once, and later on every device", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);

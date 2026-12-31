@@ -52,7 +52,11 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
       <Icon source={icons.chevronDown} size={14} muted />
     </View>
   );
-  const list = (beside: boolean) => <ModelList store={store} beside={beside} foot={<><Uncensored store={store} row={row()} explained={inSheet()} /><Thinking store={store} explained={inSheet()} /></>} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
+  const list = (beside: boolean) => <ModelList store={store} beside={beside} foot={<>
+    <If when={row()?.uncensored}>
+      {(variant) => <Uncensored on={store.model() === variant().id} explained={inSheet()} onToggle={(on) => store.chooseModel(on ? variant().id : row()!.model.id)} />}
+    </If>
+    <Thinking store={store} explained={inSheet()} /></>} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
   const sheet = <If when={open() && inSheet()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>;
   if (isPhone) return <>{button(() => void show(true))}{sheet}</>;
   return <>
@@ -71,22 +75,16 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
   </>;
 }
 
-/** Turns the uncensored variant of the chosen model on. It is a model of its own: only which one is chosen changes. */
-function Uncensored(props: { store: ChatStore; row?: ListedModel; explained: boolean }) {
-  const { store } = props;
+/** Turns uncensored variants on. Each is a model of its own: only which one is chosen changes. */
+function Uncensored(props: { on: boolean; explained: boolean; onToggle: (on: boolean) => void }) {
   return (
-    <If when={props.row?.uncensored}>
-      {(variant) => (
-        <View class="shrink-0 border-t border-border px-4 py-2">
-          <View tooltip={props.explained ? undefined : t("models.about.uncensored")} class="min-h-(--height-button) flex-row items-center justify-between gap-3">
-            <Text class="text-sm text-foreground">{t("models.uncensored")}</Text>
-            <Switch small label={`${t("models.uncensored")}. ${t("models.about.uncensored")}`} checked={store.model() === variant().id}
-              onToggle={(on) => store.chooseModel(on ? variant().id : props.row!.model.id)} />
-          </View>
-          <If when={props.explained}><Text class="text-xs leading-4 text-muted-foreground">{t("models.about.uncensored")}</Text></If>
-        </View>
-      )}
-    </If>
+    <View class="shrink-0 border-t border-border px-4 py-2">
+      <View tooltip={props.explained ? undefined : t("models.about.uncensored")} class="min-h-(--height-button) flex-row items-center justify-between gap-3">
+        <Text class="text-sm text-foreground">{t("models.uncensored")}</Text>
+        <Switch small label={`${t("models.uncensored")}. ${t("models.about.uncensored")}`} checked={props.on} onToggle={props.onToggle} />
+      </View>
+      <If when={props.explained}><Text class="text-xs leading-4 text-muted-foreground">{t("models.about.uncensored")}</Text></If>
+    </View>
   );
 }
 
@@ -120,8 +118,8 @@ export function ModelList(props: {
   images?: boolean;
   /** Has room for the details in a card beside the row that a pointer or the keys rest on. Without it, and for a finger, they open in the row, by a button there, or by one at the search for the keyboard. */
   beside?: boolean;
-  /** Lists an uncensored variant below its original, for where one press is the whole choice. Else it is for a switch, or for who searches for it. */
-  variants?: boolean;
+  /** One press is the whole choice, so nothing is chosen yet that a switch could change: the one here leaves the uncensored models alone in the list. */
+  once?: boolean;
   /** Below the list. */
   foot?: JSX.Element;
   onCancel: () => void;
@@ -129,9 +127,9 @@ export function ModelList(props: {
 }) {
   const { store } = props;
   const query = signal("");
-  const listed = computed(() => listModels(store.models().filter(({ acceptsImages }) => acceptsImages || !props.images))
-    .flatMap((row): (ListedModel & { below?: boolean })[] => props.variants && row.uncensored
-      ? [{ ...row, uncensored: undefined }, { model: row.uncensored, group: row.group, below: true }] : [row]));
+  const uncensored = signal(false);
+  const offered = computed(() => listModels(store.models().filter(({ acceptsImages }) => acceptsImages || !props.images)));
+  const listed = computed(() => uncensored() ? offered().filter((row) => row.uncensored || row.model.uncensored) : offered());
   const byId = (id?: string) => listed().find(({ model }) => model.id === id);
   /** The row with the card, and the one that is opened. */
   const about = signal<string | undefined>(undefined);
@@ -144,8 +142,9 @@ export function ModelList(props: {
   const current = () => rowOf(listed(), chosen())?.model.id;
   /** What a press on the row chooses: the variant if the search asks for it, and what is chosen already stays. */
   const choiceOf = (row: ListedModel) => {
-    const { model, uncensored } = row;
-    return uncensored && (uncensored.id === chosen() || asksForVariant(row, query(), t("models.uncensored"))) ? uncensored : model;
+    const { model, uncensored: variant } = row;
+    const isOn = props.once ? uncensored() : variant?.id === chosen();
+    return variant && (isOn || asksForVariant(row, query(), t("models.uncensored"))) ? variant : model;
   };
   // A finger does not rest on a row, whatever else the device has.
   let rests = true;
@@ -198,17 +197,21 @@ export function ModelList(props: {
         renderItem={(entry) => {
           const item = () => byId(entry.id);
           const choice = () => item() && choiceOf(item()!);
-          /** Its name stands in the row above. */
-          const below = () => Boolean(item()?.below);
+          const note = () => choice() && remarksOn(choice()!).note;
+          /** Below the name, where it would break the name of the chosen model in two. */
+          const below = () => note() === "models.uncensored" && windowSize().width < 480;
           return (
             <View class="min-w-0 flex-1 gap-1">
               <View class="w-full min-w-0 flex-row items-center gap-2">
-                <If when={!below()} else={<View class="size-6 shrink-0" />}><ModelMark id={entry.id} /></If>
-                <View class="min-w-0 flex-1 flex-row items-center gap-2">
-                  <Text class="min-w-0 shrink text-sm text-foreground">{below() ? t("models.uncensored") : item() && plainName(item()!.model)}</Text>
-                  <TeeMark />
+                <ModelMark id={entry.id} />
+                <View class="min-w-0 flex-1">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="min-w-0 shrink text-sm text-foreground">{item() && plainName(item()!.model)}</Text>
+                    <TeeMark />
+                  </View>
+                  <If when={below()}><Text class="text-xs leading-4 text-muted-foreground">{t("models.uncensored")}</Text></If>
                 </View>
-                <If when={!below() && choice() ? remarksOn(choice()!).note : undefined}>{(note) => <Text class="shrink-0 text-xs text-muted-foreground">{t(note())}</Text>}</If>
+                <If when={below() ? undefined : note()}>{(short) => <Text class="shrink-0 text-xs text-muted-foreground">{t(short())}</Text>}</If>
                 <If when={choice()?.id === chosen()}><Icon source={icons.check} /></If>
                 {/* Nothing hovers on a touch screen, however wide it is. */}
                 <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={t("models.details", { name: item()?.model.name ?? "" })}
@@ -234,6 +237,7 @@ export function ModelList(props: {
         }}
         empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">{t("models.noMatch")}</Text>}
       />
+      <If when={props.once && offered().some((row) => row.uncensored)}><Uncensored on={uncensored()} explained onToggle={uncensored.set} /></If>
       {props.foot}
     </View>
   );

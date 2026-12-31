@@ -536,9 +536,14 @@ test("an answer is asked for again from the uncensored variant, which its head n
   await page.getByRole("button", { name: "The quadratic formula", exact: true }).click();
   await page.getByRole("button", { name: "Regenerate" }).last().click();
   await page.getByRole("menuitem", { name: /^Another model/ }).click();
-  const variant = page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Uncensored" });
+  const uncensored = page.getByRole("switch", { name: /^Uncensored/ });
+  await expect(uncensored).not.toBeChecked();
   await expect(page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers" })).toBeVisible();
-  await variant.click();
+  await uncensored.click();
+  await expect(page.getByRole("option")).toHaveCount(5);
+  await expect(page.getByRole("option", { name: /, TEE, Uncensored$/ })).toHaveCount(5);
+  await expectAccessible(page, "the uncensored models for another answer", POPUP);
+  await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Uncensored" }).click();
   await expect(page.getByText("Kimi K3.1 Pro Uncensored", { exact: true }).first()).toBeVisible();
 });
 

@@ -608,6 +608,27 @@ test("on a phone held sideways the chats scroll with what stands above them, and
   await expect(fold).toHaveAttribute("aria-expanded", "true");
 });
 
+test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const list = page.getByRole("dialog", { name: "Chats" });
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await list.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  const notice = page.getByRole("status", { name: /is archived/ });
+  await expect(list.getByRole("status", { name: /is archived/ })).toBeVisible();
+  // Looked at in every frame: the side menu still slides out while the settings are there.
+  await page.evaluate(() => {
+    window.most = 0;
+    const look = () => { window.most = Math.max(window.most, document.querySelectorAll('[role="status"][aria-label*="is archived"]').length); requestAnimationFrame(look); };
+    look();
+  });
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("status", { name: /is archived/ })).toBeVisible();
+  await expect(notice).toHaveCount(1);
+  expect(await page.evaluate(() => window.most)).toBe(1);
+});
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.

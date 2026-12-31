@@ -3,6 +3,7 @@ import { cleanup, effect, signal, untracked } from "nsh";
 import { sourcesOf, textOf } from "./engine/tree";
 import type { AssistantMessage } from "./engine/types";
 import { t } from "./i18n";
+import { readingSpeed } from "./preferences";
 import { mainLanguage, utterancesOf } from "./utterances";
 
 /** What is said with one voice. */
@@ -25,6 +26,8 @@ export interface Voices {
    * None: an empty list. Returns how to stop.
    */
   watch: (change: (languages: readonly string[]) => void) => () => void;
+  /** A multiple of the voice's own speed, 1 until it is set. It holds from the next utterance on. */
+  setSpeed: (speed: number) => void;
   /**
    * Says the utterances one after another, each with a voice for its language:
    * the one the user set in the system for it, else the one for the user's region,
@@ -55,6 +58,7 @@ export function createReadAloud(voices: Voices | undefined, failed: () => void) 
     current.set(undefined);
   };
   if (voices) cleanup(voices.watch((tags) => languages.set(new Set(tags.map(primary)))));
+  if (voices) effect(() => voices.setSpeed(Number(readingSpeed.value())));
   cleanup(stop);
   effect(() => {
     const now = current();
@@ -62,6 +66,8 @@ export function createReadAloud(voices: Voices | undefined, failed: () => void) 
   });
 
   return {
+    /** Whether there is a voice at all. */
+    offered: () => languages().size > 0,
     isReading: (id: string) => current()?.id === id,
     /** Whether there is a voice for most of the reply. */
     available: (message: AssistantMessage) => languages().has(mainLanguage(textOf(message))),

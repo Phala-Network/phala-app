@@ -9,7 +9,7 @@ import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dial
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { sentences, t } from "./i18n";
-import { enterKey, lockAfter, textSize } from "./preferences";
+import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { CodeSettings } from "./RecoveryCode";
@@ -42,6 +42,7 @@ export type SettingsPart = SettingsList | "import" | "code" | "payer";
 
 const isWeb = platform.os === "web";
 const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
+const SPEEDS = ["0.75", "1", "1.25", "1.5", "2"];
 const LOCK_AFTER = [1, 5, 15, 60];
 const AUTO_DELETE = [7, 30, 90, 365];
 
@@ -176,6 +177,11 @@ export function ChatSettings(props: ChatSettingsProps) {
           </If>
           {AskSetting && <AskSetting />}
           <If when={store.dictations.available()}><SettingRow title={t("dictation.title")} description={aboutDictation(store.dictations)} /></If>
+          <If when={store.aloud.offered()}>
+            <SettingRow title={t("aloud.start")} description={t("aloud.about")}>
+              <Select compact label={t("aloud.speed")} value={readingSpeed.value()} options={SPEEDS.map((value) => ({ value, label: `${value}×` }))} onChange={readingSpeed.set} />
+            </SettingRow>
+          </If>
           <If when={noticePermission()}>
             {(permission) => (
               <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>

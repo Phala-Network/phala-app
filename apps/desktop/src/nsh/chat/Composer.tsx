@@ -1,7 +1,7 @@
-import { announce, cleanup, createMotion, effect, keyboardFrame, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Hint, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -16,6 +16,7 @@ import { binDate, restore } from "./dialogs";
 import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
+import { Around } from "./surround";
 import { turnSearchOn } from "./WebSearch";
 import { EDIT_LAST_KEYS, REGENERATE_KEYS } from "./shortcuts";
 import type { ComposerDraft } from "./unsent";
@@ -115,6 +116,7 @@ export interface MessageField {
 /** Writes a new message, or changes `editing`. */
 export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** From the keyboard, unless something is being edited here. */ onEditLast: () => void; onRegenerate: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
+  const around = Around();
   cleanup(() => problems.set([]));
   let input: InputRef | undefined;
   const box = signal<ViewRef | undefined>(undefined);
@@ -163,6 +165,12 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     if (typeof field === "symbol") own()?.cancel();
     else own()?.leave();
   }));
+
+  const heard = () => store.messages().some(({ id }) => store.aloud.isReading(id));
+  /** What Escape ends, one thing at a time. */
+  const ends = () => dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : heard() ? store.aloud.stop : undefined;
+  // It is stopped from anywhere in the chat, as its button may be out of view.
+  effect(() => { if (heard() && !around?.page() && !isCovered()) keymap.bind("escape", () => ends()?.(), { when: "always" }); });
 
   const send = () => {
     const spoken = dictation();
@@ -267,7 +275,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               value={text()}
               onChange={setText}
               onSubmit={send}
-              onEscape={dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              onEscape={ends()}
               keys={props.editing || text() || dictation() ? undefined : { [EDIT_LAST_KEYS]: props.onEditLast, [REGENERATE_KEYS]: props.onRegenerate }}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {

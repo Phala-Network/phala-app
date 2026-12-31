@@ -174,7 +174,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!key) {
       const wrapped = (await keptChat(chat))?.wrapped_key ?? made.get(chat)?.wrapped_key;
       if (!wrapped) return undefined;
-      keys.set(chat, (key = unwrapChatKey(account, chat, wrapped)));
+      const opening = key = unwrapChatKey(account, chat, wrapped);
+      keys.set(chat, opening);
+      // The next pull may bring another wrap: the copy has the old ones after a change of the account key.
+      opening.catch(() => { if (keys.get(chat) === opening) keys.delete(chat); });
     }
     return key;
   };
@@ -374,7 +377,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       made.delete(chat);
       for (const record of records) await keep(chat, record);
     },
-    keyOf: knownKey,
+    keyOf: (chat) => knownKey(chat).catch(async () => {
+      await sync();
+      return knownKey(chat);
+    }),
     async wrapFor(next) {
       await sync();
       return Object.fromEntries(await Promise.all((await chatsHere()).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));

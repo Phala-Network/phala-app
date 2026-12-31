@@ -98,3 +98,28 @@ test("a copy that is too old is read again whole, and the service is told so on 
   for (let time = 0; time < 2; time++) await chats.heads();
   expect(asked).toEqual([from(10), from(0), from(4, "&whole=true"), from(4)]);
 });
+
+test("a chat that is asked for before the wrap for a new account key is here stays readable", async () => {
+  const chat = id(1);
+  const raw = randomBytes(32);
+  const keys = await Promise.all([1, 2].map((version) => holdKey(newAccountKey(), { vault: VAULT, version })));
+  const wraps = await Promise.all(keys.map((key) => wrapChatKey(key, chat, raw)));
+  const copy = memoryValues();
+  /** The chats as one of the two keys opens them. */
+  const withKey = (n: number) => vaultChats({
+    key: keys[n]!, copy, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same },
+    service: {
+      send: () => Promise.reject(new Error("Nothing is sent here.")),
+      open: () => Promise.reject(new Error("Nothing is sent here.")),
+      ask: async <T>() => ({
+        cursor: n + 1, more: false, chats: [{ id: chat, deleted: false, wrapped_key: wraps[n], key_version: n + 1 }],
+        records: [{ id: chat, chat_id: chat, revision: 1, ciphertext: toBase64(utf8("head")) }],
+      }) as T,
+    },
+  });
+  expect((await withKey(0).heads())[0]?.data).toBe("head");
+  const chats = withKey(1);
+  // As the list of links does, which does not wait for the chats.
+  expect(toBase64((await chats.keyOf(chat))!)).toBe(toBase64(raw));
+  expect((await chats.heads())[0]?.data).toBe("head");
+});

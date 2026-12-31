@@ -7,9 +7,10 @@ import { randomBytes } from "./src/nsh/chat/service/bytes";
 import { type KeyWrap, unwrapAccountKey, wrapAccountKey } from "./src/nsh/chat/service/keys";
 import { nativePlatform, nativeReleases } from "./src/nsh/chat/service/platform-native";
 import { createVaultStore, type Passkeys, type VaultState, type VaultStore } from "./src/nsh/chat/vault-store";
+import { problemsSoFar, recorded } from "./Sent";
 import service from "./service.json";
 
-const host = { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
+const host = recorded({ ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases });
 const device = () => {
   const kept = new Map<string, string>();
   const files: SealedValues = {
@@ -92,6 +93,8 @@ async function run() {
   await two.unlockWithCode(second!);
   const again = await reach(two, "open");
   check("The new code opens them.", (await again.session.storage.heads())[0]?.data === "changed");
+  // Neither did a key leave, nor either code, nor the passkey's secret.
+  check(problemsSoFar().join("\n"), !problemsSoFar().length);
 }
 
 mount(() => {

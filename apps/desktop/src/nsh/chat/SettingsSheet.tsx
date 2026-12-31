@@ -172,7 +172,7 @@ export function SettingsSheet(props: {
             <Button label={t("common.open")} disabled={!store.bin().length} {...opens("bin")} />
           </SettingRow>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
-            <Button variant="danger" label={t("common.delete")} disabled={empty()} onPress={() => void binAll(store)} />
+            <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
           </SettingRow>
         </Section>
         <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onSaveCode={props.onSaveCode} onDeleted={store.unsent.forgetAll} />}</If>

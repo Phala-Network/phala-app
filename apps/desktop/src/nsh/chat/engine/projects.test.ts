@@ -12,7 +12,7 @@ const file = (id: string, text?: string): ProjectDraft["files"][number] => ({ id
 async function device(storage: ChatStorage) {
   const sent: Turn[] = [];
   const { transport } = fakeService({ chats: storage, answer: (turn) => { sent.push(turn); return {}; } });
-  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 20 });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (text: string) => {
     expect(engine.send({ text }, "m")).toBe(true);
@@ -51,6 +51,23 @@ test("two devices change a project at the same time, and neither change is lost"
   const merged = await second.engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [file("a"), file("b"), file("d", "D")] }, seen);
   expect([merged.name, merged.instructions, merged.files.map((found) => found.id)]).toEqual(["New kitchen", "Metric.", ["b", "c", "d"]]);
   expect([await storage.readBlob(seen.id, "a"), await storage.readBlob(seen.id, "d")]).toEqual([undefined, "D"]);
+});
+
+test("a project whose saving failed after another device changed it keeps that change when it is saved again", async () => {
+  const storage = memoryStorage();
+  let failing = 0;
+  const { engine } = await device({ ...storage, write: async (record) => {
+    if (failing && failing-- === 1) throw new Error("No connection.");
+    await storage.write(record);
+  } });
+  const seen = await engine.saveProject({ name: "Kitchen", instructions: "", files: [] });
+  const second = await device(storage);
+  await second.engine.saveProject({ name: "New kitchen", instructions: "", files: [] }, seen);
+  failing = 2;
+  const save = () => engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [] }, seen);
+  expect(await save().catch(() => "failed")).toBe("failed");
+  const { name, instructions } = await save();
+  expect([name, instructions]).toEqual(["New kitchen", "Metric."]);
 });
 
 test("a project edited since an older one keeps what came to it meanwhile, and what is gone stays gone", async () => {
@@ -118,4 +135,21 @@ test("an entry of a kind that a later version stores is no chat: it shows nowher
   engine.removeAll();
   await engine.saved();
   expect((await storage.heads()).filter(({ chat }) => chat !== "account")).toEqual([{ ...later, binnedUntil: undefined, deleteAt: undefined }]);
+});
+
+test("a project or chat that could not be deleted is deleted once it can be", async () => {
+  const storage = memoryStorage();
+  let broken = true;
+  const { engine, send, chats } = await device({ ...storage, remove: async (id) => { if (broken) throw new Error("No connection."); await storage.remove(id); } });
+  const project = await engine.saveProject({ name: "Kitchen", instructions: "", files: [file("a", "A")] });
+  engine.create({ project: project.id });
+  await send("Hello");
+  engine.removeProject(project.id);
+  engine.remove(chats()[0]!.id);
+  await engine.saved();
+  expect([engine.state().history.unsaved, (await storage.heads()).length]).toEqual([true, 2]);
+  broken = false;
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  await engine.saved();
+  expect([engine.state().history.unsaved, await storage.heads(), await storage.readBlob(project.id, "a")]).toEqual([undefined, [], undefined]);
 });

@@ -95,7 +95,7 @@ function Chat(props: {
     return state.state === "open" && !state.canAddPasskey;
   };
   const restart = async () => {
-    store.removeAll();
+    await store.removeAll();
     await store.engine.saved();
     await clearDemo(Storage);
     props.onRestart();

@@ -72,6 +72,30 @@ test("emptying the bin deletes only what is in it", async () => {
   expect(await engine.restore("one")).toBe("gone");
 });
 
+test("chats that could not all go are back, and go when it is tried again", async () => {
+  const { storage, start } = await saved();
+  let broken = true;
+  const refuse = (task: (chat: string) => Promise<unknown>) => async (chat: string) => {
+    if (broken && chat === "two") throw new ChatError("network", "No connection.");
+    return task(chat);
+  };
+  const { engine } = await start({ ...storage, bin: refuse(storage.bin) as ChatStorage["bin"], remove: refuse(storage.remove) as ChatStorage["remove"] });
+  const shown = () => engine.state().conversations.filter(({ title }) => title).map(({ id, binnedUntil }) => [id, Boolean(binnedUntil)]);
+  await engine.readAll();
+  expect([await engine.binAll(), shown()]).toEqual([false, [["one", true], ["two", false]]]);
+  broken = false;
+  expect([await engine.binAll(), shown()]).toEqual([true, [["one", true], ["two", true]]]);
+
+  broken = true;
+  expect([await engine.emptyBin(), shown()]).toEqual([false, [["two", true]]]);
+  expect([await engine.removeAll(), shown()]).toEqual([false, [["two", true]]]);
+  expect(await engine.restore("two")).toBe("restored");
+  await engine.readAll(["two"]);
+  expect(engine.state().conversations.find(({ id }) => id === "two")!.messages.length).toBe(1);
+  broken = false;
+  expect([await engine.removeAll(), shown(), await storage.heads()]).toEqual([true, [], []]);
+});
+
 test("a chat that another device put into the bin takes nothing new, and keeps what could not be saved for its return", async () => {
   const { storage, start } = await saved();
   const { engine, find } = await start({ ...storage, write: async (record) => {

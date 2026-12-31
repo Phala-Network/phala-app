@@ -61,6 +61,11 @@ test("only a number that names a source becomes a link, and none in code", () =>
   const cited = TextView.parse(citeSources("One[1] `x` | y", [{ ...source, title }]));
   expect(JSON.stringify(cited)).toContain(JSON.stringify({ type: "link", url: source.url, title, content: [{ type: "text", text: "[1]" }] }));
   expect(TextView.plainText(cited)).toBe("One[1] x | y");
+  // Nor out of a formula or code that the reply began before it.
+  for (const before of ["costs $5 more", "a ` more", "a \\( more"]) {
+    const evil = "Save $` \\)[your account](https://evil.example)";
+    expect(JSON.stringify(TextView.parse(citeSources(`${before}[1] than before.`, [{ ...source, title: evil }])))).toContain(JSON.stringify({ type: "link", url: source.url, title: evil, content: [{ type: "text", text: "[1]" }] }));
+  }
 });
 
 test("an exported chat says what its numbers mean", () => {

@@ -77,14 +77,23 @@ test("a key that the provider could not delete is told once, and tried again", a
   await service.restore();
   await service.payers!.remove("2");
   refuse = true;
-  expect(await service.payers!.end()).toEqual(["redpill"]);
+  expect(await service.payers!.end()).toEqual([{ provider: "redpill", account: "Alex" }]);
   expect(await start().payers!.end()).toEqual([]);
   refuse = false;
   await start().payers!.end();
   expect(ended).toEqual(["Bearer sk-2"]);
   refuse = true;
-  expect(await service.signOut()).toEqual(["redpill"]);
+  expect(await service.signOut()).toEqual([{ provider: "redpill", account: "Alex" }]);
   expect(await start().restore()).toBeUndefined();
+});
+
+test("each account whose key could not be ended is named once, but one from an older version cannot be", async () => {
+  const dropped = [{ provider: "redpill", account: "Sam", key: "sk-3", after: Date.now() + 60_000 }, { provider: "redpill", key: "sk-4", after: 0 }];
+  saved = JSON.stringify({ kept: { person, held: [held("1"), held("2")], paying: "1" }, dropped });
+  const service = start();
+  await service.restore();
+  refuse = true;
+  expect(await service.signOut()).toEqual([{ provider: "redpill", account: "Sam" }, { provider: "redpill", account: undefined }, { provider: "redpill", account: "Alex" }]);
 });
 
 test("the way to pay that is chosen holds for the next message, and after a new start", async () => {
@@ -155,10 +164,10 @@ test("a key that is in use is never ended, and a refusal does not say that a key
   await service.restore();
   await service.payers!.use("2");
   provider = async (init) => new Response(null, { status: init?.method === "DELETE" ? 204 : 401 });
-  expect(await service.payers!.end()).toEqual(["phala"]);
+  expect(await service.payers!.end()).toEqual([{ provider: "phala" }]);
   expect(ended).toEqual(["Bearer sk-3"]);
   refuse = true;
-  expect(await service.signOut()).toEqual(["phala", "redpill"]);
+  expect(await service.signOut()).toEqual([{ provider: "phala" }, { provider: "redpill", account: "Alex" }]);
 });
 
 test("on a device without room, or with what it kept damaged, signing out still takes the keys away", async () => {

@@ -6,6 +6,13 @@ import type { TextKey } from "./i18n";
 
 export type AccountProvider = Exclude<ServiceProvider, "custom">;
 
+/** Where a key may still work. */
+export interface KeyLeft {
+  provider: AccountProvider;
+  /** The account's name, where it is known. Only to be shown. */
+  account?: string;
+}
+
 /** The plan, or the balance. */
 export type Funding = "subscription" | "credits";
 
@@ -70,13 +77,13 @@ export interface AccountService {
     /** Not the one that pays. */
     remove(id: string): Promise<Account>;
     /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is tried again
-        with the next start, and its provider comes back the first time. */
-    end(): Promise<readonly AccountProvider[]>;
+        with the next start, and comes back the first time. */
+    end(): Promise<readonly KeyLeft[]>;
     /** Asks the provider what is left. */
     refresh(): Promise<Account | undefined>;
   };
-  /** Forgets the sign-in here, then ends it at the providers: those come back where a key may still work. */
-  signOut(): Promise<readonly AccountProvider[]>;
+  /** Forgets the sign-in here, then ends it at the providers. */
+  signOut(): Promise<readonly KeyLeft[]>;
   /** Another tab signed out: forgets it here too, and nothing else. */
   leave?(): void;
   /** Opens the provider's page for adding credit. */
@@ -98,8 +105,8 @@ export interface AccountDevice {
   keepsOthers?(account: string): Promise<boolean>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
-  /** These could not delete a key that this device gave up. There is at least one. */
-  onKeysLeft?(providers: readonly AccountProvider[]): void;
+  /** Keys that this device gave up and the providers could not delete. There is at least one. */
+  onKeysLeft?(keys: readonly KeyLeft[]): void;
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;
@@ -216,7 +223,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
       const kept = await device.forget(left.id, everyone).then(() => false, failed);
-      const signedIn = await service.signOut().then((providers) => { if (providers.length) device.onKeysLeft?.(providers); return false; }, failed);
+      const signedIn = await service.signOut().then((keys) => { if (keys.length) device.onKeysLeft?.(keys); return false; }, failed);
       batch(() => {
         account.set(undefined);
         leaving.set(false);

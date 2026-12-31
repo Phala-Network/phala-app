@@ -136,7 +136,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         await api.removePayer(id);
         return change(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) }));
       },
-      end: () => api.endKeys(),
+      end: async () => (await api.endKeys()).map((provider) => ({ provider })),
       async refresh() {
         await Promise.all(kept?.account.payers.map(async ({ id, funding }) => {
           // Old numbers are worse than none.
@@ -152,7 +152,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       const done = await Promise.allSettled([files.clear(PLACE), api.signOut()]);
       const failed = done.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
-      return done[1].status === "fulfilled" ? done[1].value : [];
+      return done[1].status === "fulfilled" ? done[1].value.map((provider) => ({ provider })) : [];
     },
     async openBilling() {
       if (kept) await api.openTopUp(kept.account.provider, kept.billing[kept.account.paying]);

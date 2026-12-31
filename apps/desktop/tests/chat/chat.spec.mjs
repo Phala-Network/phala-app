@@ -1821,7 +1821,8 @@ test("signing out of all accounts says what it could not do, without a connectio
   await askToSignOut(page, second);
   await allOut(page).click();
   await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
-  await expect(page.getByText(/^The key could not be deleted at RedPill and may still work/).first()).toBeVisible();
+  // Both, by the names that their menus have.
+  await expect(page.getByText(`The keys could not be deleted at RedPill (account: ${first}) and RedPill (account: ${second}) and may still work. Delete them there.`).first()).toBeVisible();
   await expect(page.getByText(/this device could not delete everything/)).toBeVisible();
   expect(await inStore(page)).toEqual([stays]);
 
@@ -2129,7 +2130,7 @@ test("a key that the provider does not delete is told, with the way to its keys 
   await askToSignOut(page, user);
   await signOut(page).click();
   await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
-  await expect(page.getByText(/^The key could not be deleted at Phala/).first()).toBeVisible();
+  await expect(page.getByText(`The key could not be deleted at Phala (account: ${user}) and may still work.`).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Open keys" })).toBeVisible();
 });
 

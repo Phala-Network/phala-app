@@ -305,15 +305,16 @@ export function createChatEngine(options: EngineOptions) {
       save(id);
     },
 
-    /** Changes a project, or makes one without an id. Rejects when it could not be stored. */
-    async saveProject({ files, ...draft }: ProjectDraft, id?: string): Promise<Project> {
+    /** Makes a project, or changes `seen`, as it was when the user began: what changed since stays changed. Rejects when it could not be stored. */
+    async saveProject({ files, ...draft }: ProjectDraft, seen?: Project): Promise<Project> {
+      if (seen && !state().projects.some(({ id }) => id === seen.id)) throw new ChatError("notFound", "The project was deleted.");
       const added = new Map(files.flatMap((file) => file.text === undefined ? [] : [[file.id, file.text] as const]));
-      const project = await records.saveProject({
-        createdAt: now(), ...state().projects.find((project) => project.id === id), id: id ?? newId(), name: draft.name.trim(), instructions: draft.instructions.trim(),
+      const saved = await records.saveProject({
+        id: newId(), createdAt: now(), ...seen, name: draft.name.trim(), instructions: draft.instructions.trim(),
         files: files.map(({ text: _, ...file }) => file),
-      }, added);
-      publish({ ...state(), projects: [...state().projects.filter((other) => other.id !== project.id), project] });
-      return project;
+      }, added, seen);
+      publish({ ...state(), projects: [...state().projects.filter(({ id }) => id !== saved.id), saved] });
+      return saved;
     },
 
     /** Deletes a project for good, with its instructions and files. Its chats stay. */

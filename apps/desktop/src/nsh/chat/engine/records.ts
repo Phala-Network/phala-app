@@ -5,7 +5,7 @@ import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type
 import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isChat, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
-import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Message, type Project, type TurnStore } from "./types";
+import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
 
 interface RecordsOptions {
   storage: ChatStorage;
@@ -175,11 +175,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   /** Only what changed counts: another device may have changed the rest. */
-  const putSettings = async (change: Partial<ChatSettings>) => {
-    const { memories: before = [] } = settings;
-    settings = await put(account, account, { ...settings, ...change }, encode, (theirs) => ({
-      ...theirs, ...change, ...(change.memories && { memories: mergeItems(before, theirs.memories ?? [], change.memories) }),
-    }));
+  const putSettings = async (change: Partial<ChatSettings>, before: readonly Memory[] = []) => {
+    const on = (theirs: ChatSettings): ChatSettings => ({ ...theirs, ...change, ...(change.memories && { memories: mergeItems(before, change.memories, theirs.memories ?? []) }) });
+    settings = await put(account, account, on(settings), encode, on);
     return settings;
   };
 
@@ -426,11 +424,17 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       heads.set(id, headOf(conversation));
     },
 
-    /** `stored` gets what the service has then. */
-    saveSettings: (change: Partial<ChatSettings>, stored?: (settings: ChatSettings) => void) => enqueue(account, async () => {
-      const now = await putSettings(change);
-      stored?.(now);
-    }),
+    /** `before` is the list of memories that `change` was made to. `stored` gets what the service has then. */
+    saveSettings(change: Partial<ChatSettings>, before: readonly Memory[] = [], stored?: (settings: ChatSettings) => void) {
+      const has = (list: readonly Memory[] = [], id: string) => list.some((memory) => memory.id === id);
+      // One that is in the change and was never stored is not gone: it is still to be saved.
+      const { memories } = settings;
+      const base = before.filter(({ id }) => has(memories, id) || !has(change.memories, id));
+      enqueue(account, async () => {
+        const now = await putSettings(change, base);
+        stored?.(now);
+      });
+    },
 
     /** Gives every chat its date first, then stores the setting. */
     autoDelete: (days: number | undefined, now: number) => inTurn(async () => {
@@ -515,14 +519,15 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     /** Deletes a chat, or a project with its files. */
     remove: (id: string) => enqueue(id, () => storage.remove(id)),
 
-    /** Stores a project, with the texts of the files that are new. The files are there before the project names them. */
-    saveProject: ({ id, ...project }: Project, texts: ReadonlyMap<string, string>) => inTurn(async () => {
-      const ours: StoredProject = { ...projects.get(id), ...project, kind: "project" };
-      const base = projects.get(id) ?? ours;
+    /** Stores a project, or the changes made to `seen`, with the texts of the files that are new. The files are there before the project names them. */
+    saveProject: ({ id, ...project }: Project, texts: ReadonlyMap<string, string>, seen?: Project) => inTurn(async () => {
+      const ours: StoredProject = { ...project, kind: "project" };
+      const on = (theirs: StoredProject) => mergeProject(seen ? { ...seen, kind: "project" } : ours, theirs, ours);
+      const before = projects.get(id) ?? ours;
       for (const [file, text] of texts) await storage.writeBlob(id, file, text);
-      const stored = await put(id, id, ours, encode, (theirs, mine) => mergeProject(base, theirs, mine));
+      const stored = await put(id, id, on(before), encode, on);
       projects.set(id, stored);
-      const gone = base.files.filter((file) => !stored.files.some((kept) => kept.id === file.id));
+      const gone = before.files.filter((file) => !stored.files.some((kept) => kept.id === file.id));
       // What stays behind only takes room.
       for (const file of gone) await storage.removeBlob(id, file.id).catch(() => {});
       return projectOf(id, stored);

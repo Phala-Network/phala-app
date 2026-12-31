@@ -11,8 +11,8 @@ const chat: Conversation = {
   messages: [{ role: "user", id: "q1", parentId: null, createdAt: 1, parts: [{ type: "text", text: "Question" }] }],
 };
 
-/** One storage that tells each device of the writes of all, as the service does. */
-async function devices(count: number) {
+/** One storage that tells each device of the writes of all, as the service does. The first device waits for `held` before each write. */
+async function devices(count: number, held: () => Promise<void> | undefined = () => undefined) {
   const shared = plainStorage(memoryValues());
   for (const record of recordsOf(chat)) await shared.write(record);
   const listeners = new Set<(chat: string) => void>();
@@ -22,12 +22,12 @@ async function devices(count: number) {
     for (const listener of listeners) listener(id);
     return result;
   };
-  const connect = (): ChatStorage => {
+  const connect = (first: boolean): ChatStorage => {
     const news = new Set<string>();
     let wake = () => {};
     listeners.add((id) => { news.add(id); wake(); });
     return {
-      ...shared, write: told(shared.write), bin: told(shared.bin), restore: told(shared.restore), remove: told(shared.remove), erase: told(shared.erase),
+      ...shared, write: told(async (record) => { if (first) await held(); await shared.write(record); }), bin: told(shared.bin), restore: told(shared.restore), remove: told(shared.remove), erase: told(shared.erase),
       async changes() {
         if (!news.size) await new Promise<void>((resolve) => { wake = resolve; });
         const ids = [...news];
@@ -37,8 +37,8 @@ async function devices(count: number) {
       },
     };
   };
-  return Promise.all(Array.from({ length: count }, async () => {
-    const storage = connect();
+  return Promise.all(Array.from({ length: count }, async (_, at) => {
+    const storage = connect(at === 0);
     const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
     await engine.verify();
     await engine.load();
@@ -107,6 +107,40 @@ test("new, renamed, binned and deleted chats, and the settings, show on another 
   await until(() => Boolean(there!.now()?.binnedUntil));
   here!.engine.emptyBin();
   await until(() => !there!.now());
+  for (const { engine } of [here!, there!]) engine.dispose();
+});
+
+test("what another device changed is kept when its news and a change here wait for the same write", async () => {
+  let held: Promise<void> | undefined;
+  const [here, there] = await devices(2, () => held);
+  const memory = (id: string) => ({ id, text: id, createdAt: 1 });
+  const state = ({ engine }: NonNullable<typeof here>) => {
+    const { settings, projects } = engine.state();
+    return [settings.memories?.map(({ id }) => id).join(), projects[0]?.name, projects[0]?.instructions].join("|");
+  };
+  const both = (what: string) => until(() => [here!, there!].every((device) => state(device) === what));
+  /** Behind a write that takes long, `here` gets the news of `theirs` first, and does `ours` before it can read them. */
+  const crossing = async (theirs: () => unknown, ours: () => unknown) => {
+    let go = () => {};
+    held = new Promise((resolve) => { go = resolve; });
+    here!.engine.rename("chat", String(theirs));
+    await theirs();
+    await there!.engine.saved();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const done = ours();
+    held = undefined;
+    go();
+    await done;
+    await here!.engine.saved();
+  };
+
+  here!.engine.setMemory({ memories: [memory("a"), memory("b")] });
+  const seen = await here!.engine.saveProject({ name: "Kitchen", instructions: "", files: [] });
+  await both("a,b|Kitchen|");
+  await crossing(() => there!.engine.setMemory({ memories: [memory("b"), memory("c")] }), () => here!.engine.setMemory({ memories: [memory("a"), memory("b"), memory("d")] }));
+  await both("b,d,c|Kitchen|");
+  await crossing(() => there!.engine.saveProject({ name: "New kitchen", instructions: "", files: [] }, seen), () => here!.engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [] }, seen));
+  await both("b,d,c|New kitchen|Metric.");
   for (const { engine } of [here!, there!]) engine.dispose();
 });
 

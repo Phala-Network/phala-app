@@ -97,7 +97,10 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
-    thinking: (model) => untracked(() => thinking(model)?.chosen),
+    thinking: (model, chat) => untracked(() => {
+      const levels = thinking(model, chat);
+      return levels && (levels.chosen ?? "");
+    }),
     onStored: (messageId) => unsent.noteStored(messageId),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     // Text that arrives within one frame renders once.
@@ -172,16 +175,16 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Whether this model can search the web, and the service does it. */
   const searches = (id: string) => Boolean(features().search && models().find((listed) => listed.id === id)?.takesTools);
 
-  /** What the user chose, by model. */
+  // As with the model: a chat keeps its level, and one without takes the last choice.
   const thinkingChoices = signal<Readonly<Record<string, string>>>({});
   void options.device.getItem(THINKING).then((kept) => { if (kept) thinkingChoices.update((chosen) => ({ ...JSON.parse(kept), ...chosen })); }).catch(() => {});
   /** The levels of thinking of a model, where the service can set them. `chosen` only if it is not the usual one. */
-  const thinking = (id: string) => {
+  const thinking = (id: string, chat: Conversation) => {
     const model = features().reasoning && models().find((listed) => listed.id === id);
     const levels = model ? thinkingLevels(model) : [];
     if (!model || !levels.length) return undefined;
     const usual = model.thinking?.usual ?? "";
-    const choice = thinkingChoices()[id];
+    const choice = chat.thinking?.[id] ?? thinkingChoices()[id];
     return { levels, usual, chosen: choice !== usual && levels.some(({ value }) => value === choice) ? choice : undefined };
   };
 
@@ -239,9 +242,11 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     /** Whether the model of the open chat cannot read them. */
     unreadable: (attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && selectedModel()?.acceptsImages === false,
-    thinking: computed(() => thinking(model())),
-    /** For the model of the open chat, in every chat. */
-    chooseThinking(level: string) {
+    thinking: computed(() => thinking(model(), selected())),
+    /** For the open chat and its model, and for later chats with that model. */
+    chooseThinking(value: string) {
+      const level = value === thinking(model(), selected())?.usual ? "" : value;
+      engine.setThinking(model(), level);
       thinkingChoices.update((all) => ({ ...all, [model()]: level }));
       void options.device.setItem(THINKING, JSON.stringify(thinkingChoices())).catch(() => {});
     },

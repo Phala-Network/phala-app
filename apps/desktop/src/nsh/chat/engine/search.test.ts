@@ -88,12 +88,17 @@ test("a chat asks for searches only when the user turned them on and the model c
 
 test("each run is asked with the level of thinking that its model has at that moment", async () => {
   const turns: Turn[] = [];
+  const storage = memoryStorage();
   const transport = idleService({
-    start: async (turn) => { turns.push(turn); return { startedAt: 0, created: true }; },
+    start: async (turn) => {
+      turns.push(turn);
+      for (const record of turn.store!.records) await storage.write(record);
+      return { startedAt: 0, created: true };
+    },
     follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
   });
-  let level: string | undefined;
-  const engine = createChatEngine({ transport, storage: memoryStorage(), account: "account", device: memoryValues(), onChange: () => {}, thinking: (model) => model === "deep" ? level : undefined });
+  let level = "";
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, thinking: (model, chat) => model === "deep" ? chat.thinking?.deep || level : undefined });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); };
   await send("deep");
@@ -101,5 +106,20 @@ test("each run is asked with the level of thinking that its model has at that mo
   await send("deep");
   await send("other");
   expect(turns.map(({ thinking }) => thinking)).toEqual([undefined, "max", undefined]);
+
+  // The chat has it, also for another device, whatever is chosen elsewhere later.
+  await engine.saved();
+  const { selectedId } = engine.state();
+  expect(decode<Conversation>((await storage.record(selectedId, selectedId))!.data).thinking).toEqual({ deep: "max" });
+  level = "low";
+  const other = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, thinking: (model, chat) => chat.thinking?.[model] });
+  await Promise.all([other.verify(), other.load()]);
+  other.select(selectedId);
+  await settle();
+  const replies = () => other.state().conversations.find(({ id }) => id === selectedId)!.messages.filter(({ role }) => role === "assistant");
+  other.retry(replies()[1]!.id, "deep");
+  await settle();
+  expect(turns.at(-1)!.thinking).toBe("max");
+  other.dispose();
   engine.dispose();
 });

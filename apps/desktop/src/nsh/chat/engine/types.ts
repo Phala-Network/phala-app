@@ -271,6 +271,8 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
+  /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
+  thinking?: Readonly<Record<string, string>>;
   /** The project it is in. One that is gone counts as none. */
   project?: string;
   /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */

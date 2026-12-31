@@ -463,7 +463,7 @@
   "webSearch.running": "正在搜索“%{query}”",
   "webSearch.done": "已搜索“%{query}” · 来源：%{count}",
   "webSearch.unfinished": "对“%{query}”的搜索没有完成。",
-  "webSearch.unreachable": "对“%{query}”的搜索没有得到答复。",
+  "webSearch.unreachable": "对“%{query}”的搜索失败了。",
   "webSearch.limit": "你今天的搜索次数已用完，没有发送任何内容。",
   "webSearch.empty": "去除个人信息后没有可搜索的内容，没有发送任何内容。",
   "webSearch.sent": "发送的内容",

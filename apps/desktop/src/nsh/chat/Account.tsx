@@ -2,9 +2,9 @@
 import { fontScale, type JSX, signal, Text, View } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { ActionMenu, type ActionSection, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
+import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
 import type { Account, AccountProvider, AccountStore } from "./account-store";
-import { accountUsage } from "./account-usage";
+import { whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
 import { StartPage } from "./StartPage";
 import { Around } from "./surround";
@@ -72,21 +72,13 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
   const { store } = props;
   const switching = signal(false);
   const around = Around();
-  const usage = (): ActionSection[] => {
-    const left = accountUsage(props.account);
-    const session = around?.usage.session();
-    return [
-      ...(left ? [{ title: left.fact, detail: left.note, actions: [] }] : []),
-      ...(around ? [{ title: session, actions: [{ label: t("common.usage"), icon: icons.chartNoAxesColumn, onSelect: around.usage.open }] }] : []),
-    ];
-  };
   const sections = () => [
     { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
-    ...usage(),
     { actions: [
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
-      { label: t("common.billing"), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
+      ...(around ? [{ label: t("common.usage"), value: whatIsLeft(props.account), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
+      { label: t("common.billing"), value: around ? undefined : whatIsLeft(props.account), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
       { label: t("account.switch"), icon: icons.users, symbol: "person.2", onSelect: () => switching.set(true) },
       { label: t("common.signOut"), icon: icons.logOut, symbol: "rectangle.portrait.and.arrow.right", onSelect: props.onSignOut },
     ] },

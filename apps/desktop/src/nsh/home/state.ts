@@ -1,18 +1,12 @@
 // Protection in the words of the service, short enough for the sidebar.
 import { agentsView } from "../pages/agents";
 import { backendUnavailable, state } from "../session";
-import type { TONE_TEXT } from "../ui";
 import { serviceText, t } from "../i18n";
 
-interface Word { text: string; tone: keyof typeof TONE_TEXT }
+const NEEDS_USER = ["verificationFailed", "interrupted", "localApiUnavailable", "appUpdated"];
 
-const attention = (): Word => ({ text: t("agents.attention"), tone: "warning" });
+/** Something has to be done on the page of Protection. An agent that needs the user counts while it is protected. */
+export const needsAttention = () => backendUnavailable() || NEEDS_USER.includes(state().protection.phase)
+  || state().protection.phase === "protected" && agentsView.agents().some((agent) => agent.recorded && Boolean(agent.attention ?? agent.error));
 
-export function stateWord(): Word {
-  const { phase, title } = state().protection;
-  if (backendUnavailable() || phase === "verificationFailed" || phase === "interrupted" || phase === "localApiUnavailable" || phase === "appUpdated") return attention();
-  return { text: serviceText(title), tone: phase === "protected" ? "success" : "neutral" };
-}
-
-/** The same beside "Agents". An agent that needs the user counts there, too. */
-export const toolsWord = (): Word => state().protection.phase === "protected" && agentsView.agents().some((agent) => agent.recorded && (agent.attention || agent.error)) ? attention() : stateWord();
+export const protectionWord = () => needsAttention() ? t("agents.attention") : serviceText(state().protection.title);

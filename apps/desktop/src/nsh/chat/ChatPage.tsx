@@ -17,8 +17,6 @@ import { MemorySheet } from "./MemorySheet";
 import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
 import { NewChat } from "./NewChat";
-import { createStart } from "./start";
-import { startCards } from "./StartCards";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
 import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
@@ -49,7 +47,6 @@ export function ChatPage(props: {
   /** Says that everything shown is sample data, beside each encryption state. */
   sample?: string;
   /** Prompts a new chat offers. */
-  suggestions?: readonly string[];
   /** Shown at the top right. */
   corner?: JSX.Element;
   /** Whether the page is the one shown, where there are others. */
@@ -102,6 +99,8 @@ export function ChatPage(props: {
   cleanup(() => { noticeAbove.set(0); noticeField.focus = undefined; });
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
+  // One of the other places was chosen, maybe in the menu.
+  effect(() => { if (around?.page()) navigation.menu.set(false); });
   if (around) cleanup(around.opened({ settings: () => settings.set(true), create }));
   cleanup(store.incoming?.(({ text, files }) => {
     endEditing();
@@ -183,14 +182,6 @@ export function ChatPage(props: {
       {() => <Composer store={store} onSignIn={() => signingIn.set(true)} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
     </Each>
   );
-  const ideas = () => props.suggestions ?? [t("start.idea1"), t("start.idea2"), t("start.idea3")];
-  const cards = startCards(createStart({
-    store, account: () => props.account, listed: () => wide() && !navigation.hidden(), ideas,
-    openChat: (id) => { endEditing(); store.engine.select(id); },
-    // It is a start, not a message yet. What the user wrote stays.
-    useIdea: (idea) => { store.unsent.writeDraft((draft) => ({ ...draft, text: !draft.text || ideas().includes(draft.text) ? idea : `${draft.text}\n\n${idea}` })); focusMessage(); },
-    openBilling: () => void props.accounts.openBilling(),
-  }));
   // Notices stand over a message box at the foot.
   effect(() => { if (!written()) noticeAbove.set(0); });
   const chat = () => (
@@ -199,7 +190,7 @@ export function ChatPage(props: {
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<NewChat store={store} composer={composer} cards={cards} onProject={(current) => project.set({ project: current })} sample={props.sample} />}>
+          <If when={written()} else={<NewChat store={store} composer={composer} onProject={(current) => project.set({ project: current })} sample={props.sample} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
@@ -239,7 +230,7 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} onCreate={create} list={list} chat={chat} heading={heading} trailing={trailing} />
+      <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} chat={chat} heading={heading} trailing={trailing} />
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
       </If>

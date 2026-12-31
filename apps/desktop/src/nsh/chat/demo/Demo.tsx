@@ -12,7 +12,7 @@ import { lastSelected, rememberSelected } from "../tab";
 import { VaultPage } from "../VaultPage";
 import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
-import { samples, suggestions } from "./samples";
+import { samples } from "./samples";
 import { type SampleVaultState, sampleVault } from "./vault";
 
 const MODEL = "chat.model";
@@ -125,7 +125,6 @@ function Chat(props: {
         active={props.active}
         show={props.show}
         sample={t("demo.sample")}
-        suggestions={suggestions()}
         corner={corner()}
       />
     </If>

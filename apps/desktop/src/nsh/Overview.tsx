@@ -15,17 +15,11 @@ import { formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { receiptSheet, UsageList } from "./pages/receipt";
 import { isKey, serviceText, t } from "./i18n";
 
-export function activeProfile(current: AppState): ConfidentialProfile | undefined {
+function activeProfile(current: AppState): ConfidentialProfile | undefined {
   return current.profiles.find((profile) => profile.id === current.activeProfileId);
 }
 
-/** The profile whose balance shows. A signed-in account always has one; an API key's only while it is in use. */
-export function balanceProfile(): ConfidentialProfile | undefined {
-  const current = activeProfile(state());
-  return current && (current.auth.kind === "oauth" || (state().protection.phase === "protected" && current.credentialSaved)) ? current : undefined;
-}
-
-export function checkSubject(check: VerificationCheck): string {
+function checkSubject(check: VerificationCheck): string {
   const key = `overview.check.${check.id}`;
   return isKey(key) ? t(key) : serviceText(check.title);
 }
@@ -36,11 +30,8 @@ const SUMMARY_CARD = `${SURFACE} min-h-[200px]`;
 /** Protection, the current session, the Local API, agents and the latest requests at a glance. */
 export function Overview(): JSX.Element {
   const receipt = receiptSheet();
-  const client = clientKeyView();
-  const examplesOpen = signal(false);
   const protectedNow = () => state().protection.phase === "protected";
   const backendDown = () => state().backendConnected === false;
-  const available = () => protectedNow() && Boolean(state().proxyUrl);
   const sessionShown = () => protectedNow() || state().sessionActive || state().reconnecting;
   const recent = () => sessionShown() ? state().activity.slice(0, 10) : [];
   const previewAgents = () => agentsView.agents().filter((agent) => agent.installed).slice(0, 3);
@@ -54,18 +45,7 @@ export function Overview(): JSX.Element {
         <If when={state().profiles.length === 0 && !backendDown()} else={<SessionSummary active={sessionShown()} />}>
           <GettingStarted />
         </If>
-        <View class={`@container/local ${SURFACE}`}>
-          <CardHeader
-            title={t("common.localApi")}
-            adornment={
-              <View class="min-w-24">
-                <StateLabel tone={available() ? "success" : "neutral"} text={available() ? t("overview.available") : t("common.unavailable")} />
-              </View>
-            }
-            action={<IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} />}
-          />
-          <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
-        </View>
+        <LocalApiCard />
         <View class={`@container/agents ${SURFACE}`}>
           <CardHeader title={t("common.agents")} action={
             <Button label={t("common.viewAll")} accessibilityLabel={t("overview.allAgents")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} />
@@ -104,9 +84,6 @@ export function Overview(): JSX.Element {
         </Scroll>
       </View>
       {receipt.view()}
-      <If when={examplesOpen()}>
-        <LocalApiExamples token={client.key() || undefined} visible={client.visible()} onClose={() => examplesOpen.set(false)} />
-      </If>
     </View>
   );
 }
@@ -115,10 +92,15 @@ export function Overview(): JSX.Element {
  * Protection's state and switch, why verification failed or the service is
  * down and the way out, the active profile and its account balance.
  */
-function StatusCard(): JSX.Element {
+export function StatusCard(): JSX.Element {
   const protection = () => state().protection;
   const protectedNow = () => protection().phase === "protected";
   const profile = () => activeProfile(state());
+  // A signed-in account always has a balance; an API key's only while it is in use.
+  const balanceProfile = () => {
+    const current = profile();
+    return current && (current.auth.kind === "oauth" || (protectedNow() && current.credentialSaved)) ? current : undefined;
+  };
   const failedCheck = () => protection().phase === "verificationFailed" ? state().checks.find((check) => check.status === "fail") : undefined;
   // A check can pass with a caveat, such as a TCB status that needs attention.
   const warning = () => protectedNow() ? state().checks.find((check) => check.status === "pass" && check.warning)?.warning : undefined;
@@ -201,17 +183,35 @@ function StatusCard(): JSX.Element {
  * distribution allows account portal links.
  */
 function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boolean }): JSX.Element {
-  const { balance, billing } = accountBalance(() => props.profile, () => props.enabled);
+  const identity = computed(() => {
+    const profile = props.profile;
+    return props.enabled ? JSON.stringify([profile.id, profile.credentialRef, profile.remoteUrl, profile.auth]) : false;
+  });
+  const balances = resource(identity, async (key) => ({
+    key, value: await api.getAccountBalance({ kind: "profile", profileId: props.profile.id }),
+  }));
+  const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
+  followBalance(() => props.enabled, balances);
   const funding = () => props.profile.auth.kind === "oauth" ? props.profile.auth.funding : undefined;
+  const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
+  const openBilling = async (value: AccountBalance) => {
+    const slug = scopeSlug(value);
+    if (!slug || !value.canTopUp) return;
+    try {
+      await api.openTopUp(props.profile.provider, slug);
+    } catch (error) {
+      report(error);
+    }
+  };
   return (
     <If when={balance()}>
       {(value) => (
         <If when={value().subscriptionInactive || funding() === "subscription" || value().balanceUsd == null} else={
           <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) }) : undefined}>
-            <If when={billing()} else={
+            <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
             }>
-              {(open) => <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => open()()} />}
+              <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => void openBilling(value())} />
             </If>
           </View>
         }>
@@ -224,31 +224,28 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   );
 }
 
-/** What `profile` has left, while `enabled`, and the way to add to it where there is one. */
-export function accountBalance(profile: () => ConfidentialProfile, enabled: () => boolean) {
-  const identity = computed(() => {
-    const { id, credentialRef, remoteUrl, auth } = profile();
-    return enabled() ? JSON.stringify([id, credentialRef, remoteUrl, auth]) : false;
-  });
-  const balances = resource(identity, async (key) => ({
-    key, value: await api.getAccountBalance({ kind: "profile", profileId: profile().id }),
-  }));
-  const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
-  followBalance(enabled, balances);
-  const scopeSlug = (value: AccountBalance) => profile().provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
-  const openBilling = async (slug: string) => {
-    try {
-      await api.openTopUp(profile().provider, slug);
-    } catch (error) {
-      report(error);
-    }
-  };
-  const billing = () => {
-    const value = balance();
-    const slug = capabilities.accountPortalLinks && value?.canTopUp ? scopeSlug(value) : undefined;
-    return slug ? () => void openBilling(slug) : undefined;
-  };
-  return { balance, billing };
+/** The address and token for other apps, with examples of a request. */
+export function LocalApiCard(): JSX.Element {
+  const client = clientKeyView();
+  const examplesOpen = signal(false);
+  const available = () => state().protection.phase === "protected" && Boolean(state().proxyUrl);
+  return (
+    <View class={`@container/local ${SURFACE}`}>
+      <CardHeader
+        title={t("common.localApi")}
+        adornment={
+          <View class="min-w-24">
+            <StateLabel tone={available() ? "success" : "neutral"} text={available() ? t("overview.available") : t("common.unavailable")} />
+          </View>
+        }
+        action={<IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} />}
+      />
+      <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
+      <If when={examplesOpen()}>
+        <LocalApiExamples token={client.key() || undefined} visible={client.visible()} onClose={() => examplesOpen.set(false)} />
+      </If>
+    </View>
+  );
 }
 
 const LOCAL_ROW = "-mx-2 my-1 min-h-11 flex-row items-center rounded-lg px-2 hover:bg-accent/60 active:bg-accent";
@@ -319,7 +316,7 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
  * First-run steps in place of the empty session summary: what to do, in
  * order, beside the status card's Add Profile… button.
  */
-function GettingStarted(): JSX.Element {
+export function GettingStarted(): JSX.Element {
   const steps = () => [
     { step: t("overview.step.profile"), text: t("overview.step.profileText") },
     { step: t("overview.step.start"), text: t("overview.step.startText") },

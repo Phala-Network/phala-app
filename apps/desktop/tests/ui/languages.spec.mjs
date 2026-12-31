@@ -6,7 +6,7 @@ import { AGENTS } from "../../src/shared/contracts.generated.ts";
 
 /** What the sample data brings, and what has one name in every language. */
 const NAMES = [
-  "Phala", "Ctrl+K", "TEE", "GitHub", "Alex Chen", "AC", "Personal", "RedPill", "Pro", ...AGENTS.map(({ name }) => name),
+  "Phala", "Ctrl+K", "JavaScript · Python · cURL", "TEE", "GitHub", "Alex Chen", "AC", "Personal", "RedPill", "Pro", ...AGENTS.map(({ name }) => name),
   "Launch announcement", "Why the orders query is slow", "Action items from Monday's meeting", "The quadratic formula", "Flat sourdough", "Water cycle diagram",
 ];
 const plainTexts = (page) => page.evaluate((names) => {
@@ -51,16 +51,19 @@ for (const width of [1052, 390]) {
         if (process.env.PICTURES) await page.screenshot({ path: `${process.env.PICTURES}/${width}-${name}.png` });
       });
     };
-    await expect(button(/^\[Åĝéñţš/)).toBeVisible();
+    // On a phone the sidebar is a menu.
+    const open = async (name) => { if (width < 720) await button(/^\[Öpéñ šíðéb/).click(); await button(name).click(); };
+    await expect(button(/^\[Ñéŵ|^\[Öpéñ šíðéb/)).toBeVisible();
     await looksRight("home");
-    await button(/^\[Åĝéñţš é/).click();
-    await expect(page.getByRole("radio", { name: /^\[Ûšáĝé/ })).toBeVisible();
-    await looksRight("agents");
-    await page.getByRole("radio", { name: /^\[Ûšáĝé/ }).click();
-    await looksRight("usage");
+    await open(/^\[Pŕöţéçţíöñ: /);
+    await expect(page.getByRole("radio", { name: /^\[Möðéļš/ })).toBeVisible();
+    await looksRight("protection");
     await page.getByRole("radio", { name: /^\[Möðéļš/ }).click();
     await looksRight("models");
     await button(/^\[Šéţţíñĝš/).click();
     await looksRight("settings");
+    await open(/^\[Åççöüñţ: /);
+    await page.getByRole("menuitem", { name: /^\[Ûšáĝé/ }).click();
+    await looksRight("usage");
   });
 }

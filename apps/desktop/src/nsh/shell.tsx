@@ -182,7 +182,7 @@ function Pages(props: { usageCache: UsageCache; registerPageSheet: () => () => v
           </View>
         </View>
         <PageSheets.Provider value={props.registerPageSheet}>
-          <If when={page() === "overview"}><PageContent inset={inset()}><Overview /></PageContent></If>
+          <If when={page() === "overview"}><PageContent status inset={inset()}><Overview /></PageContent></If>
           <If when={page() === "agents"}><PageContent inset={inset()}><Agents /></PageContent></If>
           <If when={page() === "usage"}><PageContent inset={inset()}><Usage cache={props.usageCache} /></PageContent></If>
           <If when={page() === "models"}><PageContent inset={inset()}><Models /></PageContent></If>

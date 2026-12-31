@@ -1,22 +1,22 @@
-// The app with Chat: one sidebar, with Agents above the chats, and a new chat as the
-// home, with the proxy's cards under the message box. All that is particular to this
-// arrangement (variant A) is in this file; the parts it places are in Cards.tsx and ToolsPages.tsx.
+// The app with Chat: one sidebar, with Protection above the chats, and a new chat as the home.
+// All that is particular to this arrangement is in this file.
 import { effect, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
+import { AttentionDot, Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
 import { type AppPage, Around, type Surround } from "../chat/surround";
-import { ProtectionStatus } from "../pages/protection";
-import { homeAsked, navigate, page, titleOf } from "../session";
+import { PageContent, pageInset } from "../pages/PageContent";
+import { homeAsked, navigate, page, titleOf, type Page } from "../session";
+import { Settings } from "../Settings";
+import { Link, List, SectionTitle } from "../settings/controls";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { IconButton, icons, TONE_TEXT } from "../ui";
+import { IconButton, icons } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
+import { Usage, usageSelection } from "../Usage";
 import { t } from "../i18n";
-import { Cards } from "./Cards";
-import { sessionLine } from "./data";
-import { toolsWord } from "./state";
-import { SettingsPage, ToolsPages } from "./ToolsPages";
+import { ProtectionPage } from "./ProtectionPage";
+import { needsAttention, protectionWord } from "./state";
 
 /** As wide as the chat page draws it. */
 const SIDEBAR = 256;
@@ -28,36 +28,45 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
   const chat = signal<{ settings: () => void; create: () => void } | undefined>(undefined);
   effect(() => { if (homeAsked()) untracked(() => chat()?.create()); });
 
-  const tools: AppPage = {
-    title: () => titleOf("agents"),
+  const inset = () => pageInset(sidebar());
+  const appPage = (name: Page, view: () => JSX.Element): AppPage => ({
+    title: () => titleOf(name),
     trailing: () => <>
       {props.corner?.()}
-      <ProtectionStatus />
-      <IconButton ghost label={titleOf("settings")} icon={icons.settings} onPress={() => navigate("settings")} />
+      <If when={name !== "settings"}><IconButton ghost label={titleOf("settings")} icon={icons.settings} onPress={() => navigate("settings")} /></If>
     </>,
-    view: () => <Page><ToolsPages sidebar={sidebar()} usageCache={props.usageCache} /></Page>,
-  };
-  const settings: AppPage = {
-    title: () => titleOf("settings"),
-    trailing: () => <>{props.corner?.()}<View class="mr-2"><ProtectionStatus /></View></>,
-    view: () => <Page><SettingsPage sidebar={sidebar()} onChatSettings={chat()?.settings} /></Page>,
-  };
-  /** A page may own a sheet, which the tray's commands wait for. */
-  const Page = (own: { children?: JSX.Element }) => <PageSheets.Provider value={props.registerPageSheet}>{own.children}</PageSheets.Provider>;
-  const shown = () => page() === "chat" ? undefined : page() === "settings" ? settings : tools;
+    // A page may own a sheet, which the tray's commands wait for.
+    view: () => <PageSheets.Provider value={props.registerPageSheet}>{view()}</PageSheets.Provider>,
+  });
+  const protection = appPage("agents", () => <ProtectionPage sidebar={sidebar()} />);
+  const usage = appPage("usage", () => <PageContent inset={inset()}><Usage cache={props.usageCache} /></PageContent>);
+  const settings = appPage("settings", () => (
+    <PageContent inset={inset()}>
+      <If when={chat()}>
+        {(open) => (
+          <View>
+            <SectionTitle title={t("page.chat")} />
+            <List><Link title={t("home.chatSettings")} description={t("home.chatSettingsText")} onPress={() => open().settings()} /></List>
+          </View>
+        )}
+      </If>
+      <Settings />
+    </PageContent>
+  ));
+  const shown = () => page() === "chat" ? undefined : page() === "settings" ? settings : page() === "usage" ? usage : protection;
 
-  const Tools = () => (
-    <Entry icon={icons.bot} label={titleOf("agents")} accessibilityLabel={t("home.entry", { state: toolsWord().text })} selected={shown() === tools} onPress={() => props.request("agents")}>
-      <Text class={`text-xs ${TONE_TEXT[toolsWord().tone]}`}>{toolsWord().text}</Text>
+  const Protection = () => (
+    <Entry icon={icons.shieldCheck} label={titleOf("agents")} accessibilityLabel={t("home.entry", { state: protectionWord() })} selected={shown() === protection} onPress={() => props.request("agents")}>
+      <Text class="text-xs text-muted-foreground">{protectionWord()}</Text>
+      <If when={needsAttention()}><AttentionDot /></If>
     </Entry>
   );
+  const openUsage = () => navigate("usage", usageSelection(props.usageCache)?.filters);
   const around: Surround = {
-    places: Tools, page: shown,
+    places: Protection, page: shown, attention: needsAttention, onUsage: openUsage,
     foot: () => <View class="px-2"><RestartButton sidebar /></View>,
-    cards: (own) => <Page><Cards chat={own} /></Page>,
     onChat: () => navigate("chat"),
     onSettings: () => navigate("settings"),
-    usage: { session: sessionLine, open: () => navigate("usage") },
     opened(open) {
       chat.set(open);
       return () => chat.set(undefined);
@@ -70,7 +79,8 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
       <If when={sidebar()}><SidebarTop /></If>
       <View class="gap-0.5 px-2 pb-2 pt-1">
         <Entry icon={icons.messageCircle} label={titleOf("overview")} selected={page() === "chat"} onPress={() => props.request("chat")} />
-        <Tools />
+        <Protection />
+        <Entry icon={icons.chartNoAxesColumn} label={titleOf("usage")} selected={shown() === usage} onPress={openUsage} />
       </View>
       <View class="mt-auto">{around.foot()}</View>
       <View class="border-t border-border p-2">

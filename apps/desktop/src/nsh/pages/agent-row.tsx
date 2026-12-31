@@ -4,7 +4,7 @@ import type { AgentStatus } from "../../shared/contracts";
 import { agentsView, openWebsite, presence, requestAccess, setConnection } from "./agents";
 import { serviceText, t } from "../i18n";
 
-export function AgentAttention(props: { agent: AgentStatus; message: string; disabled: boolean }) {
+function AgentAttention(props: { agent: AgentStatus; message: string; disabled: boolean }) {
   const open = signal(false);
   const close = () => open.set(false);
   const repair = () => props.disabled ? undefined : props.agent.repairAction;

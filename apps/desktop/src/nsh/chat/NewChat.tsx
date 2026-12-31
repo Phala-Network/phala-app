@@ -1,5 +1,4 @@
-// A chat before its first message: a greeting, the message box, and quiet cards under it.
-// It is also the home of the app. The box comes first and keeps its place whatever loads below.
+// A chat before its first message: a greeting and the message box. It is also the home of the app.
 import { keyboardFrame, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button, icons } from "../ui";
 import type { Project } from "./engine/types";
@@ -8,13 +7,13 @@ import { projectAbout } from "./Projects";
 import { ProtectionSheet } from "./Protection";
 import type { ChatStore } from "./store";
 
-export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; cards: () => JSX.Element; onProject: (project: Project) => void; sample?: string }) {
+export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; onProject: (project: Project) => void; sample?: string }) {
   const explaining = signal(false);
   const temporary = () => Boolean(props.store.selected().temporary);
   const project = () => props.store.project();
   const about = () => { const current = project(); return current && projectAbout(current); };
   const plain = () => !temporary() && !project();
-  const top = () => keyboardFrame().height ? 8 : Math.round(windowSize().height * (plain() ? 0.1 : 0.22));
+  const top = () => keyboardFrame().height ? 8 : Math.round(windowSize().height * 0.22);
   return (
     <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled" contentClass="gap-5 pb-6" style={{ paddingTop: 0 }}>
       <View class="items-center gap-2 px-4" style={{ paddingTop: top() }}>
@@ -28,7 +27,6 @@ export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; 
         <If when={explaining()}><ProtectionSheet store={props.store} sample={props.sample} onClose={() => explaining.set(false)} /></If>
       </View>
       {props.composer()}
-      <If when={plain()}>{props.cards()}</If>
     </Scroll>
   );
 }

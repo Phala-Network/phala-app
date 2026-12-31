@@ -49,6 +49,9 @@ export function BarTitle(props: { text: string }) {
   return <Text role="header" accessibilityLevel={1} class="min-w-0 flex-1 truncate pl-2 text-sm font-semibold text-foreground">{props.text}</Text>;
 }
 
+/** Something needs the user. The label beside it says so in words. */
+export const AttentionDot = (props: { class?: string }) => <View accessibilityElementsHidden class={`size-2 rounded-full bg-warning ${props.class ?? ""}`} />;
+
 /** Above a sidebar: whose app this is, after the buttons of the window, and what puts the sidebar away. */
 export function SidebarTop(props: { children?: JSX.Element }) {
   return (
@@ -66,6 +69,8 @@ export function ChatLayout(props: {
   title: string;
   /** Whether a reply ended in a chat that is not open. */
   unread: boolean;
+  /** Something in the sidebar needs the user, which has to show where it is away. */
+  attention?: boolean;
   list: () => JSX.Element;
   chat: () => JSX.Element;
   onCreate: () => void;
@@ -83,13 +88,18 @@ export function ChatLayout(props: {
   const heading = () => <If when={props.page} else={props.heading()}>{(page) => <BarTitle text={page().title()} />}</If>;
   const trailing = () => <If when={props.page} else={props.trailing()}>{(page) => <>{page().trailing()}</>}</If>;
   const content = () => <If when={props.page} else={props.chat()}>{(page) => <>{page().view()}</>}</If>;
-  const opener = () => (
+  const toggle = () => (
     <View>
-      <IconButton ghost label={t(props.unread ? "page.menuUnread" : "page.menu")} icon={icons.menu} onPress={() => menu.set(true)} />
-      <If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>
+      <IconButton ghost label={t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft} onPress={props.navigation.toggleSidebar} />
+      <If when={away() && props.attention}><AttentionDot class="absolute right-1 top-1" /></If>
     </View>
   );
-  const toggle = () => <IconButton ghost label={t("page.sidebar")} icon={icons.panelLeft} onPress={props.navigation.toggleSidebar} />;
+  const opener = () => (
+    <View>
+      <IconButton ghost label={t(props.attention ? "page.menuAttention" : props.unread ? "page.menuUnread" : "page.menu")} icon={icons.menu} onPress={() => menu.set(true)} />
+      <If when={props.attention} else={<If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>}><AttentionDot class="absolute right-1 top-1" /></If>
+    </View>
+  );
   return (
     <View class="flex-1" classList={{ "bg-background": !(props.wide && windowMaterial()) }} style={{ paddingTop: isMobileApp && !props.wide ? 0 : insets().top }}>
       <If when={props.wide} else={<>

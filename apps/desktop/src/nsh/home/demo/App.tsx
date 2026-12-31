@@ -9,7 +9,7 @@ import { voices } from "../../chat/read-aloud-web";
 import { chatMenu } from "../../chat/shortcuts";
 import { speech } from "../../chat/speech-web";
 import { language } from "../../language";
-import { appearance, saveAppearance } from "../../session";
+import { appearance, lastPage, saveAppearance } from "../../session";
 import { start } from "../../shell";
 import { Badge } from "../../ui";
 import { t } from "../../i18n";
@@ -23,7 +23,7 @@ async function preview() {
   const theme = (["light", "dark"] as const).find((known) => known === searchParams.get("theme")) ?? "system";
   const lang = (["en", "zh"] as const).find((known) => known === searchParams.get("lang"));
   if (lang) language.set(lang); else await language.restore();
-  const [{ model }] = await Promise.all([readChoices(), restorePreferences()]);
+  const [{ model }] = await Promise.all([readChoices(), restorePreferences(), lastPage.restore()]);
   if (searchParams.get("lang") === "en-XA") showPseudo();
   setScene(chosen, theme);
   start({

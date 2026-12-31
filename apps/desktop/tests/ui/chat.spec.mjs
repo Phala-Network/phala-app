@@ -28,10 +28,8 @@ async function open(page) {
   await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
 }
 
-/** An idea fills the message box, and Enter sends it. */
 async function ask(page) {
-  await page.getByRole("group", { name: "Suggestions" }).getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
-  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await page.getByRole("textbox", { name: "Message" }).fill("Show me the quadratic formula with an example");
   await page.keyboard.press("Enter");
 }
 

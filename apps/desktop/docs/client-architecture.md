@@ -82,9 +82,10 @@ once per backend version.
   the features it may contain. The released desktop app (`src/nsh/App.tsx`) and
   the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat and
   is for development only (`npm run dev:chat`). There a new chat is the home:
-  `src/nsh/home` puts the proxy's cards under its message box (`data.ts` says what they
-  know, `Cards.tsx` only draws it; for Chat's own, `chat/start.ts` and `StartCards.tsx`) and
-  its pages beside the one sidebar, the list of chats (`Home.tsx`). Chat knows
+  `src/nsh/home` puts the proxy's pages beside the one sidebar, the list of chats
+  (`Home.tsx`). Its entry "Protection" (`ProtectionPage.tsx`) holds all that the proxy does
+  now, and marks that something needs the user (`state.ts`); Usage opens from the
+  account menu. The app opens with the page that was open last (`lastPage`). Chat knows
   of them only through `chat/surround.ts`, which the web and phone apps leave
   empty. `scripts/stage-home.mjs` makes a web app of it with sample data, for
   previews and `tests/ui/home.spec.mjs`; `?scene=` in its address chooses the state. The web

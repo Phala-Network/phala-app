@@ -34,6 +34,8 @@ const ITEM = "group min-h-(--height-item) pointer-coarse:min-h-(--touch) flex-ro
 /** `checked` makes it one choice of a group, with a check at its end. */
 export function MenuItem(props: {
   label: string;
+  /** A short fact at its end. */
+  value?: string;
   icon?: IconSource;
   mark?: JSX.Element;
   checked?: boolean;
@@ -44,7 +46,7 @@ export function MenuItem(props: {
   return (
     <BaseItem
       class={ITEM}
-      accessibilityLabel={props.label}
+      accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")}
       role={props.checked === undefined ? undefined : "menuitemradio"}
       checked={props.checked}
       destructive={props.destructive}
@@ -54,6 +56,7 @@ export function MenuItem(props: {
       {props.mark}
       <If when={props.icon}>{(icon) => <Icon source={icon()} color={props.destructive ? toneColor("danger") : undefined} />}</If>
       <Text class={`min-w-0 flex-1 truncate text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}>{props.label}</Text>
+      <If when={props.value}><Text class="text-xs text-muted-foreground">{props.value}</Text></If>
       <If when={props.checked}><Icon source={icons.check} /></If>
     </BaseItem>
   );

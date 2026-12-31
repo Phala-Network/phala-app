@@ -289,6 +289,7 @@
   "share.page.leaveAbout": "此副本中的一个链接指向 %{site}。地址是：",
   "share.page.leaveOpen": "打开链接",
   "share.page.report": "举报这个副本",
+  "share.page.reportShort": "举报",
   "share.page.reportAbout": "这会打开一封只包含此副本编号的邮件。如果你加上完整链接，我们就能阅读这个副本。",
   "share.page.reportOpen": "打开邮件",
   "share.page.reportSubject": "举报分享的聊天",

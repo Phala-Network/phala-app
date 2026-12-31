@@ -13,8 +13,6 @@ export function SharedChatView(props: {
   messages: readonly SharedMessage[];
   /** Before the messages. */
   header?: JSX.Element;
-  /** After them. */
-  footer?: JSX.Element;
   /** Shows a picture as a whole. */
   onPicture?: (source: string) => void;
   /** Lies in a page that scrolls it. */
@@ -28,7 +26,7 @@ export function SharedChatView(props: {
     return next;
   });
   return (
-    <List each={props.messages} keyExtractor={(_, index) => String(index)} estimatedItemSize={160} viewport={props.inPage ? "parent" : "own"} header={props.header} footer={props.footer}
+    <List each={props.messages} keyExtractor={(_, index) => String(index)} estimatedItemSize={160} viewport={props.inPage ? "parent" : "own"} header={props.header}
       accessibilityLabel={t("message.list")} testID="shared" class={props.inPage ? "" : "flex-1"} contentClass="py-3">
       {(message, index) => {
         const mine = () => message().role === "user";

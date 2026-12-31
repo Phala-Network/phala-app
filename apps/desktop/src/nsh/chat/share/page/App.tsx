@@ -1,7 +1,7 @@
 // The page that a link to a shared chat opens: a build of its own on a host of its
 // own, without the sign-in, the user's keys or anything else of the chat app.
 // scripts/stage-share.mjs writes the entry that calls it with its settings.
-import { host, Image, mount, Scroll, signal, Text, View } from "nsh";
+import { host, Image, mount, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Window } from "nsh/desktop";
 import { Head } from "nsh/web";
 import { applyPlatform, Button, Icon, icons } from "../../../ui";
@@ -62,11 +62,11 @@ export async function startShare({ services, report }: ShareConfig) {
       {() => (
         <View class="flex-1 bg-background">
           <Head lang={t("language.tag")} meta={[{ name: "robots", content: "noindex, nofollow" }, { name: "referrer", content: "no-referrer" }]} />
-          <Top />
+          <Top>{chat() && report ? <Report id={reading()?.id} to={report} /> : undefined}</Top>
           <If when={chat()} else={<Without trouble={trouble()} onRetry={() => void read()} />}>
             {(shared) => <>
               <Note />
-              <SharedChatView messages={shared().messages} onPicture={picture.set} header={<About chat={shared()} />} footer={report && <Report id={reading()?.id} to={report} />} />
+              <SharedChatView messages={shared().messages} onPicture={picture.set} header={<About chat={shared()} />} />
             </>}
           </If>
           <If when={picture()}>{(source) => <PictureSheet source={source()} name={t("message.image")} onClose={() => picture.set(undefined)} />}</If>
@@ -79,12 +79,13 @@ export async function startShare({ services, report }: ShareConfig) {
 }
 
 /** Whose page it is, whatever the link holds. */
-function Top() {
+function Top(props: { children?: JSX.Element }) {
   return (
     <View class="h-12 shrink-0 border-b border-border">
       <View class="w-full max-w-3xl flex-1 flex-row items-center gap-2 self-center px-4">
         <Image src={phala} accessibilityElementsHidden class="size-5" />
-        <Text class="text-sm font-semibold text-foreground">Phala</Text>
+        <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">Phala</Text>
+        {props.children}
       </View>
     </View>
   );
@@ -128,11 +129,10 @@ function Note() {
   );
 }
 
-/** After the last message. */
 function Report(props: { id?: string; to: string }) {
   const report = async () => {
     const answer = await choose({ title: t("share.page.report"), description: t("share.page.reportAbout"), cancel: t("common.cancel"), answers: [{ id: "open", label: t("share.page.reportOpen") }] });
     if (answer) openNow(`mailto:${props.to}?subject=${encodeURIComponent(t("share.page.reportSubject"))}&body=${encodeURIComponent(t("share.page.reportBody", { id: props.id ?? "" }))}`);
   };
-  return <View class="w-full max-w-3xl flex-row self-center px-4 pb-8 pt-6"><Button size="sm" label={t("share.page.report")} onPress={() => void report()} /></View>;
+  return <View class="-mr-3"><Button size="sm" variant="ghost" label={t("share.page.reportShort")} accessibilityLabel={t("share.page.report")} onPress={() => void report()} /></View>;
 }

@@ -69,6 +69,13 @@ for (const [name, from, piece] of [["short rows", table(400, 0), "\na"], ["cells
   });
 }
 
+test("while a reply is written, names in brackets count as the links they may become", () => {
+  const names = `${"[a] ".repeat(900)}\n\n`.repeat(5);
+  expect(isHeavy(names)).toBe(false);
+  expect(heavyWhileWritten()(names)).toBe(true);
+  expect(heavyWhileWritten()(`\`\`\`\n${names}\`\`\``)).toBe(false);
+});
+
 for (const piece of ["`", "_", "*", "- ", "1", " ", "|", "|-", "|-\n", "<", "<a", "</a", "<!--", "<td", "$$", "$$ ", "[", "[1", "](", "]:", ">", "\n", "\r", "```", "\n```", "~~~ "]) {
   test(`to decide takes no longer than the length, ${JSON.stringify(piece)}`, () => {
     const start = Date.now();

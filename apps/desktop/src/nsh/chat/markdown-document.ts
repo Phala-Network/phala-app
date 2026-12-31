@@ -8,12 +8,17 @@ const WEIGHTS: Readonly<Record<string, number>> = { codeBlock: 14, table: 14, im
 const CELL = 2;
 /** The most of the others that a letter can add. */
 const LETTER = 5;
+/** What a name in brackets, or an image by such a name, takes on top once a later line says where it leads. */
+const NAMED = 4;
+const NAMED_IMAGE = 15;
 /** This much takes about a second on a desktop. */
 const MOST_TO_DRAW = 12_000;
 const MOST_LISTS_WITHIN = 100;
 
 /** NSH reads a text in one go, which cannot be stopped. So these say before what would take it long. */
-const MOST_CELLS_TO_READ = 1_000_000;
+const MOST_CELLS_TO_READ = 250_000;
+/** By tags these are counted far too high: a real table of two columns and 360 rows counts as half of this. */
+const MOST_CELLS_BY_TAGS = 1_000_000;
 const MOST_LETTERS_TO_READ = 50_000_000;
 const MOST_LINES = 12_000;
 /** Marks between two empty lines, and tags that have no end. */
@@ -34,9 +39,9 @@ const most = (numbers: readonly number[]) => numbers.reduce((so, next) => Math.m
  * take long to read or draw it. Real documents of up to 100 KB are below all limits.
  * It judges by what the text becomes: how a text is written says too little.
  */
-export const isHeavy = (markdown: string) => roomAfter(markdown) <= 0;
+export const isHeavy = (markdown: string) => load(markdown).left <= 0;
 
-/** `isHeavy` for a reply that is being written. It asks again only when so much has come that the answer could be another. */
+/** `isHeavy` for a reply that is being written, with what its next line could make of the text before. It asks again only when so much has come that the answer could be another. */
 export function heavyWhileWritten(): (markdown: string) => boolean {
   let asked = 0;
   let room = 0;
@@ -53,23 +58,40 @@ export function heavyWhileWritten(): (markdown: string) => boolean {
 
 /** How many letters can follow before the text could be heavy. */
 function roomAfter(markdown: string): number {
-  if (isLongToRead(markdown)) return 0;
+  const { left, named, columns } = load(markdown);
+  // The shortest row has two letters. Tags can make a wide table of a few letters more.
+  return Math.min((left - named) / (CELL * columns / 2 + LETTER), /<t/i.test(markdown) ? 64 : 256);
+}
+
+interface Load {
+  /** What may still be added. */
+  left: number;
+  /** What the names in brackets could still take. */
+  named: number;
+  /** Of the widest table. */
+  columns: number;
+}
+
+function load(markdown: string): Load {
+  if (isLongToRead(markdown)) return { left: 0, named: 0, columns: 0 };
   const { blocks, footnotes = [] } = TextView.parse(markdown);
   // The number of a source may become a link.
-  const so = { left: MOST_TO_DRAW - 3 * count(markdown, /\[\d{1,3}\]/g), columns: 0 };
+  const so = { left: MOST_TO_DRAW - 3 * count(markdown, /\[\d{1,3}\]/g), named: 0, columns: 0 };
   weigh(blocks, so);
   for (const { children } of footnotes) weigh(children, so);
-  // The shortest row has two letters. Tags can make a wide table of a few letters more.
-  return Math.min(so.left / (CELL * so.columns / 2 + LETTER), /<t/i.test(markdown) ? 64 : 256);
+  return so;
 }
 
 /** Takes the weight of these parts from what is left. Below zero it stops. */
-function weigh(parts: readonly (TextViewBlock | TextViewInline)[], so: { left: number; columns: number }, lists = 0) {
+function weigh(parts: readonly (TextViewBlock | TextViewInline)[], so: Load, lists = 0) {
   if (lists > MOST_LISTS_WITHIN) so.left = -1;
   for (const part of parts) {
     if (so.left < 0) return;
     so.left -= WEIGHTS[part.type] ?? 1;
-    if (part.type === "text") so.left -= part.text.length / 100;
+    if (part.type === "text") {
+      so.left -= part.text.length / 100;
+      so.named += NAMED * count(part.text, /\[/g) + (NAMED_IMAGE - NAMED) * count(part.text, /!\[/g);
+    }
     if (part.type === "link") so.left -= (part.url.length + (part.title?.length ?? 0)) / 100;
     if (part.type === "codeBlock") so.left -= part.code.split("\n").length / 2;
     if ("content" in part && part.content) weigh(part.content, so, lists);
@@ -103,7 +125,7 @@ function isLongToRead(written: string): boolean {
   const definition = most(passages.map((passage) => passage.includes("]:") ? passage.length : 0));
   return lines > MOST_LINES
     || columns * lines > MOST_CELLS_TO_READ
-    || cells * count(markdown, /<\/?t(?:r|body|head|foot)/gi) > MOST_CELLS_TO_READ
+    || cells * count(markdown, /<\/?t(?:r|body|head|foot)/gi) > MOST_CELLS_BY_TAGS
     || definition * count(markdown, /\[/g) > MOST_LETTERS_TO_READ
     || passages.some((passage) => count(passage, /([*_~`$<:])\1*|[[\]@]/g) > MOST_MARKS_TOGETHER)
     || MANY_WITHIN.test(markdown) || hasManyOpenTags(markdown);

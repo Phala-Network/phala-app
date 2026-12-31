@@ -134,6 +134,12 @@ await test("the sheets for protection and settings", async () => {
   await shot("account-menu");
   await press("Settings");
   await shot("settings");
+  // A notice in an open sheet, with a button of its own.
+  await press("Billing");
+  await see("Dismiss");
+  await shot("settings-notice");
+  await press("Dismiss");
+  await until(() => !find("Dismiss"), "the notice stays");
 });
 
 await test("each button of the top bar reacts to a touch", async () => {
@@ -142,16 +148,24 @@ await test("each button of the top bar reacts to a touch", async () => {
     ["demo", "Demo", /^Demo with sample replies/],
     ["lock", /About this conversation's encryption$/, "How your chat is protected"],
     ["temporary", "Start a temporary chat", /^This chat is never saved/],
+    ["options", `Options for ${CHAT}`, "Export"],
   ]) {
     phone.kill();
     phone.launch();
-    await see(button, 60);
+    await see("Demo", 60);
+    if (name === "options") {
+      await toList();
+      await press(CHAT);
+    }
     // The page may still move as the app starts.
     await sleep(1000);
     const { x, y, width, height } = await see(button);
     await press(button);
     await shot(`top-bar-${name}`);
-    if (!find(shown)) silent.push({ name, x, y, width, height });
+    if (find(shown)) continue;
+    await press(button);
+    await sleep(2000);
+    silent.push({ name, x, y, width, height, second: Boolean(find(shown)) });
   }
   assert.deepEqual(silent, []);
 });

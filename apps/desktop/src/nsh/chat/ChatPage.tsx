@@ -30,7 +30,7 @@ import { SearchDialog } from "./SearchDialog";
 import { SettingsPage, SettingsPartSheet } from "./SettingsPage";
 import { type AppearanceSetting, type ChatPane, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
 import { ShareSheet } from "./share/ShareSheet";
-import { askSignOut, type Leaving, SignOutSheet } from "./sign-out";
+import { askingAgain, askSignOut, type Leaving, SignOutSheet } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { Around } from "./surround";
@@ -197,6 +197,12 @@ export function ChatPage(props: {
   const leaving = signal<Leaving | undefined>(undefined);
   const askLeaving = (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits(), links: store.links, onSaveCode });
   const signOut = () => void askLeaving(() => savingCode.set(true)).then(leaving.set);
+  const askAgain = () => {
+    props.show?.();
+    void askLeaving(() => savingCode.set(true)).then((question) => leaving.set(question && { ...question, endLinks: true }));
+  };
+  askingAgain.ask = askAgain;
+  cleanup(() => { if (askingAgain.ask === askAgain) askingAgain.ask = undefined; });
   /** The settings where they are not in a dialog: a page on phones, and a part of the settings of an app around the chat. */
   const settingsPage = (pane?: ChatPane) => (
     <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} askLeaving={askLeaving}

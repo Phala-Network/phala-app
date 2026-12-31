@@ -16,7 +16,7 @@ test("signing out takes the links and the other accounts along only where that i
   await app.press(`role:checkbox[${OTHERS}]`);
   await app.waitFor("text:/^The chats there are deleted from this device too/");
   await app.press("role:button[Sign out]");
-  await app.waitFor("text:/^It could not be turned off/");
+  await app.waitFor("text:/^The links could not be turned off/");
   expect(app.count("text:Done: nothing, signed out")).toBe(1);
   await app.press("role:button[Sign out]");
   await app.waitFor("text:Done: nothing, signed out, links off, signed out everywhere");

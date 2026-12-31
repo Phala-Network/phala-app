@@ -1,5 +1,6 @@
 // The user's shared links as signals, and what has to be said about them before chats go.
 import { signal } from "nsh";
+import { notify } from "../../ui/Notifications";
 import type { Bytes } from "../service/bytes";
 import type { SharedLink, Shares } from "../service/shares";
 import { ChatError, type Features } from "../engine/types";
@@ -8,6 +9,11 @@ import { linkOf } from "./link";
 
 /** How long a question waits for the newest list. */
 const PATIENCE = 2000;
+
+/** No link stays on in silence: this shows also where the list or the question is closed by now. */
+export function tellStillOn(end: () => Promise<void>, text: "share.linkOn" | "share.linksOn" | "share.dismissFailed") {
+  notify(t(text), "danger", { label: t("common.tryAgain"), onPress: () => void end().catch(() => tellStillOn(end, text)) });
+}
 
 export type SharedLinks = ReturnType<typeof createSharedLinks>;
 

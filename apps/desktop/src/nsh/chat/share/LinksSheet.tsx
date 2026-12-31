@@ -2,12 +2,12 @@
 import { signal, Text, View } from "nsh";
 import { Button, createRows, icons, IconButton, Muted, Sheet } from "../../ui";
 import { confirmed } from "../../ui/alert";
-import { notify } from "../../ui/Notifications";
 import { copySecret } from "../clipboard";
 import { dayOf } from "../dialogs";
 import { t } from "../i18n";
 import type { SharedLink } from "../service/shares";
 import type { ChatStore } from "../store";
+import { tellStillOn } from "./links";
 
 export function LinksSheet(props: { store: ChatStore; onClose: () => void }) {
   const { store } = props;
@@ -22,18 +22,18 @@ export function LinksSheet(props: { store: ChatStore; onClose: () => void }) {
   const shown = () => links.known() ?? [];
   const rows = createRows(() => shown().map(({ id }) => id));
   const titleOf = ({ chat }: SharedLink) => store.conversations().find(({ id }) => id === chat)?.title ?? t("share.unknown");
-  const act = async (end: () => Promise<void>) => {
+  const act = async (end: () => Promise<void>, failed: Parameters<typeof tellStillOn>[1]) => {
     busy.set(true);
-    await end().catch(() => notify(t("share.endFailed"), "danger"));
+    await end().catch(() => tellStillOn(end, failed));
     busy.set(false);
   };
   const end = async (link: SharedLink) => {
     if (!link.removed && !await confirmed({ title: t("share.endTitle"), description: t("share.endAbout"), confirm: t("share.end"), cancel: t("common.cancel") })) return;
     rows.hold(link.id);
-    await act(() => links.end(link.id));
+    await act(() => links.end(link.id), link.removed ? "share.dismissFailed" : "share.linkOn");
   };
   const endAll = async () => {
-    if (await confirmed({ title: t("share.endAllTitle"), description: t("share.endAbout"), confirm: t("share.endAll"), cancel: t("common.cancel") })) await act(links.endAll);
+    if (await confirmed({ title: t("share.endAllTitle"), description: t("share.endAbout"), confirm: t("share.endAll"), cancel: t("common.cancel") })) await act(links.endAll, "share.linksOn");
   };
   return (
     <Sheet open title={t("share.links")} onClose={props.onClose} footer={shown().length ? <Button variant="danger" label={t("share.endAll")} disabled={busy()} onPress={() => void endAll()} /> : null}>

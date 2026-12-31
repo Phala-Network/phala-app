@@ -214,6 +214,7 @@ test("a pending protection change cannot lock the next sign-in", async ({ page }
   await page.getByRole("textbox", { name: "Password" }).fill("test");
   await page.getByRole("button", { name: "Sign In" }).click();
   await expect(toggle).not.toHaveAttribute("aria-busy", "true");
+  await expect(toggle).toBeEnabled();
   const lateAnswer = page.waitForResponse("**/api/rpc/stop");
   stop.resolve();
   await lateAnswer;

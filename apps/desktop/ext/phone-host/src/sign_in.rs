@@ -2,14 +2,15 @@
 
 use std::future::Future;
 
-use account_login::{phala_at, Error, PendingLogin, Reason};
-use account_types::{AccountFunding, ConfidentialProfileInput, ServiceProvider};
+use account_login::{phala_at, Error, PendingLogin, Reason, Waiting};
+use account_types::{AccountFunding, ConfidentialProfileInput, LoginPresentation, ServiceProvider};
 use chat_host::{
-    account::{self, Finished, Login, Made},
+    account::{self, Finished, KeyLeft, Login, Made},
     Credential,
 };
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -18,8 +19,25 @@ use crate::key_store::folder;
 /// The app's name at Phala, whose approval page and list of keys show it.
 const PHALA_NAME: &str = "phala-app";
 
-/// The one in progress.
+/// The one in progress. The phone may end the app while the user is in the browser, so it is
+/// also kept sealed, as [`Kept`], until it ends.
 static PENDING: Mutex<Option<PendingLogin>> = Mutex::const_new(None);
+
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    waiting: Waiting,
+    /// What the page wants to know when it goes on.
+    note: Value,
+}
+
+/// A sign-in from before the app ended.
+#[derive(Serialize)]
+struct Resumed {
+    #[serde(flatten)]
+    presentation: LoginPresentation,
+    provider: ServiceProvider,
+    note: Value,
+}
 
 /// What the page says about a sign-in that the user approved.
 #[derive(Deserialize)]
@@ -40,23 +58,15 @@ pub struct PhoneSignIn;
 
 #[module]
 impl PhoneSignIn {
-    /// Asks the provider for a code and the address of the page that takes it.
-    pub async fn begin(profile: String) -> Result<String, JsError> {
-        json(async move {
-            let profile = read(&profile)?;
-            let before = PENDING.lock().await.take();
-            if let Some(before) = before {
-                let id = before.presentation.id.clone();
-                if let Err(error) = account::cancel_login(id, unused(Some(before))).await {
-                    tracing::warn!("The sign-in before could not be cancelled: {error}");
-                }
-            }
-            let pending = account_login::begin(profile, PHALA_NAME).await?;
-            let presentation = pending.presentation.clone();
-            *PENDING.lock().await = Some(pending);
-            Ok(presentation)
-        })
-        .await
+    /// Asks the provider for a code and the address of the page that takes it. `note` is JSON
+    /// that `resume` gives back.
+    pub async fn begin(profile: String, note: String) -> Result<String, JsError> {
+        json(async move { begin(read(&profile)?, read(&note)?).await }).await
+    }
+
+    /// The sign-in that still waited for the user when the app ended, or null. It goes on.
+    pub async fn resume() -> Result<String, JsError> {
+        json(resume()).await
     }
 
     /// Who approved it and with what, or null until then.
@@ -121,7 +131,9 @@ impl PhoneSignIn {
                 name,
                 payer,
             };
-            match account::finish_login(login, making).await? {
+            let finished = account::finish_login(login, making).await;
+            forget().await;
+            match finished? {
                 Finished::InUse => Ok(true),
                 Finished::Cancelled => Ok(false),
                 Finished::Ended => Err(Error::Refused(Reason::SignInEnded)),
@@ -136,6 +148,9 @@ impl PhoneSignIn {
             account::cancel_login(id.clone(), async {
                 let is_it = |pending: &mut PendingLogin| pending.presentation.id == id;
                 let pending = PENDING.lock().await.take_if(is_it);
+                if pending.is_some() {
+                    forget().await;
+                }
                 unused(pending).await
             })
             .await
@@ -176,7 +191,67 @@ impl PhoneSignIn {
 
     /// Tells which keys may still work.
     pub async fn sign_out() -> Result<String, JsError> {
-        json(async { Ok(account::sign_out(end_key).await?) }).await
+        json(sign_out()).await
+    }
+}
+
+async fn begin(profile: ConfidentialProfileInput, note: Value) -> Result<LoginPresentation, Error> {
+    let before = PENDING.lock().await.take();
+    if let Some(before) = before {
+        let id = before.presentation.id.clone();
+        if let Err(error) = account::cancel_login(id, unused(Some(before))).await {
+            tracing::warn!("The sign-in before could not be cancelled: {error}");
+        }
+    }
+    let waiting = Waiting::ask(profile, PHALA_NAME).await?;
+    let presentation = waiting.presentation.clone();
+    let mut pending = PENDING.lock().await;
+    let kept = Kept { waiting, note };
+    let text = serde_json::to_string(&kept).map_err(|_| "A sign-in without JSON.")?;
+    if let Err(error) = account::keep_waiting(text).await {
+        // It works as long as the app does. The one before must not come back.
+        tracing::warn!("The sign-in under way is not kept: {error}");
+        forget().await;
+    }
+    *pending = Some(kept.waiting.follow(PHALA_NAME, false)?);
+    Ok(presentation)
+}
+
+async fn resume() -> Result<Option<Resumed>, Error> {
+    let mut pending = PENDING.lock().await;
+    let Some(kept) = account::waiting().await? else {
+        return Ok(None);
+    };
+    let Ok(Kept { waiting, note }) = serde_json::from_str(&kept) else {
+        forget().await;
+        return Ok(None);
+    };
+    let resumed = Resumed {
+        presentation: waiting.presentation.clone(),
+        provider: waiting.profile.provider,
+        note,
+    };
+    // Only the page was gone.
+    let goes_on = |one: &PendingLogin| one.presentation.id == resumed.presentation.id;
+    if !pending.as_ref().is_some_and(goes_on) {
+        let Ok(next) = waiting.follow(PHALA_NAME, true) else {
+            forget().await;
+            return Ok(None);
+        };
+        *pending = Some(next);
+    }
+    Ok(Some(resumed))
+}
+
+async fn sign_out() -> Result<Vec<KeyLeft>, Error> {
+    forget().await;
+    Ok(account::sign_out(end_key).await?)
+}
+
+/// Deletes the kept sign-in.
+async fn forget() {
+    if let Err(error) = account::forget_waiting().await {
+        tracing::warn!("{error}");
     }
 }
 
@@ -254,4 +329,84 @@ async fn json<T: Serialize + Send + 'static>(
         Ok(answer.map_err(|_| "The sign-in's answer has no JSON.")?)
     })
     .await
+}
+
+#[cfg(all(test, feature = "mock-service"))]
+mod tests {
+    use std::sync::{Arc, LazyLock};
+
+    use axum::{http::StatusCode, routing::post, Json, Router};
+    use chat_host::SealedValues;
+    use keyring_core::{mock, CredentialStore};
+    use serde_json::json;
+
+    use super::*;
+
+    static FOLDER: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().unwrap());
+    static STORE: LazyLock<Arc<CredentialStore>> = LazyLock::new(|| mock::Store::new().unwrap());
+
+    /// Phala, where every code has been used: that answer is lost.
+    async fn phala() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let code = json!({
+            "device_code": "secret", "user_code": "CODE", "verification_uri": format!("{base}/device"),
+            "expires_in": 60, "interval": 1,
+        });
+        let used = json!({ "detail": { "error": "expired_token" } });
+        let router = Router::new()
+            .route("/api/v1/auth/device/code", post(async || Json(code)))
+            .route(
+                "/api/v1/auth/device/token",
+                post(async || (StatusCode::BAD_REQUEST, Json(used))),
+            );
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        base
+    }
+
+    /// The app ends, and starts again.
+    async fn restart() -> Option<Resumed> {
+        *PENDING.lock().await = None;
+        resume().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_the_last_sign_in_goes_on_after_the_app_ended_and_none_after_signing_out() {
+        account_login::test_support::PHALA
+            .set(phala().await)
+            .unwrap();
+        chat_host::keep_values_with(|| {
+            Ok(SealedValues::new(FOLDER.path().join("chats"), || {
+                Some(STORE.clone())
+            }))
+        });
+        let profile = || ConfidentialProfileInput {
+            id: "chat".into(),
+            name: "Phala".into(),
+            provider: ServiceProvider::Phala,
+            remote_url: String::new(),
+        };
+        assert!(restart().await.is_none());
+        begin(profile(), json!(null)).await.unwrap();
+        let last = begin(profile(), json!({ "funding": "credits" }))
+            .await
+            .unwrap();
+        let resumed = restart().await.unwrap();
+        assert_eq!(resumed.presentation.id, last.id);
+        assert_eq!(resumed.note, json!({ "funding": "credits" }));
+
+        // The key may have come to the app that ended.
+        let error = loop {
+            let mut pending = PENDING.lock().await;
+            match pending.as_mut().unwrap().poll(&last.id).await {
+                Ok(_) => drop(pending),
+                Err(error) => break error,
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        };
+        assert_eq!(error, Error::Account(Reason::AnswerLost));
+
+        sign_out().await.unwrap();
+        assert!(restart().await.is_none());
+    }
 }

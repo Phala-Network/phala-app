@@ -15,6 +15,8 @@ use crate::{sealed_values::Opened, values::values};
 /// Its place among the sealed values. TypeScript cannot ask for this one.
 pub(crate) const PLACE: &str = "chat sign-in";
 const CREDENTIAL: &str = "credential";
+/// The place of a sign-in that waits for the user. TypeScript cannot ask for this one either.
+pub(crate) const WAITING: &str = "chat sign-in under way";
 
 /// The sign-in of this app now.
 pub(crate) enum SignIn {
@@ -175,7 +177,7 @@ fn keep(mut next: Kept) -> Result<(), String> {
         .collect();
     if next.held.is_empty() && next.dropped.is_empty() {
         hold(None);
-        return clear();
+        return clear(PLACE);
     }
     save(&next)?;
     hold(Some(next));
@@ -185,18 +187,22 @@ fn keep(mut next: Kept) -> Result<(), String> {
 /// Tells whether it is on the disk now.
 fn save(kept: &Kept) -> Result<bool, String> {
     let kept = serde_json::to_string(kept).map_err(|error| error.to_string())?;
+    write(PLACE, &kept)
+}
+
+fn write(place: &str, text: &str) -> Result<bool, String> {
     let Some(values) = values()? else {
         return Ok(false);
     };
     let failed = |error| format!("The sign-in could not be saved: {error}");
-    let mut opened = values.open(PLACE).map_err(failed)?;
+    let mut opened = values.open(place).map_err(failed)?;
     if opened == Opened::KeyMissing {
-        values.clear(PLACE).map_err(failed)?;
-        opened = values.open(PLACE).map_err(failed)?;
+        values.clear(place).map_err(failed)?;
+        opened = values.open(place).map_err(failed)?;
     }
     let ready = matches!(opened, Opened::Ready { .. });
     if ready {
-        values.set(PLACE, CREDENTIAL, &kept).map_err(failed)?;
+        values.set(place, CREDENTIAL, text).map_err(failed)?;
     }
     Ok(ready)
 }
@@ -365,7 +371,7 @@ pub fn forget_sign_in() -> Result<Vec<GivenUp>, String> {
     hold((!next.dropped.is_empty()).then_some(next));
     if !noted {
         // The sign-in from before must not stay on the disk, as when the key store is locked.
-        clear()?;
+        clear(PLACE)?;
     }
     Ok(left)
 }
@@ -383,12 +389,33 @@ pub fn forget_keys(keys: &[GivenUp]) -> Result<(), String> {
     keep(kept)
 }
 
-fn clear() -> Result<(), String> {
+/// Keeps a sign-in that waits for the user, as the app's host wrote it down, in place of any
+/// other. Without a key store none is kept.
+pub fn keep_waiting(waiting: &str) -> Result<(), String> {
+    write(WAITING, waiting).map(drop)
+}
+
+pub fn waiting() -> Result<Option<String>, String> {
+    let Some(values) = values()? else {
+        return Ok(None);
+    };
+    match values.open(WAITING) {
+        Ok(Opened::Ready { items, .. }) => Ok(items.into_iter().next().map(|(_, text)| text)),
+        Ok(Opened::StoreUnavailable | Opened::KeyMissing) => Ok(None),
+        _ => Err("The sign-in under way cannot be read now.".to_owned()),
+    }
+}
+
+pub fn forget_waiting() -> Result<(), String> {
+    clear(WAITING)
+}
+
+fn clear(place: &str) -> Result<(), String> {
     let Some(values) = values()? else {
         return Ok(());
     };
     let failed = |error| format!("The sign-in could not be deleted: {error}");
-    values.clear(PLACE).map_err(failed)
+    values.clear(place).map_err(failed)
 }
 
 #[cfg(not(feature = "test-root"))]

@@ -105,7 +105,7 @@ pub(super) async fn approved_key(
         .post(endpoint(base, &["api", "v1", "auth", "device", "token"])?)
         .json(&json!({"device_code":device,"client_id":app,"grant_type":"urn:ietf:params:oauth:grant-type:device_code"}));
     // Kept for good: a poll can be pending while an earlier one still makes the key.
-    let mut lost = false;
+    let mut lost = making.again;
     loop {
         let answer = async {
             making.pause(Duration::from_secs(interval)).await?;

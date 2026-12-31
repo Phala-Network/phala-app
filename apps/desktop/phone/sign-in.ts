@@ -16,7 +16,11 @@ const billingPage = (provider: ServiceProvider, slug?: string) => {
 };
 
 export const phoneSignIn = (values: SealedValues) => nativeSignIn({
-  beginAccountLogin: async (profile) => JSON.parse(await PhoneSignIn.begin(JSON.stringify(profile))),
+  beginAccountLogin: async (profile, adding) => JSON.parse(await PhoneSignIn.begin(JSON.stringify(profile), JSON.stringify(adding ?? null))),
+  resume: async () => {
+    const login = JSON.parse(await PhoneSignIn.resume());
+    return login && { ...login, adding: login.note ?? undefined };
+  },
   openPage: (url) => void open(url).catch(console.error),
   pollAccountLogin: async (id) => JSON.parse(await PhoneSignIn.poll(id)),
   getAccountBalance: async (target) => {

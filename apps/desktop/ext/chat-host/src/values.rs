@@ -61,7 +61,7 @@ async fn with_values<T: Send + 'static>(
     account: String,
     work: impl FnOnce(&SealedValues, &str) -> std::io::Result<T> + Send + 'static,
 ) -> Result<T, JsError> {
-    if account == sign_in::PLACE {
+    if [sign_in::PLACE, sign_in::WAITING].contains(&account.as_str()) {
         return Err(not_kept());
     }
     let done = chat_channel::on_network(async move {

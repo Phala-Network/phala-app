@@ -4413,6 +4413,7 @@ dependencies = [
  "private-fs",
  "serde",
  "serde_json",
+ "tempfile",
  "test-hardware",
  "tokio",
  "tower",

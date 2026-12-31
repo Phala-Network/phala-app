@@ -63,6 +63,15 @@ export interface Adding {
   funding?: Funding;
 }
 
+/** Why a sign-in is aborted where only the page goes away, such as for the app's lock. */
+export const PAGE_GONE = "the page is gone";
+
+/** A sign-in that still waited for the user when the page went away. */
+export interface Unfinished {
+  provider: AccountProvider;
+  goOn: (signal: AbortSignal, choose: ChoosePayer, showCode: (code: string) => void) => Promise<Account | undefined>;
+}
+
 /** Phala made a key that this device never got, so only the user can delete it. */
 export class AnswerLost extends Error {}
 
@@ -74,6 +83,8 @@ export interface AccountService {
   /** Signs in in the browser. Another person than before is a change of account, also while adding.
       An account comes back exactly when the new sign-in is in use, also after an abort that came too late. */
   signIn(provider: AccountProvider, signal: AbortSignal, choose: ChoosePayer, adding?: Adding, showCode?: (code: string) => void): Promise<Account | undefined>;
+  /** Where a sign-in does not end with the page. It waits until it goes on or the next one begins. */
+  unfinished?(): Promise<Unfinished | undefined>;
   /** Calls back when another tab changed the sign-in, with what it is now. Returns how to end it. */
   onChange?(notice: (account: Account | undefined) => void): () => void;
   /** Absent where an account has one way to pay. */
@@ -132,7 +143,8 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   /** While the account is signed out. Nothing of it may be shown or written any more. */
   const leaving = signal(false);
   let attempt: AbortController | undefined;
-  cleanup(() => attempt?.abort());
+  let gone = false;
+  cleanup(() => { gone = true; attempt?.abort(PAGE_GONE); });
   cleanup(device.onForgotten?.((id) => {
     if (account()?.id !== id) return;
     service.leave?.();
@@ -174,8 +186,10 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       console.error(failure);
       error.set(failure instanceof NotKept ? "signIn.notKept" : "signIn.failed");
     }
+    const left = await service.unfinished?.().catch((failure) => console.error(failure));
     loading.set(false);
     gaveUpKeys();
+    if (left && !gone) void run(left.provider, left.goOn);
     await refresh();
   })();
 
@@ -185,39 +199,40 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     choosing()?.answer();
     waiting.set(undefined);
   };
+  /** Resolves to whether it signed in. The account in use stays until the new one is ready. */
+  async function run(provider: AccountProvider, work: Unfinished["goOn"]): Promise<boolean> {
+    attempt?.abort();
+    const mine = (attempt = new AbortController());
+    const { signal } = mine;
+    error.set(undefined);
+    code.set(undefined);
+    waiting.set(provider);
+    try {
+      const next = await work(signal, choose, (next) => { if (!signal.aborted) code.set(next); });
+      if (!signal.aborted) waiting.set(undefined);
+      if (!next) return false;
+      account.set(next);
+      void refresh();
+      return true;
+    } catch (failure) {
+      if (!signal.aborted) {
+        waiting.set(undefined);
+        error.set(failure instanceof AnswerLost ? "signIn.answerLost" : "signIn.failed");
+      } else if (failure instanceof AnswerLost) {
+        device.onAnswerLost?.();
+      }
+      return false;
+    } finally {
+      if (givenUp() === mine) givenUp.set(undefined);
+      // A key that was made for nothing is one too.
+      gaveUpKeys();
+    }
+  }
   return {
     account, loading, waiting, code: () => waiting() && code(), ending: () => Boolean(givenUp()), error, leaving, cancel, choosing, refresh,
     clearsAllCopies: device.clearsAllCopies ?? false,
 
-    /** Resolves to whether it signed in. The account in use stays until the new one is ready. */
-    async signIn(provider: AccountProvider, adding?: Adding): Promise<boolean> {
-      attempt?.abort();
-      const mine = (attempt = new AbortController());
-      const { signal } = mine;
-      error.set(undefined);
-      code.set(undefined);
-      waiting.set(provider);
-      try {
-        const next = await service.signIn(provider, signal, choose, adding, (next) => { if (!signal.aborted) code.set(next); });
-        if (!signal.aborted) waiting.set(undefined);
-        if (!next) return false;
-        account.set(next);
-        void refresh();
-        return true;
-      } catch (failure) {
-        if (!signal.aborted) {
-          waiting.set(undefined);
-          error.set(failure instanceof AnswerLost ? "signIn.answerLost" : "signIn.failed");
-        } else if (failure instanceof AnswerLost) {
-          device.onAnswerLost?.();
-        }
-        return false;
-      } finally {
-        if (givenUp() === mine) givenUp.set(undefined);
-        // A key that was made for nothing is one too.
-        gaveUpKeys();
-      }
-    },
+    signIn: (provider: AccountProvider, adding?: Adding) => run(provider, (signal, choose, showCode) => service.signIn(provider, signal, choose, adding, showCode)),
 
     /** Whether other ways to pay can be kept beside the one in use. */
     severalPayers: Boolean(service.payers),

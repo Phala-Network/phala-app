@@ -124,6 +124,19 @@ pub async fn cancel_login<E: From<String>>(
     Ok(())
 }
 
+/// Keeps a sign-in that waits for the user, for the next start of the app.
+pub async fn keep_waiting(waiting: String) -> Result<(), String> {
+    blocking(move || sign_in::keep_waiting(&waiting)).await
+}
+
+pub async fn waiting() -> Result<Option<String>, String> {
+    blocking(sign_in::waiting).await
+}
+
+pub async fn forget_waiting() -> Result<(), String> {
+    blocking(sign_in::forget_waiting).await
+}
+
 /// The ways to pay that have a key here, and first the one that pays.
 pub async fn payers() -> Result<Vec<String>, String> {
     blocking(sign_in::payers).await

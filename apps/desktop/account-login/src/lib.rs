@@ -19,7 +19,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use oauth2::StandardDeviceAuthorizationResponse;
 use reqwest::{header::HeaderMap, Client, StatusCode};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::{
     task::JoinHandle,
@@ -198,6 +200,8 @@ struct Making {
     /// Asks no more, or once where an answer was lost. A request on its way still gets its
     /// answer, which can be the key.
     stop: CancellationToken,
+    /// An app that ended has asked before.
+    again: bool,
 }
 
 impl Making {
@@ -492,83 +496,152 @@ pub fn phala_at() -> (&'static str, &'static str) {
     (PHALA_API, PHALA_PAGE)
 }
 
-/// `app` is the app's name at Phala, whose approval page and list of keys show it.
+/// A sign-in that waits for the user, so that an app that ended can go on with it. It is as
+/// secret as the key that comes of it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Waiting {
+    pub presentation: LoginPresentation,
+    pub profile: ConfidentialProfileInput,
+    expires: SystemTime,
+    codes: Codes,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+enum Codes {
+    Phala {
+        device: String,
+        interval: u64,
+    },
+    Redpill {
+        device: Box<StandardDeviceAuthorizationResponse>,
+        device_url: DeviceAuthorizationUrl,
+        token_url: TokenUrl,
+    },
+}
+
+impl Waiting {
+    /// Asks the provider for a code. `app` is the app's name at Phala, whose approval page and
+    /// list of keys show it.
+    pub async fn ask(profile: ConfidentialProfileInput, app: &str) -> Result<Self, Error> {
+        let client = client()?;
+        let requested = SystemTime::now();
+        let (url, user_code, expires, codes) = match profile.provider {
+            ServiceProvider::Phala => {
+                let (api, page) = phala_at();
+                let data = response(
+                    client
+                        .post(endpoint(api, &["api", "v1", "auth", "device", "code"])?)
+                        .json(&json!({"client_id":app, "scope":"redpill:api-key"})),
+                )
+                .await?;
+                let device = string(&data, "device_code")?;
+                let code = string(&data, "user_code")?;
+                let url = data
+                    .get("verification_uri_complete")
+                    .and_then(Value::as_str)
+                    .or_else(|| data.get("verification_uri").and_then(Value::as_str))
+                    .ok_or("Missing verification URL")?;
+                let url = trusted_url(url, page)?;
+                let expires = Duration::from_secs(seconds(&data, "expires_in", 900)?);
+                let interval = seconds(&data, "interval", 30)?;
+                (url, code, expires, Codes::Phala { device, interval })
+            }
+            ServiceProvider::Redpill => {
+                let discovery = response(
+                    client.get(endpoint(ISSUER, &[".well-known", "openid-configuration"])?),
+                )
+                .await?;
+                validate_discovery(&discovery)?;
+                let device_url = DeviceAuthorizationUrl::from_url(trusted_url(
+                    &string(&discovery, "device_authorization_endpoint")?,
+                    ISSUER,
+                )?);
+                let token_url = TokenUrl::from_url(trusted_url(
+                    &string(&discovery, "token_endpoint")?,
+                    ISSUER,
+                )?);
+                let oauth = redpill_client(device_url.clone(), token_url.clone());
+                let device = device_authorization(&client, &oauth).await?;
+                let url = trusted_url(
+                    device
+                        .verification_uri_complete()
+                        .map(|url| url.secret().as_str())
+                        .unwrap_or(device.verification_uri().as_str()),
+                    VERIFICATION_ORIGIN,
+                )?;
+                let code = device.user_code().secret().clone();
+                let codes = Codes::Redpill {
+                    device: Box::new(device),
+                    device_url,
+                    token_url,
+                };
+                (url, code, LOGIN_TIMEOUT, codes)
+            }
+            ServiceProvider::Custom => {
+                return Err("Account sign-in is only available for Phala and RedPill.".into())
+            }
+        };
+        Ok(Self {
+            presentation: LoginPresentation {
+                id: Uuid::new_v4().to_string(),
+                url: url.to_string(),
+                user_code: Some(user_code),
+            },
+            profile,
+            expires: requested + expires,
+            codes,
+        })
+    }
+
+    /// Waits for the user's approval. `again` when an app that ended did so before: its last
+    /// answer may have been the key.
+    pub fn follow(self, app: &'static str, again: bool) -> Result<PendingLogin, Error> {
+        let left = self.expires.duration_since(SystemTime::now());
+        let left = left.map_err(|_| Error::Account(Reason::Expired))?;
+        let client = client()?;
+        let making = Making {
+            again,
+            ..Making::default()
+        };
+        let worker = match self.codes {
+            Codes::Phala { device, interval } => {
+                let (making, expires) = (making.clone(), self.expires);
+                tokio::spawn(async move {
+                    let (api, _) = phala_at();
+                    phala(client, app, device, interval, expires, &making, api)
+                        .await
+                        .map(Authorization::Inference)
+                })
+            }
+            Codes::Redpill {
+                device,
+                device_url,
+                token_url,
+            } => {
+                let oauth = redpill_client(device_url, token_url);
+                let userinfo = endpoint(ISSUER, &["oauth", "userinfo"])?;
+                tokio::spawn(async move {
+                    timeout(left, async move {
+                        redpill(&client, &oauth, &device, userinfo.as_str(), ACCOUNT_URL).await
+                    })
+                    .await
+                    .map_err(|_| "Authorization expired; sign in again.".to_string())?
+                })
+            }
+        };
+        Ok(PendingLogin {
+            making,
+            ..PendingLogin::new(self.presentation, self.profile, worker)
+        })
+    }
+}
+
+/// Begins a sign-in that ends with the app, see [`Waiting::ask`].
 pub async fn begin(
     profile: ConfidentialProfileInput,
     app: &'static str,
 ) -> Result<PendingLogin, Error> {
-    let client = client()?;
-    let id = Uuid::new_v4().to_string();
-    let making = Making::default();
-    let (url, user_code, worker) = match profile.provider {
-        ServiceProvider::Phala => {
-            let requested = SystemTime::now();
-            let (api, page) = phala_at();
-            let data = response(
-                client
-                    .post(endpoint(api, &["api", "v1", "auth", "device", "code"])?)
-                    .json(&json!({"client_id":app, "scope":"redpill:api-key"})),
-            )
-            .await?;
-            let device = string(&data, "device_code")?;
-            let code = string(&data, "user_code")?;
-            let url = data
-                .get("verification_uri_complete")
-                .and_then(Value::as_str)
-                .or_else(|| data.get("verification_uri").and_then(Value::as_str))
-                .ok_or("Missing verification URL")?;
-            let url = trusted_url(url, page)?.to_string();
-            let expires = requested + Duration::from_secs(seconds(&data, "expires_in", 900)?);
-            let interval = seconds(&data, "interval", 30)?;
-            let making = making.clone();
-            let worker = tokio::spawn(async move {
-                phala(client, app, device, interval, expires, &making, api)
-                    .await
-                    .map(Authorization::Inference)
-            });
-            (url, Some(code), worker)
-        }
-        ServiceProvider::Redpill => {
-            let discovery =
-                response(client.get(endpoint(ISSUER, &[".well-known", "openid-configuration"])?))
-                    .await?;
-            validate_discovery(&discovery)?;
-            let oauth = redpill_client(
-                DeviceAuthorizationUrl::from_url(trusted_url(
-                    &string(&discovery, "device_authorization_endpoint")?,
-                    ISSUER,
-                )?),
-                TokenUrl::from_url(trusted_url(&string(&discovery, "token_endpoint")?, ISSUER)?),
-            );
-            let userinfo = endpoint(ISSUER, &["oauth", "userinfo"])?;
-            let device = device_authorization(&client, &oauth).await?;
-            let url = trusted_url(
-                device
-                    .verification_uri_complete()
-                    .map(|url| url.secret().as_str())
-                    .unwrap_or(device.verification_uri().as_str()),
-                VERIFICATION_ORIGIN,
-            )?
-            .to_string();
-            let code = device.user_code().secret().clone();
-            let worker = tokio::spawn(async move {
-                timeout(LOGIN_TIMEOUT, async move {
-                    redpill(&client, &oauth, &device, userinfo.as_str(), ACCOUNT_URL).await
-                })
-                .await
-                .map_err(|_| "Authorization expired; sign in again.".to_string())?
-            });
-            (url, Some(code), worker)
-        }
-        ServiceProvider::Custom => {
-            return Err("Account sign-in is only available for Phala and RedPill.".into())
-        }
-    };
-    let presentation = LoginPresentation { id, url, user_code };
-    Ok(PendingLogin {
-        making,
-        ..PendingLogin::new(presentation, profile, worker)
-    })
+    Waiting::ask(profile, app).await?.follow(app, false)
 }
 
 /// A sign-in at a stand-in for Phala.

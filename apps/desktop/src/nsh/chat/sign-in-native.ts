@@ -1,12 +1,15 @@
 // Sign-in in the apps for desktop and phones, in the browser and with keys of the
 // chat's own. No key ever comes here: `ext/chat-host/src/account.rs`.
-import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
-import { type Account, type AccountService, AnswerLost, type Funding, type PayerFacts, type PayerPlace } from "./account-store";
+import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, type LoginPresentation, SERVICE_PROVIDERS } from "../../shared/contracts";
+import { type Account, type AccountProvider, type AccountService, type Adding, AnswerLost, type Funding, PAGE_GONE, type PayerFacts, type PayerPlace, type Unfinished } from "./account-store";
 import type { SealedValues } from "./device-native";
 import { choosePayer, payerId } from "./payer-choice";
 
 /** The app's side of it. */
-export type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]> & {
+export type ChatSignIn = Pick<DesktopApi, "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]> & {
+  beginAccountLogin(profile: ConfidentialProfileInput, adding?: Adding): Promise<LoginPresentation>;
+  /** Where the app keeps a sign-in that waits, for a page that went away: goes on with it, if there is one. */
+  resume?(): Promise<(LoginPresentation & { provider: AccountProvider; adding?: Adding }) | null>;
   /** Whether this error of it says that a key was made that never came. */
   answerLost(error: unknown): boolean;
   /** Shows the provider's page, where beginning does not do that yet. */
@@ -64,6 +67,63 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
     if (kept) await save({ ...kept, account: { ...kept.account, ...make(kept.account) } });
     return signedIn();
   };
+  const profileOf = (provider: AccountProvider): ConfidentialProfileInput => ({ id: "chat", name: SERVICE_PROVIDERS[provider].label, provider, remoteUrl: SERVICE_PROVIDERS[provider].presetUrl ?? "" });
+  /** Waits until the user has approved it, then takes its key into use. */
+  const follow = ({ id, userCode }: LoginPresentation, provider: AccountProvider, adding?: Adding): Unfinished["goOn"] => async (signal, choose, showCode) => {
+    const profile = profileOf(provider);
+    // RedPill's page takes the code from its address and never shows it.
+    if (userCode && provider === "phala") showCode(userCode);
+    let cancelled: Promise<void> | undefined;
+    let answerLost = false;
+    const goesOn = () => Boolean(api.resume) && signal.reason === PAGE_GONE;
+    // Once: it lasts until a key that is still on its way is there to be ended.
+    const cancel = async () => goesOn() ? undefined : (cancelling = cancelled ??= api.cancel(id).catch((error) => { answerLost = api.answerLost(error); console.error(error); }));
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      let details: AccountLoginDetails | null = null;
+      while (!details) {
+        await pause();
+        signal.throwIfAborted();
+        details = await api.pollAccountLogin(id);
+      }
+      signal.throwIfAborted();
+      const { auth, workspaces } = details;
+      if (auth.kind !== "oauth") throw new Error("The sign-in gave no account.");
+      const person = { id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? profile.name };
+      const same = kept?.account.id === person.id ? kept : undefined;
+      let payer: PayerPlace;
+      let workspaceId: number | undefined;
+      if (provider === "redpill") {
+        const left = await api.getAccountBalance({ kind: "login", id }).catch(() => null);
+        // Only who has a plan is told how much of it is used.
+        const chosen = await choosePayer({ workspaces, hasPlan: left ? left.usedPercent !== null : undefined }, same?.account, choose, adding);
+        signal.throwIfAborted();
+        if (!chosen) {
+          await cancel();
+          return undefined;
+        }
+        payer = { id: chosen.id, workspace: chosen.workspace, funding: chosen.funding };
+        workspaceId = Number(chosen.place);
+      } else {
+        const funding = auth.funding ?? undefined;
+        payer = { id: payerId(auth.scope?.workspaceSlug ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
+      }
+      const used = await api.finish({ id, account: person.id, name: auth.accountName ?? undefined, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
+      if (!used) return undefined;
+      const slug = provider === "phala" ? auth.scope?.workspaceSlug : auth.scope?.organizationSlug;
+      const others = same?.account.payers.filter((other) => other.id !== payer.id) ?? [];
+      if (!same) facts.clear();
+      await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
+    } catch (error) {
+      await cancel();
+      if (answerLost || api.answerLost(error)) throw new AnswerLost("Phala made a key that never came here.");
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+    return shown();
+  };
   return {
     async restore() {
       const { state, items } = await files.open(PLACE);
@@ -79,64 +139,17 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       return shown();
     },
     async signIn(provider, signal, choose, adding, showCode) {
-      const { label, presetUrl } = SERVICE_PROVIDERS[provider];
-      const profile: ConfidentialProfileInput = { id: "chat", name: label, provider, remoteUrl: presetUrl ?? "" };
       // The app has one sign-in at a time, and the one before may still leave a key to end.
       await cancelling;
-      const { id, url, userCode } = await api.beginAccountLogin(profile);
-      // RedPill's page takes the code from its address and never shows it.
-      if (userCode && provider === "phala") showCode?.(userCode);
-      api.openPage?.(url);
-      let cancelled: Promise<void> | undefined;
-      let answerLost = false;
-      // Once: it lasts until a key that is still on its way is there to be ended.
-      const cancel = () => (cancelling = cancelled ??= api.cancel(id).catch((error) => { answerLost = api.answerLost(error); console.error(error); }));
-      signal.addEventListener("abort", cancel, { once: true });
-      try {
-        signal.throwIfAborted();
-        let details: AccountLoginDetails | null = null;
-        while (!details) {
-          await pause();
-          signal.throwIfAborted();
-          details = await api.pollAccountLogin(id);
-        }
-        signal.throwIfAborted();
-        const { auth, workspaces } = details;
-        if (auth.kind !== "oauth") throw new Error("The sign-in gave no account.");
-        const person = { id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? label };
-        const same = kept?.account.id === person.id ? kept : undefined;
-        let payer: PayerPlace;
-        let workspaceId: number | undefined;
-        if (provider === "redpill") {
-          const left = await api.getAccountBalance({ kind: "login", id }).catch(() => null);
-          // Only who has a plan is told how much of it is used.
-          const chosen = await choosePayer({ workspaces, hasPlan: left ? left.usedPercent !== null : undefined }, same?.account, choose, adding);
-          signal.throwIfAborted();
-          if (!chosen) {
-            await cancel();
-            return undefined;
-          }
-          payer = { id: chosen.id, workspace: chosen.workspace, funding: chosen.funding };
-          workspaceId = Number(chosen.place);
-        } else {
-          const funding = auth.funding ?? undefined;
-          payer = { id: payerId(auth.scope?.workspaceSlug ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
-        }
-        const used = await api.finish({ id, account: person.id, name: auth.accountName ?? undefined, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
-        if (!used) return undefined;
-        const slug = provider === "phala" ? auth.scope?.workspaceSlug : auth.scope?.organizationSlug;
-        const others = same?.account.payers.filter((other) => other.id !== payer.id) ?? [];
-        if (!same) facts.clear();
-        await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
-      } catch (error) {
-        await cancel();
-        if (answerLost || api.answerLost(error)) throw new AnswerLost("Phala made a key that never came here.");
-        throw error;
-      } finally {
-        signal.removeEventListener("abort", cancel);
-      }
-      return shown();
+      const login = await api.beginAccountLogin(profileOf(provider), adding);
+      const done = follow(login, provider, adding)(signal, choose, showCode ?? (() => {}));
+      if (!signal.aborted) api.openPage?.(login.url);
+      return done;
     },
+    unfinished: api.resume && (async () => {
+      const login = await api.resume?.();
+      return login ? { provider: login.provider, goOn: follow(login, login.provider, login.adding) } : undefined;
+    }),
     payers: {
       async use(id) {
         await api.usePayer(id);

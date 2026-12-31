@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { ServiceError } from "../../shared/lib/error-message";
-import { type Account, createAccountStore } from "./account-store";
+import { type Account, createAccountStore, PAGE_GONE } from "./account-store";
 import type { SealedValues } from "./device-native";
 import { nativeSignIn } from "./sign-in-native";
 
@@ -184,4 +184,26 @@ test("giving a sign-in up says that it is ending, and tells of a key only when i
   answered(new ServiceError("English", { code: "accountAnswerLost" }));
   expect(await signingIn).toBe(false);
   expect([store.ending(), told, store.error()]).toEqual([false, 1, undefined]);
+});
+
+test("a sign-in whose page went away waits, and the next page goes on with it", async () => {
+  let approved = false;
+  const login = { id: "login", url: "https://example.com", userCode: null };
+  const added: unknown[] = [];
+  const { state, start } = device({
+    beginAccountLogin: async (_, adding) => { added.push(adding); return login; },
+    resume: async () => ({ ...login, provider: "redpill", adding: { funding: "credits" } }),
+  });
+  const service = start();
+  await service.signIn("redpill", signal, async () => "1/subscription");
+  const page = new AbortController();
+  const waiting = service.signIn("redpill", page.signal, async () => { approved = true; return undefined; }, { funding: "credits" });
+  page.abort(PAGE_GONE);
+  expect(await waiting.catch((reason) => reason)).toBe(PAGE_GONE);
+  expect([state.cancelled, approved, added]).toEqual([0, false, [undefined, { funding: "credits" }]]);
+
+  const store = createAccountStore(service, { forget: async () => {} });
+  while (store.account()?.paying !== "1/credits") await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(ways(store.account())).toEqual(["1/subscription", "1/credits"]);
+  expect([store.waiting(), state.cancelled]).toEqual([undefined, 0]);
 });

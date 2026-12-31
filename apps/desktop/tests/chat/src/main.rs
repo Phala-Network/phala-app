@@ -20,6 +20,7 @@ use serde_json::json;
 use sqlx::{PgPool, postgres::PgConnectOptions};
 use test_hardware::{Machine, Vendor};
 use tokio::net::{TcpListener, UnixListener};
+use tokio::signal::unix::{SignalKind, signal};
 
 /// Where `playwright.config.mjs` serves the page that shows shared chats.
 const SHARE_PAGE: &str = "http://localhost:8124";
@@ -116,5 +117,10 @@ async fn main() {
     });
     std::fs::write(settings, written.to_string()).unwrap();
     println!("ready");
-    tokio::signal::ctrl_c().await.unwrap();
+    // The service in it listens for this too, so it would not end by itself.
+    let mut ended = signal(SignalKind::terminate()).unwrap();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = ended.recv() => {}
+    }
 }

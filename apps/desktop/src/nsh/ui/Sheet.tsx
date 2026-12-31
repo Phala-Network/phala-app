@@ -76,10 +76,11 @@ export function SheetFrame(props: FrameProps): JSX.Element {
 /** How far a sheet is scrolled, for one that comes back where it was. */
 type Place = { offset: number };
 
-export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; place?: Place }): JSX.Element {
+export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; title?: string; place?: Place }): JSX.Element {
   const { place } = props;
   return <>
-    <Scroll class="min-h-0 shrink" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
+    {/* A Tab stop for all: Firefox makes it one anyway, and from one that NSH 0.10.0 does not know, Tab goes back to the first control. */}
+    <Scroll focusable role="group" accessibilityLabel={props.title} class="min-h-0 shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
       <View class="px-4 py-4 md:px-5">{props.children}</View>
     </Scroll>
     <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
@@ -90,7 +91,7 @@ export function SheetContent(props: { children?: JSX.Element; footer: JSX.Elemen
 
 export function Sheet(props: FrameProps & { footer?: JSX.Element; place?: Place }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
-    <SheetContent place={props.place} footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
+    <SheetContent title={props.title} place={props.place} footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

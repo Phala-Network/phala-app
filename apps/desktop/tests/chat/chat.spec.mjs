@@ -1030,6 +1030,18 @@ test("an account that the provider does not identify is told that chat is not av
   await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
 });
 
+test("Tab goes through the settings", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  const out = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Sign out" });
+  await expect(out).toBeVisible();
+  // Close, and what scrolls, come first.
+  for (const _ of [1, 2, 3]) if (!await out.evaluate((button) => button.matches(":focus"))) await page.keyboard.press("Tab");
+  await expect(out).toBeFocused();
+});
+
 test("an expired sign-in takes nothing from the device, and the same account goes on", async ({ page }) => {
   const user = newUser();
   await setUp(page, user);

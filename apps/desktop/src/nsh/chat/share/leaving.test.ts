@@ -1,7 +1,7 @@
-// What is said and done about links when chats leave: into the bin, or with the sign-in.
+// What is said and done when chats leave: about links, into the bin or with the sign-in, and about files on the computer.
 import { expect, test } from "nsh/test";
-import { binConversations, binning } from "../dialogs";
-import type { Conversation } from "../engine/types";
+import { binConversations, binning, computerKeeps } from "../dialogs";
+import type { Conversation, Message } from "../engine/types";
 import { unsureOfLinks } from "../sign-out";
 import type { Shares } from "../service/shares";
 import type { ChatStore } from "../store";
@@ -49,4 +49,19 @@ test("who deletes a chat without a connection is told that its link goes on unti
   // Started without a connection, nobody knows of any.
   const unread = createSharedLinks({ list } as unknown as Shares, () => undefined);
   expect([await unread.ending(["one"]), unread.maybe()?.startsWith("If there are shared links")]).toEqual([undefined, true]);
+});
+
+test("who deletes something for good is told of files on the computer only where it may have some from there", () => {
+  const store = (on: boolean, computer?: object) => ({ features: () => on ? { computer: { maxFileBytes: 1 } } : {}, computer: () => computer }) as unknown as ChatStore;
+  const asked = { role: "user", parts: [{ type: "file" }] } as unknown as Message;
+  const step = { role: "assistant", parts: [{ type: "tool" }] } as unknown as Message;
+  const chat = (messages: readonly Message[], more?: Partial<Conversation>) => [{ messages, ...more } as Conversation];
+  const used = chat([asked, step]);
+  const says = (...args: Parameters<typeof computerKeeps>) => Boolean(computerKeeps(...args));
+  // Not where the service has none, or this person none.
+  expect([says(store(true, {}), used), says(store(false, {}), used), says(store(true), used)]).toEqual([true, false, false]);
+  const there = store(true, {});
+  expect([says(there, chat([asked])), says(there, chat([step])), says(there, chat([asked], { computer: true })), says(there, used, [step])]).toEqual([false, false, true, false]);
+  // Its messages were not read yet, so there may be some.
+  expect(says(there, chat([], { body: "absent" }))).toBe(true);
 });

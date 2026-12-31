@@ -600,6 +600,7 @@
   "computer.waitsHere": "尚未删除。请保持此页面打开：此设备联网后会立即删除电脑及其文件；如果提前关闭页面，它们会保留。",
   "computer.deletedLater": "此设备联网后会立即删除电脑及其文件。",
   "computer.deletedDone": "电脑及其文件已删除。",
+  "computer.keeps": "已放到电脑中的附件会保留在那里，直到你在设置中删除电脑。",
   "computer.deleteFailed": "无法删除电脑。请重试。",
   "attach.remove": "移除 %{name}",
   "attach.added": "已添加 %{name}。",

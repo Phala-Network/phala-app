@@ -600,6 +600,7 @@
   "computer.waitsHere": "Not deleted yet. Keep this page open: the computer and its files are deleted as soon as this device is connected, but stay if you close it before.",
   "computer.deletedLater": "The computer and its files will be deleted as soon as this device is connected.",
   "computer.deletedDone": "The computer and its files are deleted.",
+  "computer.keeps": "Attached files that are on the computer stay there until you delete the computer in the settings.",
   "computer.deleteFailed": "The computer could not be deleted. Try again.",
   "attach.remove": "Remove %{name}",
   "attach.added": "%{name} was added.",

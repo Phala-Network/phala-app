@@ -34,6 +34,16 @@ async function open(page) {
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
 }
 
+test("tabs opened at the same moment on a first visit all show the sample chats", async ({ context }) => {
+  const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
+  await Promise.all(tabs.map(route));
+  await Promise.all(tabs.map((tab) => tab.goto("https://chat.test/")));
+  for (const tab of tabs) {
+    await expect(tab.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible();
+    await expect(tab.getByText("Your saved chats could not be read.")).toHaveCount(0);
+  }
+});
+
 async function ask(page) {
   await page.getByRole("textbox", { name: "Message" }).fill("Show me the quadratic formula with an example");
   await page.keyboard.press("Enter");

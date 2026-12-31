@@ -1,9 +1,10 @@
 // What of a reply can be opened beside the chat. It is read from the messages each
 // time, so nothing about it is stored or sent.
-import { type TextViewBlock, type TextViewCodeBlock, TextView } from "nsh/base";
-import { displayMath, openCode } from "../engine/markdown";
+import type { TextViewBlock, TextViewCodeBlock } from "nsh/base";
+import { openCode } from "../engine/markdown";
 import { textOf } from "../engine/tree";
 import type { Message } from "../engine/types";
+import { readMarkdown } from "../markdown-document";
 
 export type PreviewKind = "page" | "drawing" | "diagram" | "document";
 
@@ -47,7 +48,7 @@ function codeIn(blocks: readonly TextViewBlock[]): TextViewCodeBlock[] {
 
 /** Those of a reply that are whole: one that was stopped may end within its last. */
 function wholeCode(text: string): TextViewCodeBlock[] {
-  const all = codeIn(TextView.parse(displayMath(text)).blocks);
+  const all = codeIn(readMarkdown(text).blocks);
   return openCode(text) ? all.slice(0, -1) : all;
 }
 

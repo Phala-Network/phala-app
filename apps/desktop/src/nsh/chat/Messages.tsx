@@ -1,17 +1,16 @@
 import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
-import { citeSources } from "./engine/markdown";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
 import type { AssistantMessage, Attachment, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
-import { asDocument, type Found } from "./find";
+import type { Found } from "./find";
+import { asDocument, readMarkdown } from "./markdown-document";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
 import { itemInPlaceOf, type PreviewItem } from "./preview/find";
@@ -87,7 +86,7 @@ async function copy(id: string, item: ClipboardItem) {
 
 /** Apps that take formatting get it, others the Markdown. */
 export const copyReply = (message: AssistantMessage) =>
-  copy(message.id, { text: textWithSources(message), html: toHtml(TextView.parse(citeSources(textWithSources(message), sourcesOf(message)))) });
+  copy(message.id, { text: textWithSources(message), html: toHtml(readMarkdown(textWithSources(message), sourcesOf(message))) });
 
 function Versions(props: { message: Message; version: Version; actions: MessageActions }) {
   let earlier: ViewRef | undefined;

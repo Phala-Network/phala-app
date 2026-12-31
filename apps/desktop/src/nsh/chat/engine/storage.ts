@@ -195,30 +195,28 @@ export async function staged<T>(values: ManyValues, work: (values: ManyValues) =
 /**
  * Values that are only a copy, on a device that may run out of room. From the first write that finds
  * none, whatever changes is kept in memory. What is on the device stays as it was, and so still fits
- * together: the next start goes on from there. `onFull` is called once.
+ * together: the next start goes on from there. `onFull` is called then. The values that begin with
+ * `held` are kept in memory from that moment on too: they say how far the others go, and another tab
+ * that finds room may move them. `work` may be called twice.
  */
-export function roomy(values: SharedValues, onFull: () => void): SharedValues {
+export function roomy(values: SharedValues, onFull: () => void, held?: string): SharedValues {
   let rest: Changed | undefined;
-  const together = async <T>(work: (values: ManyValues) => Promise<T>): Promise<T> => {
-    const made: { result: T; changed: Changed }[] = [];
-    try {
-      return await values.together(async (now) => {
-        const changed: Changed = new Map(rest);
-        const result = await layered(now, changed, work);
-        if (rest) rest = changed;
-        else {
-          made.push({ result, changed });
-          if (changed.size) await now.write([...changed]);
-        }
-        return result;
-      });
-    } catch (error) {
-      const [unkept] = made;
-      if (!unkept || !(error instanceof Error || error instanceof DOMException) || error.name !== "QuotaExceededError") throw error;
-      if (!rest) onFull();
-      rest = new Map([...rest ?? [], ...unkept.changed]);
-      return unkept.result;
-    }
+  const inMemory = <T>(work: (values: ManyValues) => Promise<T>): Promise<T> => values.together(async (now) => {
+    const changed: Changed = new Map(rest ?? (held === undefined ? [] : await now.entriesOf(held)));
+    const result = await layered(now, changed, work);
+    if (!rest) onFull();
+    rest = changed;
+    return result;
+  });
+  // One after another in this tab: `values` may call `work` before it is its turn, and each builds on what the one before left in memory.
+  let last: Promise<unknown> = Promise.resolve();
+  const together = <T>(work: (values: ManyValues) => Promise<T>): Promise<T> => {
+    const done = last.then(() => rest ? inMemory(work) : values.together((now) => staged(now, work)).catch((error) => {
+      if (error?.name !== "QuotaExceededError") throw error;
+      return inMemory(work);
+    }));
+    last = done.catch(() => {});
+    return done;
   };
   const read = <T>(work: (values: ManyValues) => Promise<T>) => rest ? layered(values, new Map(rest), work) : work(values);
   return {

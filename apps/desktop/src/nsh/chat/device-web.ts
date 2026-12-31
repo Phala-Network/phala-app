@@ -113,9 +113,9 @@ function valuesIn(values: (mode: IDBTransactionMode) => Promise<IDBObjectStore>,
   };
 }
 
-function copyOf(name: string, prefix: string): SharedValues {
+function copyOf(name: string, prefix: string, held?: string): SharedValues {
   const place = `${name}/${prefix}`;
-  const copy = copies.get(place) ?? roomy(valuesOf(name, prefix), () => deviceTrouble.set("full"));
+  const copy = copies.get(place) ?? roomy(valuesOf(name, prefix), () => deviceTrouble.set("full"), held);
   copies.set(place, copy);
   return copy;
 }
@@ -151,7 +151,7 @@ export const vaultDevice: VaultDevice = {
     return true;
   },
   removeKey: async (account) => done((await store(database(databaseOf(account)), "keys", "readwrite")).delete(ACCOUNT_KEY)),
-  openCopy: (account, vault) => copyOf(databaseOf(account), `copy/${vault}/`),
+  openCopy: (account, vault) => copyOf(databaseOf(account), `copy/${vault}/`, "cursor/"),
   openDrafts: async (account, vault) => sealedStorage(plainStorage(valuesOf(databaseOf(account), `drafts/${vault}/`)), await sealingKey(databaseOf(account), DRAFTS_KEY)),
   async forget(account) {
     const name = databaseOf(account);

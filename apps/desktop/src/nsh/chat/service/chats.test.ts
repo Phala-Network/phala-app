@@ -427,6 +427,54 @@ test("what is deleted without a connection is gone here at once and after a rest
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
 });
 
+/** As a browser's database: the work is called at once, and what it reads and writes waits for the steps before it. `full`: there is no room. */
+function database(values: ManyValues, state: { full: boolean }): SharedValues {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    ...values, alone: (_chat, work) => work(),
+    together(work) {
+      const turn = last;
+      const inTurn = async <T>(task: () => Promise<T>) => { await turn; return task(); };
+      const done = work({
+        getItem: (key) => inTurn(() => values.getItem(key)), getItems: (keys) => inTurn(() => values.getItems(keys)),
+        setItem: (key, value) => inTurn(() => values.setItem(key, value)), removeItem: (key) => inTurn(() => values.removeItem(key)), keys: () => inTurn(() => values.keys()),
+        keysOf: (...prefixes) => inTurn(() => values.keysOf(...prefixes)), entriesOf: (...prefixes) => inTurn(() => values.entriesOf(...prefixes)),
+        write: (changes) => inTurn(async () => { if (state.full) throw new DOMException("No room.", "QuotaExceededError"); await values.write(changes); }),
+      });
+      last = Promise.all([turn, done.catch(() => {})]);
+      return done;
+    },
+  };
+}
+
+test("without room, chats that are deleted at the same moment all go, or none is said to be", async () => {
+  for (const before of [false, true]) {
+    const { tab, rows, connection } = await devices([10, 20, 30, 40]);
+    const state = { full: false };
+    const here = tab(roomy(database(memoryValues(), state), () => {}, "cursor/"));
+    await here.heads();
+    state.full = true;
+    if (before) await here.bin(id(40));
+    const at = [10, 20, 30].map(id);
+    connection.up = false;
+    expect((await Promise.allSettled(at.map((chat) => here.bin(chat)))).map(({ status }) => status)).toEqual(["rejected", "rejected", "rejected"]);
+    connection.up = true;
+    await Promise.all(at.map((chat) => here.bin(chat)));
+    expect(at.map((chat) => Boolean(rows.get(chat)!.binned_until))).toEqual([true, true, true]);
+  }
+});
+
+test("without room, how far the copy goes is not moved by a tab that finds some", async () => {
+  const values = memoryValues();
+  const state = { full: false };
+  const here = roomy(database(values, state), () => {}, "cursor/");
+  await here.write([["cursor/", "1"], ["a", "1"]]);
+  state.full = true;
+  await here.setItem("a", "2");
+  await values.write([["cursor/", "9"], ["a", "3"]]);
+  expect([await here.getItem("cursor/"), await here.getItem("a")]).toEqual(["1", "2"]);
+});
+
 test("without room to note a deletion it only counts once the service has it", async () => {
   const { tab, rows, connection } = await devices([10, 20, 30]);
   const values = memoryValues();

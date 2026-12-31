@@ -108,7 +108,7 @@ test("closed while the reply is written, the chat goes on and is in the list wit
 test("beside a temporary chat it asks in a kept one, with the model chosen last", async () => {
   const { app } = await start();
   await app.press("label:/^Model/");
-  await app.press("label:Kimi K3.1 Pro, Best answers");
+  await app.press("label:Kimi K3.1 Pro, TEE, Best answers");
   await app.press("label:Start a temporary chat");
   await app.type("id:composer", "between us");
   await app.submit("id:composer");

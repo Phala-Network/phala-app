@@ -331,12 +331,15 @@ function ios(app) {
     endShare: () => reach(/^OK$/, [0.5, 0.9]),
     openPage: (url) => simctl("openurl", udid, url),
     /** Safari has its share button in the page's menu, or beside it. */
-    async sharePage() {
+    async sharePage(shot) {
       await this.see(/^(Share|More)$/, 60);
       // The page is still loading, which can take the first touch.
       await sleep(5000);
       const { label } = await this.see(/^(Share|More)$/);
-      await this.press(label);
+      // Safari's menu does not open at a touch as short as a press.
+      if (label === "More") await this.hold(label);
+      else await this.press(label);
+      await shot("page-menu");
       if (label === "More") await reach(/^Share\b/, [0.5, 0.65, 0.8], { from: 0.3, step: 22 });
     },
     /** What the share extension left for the app, and how much of it has `text`. */
@@ -381,10 +384,10 @@ export function device(platform, build) {
       known = all.length;
       if (fresh.length) throw new Error(`the app crashed or froze: ${fresh.join("; ")}`);
     },
-    /** Moves the page up by half a screen. */
+    /** Moves the page up by a fifth of the screen. */
     async scroll() {
       const { width, height } = phone.nodes()[0];
-      phone.drag(width / 2, height * 0.75, height * 0.25);
+      phone.drag(width / 2, height * 0.75, height * 0.55);
       await sleep(1000);
     },
     async hold(label) {

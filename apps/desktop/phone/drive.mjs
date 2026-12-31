@@ -26,13 +26,13 @@ async function toList() {
   phone.back();
   await see("Search chats");
 }
-/** Presses a setting once it is above the bar at the end of the sheet. */
+/** Presses a setting once it is between the bars of the sheet. */
 async function pressSetting(label) {
   const { height } = phone.nodes()[0];
   await until(async () => {
     const setting = find(label);
-    return setting && setting.y < height * 0.8 || void await phone.scroll();
-  }, `no setting ${label}`);
+    return setting && setting.y < height * 0.75 || void await phone.scroll();
+  }, () => `${label} in ${JSON.stringify(phone.nodes().filter((node) => node.label))}`);
   await press(label);
 }
 const failures = [];
@@ -87,7 +87,8 @@ await test("landscape", async () => {
       phone.landscape(true);
       await sleep(2000);
     } else await press("Message");
-    const top = await until(() => phone.keyboardTop(), "no keyboard");
+    await shot("landscape-keyboard");
+    const top = await until(() => phone.keyboardTop(), () => `no keyboard in ${JSON.stringify(phone.nodes().filter(({ label }, index) => index === 0 || label.length === 1))}`);
     // Text typed by a test counts as a hardware keyboard on iPhone, which hides this one.
     for (const draft of platform === "ios" ? ["empty"] : ["empty", "filled"]) {
       if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
@@ -283,7 +284,7 @@ if (platform === "ios") {
     assert.deepEqual(phone.sharedSealed(CHAT), { items: 1, readable: 0 });
     await phone.endShare();
     phone.openPage("https://example.com/");
-    await phone.sharePage();
+    await phone.sharePage(shot);
     await phone.shareTo("Phala Test");
     await phone.endShare();
     phone.launch();

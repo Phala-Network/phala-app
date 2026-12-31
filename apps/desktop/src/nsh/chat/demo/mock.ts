@@ -33,20 +33,33 @@ export const MODELS: readonly ChatModel[] = [
 export function mockAccounts(onBilling: () => void, signedIn = true): AccountService {
   const accounts: Record<AccountProvider, Account> = {
     redpill: {
-      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspace: "Personal",
-      plan: { name: "Pro", usedPercent: 38, resets: t("language.tag") === "zh-CN" ? "周一" : "Monday" }, balanceUsd: 12.4,
+      id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", paying: "personal/subscription",
+      payers: [
+        { id: "personal/subscription", workspace: "Personal", funding: "subscription", plan: { name: "Pro", usedPercent: 38, resetsAt: new Date(Date.now() + 3 * DAY) } },
+        { id: "personal/credits", workspace: "Personal", funding: "credits", balance: { amount: 12.4, currency: "USD" } },
+        { id: "studio/credits", workspace: "Example studio", funding: "credits", balance: { amount: 86, currency: "USD" } },
+      ],
     },
     phala: {
-      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspace: "Alex's workspace",
-      balanceUsd: 25,
+      id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", paying: "alex/credits",
+      payers: [{ id: "alex/credits", workspace: "Alex's workspace", funding: "credits", balance: { amount: 25, currency: "USD" } }],
     },
   };
   let current: AccountProvider | undefined = signedIn ? "redpill" : undefined;
+  const changed = (make: (account: Account) => Partial<Account>): Account => {
+    const provider = current ?? "redpill";
+    return (accounts[provider] = { ...accounts[provider], ...make(accounts[provider]) });
+  };
   return {
     restore: async () => current && accounts[current],
     async signIn(provider, signal) {
       await wait(1800, signal);
       return accounts[(current = provider)];
+    },
+    payers: {
+      use: async (paying) => changed(() => ({ paying })),
+      remove: async (id) => changed(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) })),
+      refresh: async () => current && accounts[current],
     },
     async signOut() { current = undefined; },
     async openBilling() { onBilling(); },

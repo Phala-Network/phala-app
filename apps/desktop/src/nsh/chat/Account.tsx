@@ -3,9 +3,10 @@ import { fontScale, type JSX, signal, Text, View } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
-import type { Account, AccountProvider, AccountStore } from "./account-store";
+import { type Account, type AccountProvider, type AccountStore, payerOf } from "./account-store";
 import { whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
+import { ChoosePayerSheet, PayerSheet } from "./Payers";
 import { StartPage } from "./StartPage";
 import { Around } from "./surround";
 
@@ -21,6 +22,7 @@ export function SignInPage(props: { account: AccountStore; corner?: JSX.Element 
         <Text class="text-pretty text-center text-sm leading-5 text-muted-foreground">{t("page.welcomeAbout")}</Text>
       </View>
       <View class="w-full"><SignInChoices account={props.account} /></View>
+      <ChoosePayerSheet store={props.account} />
     </StartPage>
   );
 }
@@ -71,12 +73,15 @@ export function AccountAvatar(props: { account: Account }) {
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
   const { store } = props;
   const switching = signal(false);
+  const paying = signal(false);
+  const payer = () => payerOf(props.account);
   const around = Around();
   const sections = () => [
     { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
     { actions: [
-      ...(around ? [{ label: t("common.usage"), value: whatIsLeft(props.account), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
-      { label: t("common.billing"), value: around ? undefined : whatIsLeft(props.account), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
+      ...(around ? [{ label: t("common.usage"), value: whatIsLeft(payer()), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
+      { label: t("common.billing"), value: around ? undefined : whatIsLeft(payer()), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
+      ...(store.severalPayers ? [{ label: t("payer.title"), value: payer().workspace, icon: icons.wallet, symbol: "wallet.pass", onSelect: () => paying.set(true) }] : []),
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
       { label: t("account.switch"), icon: icons.users, symbol: "person.2", onSelect: () => switching.set(true) },
@@ -92,10 +97,11 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
         <AccountAvatar account={props.account} />
         <View class="min-w-0 flex-1">
           <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>
-          <Text class="truncate text-xs text-muted-foreground">{props.account.workspace}</Text>
+          <Text class="truncate text-xs text-muted-foreground">{payer().workspace}</Text>
         </View>
         <Icon source={icons.chevronsUpDown} muted />
       </ActionMenu>
+      <If when={paying()}><PayerSheet store={store} account={props.account} onClose={() => paying.set(false)} /></If>
       <If when={switching()}><SignInSheet account={store} title={t("account.switch")} description={t("account.switchAbout")} onClose={() => switching.set(false)} /></If>
     </View>
   );

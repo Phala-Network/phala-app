@@ -2,7 +2,7 @@
 // chat's own. The key never comes here: `ext/pap-host/src/chat.rs`.
 import { AuthoredError } from "../../shared/lib/error-message";
 import { type AccountLoginDetails, type AccountWorkspace, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
-import type { Account, AccountProvider, AccountService } from "./account-store";
+import type { Account, AccountProvider, AccountService, Payer } from "./account-store";
 import type { SealedValues } from "./device-native";
 
 /** The desktop app's side of it. */
@@ -23,11 +23,9 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS))
 function keptOf(provider: AccountProvider, { auth }: AccountLoginDetails, workspace: AccountWorkspace | undefined): Kept {
   if (auth.kind !== "oauth") throw new AuthoredError("The sign-in gave no account.");
   const { scope } = auth;
+  const payer: Payer = { id: "only", workspace: workspace?.name ?? scope?.workspace ?? "" };
   return {
-    account: {
-      id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? SERVICE_PROVIDERS[provider].label,
-      workspace: workspace?.name ?? scope?.workspace ?? "",
-    },
+    account: { id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? SERVICE_PROVIDERS[provider].label, payers: [payer], paying: payer.id },
     billing: (provider === "phala" ? scope?.workspaceSlug : scope?.organizationSlug) ?? undefined,
   };
 }

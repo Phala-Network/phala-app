@@ -100,8 +100,8 @@ async fn main() {
             "address": instances[0],
             "releases": { "service": [service_release], "gateway": [gateway_release] },
             "signIn": {
-                "phala": { "client": "test", "scope": "chat", "authorize": at("/phala/authorize"), "token": at("/phala/token"), "account": at("/phala/self") },
-                "redpill": { "client": "test", "scope": "chat", "authorize": at("/redpill/authorize"), "token": at("/redpill/token"), "account": at("/redpill/account"), "key": at("/redpill/key") },
+                "phala": { "client": "test", "scope": "chat", "authorize": at("/phala/authorize"), "token": at("/phala/token"), "account": at("/phala/self"), "revoke": at("/phala/revoke"), "resource": at("/phala") },
+                "redpill": { "client": "test", "scope": "chat", "authorize": at("/redpill/authorize"), "token": at("/redpill/token"), "account": at("/redpill/account"), "key": at("/redpill/key"), "balance": at("/redpill/balance") },
             },
         },
         "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },

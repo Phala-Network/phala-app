@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { composer, declinePasskey, encrypted, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
+import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
@@ -670,6 +670,125 @@ test("a device whose chats were deleted on another one keeps nothing of them", a
   await other.reload();
   await expect(withCode(other)).toBeVisible();
   await expect(other.getByText("Your chats are not available now")).toHaveCount(0);
+});
+
+const accountMenu = (page, user) => page.getByRole("button", { name: `Account: ${user}` }).click();
+/** Opens the list. The row tells what pays now. */
+async function paidBy(page, user, workspace) {
+  await accountMenu(page, user);
+  await page.getByRole("menuitem", { name: `Paid by, ${workspace}` }).click();
+  await expect(page.getByRole("dialog", { name: "Paid by" })).toBeVisible();
+}
+const closeSheet = (page) => page.keyboard.press("Escape");
+
+test("RedPill: switching what pays takes two clicks and counts from the next message, while a running reply finishes", async ({ page }) => {
+  const user = newUser("team");
+  await signIn(page, user);
+  // The app asks what RedPill's page does not.
+  await page.getByRole("button", { name: "Studio · Plan" }).click();
+  await firstChats(page);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 2 subscription")).toBeVisible();
+
+  // Leaving the provider's page changes nothing.
+  await paidBy(page, user, "Studio");
+  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await expect(page.getByLabel("User", { exact: true })).toBeVisible();
+  await page.goto("/");
+  await expect(encrypted(page)).toBeVisible();
+
+  await paidBy(page, user, "Studio");
+  await expect(page.getByRole("radio")).toHaveCount(1);
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, user);
+  await expect(page.getByRole("button", { name: "Studio · Plan" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Default · Balance" }).click();
+  await expect(encrypted(page)).toBeVisible();
+
+  const ended = [];
+  page.on("request", (request) => { if (request.method() === "DELETE") ended.push(request.url()); });
+  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await useModel(page, "Slow");
+  await send(page, "Take your time");
+  await expect(page.getByText(/n1 /)).toBeVisible();
+  await paidBy(page, user, "Default");
+  await expect(page.getByRole("radio", { name: "Default, Balance $12.40" })).toBeChecked();
+  await page.getByRole("radio", { name: /^Studio, / }).click();
+  await expect(page.getByRole("radio", { name: /^Studio, / })).toBeChecked();
+  await closeSheet(page);
+  await expect(reply(page, "Encrypted")).toHaveCount(2, { timeout: 40_000 });
+  await expect(page.getByText(/n59 n60/).first()).toBeVisible();
+  await useModel(page, "Echo");
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 2 subscription")).toHaveCount(2);
+  expect(ended).toEqual([]);
+
+  // Both keys end with the sign-out, also the one that was removed before.
+  await paidBy(page, user, "Studio");
+  await page.getByRole("button", { name: "Remove: Default, Balance" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("radio")).toHaveCount(1);
+  await closeSheet(page);
+  const answers = [];
+  page.on("response", (response) => { if (response.request().method() === "DELETE") answers.push(response.status()); });
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect.poll(() => answers).toEqual([204, 204]);
+});
+
+test("Phala: a way to pay is chosen on its page, and signing out ends every key", async ({ page }) => {
+  const user = newUser("team");
+  await setUp(page, user, "Phala", { workspace: "studio", funding: "subscription" });
+  await paidBy(page, user, "Studio");
+  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, user, { workspace: "workspace", funding: "credits" });
+  await expect(encrypted(page)).toBeVisible();
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: workspace credits")).toBeVisible();
+  await paidBy(page, user, "Workspace");
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await page.getByRole("radio", { name: /^Studio, / }).click();
+  await closeSheet(page);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: studio subscription")).toBeVisible();
+
+  const answers = [];
+  page.on("response", (response) => { if (response.url().endsWith("/phala/revoke") && response.request().method() === "POST") answers.push(response.status()); });
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect.poll(() => answers).toEqual([200, 200]);
+});
+
+for (const provider of ["RedPill", "Phala"]) {
+  test(`${provider}: with the plan used up, the balance pays only after a yes`, async ({ page }) => {
+    const user = newUser("spent");
+    await signIn(page, user, provider, provider === "Phala" ? { funding: "subscription" } : undefined);
+    if (provider === "RedPill") await page.getByRole("button", { name: "Default · Plan" }).click();
+    await firstChats(page);
+    await expect(page.getByText(/^Your plan is used up until /)).toBeVisible();
+    await send(page, "Who pays?");
+    await expect(page.getByText(/^You said: \w+ subscription$/)).toBeVisible();
+    await page.getByRole("button", { name: "Use your balance ($12.40)" }).click();
+    // The balance of the same workspace is filled in.
+    await agree(page, user);
+    await expect(encrypted(page)).toBeVisible();
+    await expect(page.getByText(/^Your plan is used up/)).toHaveCount(0);
+    await send(page, "Who pays?");
+    await expect(page.getByText(/^You said: \w+ credits$/)).toBeVisible();
+  });
+}
+
+test("another person who comes back from adding is a change of account", async ({ page }) => {
+  const [first, second] = [newUser("team"), newUser("team")];
+  await setUp(page, first, "Phala");
+  await paidBy(page, first, "Workspace");
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, second, { workspace: "studio" });
+  await firstChats(page);
+  await paidBy(page, second, "Studio");
+  await expect(page.getByRole("radio")).toHaveCount(1);
 });
 
 test("signing out with a passkey alone offers the recovery code first", async ({ page, browserName }) => {

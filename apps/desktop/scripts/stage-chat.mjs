@@ -47,7 +47,7 @@ if (service) {
   const address = instances.find((host) => !/^(\*\.)?[a-z0-9.-]+$/i.test(host));
   if (address !== undefined) throw new Error(`\`instances\` names hosts, without https:// or a port: ${address}`);
   const { releases } = real;
-  const reached = [real.address, ...(releases.url ? [releases.url] : []), ...Object.values(real.signIn).flatMap(({ token, account, key }) => key ? [token, account, key] : [token, account])];
+  const reached = [real.address, ...(releases.url ? [releases.url] : []), ...Object.values(real.signIn).flatMap(({ token, account, key, balance, revoke }) => [token, account, key, balance, revoke].filter(Boolean))];
   const manifest = path.join(app, "nsh.json");
   const declared = JSON.parse(await readFile(manifest, "utf8"));
   declared.capabilities.network = {

@@ -3,8 +3,10 @@ import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } fro
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
-import type { Account, AccountStore } from "./account-store";
+import { type Account, type AccountStore, payerOf } from "./account-store";
+import { isUsedUp, usedUpText, useBalanceText } from "./account-usage";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
+import { ChoosePayerSheet, PayerSheet } from "./Payers";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { canShare, ConversationMenu } from "./ConversationMenu";
@@ -129,6 +131,18 @@ export function ChatPage(props: {
   }, () => props.active?.() !== false);
 
   const savingCode = signal(false);
+  const paying = signal(false);
+  // A reply costs something, so what is left has changed.
+  effect(() => { if (store.streaming()) cleanup(() => void props.accounts.refresh()); });
+  const usedUp = () => {
+    const payer = payerOf(props.account);
+    if (!props.accounts.severalPayers || !isUsedUp(payer)) return undefined;
+    const balance = props.account.payers.find((other) => other.funding === "credits" && other.workspace === payer.workspace);
+    return {
+      text: usedUpText(payer), label: useBalanceText(balance ?? payer),
+      use: () => void (balance ? props.accounts.usePayer(balance.id) : props.accounts.signIn(props.account.provider, { funding: "credits" })),
+    };
+  };
   const reading = () => {
     const state = props.vault?.state();
     return state?.state === "open" && state.reading;
@@ -189,7 +203,7 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
     </Each>
   );
   // Notices stand over a message box at the foot.
@@ -244,6 +258,8 @@ export function ChatPage(props: {
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
       </If>
+      <If when={paying()}><PayerSheet store={props.accounts} account={props.account} onClose={() => paying.set(false)} /></If>
+      <ChoosePayerSheet store={props.accounts} />
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
@@ -270,7 +286,7 @@ export function ChatPage(props: {
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onSignOut={signOut} onMemory={() => { settings.set(false); memory.set(true); }} onLinks={() => { settings.set(false); links.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onPayer={() => { settings.set(false); paying.set(true); }} onSignOut={signOut} onMemory={() => { settings.set(false); memory.set(true); }} onLinks={() => { settings.set(false); links.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
       </If>
     </View>
   );

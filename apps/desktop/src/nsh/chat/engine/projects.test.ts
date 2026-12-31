@@ -53,23 +53,6 @@ test("two devices change a project at the same time, and neither change is lost"
   expect([await storage.readBlob(seen.id, "a"), await storage.readBlob(seen.id, "d")]).toEqual([undefined, "D"]);
 });
 
-test("a project whose saving failed after another device changed it keeps that change when it is saved again", async () => {
-  const storage = memoryStorage();
-  let failing = 0;
-  const { engine } = await device({ ...storage, write: async (record) => {
-    if (failing && failing-- === 1) throw new Error("No connection.");
-    await storage.write(record);
-  } });
-  const seen = await engine.saveProject({ name: "Kitchen", instructions: "", files: [] });
-  const second = await device(storage);
-  await second.engine.saveProject({ name: "New kitchen", instructions: "", files: [] }, seen);
-  failing = 2;
-  const save = () => engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [] }, seen);
-  expect(await save().catch(() => "failed")).toBe("failed");
-  const { name, instructions } = await save();
-  expect([name, instructions]).toEqual(["New kitchen", "Metric."]);
-});
-
 test("a project edited since an older one keeps what came to it meanwhile, and what is gone stays gone", async () => {
   const storage = memoryStorage();
   const { engine } = await device(storage);

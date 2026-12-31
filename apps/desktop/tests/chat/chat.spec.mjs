@@ -822,7 +822,7 @@ test("a project's file reaches the model, and is there again after a reload and 
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add files" }).click();
   await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
-  await expect(page.getByText("notes.txt")).toBeVisible();
+  await expect(page.getByText("notes.txt", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
   await expect(page.getByRole("navigation").getByText("Shed")).toBeVisible();
@@ -1992,7 +1992,7 @@ test("neither the account key nor the recovery code ever leaves a device", async
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByText("Add files").click();
   await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
-  await expect(page.getByText("notes.txt")).toBeVisible();
+  await expect(page.getByText("notes.txt", { exact: true })).toBeVisible();
   await send(page, "First");
   await expect(reply(page, "Encrypted")).toBeVisible();
   await shareChat(page);

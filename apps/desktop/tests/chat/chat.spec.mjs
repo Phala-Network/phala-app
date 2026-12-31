@@ -1209,6 +1209,8 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
   await page.getByRole("button", { name: "Later" }).click();
+  // The sheet that closes is in the page for a moment, and the same one is opened again.
+  await expect(page.getByRole("button", { name: "Later" })).toHaveCount(0);
   await askToSignOut(page, user);
   await expect(page.getByText(/Only your passkey opens them again/)).toBeVisible();
   await expect(page.getByText(/not sent/)).toHaveCount(0);

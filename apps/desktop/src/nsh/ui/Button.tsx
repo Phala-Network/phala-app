@@ -89,7 +89,7 @@ export function Button(props: {
 
 const ICON_BUTTON_SIZE = { default: "size-(--height-composer) pointer-coarse:size-(--touch)", sm: "size-(--height-icon) pointer-coarse:size-(--touch)", xs: "size-6 pointer-coarse:size-9" } as const;
 
-/** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip. */
+/** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip. A `primary` one is grey until there is something to do. */
 export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; ref?: (node: ViewRef) => void; onPress: () => void }): JSX.Element {
   return (
     <BaseButton
@@ -98,9 +98,9 @@ export function IconButton(props: { label: string; icon: IconSource; size?: keyo
       tooltip={props.label}
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent disabled:opacity-50 ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? VARIANT.primary : props.ghost ? VARIANT.ghost : VARIANT.outline}`}
+      class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : VARIANT.outline}`}`}
     >
-      <Icon source={props.icon} size={props.size === "xs" ? 12 : 16} color={props.primary ? token("brand-foreground") : undefined} />
+      <Icon source={props.icon} size={props.size === "xs" ? 12 : 16} color={props.primary ? token(props.disabled ? "muted-foreground" : "brand-foreground") : undefined} />
     </BaseButton>
   );
 }

@@ -1752,7 +1752,7 @@ test.describe("before the chats", () => {
     await button(page, "Lost your passkey and recovery code?").click();
     await expect(page.getByRole("heading", { name: "Lost your passkey and recovery code?" })).toBeFocused();
     await button(page, "Start new chats").click();
-    await expect(page.getByText(/nobody can open them on another device/)).toBeVisible();
+    await expect(page.getByText(/you may lose them after you sign out/)).toBeVisible();
     await button(page, "Use a recovery code instead").click();
     await expect(page.getByRole("heading", { name: "Save your recovery code" })).toBeFocused();
     await button(page, "Back").click();

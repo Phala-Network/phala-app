@@ -125,7 +125,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
         <Protection />
       </View>
       <View class="mt-auto">{around.foot()}</View>
-      <View class="border-t border-border p-2">
+      <View class="border-t border-border px-2 py-1">
         <Entry icon={icons.settings} label={titleOf("settings")} selected={page() === "settings"} onPress={() => props.request("settings")} />
       </View>
     </View>

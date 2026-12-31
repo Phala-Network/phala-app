@@ -1,13 +1,13 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
 import { batch, effect, type InputRef, keymap, platform, setAccessibilityFocus, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
+import { Button, Disclosure, Field, Icon, icons, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
 import { sentences, t } from "./i18n";
 import { choose } from "../ui/alert";
 import { askSignOut } from "./sign-out";
-import { StartPage } from "./StartPage";
+import { StartPage, Step } from "./StartPage";
 import { downloadFile } from "./save-file";
 import type { ChatHost } from "./store";
 import { CodeBox, codeDone } from "./RecoveryCode";
@@ -84,21 +84,6 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
         )}
       </If>
     </StartPage>
-  );
-}
-
-/** A step takes the focus when it comes, so that a screen reader and the Tab key start there. `quiet`: something in it takes it. */
-function Step(props: { icon: IconSource; title: string; text: string; quiet?: boolean; children?: JSX.Element }) {
-  const { quiet } = props;
-  return (
-    <View class="w-full items-center gap-6">
-      <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={props.icon} size={22} /></View>
-      <View class="items-center gap-2">
-        <Text ref={(title) => { if (!quiet) requestAnimationFrame(() => setAccessibilityFocus(title)); }} role="header" class="text-center text-xl outline-none font-semibold text-foreground">{props.title}</Text>
-        <Text class="text-pretty text-center text-sm leading-5 text-muted-foreground">{props.text}</Text>
-      </View>
-      <View class="w-full gap-3">{props.children}</View>
-    </View>
   );
 }
 

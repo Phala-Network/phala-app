@@ -127,14 +127,20 @@ async fn run(program: &Path, file: Vec<u8>, room: u32, time: Duration) -> Result
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{io::Write, os::unix::fs::PermissionsExt};
 
+    /// A shell writes it. If this process did, a child that another test starts meanwhile
+    /// could still have it open for writing, and nothing starts a program that is.
     fn program(script: &str) -> tempfile::TempPath {
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        write!(file, "#!/bin/sh\n{script}").unwrap();
-        let executable = std::fs::Permissions::from_mode(0o755);
-        file.as_file().set_permissions(executable).unwrap();
-        // One that is still open for writing cannot be started.
+        let write = |path: &Path| {
+            let status = std::process::Command::new("/bin/sh")
+                .args(["-c", r#"printf '%s' "$1" >"$0" && chmod 700 "$0""#])
+                .arg(path)
+                .arg(format!("#!/bin/sh\n{script}"))
+                .status()?;
+            assert!(status.success());
+            Ok(())
+        };
+        let file = tempfile::Builder::new().make(write).unwrap();
         file.into_temp_path()
     }
 

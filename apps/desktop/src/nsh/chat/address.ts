@@ -2,7 +2,6 @@
 // back and forward go between chats. A fragment is never sent to the server. A new
 // chat and a temporary one are at `/`.
 import { cleanup, computed, effect, platform, signal, untracked, UrlScheme } from "nsh";
-import { hasHistoryStep } from "../ui/HistoryStep";
 import { notify } from "../ui/Notifications";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
@@ -56,7 +55,7 @@ export function followAddress(store: ChatStore, asked?: string) {
   const saved = computed(() => savedChat(store));
   effect(() => {
     const [id, next] = [open(), saved()];
-    if (!ready() || going() || hasHistoryStep()) return;
+    if (!ready() || going()) return;
     untracked(() => {
       const before = namedChat();
       const chat = before && find(before);

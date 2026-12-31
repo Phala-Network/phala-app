@@ -11,6 +11,7 @@ members = [
     "chat-records",
     "cli",
     "core",
+    "hardware-check",
     "private-fs",
     "runtime",
     "src-tauri",

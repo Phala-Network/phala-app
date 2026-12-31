@@ -4,7 +4,7 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
-import type { ShrinkPicture, TakePhoto } from "./attachments";
+import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
 import { noticeReply, noticesOn } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { AskWindow } from "./AskWindow";
@@ -103,12 +103,17 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
+    usesComputer: (model) => untracked(() => usesComputer(model)),
+    originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent goes with them.
     onGone: (chats) => unsent.forget(chats),
-    onErase: (messages) => unsent.erase(messages),
+    onErase: async (messages, chat) => {
+      await unsent.erase(messages);
+      if (chat) await unsent.clear([chat]);
+    },
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
@@ -215,7 +220,10 @@ export function createChatStore(options: ChatStoreOptions) {
   const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   const open = () => online() && state().channel.state === "verified";
   /** Whether this model can search the web, and the service does it. */
-  const searches = (id: string) => Boolean(features()?.search && models().find((listed) => listed.id === id)?.takesTools);
+  const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
+  const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
+  /** The same for the user's computer. */
+  const usesComputer = (id: string) => Boolean(features()?.computer) && takesTools(id);
 
   const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
 
@@ -344,7 +352,7 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictations, aloud, features: () => features() ?? {}, searches, links,
+    unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there or the connection is being proven. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
@@ -355,9 +363,15 @@ export function createChatStore(options: ChatStoreOptions) {
       return unsent.sendTo(id, question, asked) ? id : undefined;
     },
     /** Puts all chats into the bin. What was written and not sent goes for good. */
-    binAll: () => toAll(() => { unsent.forgetAll(); return engine.binAll(); }),
-    removeAll: () => toAll(() => { unsent.forgetAll(); return engine.removeAll(); }),
-    emptyBin: () => toAll(engine.emptyBin),
+    binAll: () => toAll(() => unsent.clear().catch(() => {}).then(engine.binAll)),
+    // What was written goes first: where it cannot, no chat is deleted, and it can be tried again.
+    removeAll: () => toAll(() => unsent.clear().then(engine.removeAll, () => false)),
+    emptyBin: () => toAll(() => unsent.clear(state().conversations.flatMap(({ id, binnedUntil }) => binnedUntil ? id : [])).then(engine.emptyBin, () => false)),
+    /** Deletes a chat for good. Rejects when what was written for it could not be deleted, and all of it stays. */
+    async remove(id: string) {
+      await unsent.clear([id]);
+      engine.remove(id);
+    },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
     unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),

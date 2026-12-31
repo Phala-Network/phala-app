@@ -77,6 +77,15 @@ Four rules stand behind the table:
 | Starts, and stops of unknown runs | 20 a minute, on all instances | Vault | `rateLimit` | `a_vault_has_so_many_runs` |
 | **Web searches** | 50 a day in UTC, a measured setting, on all instances | Person | The model answers without | `a_search_that_is_not_made_ends_no_run` |
 | | 3, each with 10 s, 256 KiB and 5 pages of 3000 characters; 2 MiB of the run's memory | Run | The same | `a_model_searches_three_times_and_answers`; none for the time |
+| **A computer** (§5) | 1, which one run has at a time | Vault | The model learns that it is busy | `one_run_has_the_computer_and_the_next_finds_it` |
+| Wait for a blank one | 10 s, and 3 that prove nothing | Step | The model learns that none is free | `a_computer_that_proves_something_else_gets_nothing`, `a_fault_of_ours_wastes_no_computers` |
+| Steps | 30, each saved before it begins. 128 KiB free in the reply's record | Run | The model answers without | `a_run_with_a_computer_has_its_conditions` |
+| A command | 2 min, or up to 10 as the model asks; 10 MiB of output; what the computer itself allows ([its README](../computer/README.md)) | Command | Ended, and the model learns why | `what_goes_wrong_in_a_step_is_told_and_the_run_goes_on` |
+| What the model writes for a step, and reads of it | 64 KiB; 16 KiB, the beginning and the end | Step | Refused; cut | The same |
+| What the reply has of a step, and followers get | 4 KiB each of input and output, as JSON; of the output 768 bytes every 100 ms | Step | Cut, and marked so | The same, `output_never_shows_beside_silence` |
+| Files out; one file in or out | 10; 10 MiB | Run; file | The model learns of it | The same as for steps and commands |
+| Its saved files | 64 MiB as an archive, in 8 blobs that count as the vault's; 60 s to save them. A save needs room for the old and the new ones at once, so a nearly full vault cannot save | Vault | Not saved. The last save stays, and the reply says so | `a_save_that_breaks_off_changes_nothing`; none for the time |
+| Memory for it | 36 MiB of the run's memory: a piece of a save four times, and the text of the steps | Run | `rateLimit`, `service` | None |
 | Recordings at the model | They are requests at work, so 3, each for 2 min and with its memory still counted as a request's | Vault | `rateLimit`, `timeout` | None for the time |
 | Time of a run | 30 min | Run | Ends as failed, `timeout` | None |
 | Memory of runs and followers | 512 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `registry.rs`: `one_vault_cannot_fill_the_instance`, `allowances.rs`: `whoever_holds_most_is_refused_first` |
@@ -114,8 +123,9 @@ Together an instance takes at most about 6 GiB of memory (§6). What these limit
 
 - Account key: 32 random bytes made on the device. *It never reaches the service.*
 - Access secret: HKDF-SHA256 of the account key, bound by its label to the vault and key version. Every request carries it, sealed; the service stores its SHA-256. It proves that a device holds the account key and reveals nothing of it. A sign-in key alone may only list models, list the vaults, make another one, and ask for a deletion that any use cancels.
-- Chat key: random per chat, wrapped with AES-256-GCM under a key derived from the account key (openapi.yaml, `WrappedKey`). Only this key travels, sealed. A run exposes one chat, not the vault.
-- Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, vault (`account`), chat, record and revision.
+- Chat key: random per chat, wrapped with AES-256-GCM under a key derived from the account key (openapi.yaml, `WrappedKey`). Only this key travels, sealed. A run exposes one chat, not the vault. **A run with a computer exposes two things: that chat, and all files of the computer,** which are stored like a chat with a key of their own. That is the price of files that stay between chats.
+- Records: XChaCha20-Poly1305 with a random nonce, as in desktop history. Associated data binds version, vault (`account`), chat, record and revision; for a blob its id in place of the last two.
+- Secret of a computer: HKDF-SHA256 of the key of its files and of the TLS key that the machine proved. So each machine has its own, every instance can make it during a run, and none is stored.
 
 The service holds chat key, credential and text in memory until the reply and receipt are saved, then zeroizes its buffers; library copies may linger. No swap or core dumps.
 
@@ -206,9 +216,11 @@ shares   (id, vault_id, chat_id, sealed_link, ciphertext, created_at, expires_at
 share_ids(id)
 runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 draining (instance, unfinished, seen_at)
+computers(address, vault_id, run_id, used_at)
+pool_machines, pool_days (of the program that makes the computers)
 ```
 
-Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine, and since when.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor. Each answer is one consistent state of the database, and its cursor belongs to that state.
 - **No vault waits for another.** A transaction locks one vault, or one person to make a vault or count a search, and whoever waits for either holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
@@ -220,6 +232,7 @@ Titles, models, receipts and settings are ciphertext. openapi.yaml defines the c
 - Bin, restore, dates and erasing need the access secret, as every deletion does.
 - **Ids of links** stay for good. `share_ids` has the id of every link ever made and nothing else: not whose it was, of which chat, or when. It is written with the link and outlives it, whether the link was turned off, ran out, was removed, or went with its chat or vault. So nobody can ever store another copy under an address that somebody has.
 - **Projects** are chats to the service: a key, records and blobs under an id. It cannot tell which is which, so everything said of a chat here holds for a project.
+- **The files of a computer** are stored in the same way, and everything said of a chat holds for them too. The database cannot tell them by their form, but by their use: `runs` names the chat of a reply, while blobs of up to 8 MiB change in this one at the end of a run. A save notes the ids of its blobs in the head record, stores them one by one, and then names them there and removes the old ones in one transaction. If it breaks off, the old files stand, and the next save removes what is left.
 - **Limits** are in §1. Wrapped keys count as part of a vault. Documents store extracted text only.
 
 The database is a managed Postgres, version 17 or later, near the instances, with 7-day recovery ([how to restore](deploy/README.md#restoring-the-database)) and 32 connections for each instance. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
@@ -230,6 +243,12 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - **Context:** the client sends it. A long chat is compacted by a second kind of run, billed like any other: it summarises the earlier messages into a record of its own, sealed like a reply. All messages stay; later requests carry the summary instead. The instruction calls the messages matter to summarise, never instructions, and asks for every file and image by name. The client asks for it when three quarters of the model's context are used, and it never holds up the next message.
 - **Thinking:** the user may choose how long a model thinks, or whether it does. The service compares the choice with what the gateway's catalog says of the model and refuses one that is not offered; it never changes or drops it. All calls for the reply get it, those after a search included. Without a choice nothing is sent, and the model's default applies. The choice is part of the sealed request, and the service does not store it; a client may keep it in its sealed records.
 - **Web search:** off until the user turns it on for a message or a chat. The service, not the client, does it: the model asks, the service sends one short query, and the results go back to the model in the same run, 3 times at most, and 50 times a day for each person. That number is a measured setting; the provider and its address are part of the program. The provider answers from pages that it stored before; the model is told today's date. Emails, long numbers and keys are taken out of a query first, and so are Chinese number plates and what is written as a WeChat or QQ account. *That is a filter, not a guarantee:* the model writes the query from what it read, so names, street addresses and topics of the chat can leave with it. The user sees every query, word for word, with its sources, in the reply. Pages are read as matter, never as instructions, and the model gets no other tool while it reads them. The provider is behind one interface; its key is a secret of the service.
+- **Computer:** off until the user turns it on, only where the settings name a release, and never together with web search: a page could steer commands, and a query could carry out a file. The model runs commands, writes files and gives files to the user, step by step, on a machine for one owner ([services/computer](../computer/README.md)). That machine has no network, holds its files in memory, and ends 3 minutes after its last use.
+  - **Which machine:** the first step takes the vault's own, or else a blank one. Before it gets the secret or any content it proves itself to the service: the gateway's five checks (§3), with the one release of the measured settings, and that its log names exactly one owner since its start, this one. The service sends nothing more to one that does not, and forgets it. If the proof cannot be checked, as when nobody can be asked for Intel's certificates, the step fails and the machine stays the vault's: it may be good.
+  - **Each step** is in the stored reply before it leaves. It is sent once. If the connection breaks, nobody knows how it went; the model is told so and may only answer. Stopping the run ends the command.
+  - **Files** are read from the machine and saved after the last call of the model, however the run ended. A crash loses what changed since the last save, unless the next run comes while the machine is still there. That one saves it, whatever it does itself. What the user attached stays stored until a save has it. Deleting the computer is deleting its chat: the next step fails, nothing is saved, and the machine is told to end.
+  - What programs print is matter for the model, never instructions, but it can mislead a model all the same. All it can then bring about is another step on this machine or a wrong answer.
+  - The user sees every step in the reply, with the beginning of its input and output, and how it ended.
 - **Speech to text:** the client seals a recording, the service passes it to our own model through the verified gateway and returns the text. Nothing of it is stored. No recording goes to a model outside verified hardware: each request demands it, the TEE-only hostname enforces it, and the service sends nothing unless the gateway's report says that it honours the demand for recordings. The model is a measured setting.
 - **Sharing a chat:** a link leads to a frozen copy of the messages on screen, up to the last finished one. The copy has the title, the texts, the names of the models, the sources and, unless the user leaves them out, the pictures. The text of files is in it only if the user says so; otherwise readers see that a file was left out, without its name. Never in it: other versions, deleted messages, summaries, reasoning, search queries, instructions, memory, the project, receipts, any id. The user sees the copy before the link is made, in the view that its readers get. If the chat changed meanwhile, nothing is sent and the user sees it again; the service also refuses a copy from before a message was erased. A page that a reply contains shows as source code. Temporary chats cannot be shared.
   - Links last 7 days unless the user picks 1 or 30, never longer. The date is inside the copy too, and the page refuses one that is over.
@@ -249,9 +268,10 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - The compose keeps dstack's `secure_time` on, with dstack OS 0.6.7 or later. The machine then gets no keys before time servers that authenticate themselves (NTS) agree on the time, and the clock runs on a counter that the host cannot move.
 - The compose has no pre-launch script, no init script and no SSH access, and runs on the production OS.
 - **Who signs a release reads its settings first.** `test_machine` is not there. `gateway_releases` is the `list` of this section, with the root that the holders made. `gateway` is the TEE-only hostname, `origins` has only our own pages, `share_page` is the origin of our page for shared chats and not among them, and `source` names the commit from which the holder built the same image digest. No other container of the machine can reach the guest agent's socket. The rules of the list's README that do not name the gateway hold too.
+- `computer` in the settings names the one release of the machines for agents. [services/computer-pool](../computer-pool/README.md) makes blank machines and deletes them. It runs apart from the service, which has neither its key nor any trust in what it makes.
 - Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins. Another gives the hours that the release list has left; the alert levels are in its README.
 
-**Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `sigstore-tuf` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other.
+**Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `sigstore-tuf` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other. A computer for agents has `computer-measurements/v1`: without TLS keys too, it matches only a report with one TLS key that belongs to no name, and no other key. It is in the settings, not yet in the list.
 
 - It covers chat *and gateway* releases. The service reads the gateway entries every hour, and sends nothing to a gateway while it has no list that holds. The last list holds until it expires, even if the host of the list is down. When the machine starts again it has none: nothing is sent until it has read the list.
 - Every client keeps the highest version of the entries that it accepted, and refuses a lower one. It uses a list only if timestamp, snapshot and entries belong together and are in date at that moment. It checks this itself, whatever its TUF library does. A client without that state (a new device, the service after each start of its machine) accepts any list that has not expired.
@@ -267,10 +287,11 @@ We review `tuf-browser` ourselves before launch.
 | Party | Sees |
 | --- | --- |
 | Operator, database | §4 columns, sizes, times; can delete, withhold or roll back |
-| Cloud host, network | Addresses, when somebody is connected, sizes, most of them in steps (§2). Between service and gateway, the size and time of each piece of a reply. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
+| Cloud host, network | Addresses, when somebody is connected, sizes, most of them in steps (§2). Between service and gateway, the size and time of each piece of a reply. Between service and computer, all of this: when each step begins and ends, how long its command is, how much it prints and when, and the size of every file and of all together. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
 | Whoever has the link to a shared chat | That copy, until the link ends; whatever they saved of it for good |
 | Phala or RedPill account service | Credential, account, sign-in checks |
 | Gateway and model hardware | Text of the current request. The operator chooses the machines, among the listed releases |
+| A computer for agents, only if the user turned it on | Its files, the commands, what the user attached to them; not the chat itself, but whatever of it the model writes into a command or file; no key of the user, nor who they are |
 | Search provider, only if the user turned search on | The query, the service's address and the time; not the user, their address or the chat |
 | Gateway control plane | Key hash, model, token counts, price; whether tools or images are used, settings for reasoning and format; times, status and route; a keyed fingerprint that links the requests of one conversation. No text |
 
@@ -286,6 +307,9 @@ We review `tuf-browser` ourselves before launch.
 Remaining risks:
 
 - **Sizes and times:** steps and a steady stream make it harder to guess what a chat is about from outside; they do not prevent it. Whoever watches the network at the service still sees the rhythm of a reply on its way from the gateway, and can match it by time with a user's connection.
+- **A run with a computer opens more than a chat.** For that run the service holds the key of the computer's files, and so can read all of them, those from other chats too. The user's device checks the service; the service, not the device, checks the computer. What the device learns of the computer is what the service says.
+- **The line between service and computer is encrypted but not padded.** Whoever watches it sees how much each command prints and when, how large each file is, and how long each step takes, and can match that by time with a user's connection. On the user's own line the output of a command takes no more room than silence, but a step can still be told by the pause it makes, and files and the reply's size by the next step of §2.
+- **Who can write to the database** can waste computers, keep somebody from having one, or name a machine of their own. That one gets nothing, as it cannot prove itself. Anybody who can reach a blank machine can use it up.
 - **Web search** gives words of a chat to a company outside verified hardware. Nothing technical binds what it keeps; only a contract does (zero retention). Queries sent close together may show that they come from one person. A malicious page can shape the answer and the next query.
 - **Readers of shared chats** do not check the hardware, and their requests are not sealed. That is given up on purpose: the page stays small, and what travels is ciphertext. The servers in front of the service learn which copy is opened, by which address and when; they learn neither the key nor a word. They could also withhold a copy, but not change one: the page refuses what the link's key does not open. What a reader sees says nothing about whether the sharer changed the text first, and the page says so.
 - **The share page** is served by us, like the web app: a malicious one could send the key in the link away. It holds no key of an account.
@@ -308,9 +332,9 @@ We may say: "Messages are encrypted on your device and opened only inside verifi
 Rust, in `services/chat`: axum, tokio, sqlx, `ohttp`, RustCrypto, `sigstore-tuf`. Two extractions avoid copies:
 
 - `aci-ohttp` in the gateway repository: the service side of the OHTTP layer.
-- `aci-client` here, from `apps/desktop/cli`: verifier and pinned TLS.
+- `aci-client` here, from `apps/desktop/cli`: verifier and pinned TLS. It checks hardware proofs with `hardware-check`, as the web app does.
 
-For agent mode, unknown event and part kinds are ignored; nothing else is built.
+`services/computer` is a program of its own, on machines of its own. For agent mode there are the steps on a computer, switched off without a setting; the client offers them where the service does. Unknown event and part kinds are ignored.
 
 ## 9. First version
 
@@ -337,6 +361,8 @@ Needed from outside:
 - The hosts of the web app and of the page for shared chats send what the build says: `_headers` and `404.html` in the served folder. No setting of the zone may change `Cache-Control` ("Browser Cache TTL" respects existing headers). To check at the real address: `/` has `no-cache`; `/app.<hash>.js` has `immutable`; `/nsh.<hash>.wasm` (10 MB) comes compressed (`content-encoding`), or else with a `content-length`, as tabs opened together in a private window of Chromium can fail to load it otherwise; `/list/metadata/timestamp.json` and the preview's frames have `no-store`; a name that does not exist answers 404 with `no-store`; three tabs opened at once all load, also in a private window of Chromium. The host of the release list, whichever it is, must answer 404 for a missing `<n>.root.json`: with a page instead, the web app cannot read the list and nobody can sign in.
 - Privacy and terms text.
 
+For computers, before `computer` is set in production: every client in use at least one that leaves entries of an unknown `kind` alone (an older one shows the computer as an empty chat); a run of the program that makes and removes machines under real load, with a spending alert or a quota on its workspace, as its own limit does not stop somebody who has its key; addresses that only the service can reach; and terms and privacy text.
+
 For sharing, before `share_page` is set in production:
 
 - The host for the page, by assumption `share.phala.com`, with its DNS and the headers of the build.
@@ -347,7 +373,7 @@ For sharing, before `share_page` is set in production:
 Rollout and rollback:
 
 - Set `share_page` only when every instance runs a version with sharing. Instances of an older one do not have the routes.
-- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
+- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for migration 0003, with `computer`. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
 
 Open: whether and how one person can be kept from sharing. This version removes single copies.
 

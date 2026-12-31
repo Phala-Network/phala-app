@@ -8,7 +8,8 @@ import { PhoneFiles } from "phone-host";
 // Android does not say when another app has read a file, so it is deleted at the next start.
 void PhoneFiles.clean().catch(() => console.warn("Files of earlier runs could not be deleted."));
 
-export const shareFile = (name: string, content: string): Promise<boolean> => PhoneFiles.share(name, content);
+export const shareFile = (name: string, content: string | Uint8Array<ArrayBuffer>): Promise<boolean> =>
+  PhoneFiles.share(name, typeof content === "string" ? new TextEncoder().encode(content) : content);
 
 /** What other apps share to this one, as text or files. NSH keeps what comes before this is called. */
 export function incoming(receive: (shared: { text?: string; files: readonly File[] }) => void): () => void {

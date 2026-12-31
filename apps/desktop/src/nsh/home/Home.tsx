@@ -19,7 +19,7 @@ import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
 import { t as chatText } from "../chat/i18n";
-import { HistoryStep } from "../ui/HistoryStep";
+import { Layer } from "../ui/Layer";
 import { t } from "../i18n";
 import { openSettings, SettingsHeading, SettingsPanes } from "./Settings";
 import { needsAttention, protectionState, protectionWord, usesProxy } from "./state";
@@ -160,7 +160,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
             {view().view()}
             <Sheet open={menu() && !sidebar()} side="left" accessibilityLabel={t("page.chat")} onOpenChange={({ open }) => menu.set(open)}
               popupClass="w-80 max-w-[85%] bg-background" backdropClass="bg-neutral-950/40">
-              <HistoryStep />
+              <Layer menu />
               <Without />
             </Sheet>
           </View>

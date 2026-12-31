@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, QuoteCheck, ReleaseList, ReleaseSource,
-    SearchConfig, SourceProvenance, Timing,
+    ComputerConfig, Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, QuoteCheck, ReleaseList,
+    ReleaseSource, SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -35,6 +35,8 @@ struct Settings {
     transcription_model: Option<String>,
     /// Without it no run may search the web.
     search: Option<SearchSettings>,
+    /// Without it no run may use a computer.
+    computer: Option<ComputerSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// The web origin of the page that reads shared chats. Without it nobody shares.
@@ -66,6 +68,13 @@ enum Accepted {
 struct SearchSettings {
     /// How often a person may search in a day.
     per_day: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComputerSettings {
+    /// The `measurements.json` that every computer must match.
+    release: Box<RawValue>,
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -124,6 +133,13 @@ async fn serve() -> Result<(), Failure> {
         }),
         None => None,
     };
+    let computer = match settings.computer {
+        Some(ComputerSettings { release }) => Some(ComputerConfig {
+            release: GatewayRelease::parse(release.get().as_bytes())?,
+            quotes: QuoteCheck::Vendor,
+        }),
+        None => None,
+    };
     let origins = settings.origins.iter();
     let config = Config {
         instance: settings.instance,
@@ -139,6 +155,7 @@ async fn serve() -> Result<(), Failure> {
             .collect::<Result<_, Failure>>()?,
         transcription_model: settings.transcription_model,
         search,
+        computer,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,

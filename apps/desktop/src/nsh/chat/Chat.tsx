@@ -48,7 +48,7 @@ function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vau
   const store = createChatStore({
     account: vault, transport, storage, shares, device: Storage, selected: lastSelected(),
     host: { ...props.setup.host, openDevice: (vault) => props.setup.device.openDrafts(props.account.id, vault), tabs: props.setup.device.tabsOf?.(props.account.id, vault) },
-    model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
+    model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id).catch(() => {}),
   });
   rememberSelected(store);
   if (!props.active) followAddress(store, asked);

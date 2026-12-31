@@ -1,4 +1,4 @@
-//! What each piece of a code is, as the text view of NSH tells it (nsh-base 0.10.0,
+//! What each piece of a code is, as the text view of NSH tells it (nsh-base 0.12.0,
 //! `syntax.rs` and `text_view/highlight.rs`, Apache-2.0): the same parser, rules, names of
 //! languages and kinds. The page gives the pieces their colors.
 
@@ -34,6 +34,8 @@ pub enum Kind {
 pub struct Colors {
     set: SyntaxSet,
     kinds: HashMap<Scope, Option<Kind>>,
+    /// What the key of a JSON object is in, with its quotes.
+    json_key: Scope,
     /// Of the code that is read now.
     reading: Option<(ParseState, ScopeStack)>,
     at: u32,
@@ -45,6 +47,7 @@ impl Colors {
         Some(Self {
             set: from_uncompressed_data(rules).ok()?,
             kinds: HashMap::new(),
+            json_key: Scope::new("meta.mapping.key.json").ok()?,
             reading: None,
             at: 0,
         })
@@ -63,6 +66,7 @@ impl Colors {
         let Self {
             set,
             kinds,
+            json_key,
             reading,
             at,
         } = self;
@@ -78,6 +82,10 @@ impl Colors {
                 .iter()
                 .rev()
                 .find_map(|scope| *kinds.entry(*scope).or_insert_with(|| kind_of(*scope)))
+                .map(|kind| match kind {
+                    Kind::String if scopes.as_slice().contains(json_key) => Kind::Attribute,
+                    kind => kind,
+                })
                 .and_then(|kind| settle(kind, text.trim()));
             let Some(kind) = kind.filter(|_| *at > from) else {
                 return;
@@ -103,14 +111,19 @@ impl Colors {
     }
 }
 
-/// By a whole info string (`ts title="a.ts"`), and else by its first word.
+/// By a whole info string, and else by its first word (`ts title="a.ts"`, `ts{1,3}`, `{.python}`).
 fn find<'a>(set: &'a SyntaxSet, language: &str) -> Option<&'a SyntaxReference> {
     let language = language.trim();
     named(set, language).or_else(|| {
-        let first = language
-            .split(|c: char| c.is_whitespace() || c == ',')
+        let rest = match language.strip_prefix('{') {
+            Some(braced) => braced.strip_prefix('.').unwrap_or(braced),
+            None => language,
+        };
+        let first = rest
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
             .next()?;
-        (first.len() < language.len()).then(|| named(set, first))?
+        let is_number = first.bytes().all(|b| b.is_ascii_digit());
+        (first.len() < language.len() && !is_number).then(|| named(set, first))?
     })
 }
 
@@ -120,7 +133,7 @@ fn named<'a>(set: &'a SyntaxSet, language: &str) -> Option<&'a SyntaxReference> 
         "" | "text" | "txt" | "plain" | "plaintext" => return None,
         "shell" | "console" | "shellscript" | "shellsession" => "sh",
         "golang" => "go",
-        "jsx" => "tsx",
+        "jsx" | "javascriptreact" => "tsx",
         "mjs" | "cjs" => "js",
         "c++" => "cpp",
         "c#" | "csharp" => "cs",
@@ -128,12 +141,12 @@ fn named<'a>(set: &'a SyntaxSet, language: &str) -> Option<&'a SyntaxReference> 
         "jsonc" | "json5" => "json",
         "objective-c" | "objectivec" | "objc" | "obj-c" => "m",
         "obj-c++" => "mm",
-        "docker" => "Dockerfile",
+        "docker" | "containerfile" => "Dockerfile",
         "make" => "Makefile",
         "vue" | "svelte" => "html",
         "plist" | "xsl" | "atom" | "xjb" | "wsf" => "xml",
-        "mkd" | "mkdown" => "md",
-        "ipython" => "py",
+        "mkd" | "mkdown" | "gfm" | "mdx" => "md",
+        "ipython" | "python3" => "py",
         "php-template" => "php",
         "nginxconf" => "nginx",
         "apache" | "apacheconf" => "htaccess",

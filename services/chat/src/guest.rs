@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use aci_client::aci::verifier::DstackEventLog;
-use dcap_qvl::quote::{Quote, Report};
+use hardware_check::dcap_qvl::quote::{Quote, Report};
 use reqwest::Client;
 use serde::{
     Deserialize,
@@ -126,7 +126,9 @@ async fn ask<T: DeserializeOwned>(
     serde_json::from_slice(&answer).map_err(|_| GuestError::Form)
 }
 
-fn evidence(attestation: &[u8], asked: [u8; 64]) -> Result<Value, GuestError> {
+/// What a machine's own attestation is as evidence in a report, if it is about these
+/// 64 bytes. It proves nothing before that is appraised.
+pub fn evidence(attestation: &[u8], asked: [u8; 64]) -> Result<Value, GuestError> {
     let form = |_| GuestError::Form;
     let attestation: Attestation = rmp_serde::from_slice(attestation).map_err(form)?;
     let (

@@ -26,9 +26,10 @@ const MATH_MARKS = /\$|\\[()[\]]|```|~~~/g;
 const MOST_MATH_MARKS = 300;
 
 /**
- * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
- * lines and more on a slow device, which a moving page shows as a jerk. So a block
- * that comes into view meanwhile is plain, and gets its colors once the page rests.
+ * NSH colors blocks that come into view for up to 4 ms of each frame, and draws the
+ * others again when their colors are there. A page that moves on a slow device shows
+ * that as a jerk. So a block that comes into view meanwhile is plain, and gets its
+ * colors once the page rests.
  */
 const uncolored = new Set<() => void>();
 let coloring = 0;
@@ -110,7 +111,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       selectable
       onLayout={({ bounds }) => width.set(bounds.size.width)}
       renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} instead={props.streaming ? undefined : props.instead} />}
-      // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
+      // NSH 0.12 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
       markdown={viewMarkdown(props.text, props.sources)}
@@ -201,7 +202,6 @@ function WrittenCode(props: { block: TextViewCodeBlock; /** Whether its own end 
     () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : language,
   );
   return (
-    // In a browser NSH 0.10 is not told to draw when only a TextView changes in a frame's callback. A change of a View tells it.
     <View class="gap-2" testID={block.colored() ? "code-colored" : "code"}>
       <CodeFrame language={language} code={code} writing={props.writing}>
         <TextView

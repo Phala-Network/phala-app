@@ -414,16 +414,25 @@ test("all chats and their key are deleted only when the service can be asked, an
   (await next("/v1/vault"))(200, { id: FIRST });
   await until(() => store.state().state === "open");
   let told = 0;
-  const press = () => void store.deleteAll(() => { told++; });
+  let full = true;
+  const press = () => void store.deleteAll(async () => {
+    told++;
+    if (full) throw new Error("No room.");
+  });
   press();
   // Asked twice, as an answer may be lost.
   for (let tries = 0; tries < 2; tries++) (await next("/v1/vaults")).lost();
   await until(() => !store.busy());
   expect([store.error(), store.state().state, vault(), told, asked]).toEqual(["deletionUnasked", "open", FIRST, 0, []]);
+  // What was written for them stays on the device, so they stay as well.
+  press();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  await until(() => !store.busy());
+  expect([store.error(), store.state().state, vault(), told, asked]).toEqual(["failed", "open", FIRST, 1, []]);
+  full = false;
   press();
   (await next("/v1/vaults"))(200, list(FIRST));
   (await next("/v1/vault"))(200, {});
-  await until(() => told);
   (await next("/v1/vaults"))(200, list());
   await until(() => store.state().state === "new");
   expect([store.error(), vault()]).toEqual([undefined, undefined]);

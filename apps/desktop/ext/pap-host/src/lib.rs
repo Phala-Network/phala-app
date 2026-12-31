@@ -31,7 +31,7 @@ use desktop_core::{
 use distribution::CAPABILITIES;
 use nsh_core::{
     element::desktop,
-    file_dialog::{FileFilter, OpenDialog, SaveDialog},
+    file_dialog::{FileDialog, FileFilter},
     prelude::*,
 };
 use serde::de::DeserializeOwned;
@@ -106,6 +106,12 @@ impl PapHost {
             let _ = send.send(pdf::shrink(file, side).await);
         });
         receive.await.map_err(|_| FAILED)?
+    }
+
+    /// Saves a file where the user chooses. False when they cancel.
+    pub async fn save_file(name: String, content: Vec<u8>) -> Result<bool, String> {
+        let saved = save(file_dialog().file_name(name), content).await;
+        saved.map_err(|error| shown(&error))
     }
 
     /// Returns queued events for the desktop session as a JSON array.
@@ -426,18 +432,14 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                 return Ok(json!(notice.map(|notice| shown(&notice))));
             }
         }
-        "save_file" => {
-            let dialog = SaveDialog::new().file_name(field::<String>(&params, "name")?);
-            return Ok(json!(save(dialog, field(&params, "content")?).await?));
-        }
         "select_profile_backup" => {
-            let dialog = OpenDialog::files()
+            let dialog = file_dialog()
                 .title(t!("app.files.importProfiles"))
                 .filter(FileFilter::new("JSON", ["json"]));
-            let Some(path) = pick_paths(dialog)
+            let Some(path) = dialog
+                .open_file()
                 .await
                 .map_err(|_| "Cannot open file picker")?
-                .and_then(|paths| paths.into_iter().next())
             else {
                 return Ok(Value::Null);
             };
@@ -482,11 +484,11 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                             "private-ai-proxy-diagnostics.json",
                         )
                     };
-                    let dialog = SaveDialog::new()
+                    let dialog = file_dialog()
                         .title(title)
                         .file_name(file)
                         .filter(FileFilter::new("JSON", ["json"]));
-                    save(dialog, value.as_str().ok_or(FAILED)?.to_owned()).await?;
+                    save(dialog, value.as_str().ok_or(FAILED)?.into()).await?;
                 }
                 "stop_all_and_quit" => {
                     clipboard::release();
@@ -509,8 +511,9 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
     Ok(Value::Null)
 }
 /// Writes where the user chooses, and tells whether they did. NSH's `writeFile` stops at 8 MiB.
-async fn save(dialog: SaveDialog, content: String) -> Result<bool, Message> {
-    let Some(path) = pick_save_path(dialog)
+async fn save(dialog: FileDialog, content: Vec<u8>) -> Result<bool, Message> {
+    let Some(path) = dialog
+        .save_file()
         .await
         .map_err(|_| "Cannot open save panel")?
     else {
@@ -519,7 +522,7 @@ async fn save(dialog: SaveDialog, content: String) -> Result<bool, Message> {
     runtime()?
         .spawn_blocking(move || {
             let mut output = std::fs::File::create(path)?;
-            output.write_all(content.as_bytes())?;
+            output.write_all(&content)?;
             output.sync_all()
         })
         .await
@@ -614,13 +617,13 @@ async fn request_access() -> Result<Value, Message> {
         .try_lock()
         .map_err(|_| "A folder request is already open")?;
     let selected = if agent_access::status() != agent_access::AgentAccessStatus::Authorized {
-        let dialog = OpenDialog::folders()
+        let dialog = file_dialog()
             .title(t!("app.files.homeFolder"))
             .directory(agent_access::expected_home()?);
-        let Some(folder) = pick_paths(dialog)
+        let Some(folder) = dialog
+            .open_folder()
             .await
             .map_err(|_| "Cannot open folder picker")?
-            .and_then(|paths| paths.into_iter().next())
         else {
             return Ok(json!(agent_access::status()));
         };

@@ -760,10 +760,11 @@ test("what never arrived and is deleted without a connection is gone, also after
   await setUp(page, newUser());
   await send(page, "Bread");
   await said(page, "Bread");
+  await expect(chatRow(page, "A title from the model")).toBeVisible();
   const other = await page.context().newPage();
   const openThere = async () => {
     await other.goto("/");
-    await chatRow(other, "A title from the model").click({ force: true });
+    await chatRow(other, "(A title from the model|Bread)").click({ force: true });
     await expect(other.getByText("You said: Bread")).toBeVisible();
   };
   const edited = other.getByRole("textbox", { name: "Edit message" });
@@ -814,7 +815,7 @@ test("a missing file of the PDF reader or the preview is named as that, and is t
   back[0]();
   await add();
   await expect(page.getByRole("button", { name: "Remove contract.pdf" })).toBeVisible();
-  await expect(page.getByText("Reading…")).toHaveCount(0);
+  await expect(page.getByText("Reading…").filter({ visible: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Remove contract.pdf" }).click();
 
   await send(page, `An offer\n\`\`\`html\n<!doctype html>\n<title>Offer</title>\n<h1>Our offer</h1>\n<p>One</p>\n</html>\n\`\`\``);
@@ -886,6 +887,34 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
   await page.reload();
   await expect(stopped).toBeVisible();
   await expect(page.getByText(/\bn60\b/)).toHaveCount(1);
+});
+
+test("a stop without a connection is said to wait for it, also after a reload, and what is written after it goes once the reply has stopped", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Slow");
+  await send(page, "Count");
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  const connect = await cutOff(page);
+  await page.getByRole("button", { name: "Stop the reply" }).click();
+  const waits = page.getByText("This reply will stop once the connection is back. It may go on until then.");
+  const stopped = page.getByTestId("transcript").getByText("You stopped this reply.");
+  await expect(waits).toBeVisible();
+  await page.reload();
+  await expect(waits).toBeVisible();
+  await expect(stopped).toHaveCount(0);
+  // The service may have the message, so it can be deleted only once the reply has stopped.
+  await page.getByRole("heading", { name: "You: Count" }).hover();
+  await page.getByRole("button", { name: "More actions" }).first().click();
+  await expect(page.getByRole("menuitem", { name: "Delete…" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await composer(page).fill("Afterwards");
+  await page.getByRole("button", { name: "Add to the queue", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Queued messages" }).getByText("Afterwards")).toBeVisible();
+  connect();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(stopped).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "You: Afterwards" })).toBeVisible();
+  await expect(waits).toHaveCount(0);
 });
 
 test("a receipt with a wrong signature is told, and so are a missing one and missing credit", async ({ page }) => {
@@ -2474,9 +2503,11 @@ for (const [check, who, atStart, reason, results] of [
   });
 }
 
-for (const [what, answer] of [
-  ["cannot be loaded", (route) => route.fulfill({ status: 404 })],
-  ["is of another build", async (route) => {
+for (const [what, file, answer] of [
+  ["cannot be loaded", "report.*.js", (route) => route.fulfill({ status: 404 })],
+  ["has no program", "hardware.*.wasm", (route) => route.fulfill({ status: 404 })],
+  ["has a broken program", "hardware.*.wasm", (route) => route.fulfill({ contentType: "application/wasm", body: "\0asm" })],
+  ["is of another build", "report.*.js", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace(/(build:")[0-9a-f]{64}"/, `$1${"0".repeat(64)}"`) });
   }],
@@ -2487,7 +2518,7 @@ for (const [what, answer] of [
     await expect(reply(page, "Encrypted")).toBeVisible();
     const device = await record(context);
     let asked = 0;
-    const works = await standIn(page, "**/report.*.js", (route) => { asked++; return answer(route); });
+    const works = await standIn(page, `**/${file}`, (route) => { asked++; return answer(route); });
     await page.reload();
     await expect(lock(page, "Not verified")).toBeVisible();
     expect(asked).toBeGreaterThan(0);

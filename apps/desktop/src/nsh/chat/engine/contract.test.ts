@@ -1,6 +1,7 @@
 // Replays the samples the service is tested with: services/chat/fixtures.
 import { expect, test } from "nsh/test";
 import access from "../../../../../../services/chat/fixtures/access.json" with { type: "json" };
+import computerRuns from "../../../../../../services/chat/fixtures/computer-runs.json" with { type: "json" };
 import records from "../../../../../../services/chat/fixtures/records.json" with { type: "json" };
 import runs from "../../../../../../services/chat/fixtures/runs.json" with { type: "json" };
 import summaries from "../../../../../../services/chat/fixtures/summaries.json" with { type: "json" };
@@ -18,7 +19,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** What JSON keeps: members that are not set are not there. */
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-for (const run of runs) {
+for (const run of [...runs, ...computerRuns]) {
   const record = run.record.value as unknown as AssistantMessage;
   const blank = { role: "assistant", id: record.id, parentId: record.parentId, createdAt: record.createdAt, model: run.model, status: "streaming", parts: [], responses: [], run: record.run } as AssistantMessage;
   const begun = beginRun(run.base ? run.base.value as unknown as AssistantMessage : blank, { id: run.run, startedAt: run.startedAt });

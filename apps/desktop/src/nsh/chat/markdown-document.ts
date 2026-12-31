@@ -35,7 +35,7 @@ const count = (text: string, what: RegExp) => text.match(what)?.length ?? 0;
 const most = (numbers: readonly number[]) => numbers.reduce((so, next) => Math.max(so, next), 0);
 
 /**
- * Whether this Markdown is better shown as it was written, because NSH 0.10 would
+ * Whether this Markdown is better shown as it was written, because NSH 0.12 would
  * take long to read or draw it. Real documents of up to 100 KB are below all limits.
  * It judges by what the text becomes: how a text is written says too little.
  */
@@ -104,9 +104,10 @@ function weigh(parts: readonly (TextViewBlock | TextViewInline)[], so: Load, lis
       }
     }
     if (part.type === "table") {
+      // A short row does not name all its cells, but while a reply is written each is drawn.
+      const columns = part.align?.length ?? 0;
+      so.columns = Math.max(so.columns, columns);
       for (const row of [part.head, ...(part.rows ?? [])]) {
-        const columns = row.reduce((sum, { colspan = 1 }) => sum + colspan, 0);
-        so.columns = Math.max(so.columns, columns);
         so.left -= CELL * columns;
         if (so.left < 0) return;
         for (const { content } of row) weigh(content, so, lists);

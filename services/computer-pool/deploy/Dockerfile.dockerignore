@@ -1,0 +1,4 @@
+*
+!services/computer-pool
+**/target
+**/tests

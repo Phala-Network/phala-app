@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
 
-/** What NSH 0.10.0 gets wrong itself: the rule, and the elements it is about. */
+/** What NSH 0.12.0 gets wrong itself: the rule, and the elements it is about. */
 const KNOWN = [
   // `Command` puts the headings of its groups into the listbox, which the search field moves through.
   ["aria-required-children", /role="listbox"/],
@@ -13,7 +13,9 @@ const KNOWN = [
   // `WebView` names the element around its frame, not the frame.
   ["frame-title", /^<iframe class="nsh-fill"/],
   // A wide block of code is no Tab stop. Browsers make it one themselves, except Safari.
-  ["scrollable-region-focusable", /^<div class="nsh-v nsh-scroll nsh-ox"/],
+  ["scrollable-region-focusable", /^<div class="nsh-v nsh-scroll nsh-ox[ "]/],
+  // It keeps Safari from zooming into a field. Two fingers never zoomed: the app takes all touches itself.
+  ["meta-viewport", /^<meta name="viewport"/],
 ];
 
 const route = async (page) => {

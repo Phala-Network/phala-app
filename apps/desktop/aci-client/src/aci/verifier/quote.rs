@@ -13,12 +13,12 @@ use std::time::Duration;
 
 use aci_verify::quote::quote_bytes;
 pub use aci_verify::quote::QuoteStepError;
-use dcap_qvl::collateral::{CollateralClient, PHALA_PCCS_URL};
-use dcap_qvl::configs::{DefaultConfig, RustCryptoConfig};
-use dcap_qvl::http::{HttpClient, HttpResponse};
-use dcap_qvl::quote::Quote;
-use dcap_qvl::verify::QuoteVerifier;
-use dcap_qvl::QuoteCollateralV3;
+use hardware_check::dcap_qvl::collateral::{CollateralClient, PHALA_PCCS_URL};
+use hardware_check::dcap_qvl::configs::DefaultConfig;
+use hardware_check::dcap_qvl::http::{HttpClient, HttpResponse};
+use hardware_check::dcap_qvl::quote::Quote;
+use hardware_check::dcap_qvl::QuoteCollateralV3;
+use hardware_check::Root;
 use serde_json::Value;
 
 use super::appraisal::FailureCause;
@@ -49,7 +49,7 @@ pub(super) fn parse_quote_evidence(evidence: &Value) -> Result<(Vec<u8>, Quote),
 /// their own.
 pub(super) async fn verify_quote_to_root(
     raw_quote: &[u8],
-    root: QuoteVerifier<RustCryptoConfig>,
+    root: Root,
     pccs_url: &str,
     now_secs: u64,
     claimed_tee_type: &str,
@@ -197,8 +197,9 @@ mod tests {
             "../../../../../../tests/fixtures/dstack/tdx-lite-v1-attest-collateral.json"
         ))
         .unwrap();
-        let report =
-            dcap_qvl::verify::rustcrypto::verify(QUOTE, &collateral, 1_796_156_056).unwrap();
+        let report = Root::vendor()
+            .verify(QUOTE, &collateral, 1_796_156_056)
+            .unwrap();
         assert_eq!(
             tcb_detail(&report.status, &report.advisory_ids),
             "TCB status UpToDate"
@@ -220,8 +221,9 @@ mod tests {
         // at 7:49:46 a.m. PST, used here as a signed verification fixture.
         let collateral =
             serde_json::from_str(include_str!("fixtures/tdx-outdated-collateral.json")).unwrap();
-        let report =
-            dcap_qvl::verify::rustcrypto::verify(QUOTE, &collateral, 1_796_572_186).unwrap();
+        let report = Root::vendor()
+            .verify(QUOTE, &collateral, 1_796_572_186)
+            .unwrap();
         let detail = tcb_detail(&report.status, &report.advisory_ids);
         assert!(detail.starts_with("WARNING: TCB status OutOfDate requires attention"));
         assert!(detail.contains("INTEL-SA-01439"), "{detail}");

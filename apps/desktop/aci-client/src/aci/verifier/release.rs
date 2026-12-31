@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use aci_verify::dstack::{dstack_app_id, VerifiedEventLog};
-use dcap_qvl::quote::Report;
+use hardware_check::dcap_qvl::quote::Report;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -23,12 +23,24 @@ use crate::aci::types::WorkloadKeyset;
 pub struct GatewayRelease {
     name: String,
     machine: Machine,
-    /// The hash of each hostname's TLS key. None for a service that requests are
-    /// sealed to (`sealed-service-measurements/v1`), which has no TLS key.
-    tls: Option<BTreeMap<String, Sha256Hex>>,
+    keys: Keys,
+}
+
+/// The keys by which a machine of the release is reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Keys {
+    /// The hash of each hostname's TLS key.
+    Tls(BTreeMap<String, Sha256Hex>),
+    /// A service that requests are sealed to (`sealed-service-measurements/v1`)
+    /// has no TLS key.
+    Sealing,
+    /// A computer for one owner (`computer-measurements/v1`) makes a TLS key for
+    /// itself when it starts, so only its proof can name it.
+    Fresh,
 }
 
 const SEALED_SERVICE: &str = "sealed-service-measurements/v1";
+const COMPUTER: &str = "computer-measurements/v1";
 /// The keyset's name for a key that requests are sealed to (OHTTP E2EE).
 const SEALING_KEY: &str = "ohttp-mlkem768-x25519-hkdf-sha256-aes-256-gcm";
 
@@ -43,8 +55,8 @@ pub enum GatewayReleaseError {
     Schema(String),
     #[error("a gateway measurements file with an empty {0}")]
     Empty(&'static str),
-    #[error("the measurements of a sealed service cannot have TLS keys")]
-    SealedServiceTls,
+    #[error("measurements of schema {0:?} cannot have TLS keys")]
+    Tls(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,22 +127,24 @@ impl GatewayRelease {
                 let file: File<KmsV1> = serde_json::from_slice(measurements)?;
                 (file.release, file.app, file.kms.root_key, file.os, file.tls)
             }
-            "gateway-measurements/v2" | SEALED_SERVICE => {
+            "gateway-measurements/v2" | SEALED_SERVICE | COMPUTER => {
                 let file: File<KmsV2> = serde_json::from_slice(measurements)?;
                 let ca_public_key = file.kms.ca_public_key;
                 (file.release, file.app, ca_public_key, file.os, file.tls)
             }
             _ => return Err(GatewayReleaseError::Schema(schema)),
         };
-        let sealed = schema == SEALED_SERVICE;
-        if sealed && tls.is_some() {
-            return Err(GatewayReleaseError::SealedServiceTls);
-        }
-        let no_tls = tls.as_ref().is_none_or(BTreeMap::is_empty);
+        let keys = match (schema.as_str(), tls) {
+            (SEALED_SERVICE, None) => Keys::Sealing,
+            (COMPUTER, None) => Keys::Fresh,
+            (SEALED_SERVICE | COMPUTER, Some(_)) => return Err(GatewayReleaseError::Tls(schema)),
+            (_, tls) => Keys::Tls(tls.unwrap_or_default()),
+        };
+        let no_tls = matches!(&keys, Keys::Tls(tls) if tls.is_empty());
         for (field, empty) in [
             ("release", name.is_empty()),
             ("kms", ca_public_key.is_empty()),
-            ("tls", no_tls && !sealed),
+            ("tls", no_tls),
             ("os.image", os.image.is_empty()),
             ("os.vcpus", os.vcpus == 0),
             ("os.memory_bytes", os.memory_bytes == 0),
@@ -143,7 +157,7 @@ impl GatewayRelease {
         Ok(Self {
             name,
             machine: Machine { app, kms, os },
-            tls,
+            keys,
         })
     }
 
@@ -153,35 +167,51 @@ impl GatewayRelease {
 
     /// Whether it is one of a service that requests are sealed to.
     pub fn is_sealed_service(&self) -> bool {
-        self.tls.is_none()
+        self.keys == Keys::Sealing
+    }
+
+    /// Whether it is one of a computer for one owner.
+    pub fn is_computer(&self) -> bool {
+        self.keys == Keys::Fresh
     }
 
     /// All that is compared, as a `measurements.json`.
     pub fn to_measurements(&self) -> Value {
         let Machine { app, kms, os } = &self.machine;
         let mut file = json!({ "release": self.name, "app": app, "kms": kms, "os": os });
-        file["schema"] = match &self.tls {
-            Some(tls) => {
+        file["schema"] = match &self.keys {
+            Keys::Tls(tls) => {
                 file["tls"] = json!(tls);
                 "gateway-measurements/v2".into()
             }
-            None => SEALED_SERVICE.into(),
+            Keys::Sealing => SEALED_SERVICE.into(),
+            Keys::Fresh => COMPUTER.into(),
         };
         file
     }
 
     /// Whether this release answers at a hostname.
     pub fn lists(&self, host: &str) -> bool {
-        self.tls.as_ref().is_some_and(|tls| tls.contains_key(host))
+        matches!(&self.keys, Keys::Tls(tls) if tls.contains_key(host))
     }
 
     /// Whether the keyset holds this release's TLS key for each of its
     /// hostnames, and no other. That of a sealed service holds a sealing key
-    /// and no TLS key, so the two kinds never match each other.
+    /// and no TLS key, and that of a computer one TLS key for any name and no
+    /// other key. So no two kinds match each other: a gateway's key has a name.
     fn serves(&self, keyset: &WorkloadKeyset) -> bool {
-        let Some(tls) = &self.tls else {
-            let mut keys = keyset.e2ee_public_keys.iter();
-            return keyset.tls_public_keys.is_empty() && keys.any(|key| key.algo == SEALING_KEY);
+        let sealing = &keyset.e2ee_public_keys;
+        let tls = match &self.keys {
+            Keys::Tls(tls) => tls,
+            Keys::Sealing => {
+                let mut keys = sealing.iter();
+                return keyset.tls_public_keys.is_empty()
+                    && keys.any(|key| key.algo == SEALING_KEY);
+            }
+            Keys::Fresh => {
+                let one = matches!(&keyset.tls_public_keys[..], [key] if key.domain.is_none());
+                return one && sealing.is_empty() && keyset.receipt_signing_keys.is_empty();
+            }
         };
         tls.iter().all(|(host, listed)| {
             let keys = keyset.tls_keys_for_host(host);
@@ -574,6 +604,49 @@ mod tests {
         let other = serde_json::json!([{ "key_id": "k", "algo": "other", "public_key": "ab" }]);
         assert!(!service.serves(&keyset(none, &other)));
         assert!(!release(STABLE_RELEASE).serves(&keyset(none, &sealing)));
+    }
+
+    #[test]
+    fn a_computer_matches_nothing_else() {
+        let mut entry: Value = serde_json::from_str(STABLE_RELEASE).unwrap();
+        entry["schema"] = COMPUTER.into();
+        assert!(GatewayRelease::parse(entry.to_string().as_bytes()).is_err());
+        entry.as_object_mut().unwrap().remove("tls");
+        let computer = release(&entry.to_string());
+        entry["schema"] = SEALED_SERVICE.into();
+        let service = release(&entry.to_string());
+        let gateway = release(STABLE_RELEASE);
+        assert!(computer.is_computer() && !computer.is_sealed_service());
+        assert!(!service.is_computer() && !gateway.is_computer());
+        let file = computer.to_measurements().to_string();
+        assert_eq!(release(&file), computer);
+
+        let (report, _) = recorded();
+        let listed = keyset_tls(&report);
+        let mut fresh = serde_json::json!([listed[0]]);
+        fresh[0].as_object_mut().unwrap().remove("domain");
+        let two = serde_json::json!([fresh[0], fresh[0]]);
+        let key = serde_json::json!([{ "key_id": "k", "algo": SEALING_KEY, "public_key": "ab" }]);
+        let none = serde_json::json!([]);
+        let keyset = |tls: &Value, sealing: &Value, receipts: &Value| {
+            let mut keyset = report["attestation"]["workload_keyset"].clone();
+            keyset["tls_public_keys"] = tls.clone();
+            keyset["e2ee_public_keys"] = sealing.clone();
+            keyset["receipt_signing_keys"] = receipts.clone();
+            serde_json::from_value::<WorkloadKeyset>(keyset).unwrap()
+        };
+        let own = keyset(&fresh, &none, &none);
+        assert!(computer.serves(&own));
+        assert!(!service.serves(&own) && !gateway.serves(&own));
+        for other in [
+            keyset(&none, &none, &none),
+            keyset(&two, &none, &none),
+            keyset(&listed, &none, &none),
+            keyset(&fresh, &key, &none),
+            keyset(&fresh, &none, &key),
+        ] {
+            assert!(!computer.serves(&other));
+        }
     }
 
     fn keyset_tls(report: &Value) -> Value {

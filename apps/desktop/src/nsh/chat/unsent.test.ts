@@ -101,6 +101,41 @@ test("a reply that was stopped, failed or cut off holds the queue until the read
   }
 });
 
+test("what is written after Stop goes once the service has stopped, but not what waited before", async () => {
+  const { start, sent, reply } = await device();
+  const { write, sendDraft, queueUp, waiting, removeQueued, queue } = await start();
+  write("one");
+  sendDraft("m");
+  reply("streaming", "cancelling");
+  queueUp("two");
+  await settle();
+  expect([sent.length, waiting()]).toEqual([1, ["two"]]);
+  reply("stopped", "over");
+  await settle();
+  expect([sent.at(-1), waiting()]).toEqual(["two (m)", []]);
+  queueUp("three");
+  reply("streaming", "cancelling");
+  queueUp("four");
+  reply("stopped", "over");
+  await settle();
+  expect([sent.length, waiting()]).toEqual([2, ["three", "four"]]);
+  removeQueued(queue()[0]!.id);
+  removeQueued(queue()[0]!.id);
+  // What was written after Stop and taken back lets nothing go that is queued before the next Stop.
+  write("five");
+  sendDraft("m");
+  reply("streaming", "cancelling");
+  queueUp("six");
+  removeQueued(queue()[0]!.id);
+  reply("stopped", "over");
+  write("seven");
+  sendDraft("m");
+  queueUp("eight");
+  reply("stopped", "over");
+  await settle();
+  expect(waiting()).toEqual(["eight"]);
+});
+
 test("send now stops the reply and goes before the others; the one being edited waits", async () => {
   const { start, sent, end } = await device();
   const { write, sendDraft, queueUp, waiting, moveQueued, queue, sendQueued, editing, changeQueued } = await start();

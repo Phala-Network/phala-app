@@ -7,6 +7,9 @@ import { part } from "../part";
 import { answerTime, channelError, contentOf, dated, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
 import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import { reportCheck } from "./report-check";
+import program from "./web/hardware.wasm?url";
+// To ship it with that.
+import "./web/hardware-licenses.txt?url";
 import thread from "./web/report.js?url";
 import type { Transcript } from "./web/verifier.js";
 import wasm from "./web/records.wasm?url";
@@ -16,17 +19,24 @@ export interface Credential {
   token: string;
 }
 
+const address = async (asset: string) => String(await host.call("asset.url", asset));
+
 const verifier = part(() => import("./web/verifier.js"));
 
 const reports = reportCheck({
   build: async () => (await verifier()).build,
-  start: async () => new Worker(String(await host.call("asset.url", thread)), { type: "module" }),
+  start: async () => {
+    const [script, check] = await Promise.all([thread, program].map(address));
+    const worker = new Worker(script!, { type: "module" });
+    worker.postMessage({ program: check });
+    return worker;
+  },
   page: document,
 });
 
 const records = part(async () => {
   const module = await import("./web/records.js");
-  await module.default({ module_or_path: String(await host.call("asset.url", wasm)) });
+  await module.default({ module_or_path: await address(wasm) });
   return module;
 });
 

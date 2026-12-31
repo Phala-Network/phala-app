@@ -2,10 +2,11 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeMessage, mergeProject, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredProject, withChange, withNote, withSettings } from "./stored";
+import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isComputer, isProject, joinNote, mergeHead, mergeMessage, mergeProject, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredComputer, type StoredProject, withChange, withNote, withSettings } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
-import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
+import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type RemovalWaits, type SavedComputer, type TurnStore } from "./types";
+import type { Bytes } from "../service/bytes";
 
 interface RecordsOptions {
   storage: ChatStorage;
@@ -22,6 +23,7 @@ interface RecordsOptions {
   signal: AbortSignal;
   /** The chat on the screen. */
   shown: () => string;
+  newId: () => string;
   /** Called once a message of the user is stored. */
   onStored?: (messageId: string) => void;
 }
@@ -35,6 +37,14 @@ interface News {
   settings?: ChatSettings;
   /** There are other settings, which this version cannot read. */
   settingsUnreadable?: boolean;
+}
+
+/** A file for the user's computer. */
+export interface Upload {
+  /** That of the attachment. */
+  id: string;
+  name: string;
+  content: () => Bytes;
 }
 
 /** How often to read a chat again that other devices write in at the same time. */
@@ -56,18 +66,27 @@ function messagesByChat(records: readonly ChatRecord[], summaries = false) {
   }
   return chats;
 }
-const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : []);
+const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : part.type === "tool" ? part.output?.file?.blob ?? [] : []);
+/** What a deletion of a computer that waits is noted as. */
+const COMPUTER: StoredComputer["kind"] = "computer";
+/** What the device needs so that an account's devices end up with one computer: the same choice, whatever the order. */
+const firstComputer = (computers: ReadonlyMap<string, StoredComputer>) =>
+  [...computers].sort(([a, { files: first }], [b, { files: second }]) => Number(Boolean(second)) - Number(Boolean(first)) || (a < b ? -1 : 1)).at(0);
 
 export type Records = ReturnType<typeof createRecords>;
 
-export function createRecords({ storage, account, find, update, onUnsaved, onSettings, onStored, shown, retryDelay, signal }: RecordsOptions) {
+export function createRecords({ storage, account, find, update, onUnsaved, onSettings, onStored, shown, newId, retryDelay, signal }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const storedMessages = new Map<string, Message>();
   const heads = new Map<string, Head>();
   const images = new Set<string>();
   const projects = new Map<string, StoredProject>();
+  /** One, unless two devices each made the first. */
+  const computers = new Map<string, StoredComputer>();
   const place = (chat: string, id: string) => `${chat}/${id}`;
+  /** The attachments that were or are being put on a computer since the app opened, by computer. */
+  const uploaded = new Map<string, Promise<void>>();
   const noteStored = (message: Message) => {
     const first = !storedMessages.has(message.id);
     storedMessages.set(message.id, message);
@@ -463,6 +482,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const news: News = { added: [], projects: [], gone: [] };
       for (const { chat, head } of changes) {
         if (!head) {
+          if (computers.delete(chat)) uploaded.clear();
           if (heads.delete(chat) || projects.delete(chat)) news.gone.push(chat);
           continue;
         }
@@ -473,7 +493,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
             news.settings = settings;
             continue;
           }
-          const stored = decode<Head | StoredProject>(head.data);
+          const stored = decode<Head | StoredProject | StoredComputer>(head.data);
+          if (isComputer(stored)) {
+            if (isNew) computers.set(chat, stored);
+            known(head);
+            continue;
+          }
           if (isProject(stored)) {
             if (isNew) projects.set(chat, stored);
             known(head);
@@ -530,7 +555,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
             continue;
           }
           known(record);
-          const head = decode<Head | StoredProject>(record.data);
+          const head = decode<Head | StoredProject | StoredComputer>(record.data);
+          if (isComputer(head)) {
+            computers.set(record.chat, head);
+            continue;
+          }
           if (isProject(head)) {
             projects.set(record.chat, head);
             found.push(projectOf(record.chat, head));
@@ -774,6 +803,68 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const text = await storage.readBlob(project, file);
       if (text === undefined) throw new ChatError("notFound", "A file of the project is missing.");
       return text;
+    },
+
+    /** What is saved of the user's computer. */
+    computer(): SavedComputer | undefined {
+      const [, stored] = firstComputer(computers) ?? [];
+      return stored && { files: stored.files && { size: stored.files.size, savedAt: stored.files.savedAt } };
+    },
+
+    /** The user's computer, made if there is none, with these files for its next step. Those it was given before are not sent again. */
+    async prepareComputer(files: readonly Upload[]): Promise<string> {
+      const change = async (id: string, next: (stored: StoredComputer) => StoredComputer) =>
+        void computers.set(id, await put(id, id, next(computers.get(id) ?? { kind: "computer" }), encode, next));
+      const id = await inTurn(async () => {
+        const id = firstComputer(computers)?.[0] ?? newId();
+        if (!computers.has(id)) await change(id, (stored) => stored);
+        return id;
+      });
+      const upload = async ({ name, content }: Upload) => {
+        const blob = newId();
+        if (!storage.writeFile) throw new Error("This storage takes no files.");
+        // Not in turn: a large file on a slow line would hold up every other chat.
+        await storage.writeFile(id, blob, content());
+        await inTurn(async () => {
+          if (!computers.has(id)) throw new ChatError("notFound", "The computer was deleted.");
+          await change(id, (stored) => ({ ...stored, uploads: [...stored.uploads ?? [], { blob, name }] }));
+        });
+      };
+      for (const file of files) {
+        const key = place(id, file.id);
+        let done = uploaded.get(key);
+        if (!done) {
+          uploaded.set(key, done = upload(file));
+          done.catch(() => uploaded.delete(key));
+        }
+        await done;
+      }
+      return id;
+    },
+
+    /** Deletes the computer with all its files. Tells how that waits, unless the service has done it. */
+    async removeComputer(): Promise<RemovalWaits | undefined> {
+      await inTurn(async () => {
+        for (const id of [...computers.keys()]) {
+          await storage.remove(id, undefined, COMPUTER).catch(async (error) => {
+            // This page goes on trying.
+            if (!await storage.removing?.(COMPUTER)) throw error;
+          });
+          computers.delete(id);
+          uploaded.clear();
+        }
+      });
+      return storage.removing?.(COMPUTER, true);
+    },
+
+    /** How the deletion of a computer waits that the service has not done yet. */
+    computerWaits: async () => storage.removing?.(COMPUTER),
+
+    /** A file that a model gave in a chat. */
+    async givenFile(chat: string, blob: string): Promise<Bytes> {
+      const content = await storage.readFile?.(chat, blob);
+      if (!content) throw new ChatError("notFound", "The file is missing.");
+      return content;
     },
 
     /** Deletes every chat for good. */

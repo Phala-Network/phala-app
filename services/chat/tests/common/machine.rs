@@ -1,6 +1,8 @@
 //! A machine without hardware: a recorded TDX quote in which the measured
 //! values are replaced. Everything about it can be checked but its signature.
 
+use std::sync::{Arc, Mutex};
+
 use aci_client::aci::identity::{
     attestation_statement, report_data, report_data_slot, workload_keyset_digest,
 };
@@ -74,6 +76,29 @@ impl Machine {
         self
     }
 
+    /// Writes another entry into its log.
+    pub fn extend(&mut self, event: &str, payload: &[u8]) {
+        self.events.push(Event {
+            imr: 3,
+            event_type: RUNTIME_EVENT,
+            digest: ByteBuf::new(),
+            event: event.into(),
+            event_payload: ByteBuf::from(payload),
+        });
+    }
+
+    pub fn compose(&self) -> &str {
+        &self.compose
+    }
+
+    /// The same for a computer, whose TLS key nobody knows before.
+    pub fn computer_measurements(&self) -> Value {
+        let mut measured = self.measurements("00");
+        measured["schema"] = "computer-measurements/v1".into();
+        measured.as_object_mut().unwrap().remove("tls");
+        measured
+    }
+
     /// Its `measurements.json`, as a release with this TLS key would publish it.
     pub fn measurements(&self, key: &str) -> Value {
         let register = |at: usize| hex::encode(&QUOTE[at..at + 48]);
@@ -125,7 +150,7 @@ impl Machine {
     }
 
     /// What dstack's `Attest` returns.
-    fn attestation(&self, report_data: [u8; 64]) -> Vec<u8> {
+    pub fn attestation(&self, report_data: [u8; 64]) -> Vec<u8> {
         #[derive(Serialize)]
         struct Kind<T> {
             kind: &'static str,
@@ -214,19 +239,33 @@ impl Machine {
     /// Starts its guest agent, and returns the socket.
     pub fn guest(self) -> String {
         let path = std::env::temp_dir().join(format!("{}.sock", Uuid::new_v4()));
-        let listener = UnixListener::bind(&path).unwrap();
-        let info =
-            async |State(machine): State<Self>| Json(json!({ "app_compose": machine.compose }));
-        let attest = async |State(machine): State<Self>, Json(question): Json<Value>| {
+        self.guest_at(&path);
+        path.to_str().unwrap().into()
+    }
+
+    pub fn guest_at(self, path: &std::path::Path) {
+        type Shared = State<Arc<Mutex<Machine>>>;
+        let listener = UnixListener::bind(path).unwrap();
+        let info = async |State(machine): Shared| {
+            Json(json!({ "app_compose": machine.lock().unwrap().compose }))
+        };
+        let attest = async |State(machine): Shared, Json(question): Json<Value>| {
             let mut data = [0; 64];
             hex::decode_to_slice(question["report_data"].as_str().unwrap(), &mut data).unwrap();
-            Json(json!({ "attestation": hex::encode(machine.attestation(data)) }))
+            let attestation = machine.lock().unwrap().attestation(data);
+            Json(json!({ "attestation": hex::encode(attestation) }))
+        };
+        // Stands for a program of the machine itself.
+        let extend = async |State(machine): Shared, Json(entry): Json<Value>| {
+            let payload = hex::decode(entry["payload"].as_str().unwrap()).unwrap();
+            let mut machine = machine.lock().unwrap();
+            machine.extend(entry["event"].as_str().unwrap(), &payload);
         };
         let agent = Router::new()
             .route("/v1/Info", post(info))
             .route("/v1/Attest", post(attest))
-            .with_state(self);
+            .route("/stand-in/extend", post(extend))
+            .with_state(Arc::new(Mutex::new(self)));
         tokio::spawn(async move { axum::serve(listener, agent).await });
-        path.to_str().unwrap().into()
     }
 }

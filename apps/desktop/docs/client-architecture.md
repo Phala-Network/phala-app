@@ -126,6 +126,14 @@ once per backend version.
   minute. Elsewhere NSH does it itself, off the window's thread. A new version of NSH
   needs `chat-colors` and the names in `code-language.ts` to follow;
   `chat-web/build.mjs` stops until they do.
+- `hardware-check` decides whether a machine's hardware proof holds: `dcap-qvl` with
+  a stricter comparison of dates and issuer. `aci-client` uses it for the installed apps, the
+  CLI and the chat service. For the web app `hardware-check/web.sh` builds it as WebAssembly, and it
+  runs in the worker that checks a report (`chat-web/report-thread.ts`). It is one version of one
+  library everywhere, for now a commit, as said in its `Cargo.toml`. Only builds
+  for tests, with the feature `test-root`, can trust another root certificate than the
+  vendor's; `chat-web/build.mjs` stops when a build to be shipped could. If its program cannot be
+  loaded or breaks, nothing is proven and nothing is sent.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the
@@ -158,7 +166,7 @@ once per backend version.
   drafts, queued messages and their key from the device, and other tabs notice
   (`VaultDevice.forget`). The desktop and phone apps delete the copies of all
   accounts then; the others keep their keys and read their chats again. The browser
-  leaves other accounts as they are, and offers to delete them all (`AccountDevice.keepsOthers`). An expired
+  leaves other accounts as they are, and offers to delete them all (`AccountDevice.otherAccounts`). An expired
   sign-in deletes nothing. A chat key goes by itself only when the service says that
   its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
   While chats are locked, a device that has their key can still read its copy, as if
@@ -211,7 +219,7 @@ once per backend version.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like
   drafts. One goes when the reply before it is whole. After a reply that was
   stopped, failed or cut off, or that ended while the app was closed, the queue
-  waits for the user. What is sent while the connection is being proven waits in the
+  waits for the user, unless its first message was written after Stop. What is sent while the connection is being proven waits in the
   same queue: it goes by itself once the proof has passed and the models are known, to the
   model shown by then. Until that nothing of it leaves the device. This permission belongs to
   the single message and is never stored. It ends when a proof fails, when a reply is stopped,
@@ -230,6 +238,8 @@ once per backend version.
 - Deleting a message (`ChatStorage.erase`) is final. Only its place in the tree
   stays, for the messages after it. Images that no other message has and every
   summary that covers it go in the same step.
+- What was written for a chat and not sent goes before the chat is deleted for good
+  (`clear` in `unsent.ts`). Where the device cannot remove it, nothing is deleted, and the app says so.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through
@@ -307,7 +317,7 @@ To add a language:
 3. Add the language to `src/nsh/language.ts`, under its own name, and to
    `locales` in every `nsh.json`, so that the native app carries its dates.
 
-The native app's engine has no `Intl.PluralRules` (NSH 0.10) and knows only
+The native app's engine has no `Intl.PluralRules` (NSH 0.12) and knows only
 `one` and `other` there, which is enough for English and Chinese. A language
 with more forms needs them added in `pluralForm` first; the web has them all.
 

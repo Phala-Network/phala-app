@@ -32,6 +32,8 @@ export interface RunsOptions {
   retryDelay: (attempts: number) => number;
   /** The documents a reply of this chat reads. */
   filesFor: (conversation: Conversation | undefined) => Promise<FilePart[]> | undefined;
+  /** Puts what a reply needs on the user's computer, and tells which that is. */
+  prepareComputer: (conversation: Conversation | undefined, before: AssistantMessage) => Promise<string>;
   /** Called when the reply to a question is whole. */
   remember: (id: string, replyId: string) => Promise<void>;
   /** Called when a compaction has ended. */
@@ -65,10 +67,12 @@ type End = Extract<ReplyEvent, { type: "end" }>;
 export interface Start {
   turn: Turn;
   before: AssistantMessage;
+  /** The model may use the user's computer. */
+  computer?: boolean;
 }
 
 export function createRuns(options: RunsOptions) {
-  const { transport, records, stopKey, resting, now, answered, retryDelay, filesFor, remember, goOn, makeRoom } = options;
+  const { transport, records, stopKey, resting, now, answered, retryDelay, filesFor, prepareComputer, remember, goOn, makeRoom } = options;
   const { lifetime, state, publish, find, change, updateReply, replyOf, open } = options.chats;
   const { fail, prove } = options.proof;
   const { save } = records;
@@ -234,7 +238,10 @@ export function createRuns(options: RunsOptions) {
           }
           start = false;
           const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
-          const turn = files ? { ...unconfirmed.turn, files: await answered(files) } : unconfirmed.turn;
+          const turn = {
+            ...unconfirmed.turn, files: files && await answered(files),
+            computer: unconfirmed.computer ? await answered(prepareComputer(find(id), before)) : undefined,
+          };
           if (signal.aborted) return;
           const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : turn.compaction ? records.compact(id, before, turn.messages, async (store) => {
             attempt.signal.throwIfAborted();
@@ -336,6 +343,7 @@ export function createRuns(options: RunsOptions) {
           const place = placeOf(runId);
           const stored = place && await answered(recall(place.id, place.replyId));
           cancelling.delete(runId);
+          if (place) setReconnecting(place.replyId, false);
           await noted;
           void options.device.removeItem(stopKey + runId).catch(() => {});
           if (place && replyOf(place.id, place.replyId)?.run.id === runId) {
@@ -346,6 +354,8 @@ export function createRuns(options: RunsOptions) {
           // Asked again below.
         }
       }
+      const unstopped = placeOf(runId);
+      if (unstopped) setReconnecting(unstopped.replyId, true);
       await new Promise<void>((resolve) => {
         const timer = open() ? setTimeout(resolve, retryDelay(attempts++)) : undefined;
         wake = () => { clearTimeout(timer); resolve(); };

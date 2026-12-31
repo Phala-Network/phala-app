@@ -4,6 +4,7 @@
 
 use aci_verify::dstack::KeyCustodyError;
 pub use aci_verify::dstack::{dstack_rtmr3_event, DstackEventLog, VerifiedEventLog};
+use hardware_check::dcap_qvl;
 use serde_json::Value;
 
 use super::policy::CustodyPolicy;

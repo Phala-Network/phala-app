@@ -16,9 +16,9 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Reasoning, ReplyRequest};
 use crate::registry::Registry;
 use crate::reply::ENTRY;
-use crate::search::SEARCH_BYTES;
 use crate::store::{RECORD_LIMIT, RunKind};
 use crate::title;
+use crate::tools::Tools;
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
@@ -42,10 +42,19 @@ struct RunStart<'a> {
     title: bool,
     #[serde(default)]
     search: bool,
+    computer: Option<ComputerIn>,
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
     store: Option<StoreIn>,
+}
+
+/// The user's computer: a chat of its own, with the key that opens its files.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerIn {
+    pub chat_id: Uuid,
+    pub key: SecretText,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +128,7 @@ impl RunStart<'_> {
         };
         !self.title
             && !self.search
+            && self.computer.is_none()
             && self.reasoning.is_none()
             && self.parts.is_none()
             && self.store.as_ref().is_none_or(stored)
@@ -131,7 +141,8 @@ pub struct Prepared {
     pub model: String,
     pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
-    pub search: bool,
+    pub tools: Option<Tools>,
+    pub computer: Option<ComputerIn>,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
     pub store: Option<StoreIn>,
@@ -166,6 +177,15 @@ pub fn prepare(
     if compaction && !start.may_compact() {
         return Err(ErrorKind::InvalidRequest.into());
     }
+    let tools = match (start.search, &start.computer, &start.store) {
+        (false, None, _) => None,
+        (true, None, _) => Some(Tools::Search),
+        (false, Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
+            Some(Tools::Computer)
+        }
+        // Not both, and never for a temporary chat.
+        _ => return Err(ErrorKind::InvalidRequest.into()),
+    };
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
@@ -188,8 +208,8 @@ pub fn prepare(
             return Err(ErrorKind::InvalidRequest.into());
         }
     }
-    if start.search {
-        room.grow(registry.room(allowance, SEARCH_BYTES)?);
+    if let Some(tools) = tools {
+        room.grow(registry.room(allowance, tools.memory())?);
     }
     let added = compaction.then(compaction::message);
     Ok(Prepared {
@@ -197,7 +217,8 @@ pub fn prepare(
         kind: start.kind,
         model: start.model,
         title_prompt,
-        search: start.search,
+        tools,
+        computer: start.computer,
         parts,
         store: start.store,
     })

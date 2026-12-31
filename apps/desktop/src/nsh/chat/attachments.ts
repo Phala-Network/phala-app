@@ -3,7 +3,7 @@ import { Picker, type PickedFile } from "nsh";
 import { readFile, stat } from "fs/promises";
 import { DocumentError, type DocumentText, fit, numbered, type PdfOptions, type ReadPdf, sizeOf, tidy } from "./documents/document";
 import { readOffice } from "./documents/office";
-import { toBase64 } from "./service/bytes";
+import { type Bytes, toBase64 } from "./service/bytes";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
 import { fits, isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "./image-metadata";
@@ -27,6 +27,20 @@ const MIN_ROOM = 4 * 1024;
  */
 export const roomFor = (attachments: readonly Attachment[], model: ChatModel | undefined, project = 0) =>
   attachments.reduce((room, part) => part.type === "file" ? room - sizeOf(part.text) : room, Math.min(MAX_TEXT, (model?.contextLength ?? Infinity) * 2 - project));
+
+/** Documents as they were attached, for the user's computer: a message has only their text. The oldest go first, and all when the app closes. */
+const originals = new Map<string, Bytes>();
+const MAX_ORIGINALS = 50 * 1024 * 1024;
+function keepOriginal(id: string, bytes: Bytes) {
+  originals.set(id, bytes);
+  let size = [...originals.values()].reduce((sum, { length }) => sum + length, 0);
+  for (const [old, { length }] of originals) {
+    if (size <= MAX_ORIGINALS) return;
+    originals.delete(old);
+    size -= length;
+  }
+}
+export const originalOf = (id: string) => originals.get(id);
 
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
@@ -92,6 +106,8 @@ interface ReadOptions extends PdfOptions {
   readPdf?: ReadPdf;
   /** Without it, pictures are sent in their own size. */
   shrinkPicture?: ShrinkPicture;
+  /** Up to this many bytes, the document itself stays at hand too. */
+  original?: number;
 }
 
 /** The attachment, or one sentence that says why there is none. */
@@ -104,7 +120,7 @@ export async function readSource(source: Source, options: ReadOptions): Promise<
   }
 }
 
-async function read(source: Source, { readPdf, shrinkPicture, ...options }: ReadOptions): Promise<Attachment | string> {
+async function read(source: Source, { readPdf, shrinkPicture, original, ...options }: ReadOptions): Promise<Attachment | string> {
   const { name, size, type } = source;
   const extension = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
   const imageType = Object.values(IMAGE_TYPES).includes(type) ? type : IMAGE_TYPES[extension];
@@ -131,6 +147,8 @@ async function read(source: Source, { readPdf, shrinkPicture, ...options }: Read
     return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${picture.type};base64,${toBase64(picture.bytes)}` } satisfies ImagePart;
   }
 
+  // Before it is read: reading a PDF in a browser takes the bytes away.
+  const copy = original && bytes.length <= original ? new Uint8Array(bytes) : undefined;
   let document: DocumentText;
   if (pdf) {
     const { pages, of } = await readPdf!(bytes, options);
@@ -145,7 +163,9 @@ async function read(source: Source, { readPdf, shrinkPicture, ...options }: Read
     if (!text.trim()) return t("attach.empty", { name });
     document = { unit: "percent", pieces: [text], of: 1 };
   }
-  return { type: "file", id: crypto.randomUUID(), name, mediaType: type || "text/plain", size, ...fit(document, options.room) };
+  const id = crypto.randomUUID();
+  if (copy) keepOriginal(id, copy);
+  return { type: "file", id, name, mediaType: type || "text/plain", size, ...fit(document, options.room) };
 }
 
 /** `undefined` for anything that is not UTF-8 text: judging by content accepts every code file, whatever its extension. */

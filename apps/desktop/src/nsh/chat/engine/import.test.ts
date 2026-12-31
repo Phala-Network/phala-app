@@ -170,6 +170,7 @@ test("a file of ours proves nothing, turns nothing on, and loses the searches it
   const source = { n: 1, title: "Tides", url: "https://example.com" };
   const parts = [
     { ...search, sources: [source] }, { ...search, sources: [{ ...source, url: "javascript:alert(1)" }] }, { ...search, sources: "x" }, { ...search, error: "lies" }, { type: "search" },
+    { type: "tool", name: "run_command", input: {}, output: { text: 1 } },
     { type: "text", text: "Never." },
   ];
   const receipt = { workload_keyset_digest: "sha256:genuine" };
@@ -179,7 +180,7 @@ test("a file of ours proves nothing, turns nothing on, and loses the searches it
   });
   const [chat] = readExport(file, options)!.chats;
   const reply = chat!.messages.find((message) => message.role === "assistant")!;
-  expect([chat!.search, reply.parts]).toEqual([undefined, [parts[0], parts[5]]]);
+  expect([chat!.search, reply.parts]).toEqual([undefined, [parts[0], parts[6]]]);
   expect([proofOf(reply)?.state, receiptsToCheck(reply)]).toEqual(["imported", []]);
   expect(JSON.stringify(chat)).not.toContain("genuine");
   // A genuine receipt for what the model adds says nothing about what stood there before.

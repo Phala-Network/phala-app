@@ -124,7 +124,8 @@ function CodeBlock(props: { block: TextViewCodeBlock; /** It is made anew with e
   return (
     <View class="gap-2">
       <View class="overflow-hidden rounded-(--radius-code) border border-border bg-muted">
-        <View class="flex-row items-center justify-between pl-4 pr-1 pt-1">
+        {/* Over the code, which would take a part of the button from a finger. */}
+        <View class="z-10 flex-row items-center justify-between pl-4 pr-1 pt-1 pointer-coarse:pr-(--touch-over) pointer-coarse:pt-(--touch-over)">
           <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{language}</Text>
           <IconButton ghost size="xs" label={copied() ? t("common.copied") : t("message.copyCode")} icon={copied() ? icons.check : icons.copy} disabled={props.writing} onPress={() => void copy()} />
         </View>

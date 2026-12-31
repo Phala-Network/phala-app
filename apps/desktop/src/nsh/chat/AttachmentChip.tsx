@@ -57,7 +57,7 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
             <If when={props.onInsert && item().mediaType === "text/plain" && !item().extent} else={
               <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(item()), "text-warning": incomplete(item()) }}>{extentOf(item())}</Text>
             }>
-              <PressTarget onPress={() => props.onInsert?.(item().text)} class={`-my-1 -ml-1.5 h-6 pointer-coarse:-my-3.5 pointer-coarse:h-(--touch) justify-center self-start rounded-(--radius-tag) px-1.5 ${LIT_QUIET}`}>
+              <PressTarget onPress={() => props.onInsert?.(item().text)} class={`-my-1 -ml-1.5 h-6 pointer-coarse:-my-[calc(var(--touch-over)+4px)] pointer-coarse:h-(--touch) justify-center self-start rounded-(--radius-tag) px-1.5 ${LIT_QUIET}`}>
                 <Text class="text-xs font-medium text-foreground underline">{t("paste.insert")}</Text>
               </PressTarget>
             </If>

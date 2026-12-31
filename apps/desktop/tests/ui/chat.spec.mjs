@@ -147,6 +147,29 @@ test("a row of the list and the message box are pressed anywhere, but not throug
   await expect(field).toBeFocused();
 });
 
+test("a finger that rests on a chat opens its menu, and the row is not lit any more after it", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await route(page);
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+  const row = page.getByRole("button", { name: "Tip calculator", exact: true });
+  await expect(row).toBeVisible();
+  // The row around its button is what lights up.
+  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement).backgroundColor);
+  const before = await lit();
+  const { x, y } = await row.boundingBox();
+  const touch = await context.newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + 60, y: y + 20 }] });
+  await expect.poll(lit).not.toBe(before);
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeHidden();
+  await expect.poll(lit).toBe(before);
+  await context.close();
+});
+
 test("the keyboard keeps its place when a chat leaves the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

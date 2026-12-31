@@ -391,7 +391,8 @@ async fn vault(member: Member) -> Json<Value> {
 }
 
 async fn delete_vault(State(app): State<App>, member: Member) -> Result<StatusCode> {
-    store::delete_vault(&app.database.requests, member.vault.id, false).await?;
+    let mark = member.secret.deletion_mark(member.vault.id);
+    store::delete_vault(&app.database.requests, member.vault.id, Some(mark)).await?;
     clear_deleted(&app, member.vault.id).await
 }
 

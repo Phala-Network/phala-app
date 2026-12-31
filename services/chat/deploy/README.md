@@ -23,16 +23,18 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 
 ## Restoring the database
 
-A restore takes every vault back to an earlier moment, and no client can tell that by itself. So:
+A restore takes every vault back to an earlier moment: also its dates, and the numbers by which clients know what they have read. [after-restore.sql](after-restore.sql) puts that right.
 
-1. Stop all instances. Nothing may write to the old database or read the new one yet.
-2. Restore. Then, before an instance starts, make every client read everything again:
+**Before the first restore** the clients in use must know `vaultDeleted` and `whole` ([openapi.yaml](../openapi.yaml)). Release them first.
 
-   ```sql
-   update vaults set seq = seq + 1000000000, purged_seq = seq + 1000000000;
+1. Stop all instances. Nothing may write to the old database, or read the new one yet: the upkeep of an instance begins as soon as it starts, and deletes what is due.
+2. Restore, then run the script once on the restored database:
+
+   ```sh
+   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f after-restore.sql
    ```
 
-   Without it a client that had read further than the restored state would miss what is written next, without a word.
+   It makes every client read everything again, counts every vault as used today, withdraws the wishes to delete one without its key, and lets no chat go in the next 7 days by its date or from the bin.
 3. Start the instances.
 
 What people see afterwards:
@@ -41,10 +43,13 @@ What people see afterwards:
 |---|---|
 | Chats and replies from after that moment | Gone from the service. A device drops its copy of them when it reads everything again |
 | Chats, messages and vaults deleted after it | There again, with their content. Whoever deleted them has to do it again: tell them |
+| A wish from before it to delete a vault whose key is lost | Withdrawn. It has to be made again |
 | A vault made after it | Not listed, and `locked`. Its devices keep key and copy and show it as locked. It does not come back |
 | A key replaced after it | The old key, codes and passkeys open the vault again, the new ones do not. Devices with the new key are `locked` and keep it |
-| A vault deleted after it | It opens nowhere without its passkey or recovery code: its devices were told, and dropped the key |
+| A vault deleted after it | It opens only with its passkey or recovery code: its devices were told, and dropped the key |
 | Replies under way at that moment | Marked as interrupted |
+
+A client that was in the middle of reading everything gets no answer while the instances are down. It then starts from its last cursor, without `whole`, and is told to read everything again. One that kept `whole` would miss what the restore changed in the part it had read.
 
 No device drops a key because of a restore: it does so only on `vaultDeleted` (SPEC §2).
 

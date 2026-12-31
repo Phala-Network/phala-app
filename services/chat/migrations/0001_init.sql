@@ -19,9 +19,12 @@ create table vaults (
   used_on date not null default (now() at time zone 'utc')::date,
   -- Set by a user who has lost the key. Any use clears it.
   deletion_asked_on date,
-  -- From then on it is gone for everybody. What it held goes bit by bit. This row
-  -- stays for 90 days, to tell the devices that had its key.
-  deleted_at timestamptz
+  -- From then on it is gone for everybody. What it held goes bit by bit, this row
+  -- last.
+  deleted_at timestamptz,
+  -- Only the access secret makes it. With it the row stays for 90 days, to tell the
+  -- devices that had the key.
+  deletion_mark bytea
 );
 create unique index vaults_opened on vaults (issuer, subject, access_verifier);
 create index vaults_deleted on vaults (deleted_at) where deleted_at is not null;

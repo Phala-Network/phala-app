@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
+use subtle::ConstantTimeEq;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
@@ -47,6 +48,8 @@ pub struct Vault {
     first_use: bool,
     #[serde(skip)]
     deleted: bool,
+    #[serde(skip)]
+    deletion_mark: Option<Vec<u8>>,
 }
 
 /// What a sign-in key alone shows of a vault.
@@ -89,8 +92,9 @@ pub struct NewVault<'a> {
     pub seen: &'a [Uuid],
 }
 
-/// The user's vault that this secret opens. Only who shows the secret of a deleted
-/// one is told so.
+/// The user's vault that this secret opens. That one was deleted is said only if the
+/// mark proves that a holder of this secret did it, because a device then deletes its
+/// key: the database alone cannot bring that about.
 pub async fn unlock(
     pool: &PgPool,
     issuer: &str,
@@ -101,7 +105,7 @@ pub async fn unlock(
     let vault: Option<Vault> = sqlx::query_as(
         "select id, key_version, stored_bytes, limit_bytes,
            used_on < (now() at time zone 'utc')::date or deletion_asked_on is not null as first_use,
-           deleted_at is not null as deleted
+           deleted_at is not null as deleted, deletion_mark
          from vaults where issuer = $1 and subject = $2 and access_verifier = $3",
     )
     .bind(issuer)
@@ -111,6 +115,10 @@ pub async fn unlock(
     .await?;
     let vault = vault.ok_or(ErrorKind::Locked)?;
     if vault.deleted {
+        let mark = vault.deletion_mark.unwrap_or_default();
+        if !bool::from(secret.deletion_mark(vault.id).ct_eq(&mark)) {
+            return Err(ErrorKind::Locked.into());
+        }
         return Err(Error {
             vault: Some(vault.id),
             ..ErrorKind::VaultDeleted.into()
@@ -288,15 +296,16 @@ fn unused() -> String {
 }
 
 /// Deletes a vault: from here on it is gone for everybody, and its keys at once.
-/// `remove_deleted` then removes what it held.
-pub async fn delete_vault(pool: &PgPool, vault: Uuid, only_unused: bool) -> Result<()> {
+/// `remove_deleted` then removes what it held. Without the mark of a holder of its key
+/// only an unused one is deleted.
+pub async fn delete_vault(pool: &PgPool, vault: Uuid, mark: Option<[u8; 32]>) -> Result<()> {
     let mut writer = Writer::begin(pool, vault).await?;
     let deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update vaults set deleted_at = now() where id = $1 and (not $2 or {})",
+        "update vaults set deleted_at = now(), deletion_mark = $2 where id = $1 and ($2 is not null or {})",
         unused()
     )))
     .bind(vault)
-    .bind(only_unused)
+    .bind(mark)
     .execute(&mut *writer.tx)
     .await?;
     if deleted.rows_affected() == 0 {
@@ -357,7 +366,8 @@ pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
             sleep(2 * LOCK_PAUSE).await;
         }
     }
-    // Its own row stays, to tell the devices that had its key.
+    // Its own row goes with the hourly upkeep, or stays to tell the devices that had
+    // its key.
     sqlx::query(
         "delete from chats where vault_id = $1
            and exists (select from vaults where id = $1 and deleted_at is not null)",
@@ -368,7 +378,7 @@ pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Finishes deletions that broke off, and forgets the vaults deleted long ago.
+/// Finishes deletions that broke off, and forgets the vaults of whose deletion no device is told, or not any more.
 pub(super) async fn purge_deleted(pool: &PgPool) -> Result<()> {
     let vaults: Vec<Uuid> = sqlx::query_scalar(
         "select id from vaults where deleted_at is not null
@@ -387,7 +397,8 @@ pub(super) async fn purge_deleted(pool: &PgPool) -> Result<()> {
         let _ = remove_deleted(pool, vault).await;
     }
     sqlx::query(
-        "delete from vaults where deleted_at < now() - make_interval(days => $1)
+        "delete from vaults where deleted_at is not null
+           and (deletion_mark is null or deleted_at < now() - make_interval(days => $1))
            and not exists (select from chats where vault_id = vaults.id)",
     )
     .bind(DELETED_DAYS)
@@ -405,7 +416,7 @@ pub(super) async fn purge_vaults(pool: &PgPool) -> Result<()> {
     .await?;
     for vault in unused {
         // One that is busy is left for the next time.
-        let _ = delete_vault(pool, vault, true).await;
+        let _ = delete_vault(pool, vault, None).await;
     }
     // Where a full-size vault is gone, the oldest smaller one takes its place.
     let growing: Vec<Uuid> = sqlx::query_scalar(
@@ -728,17 +739,22 @@ mod tests {
         let left = ids("id from vaults where deleted_at is null").await;
         assert!(left.len() == 4 && kept.iter().all(|id| left.contains(id)));
 
-        // What a deleted one held is gone, and its row 90 days later.
-        assert_eq!(ids("vault_id from chats").await.len(), 2);
-        for (age, rows) in [(89, 6), (91, 4)] {
-            sqlx::query("update vaults set deleted_at = now() - make_interval(days => $2) where id = any($1)")
-                .bind(&gone[..])
-                .bind(age)
-                .execute(&pool)
-                .await
-                .unwrap();
+        assert!(!gone.iter().any(|id| left.contains(id)));
+
+        // Of one that its owner deleted, the row stays for 90 days.
+        delete_vault(&pool, kept[3], Some([1; 32])).await.unwrap();
+        for (age, rows) in [(89, 4), (91, 3)] {
+            sqlx::query(
+                "update vaults set deleted_at = now() - make_interval(days => $2) where id = $1",
+            )
+            .bind(kept[3])
+            .bind(age)
+            .execute(&pool)
+            .await
+            .unwrap();
             purge(&pool).await.unwrap();
             assert_eq!(ids("id from vaults").await.len(), rows);
+            assert_eq!(ids("vault_id from chats").await, [kept[2]]);
         }
     }
 
@@ -903,7 +919,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        delete_vault(&pool, made[2], false).await.unwrap();
+        delete_vault(&pool, made[2], Some([1; 32])).await.unwrap();
         purge_vaults(&pool).await.unwrap();
         let large: Vec<Uuid> = sqlx::query_scalar(
             "select id from vaults where limit_bytes = $1 and deleted_at is null order by created_at, id",

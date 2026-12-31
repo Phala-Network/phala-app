@@ -332,9 +332,12 @@ function ios(app) {
     openPage: (url) => simctl("openurl", udid, url),
     /** Safari has its share button in the page's menu, or beside it. */
     async sharePage() {
-      const button = await this.see(/^(Share|More)$/);
-      await this.press(button.label);
-      if (button.label === "More") await this.press("Share");
+      await this.see(/^(Share|More)$/, 60);
+      // The page is still loading, which can take the first touch.
+      await sleep(5000);
+      const { label } = await this.see(/^(Share|More)$/);
+      await this.press(label);
+      if (label === "More") await reach(/^Share\b/, [0.5, 0.65, 0.8], { from: 0.3, step: 22 });
     },
     /** What the share extension left for the app, and how much of it has `text`. */
     sharedSealed(text) {

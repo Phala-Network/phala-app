@@ -25,17 +25,17 @@ workflows. Nothing was tested on a real phone yet.
 | Keyboard: the message and Send stay in sight | yes | upright yes, on its side open | no |
 | Sample chat, reply, list, menu, bin and undo, back by the system's gesture | yes | yes | no |
 | Sign-in and sign-out in the sample app | yes | yes | no |
-| Draft and sign-in survive a restart, sealed; gone after a new install | yes | restart yes, install open | no |
+| Draft and sign-in survive a restart, sealed; gone after a new install | yes | yes | no |
 | Sealed samples and the encrypted channel, against the mock service | yes | yes | no |
 | A reply goes on after the app was away or was killed | yes | yes | no |
 | Export by the share sheet | yes | yes | no |
-| Share text, links and files into Phala | yes, handed over readable by the system | open | no |
+| Share text, links and files into Phala | yes, handed over readable by the system | file yes, sealed; link open | no |
 | Picture from the photo library, photo from the camera | yes | picture yes, no camera in a simulator | no |
 | PDF and Office files | yes | yes | no |
 | Dictation: recording and its permission, with sample text | yes | yes | no |
 | Writing down speech on the phone itself | not offered | needs iOS 26 and a real iPhone | no |
 | Reading a reply aloud | not offered: no engine is proven to stay on the phone | yes, and on a Mac | no |
-| App lock, and nothing in the app switcher | yes | locks yes; the switcher and turning it off open | no |
+| App lock, and nothing in the app switcher | yes | yes; turning it off again open | no |
 | Notification that opens its chat, by the app itself | yes | yes | no |
 | Copying the recovery code; that the clipboard history leaves it out is not shown | yes | yes | no |
 

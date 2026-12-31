@@ -26,6 +26,15 @@ async function toList() {
   phone.back();
   await see("Search chats");
 }
+/** Presses a setting once it is above the bar at the end of the sheet. */
+async function pressSetting(label) {
+  const { height } = phone.nodes()[0];
+  await until(async () => {
+    const setting = find(label);
+    return setting && setting.y < height * 0.8 || void await phone.scroll();
+  }, `no setting ${label}`);
+  await press(label);
+}
 const failures = [];
 /** One failure does not hide the others: the app starts again for the next test. */
 async function test(name, work) {
@@ -59,6 +68,36 @@ await test("starts with a new chat, light and dark", async () => {
   phone.dark(true);
   await shot("new-chat-dark");
   phone.dark(false);
+});
+
+// Before any test types.
+await test("landscape", async () => {
+  await toList();
+  await press("Why the orders query is slow");
+  try {
+    phone.landscape(true);
+    await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
+    await see("Message");
+    await shot("landscape");
+    if (platform === "ios") {
+      // On its side AXe touches other places, so the field gets its touch upright.
+      phone.landscape(false);
+      await sleep(2000);
+      await press("Message");
+      phone.landscape(true);
+      await sleep(2000);
+    } else await press("Message");
+    const top = await until(() => phone.keyboardTop(), "no keyboard");
+    // Text typed by a test counts as a hardware keyboard on iPhone, which hides this one.
+    for (const draft of platform === "ios" ? ["empty"] : ["empty", "filled"]) {
+      if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
+      const send = await see("Send");
+      await shot(`landscape-keyboard-${draft}`);
+      assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
+    }
+  } finally {
+    phone.landscape(false);
+  }
 });
 
 await test("the keyboard leaves the message in sight, and a reply arrives", async () => {
@@ -294,35 +333,6 @@ await test("large text", async () => {
 });
 phone.largeText(false);
 
-await test("landscape", async () => {
-  // A chat with no draft: other tests leave one in the new chat.
-  await toList();
-  await press("Why the orders query is slow");
-  try {
-    phone.landscape(true);
-    await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
-    await see("Message");
-    await shot("landscape");
-    if (platform === "ios") {
-      // On its side AXe touches other places, so the field gets its touch upright.
-      phone.landscape(false);
-      await sleep(2000);
-      await press("Message");
-      phone.landscape(true);
-      await sleep(2000);
-    } else await press("Message");
-    const top = await until(() => phone.keyboardTop(), "no keyboard");
-    for (const draft of ["empty", "filled"]) {
-      if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
-      const send = await see("Send");
-      await shot(`landscape-keyboard-${draft}`);
-      assert.ok(send.y >= 0 && send.y + send.height <= top, JSON.stringify({ draft, send, top }));
-    }
-  } finally {
-    phone.landscape(false);
-  }
-});
-
 await test("the app locks, and shows nothing of the chats until it is opened", async () => {
   phone.setUpLock();
   await toList();
@@ -331,9 +341,8 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await press(/^Account: /);
   await press("Settings");
   await see("Custom instructions");
-  await phone.scroll();
+  await pressSetting("Off");
   await shot("settings-lock");
-  await press("Off");
   await press("After 1 min away");
   await sleep(3000);
   await phone.authenticate();
@@ -357,12 +366,7 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await press(/^Account: /);
   await press("Settings");
   await see("Custom instructions");
-  const { height } = phone.nodes()[0];
-  await until(async () => {
-    const setting = find("After 1 min away");
-    return setting && setting.y < height * 0.8 || void await phone.scroll();
-  }, "no app lock setting");
-  await press("After 1 min away");
+  await pressSetting("After 1 min away");
   await press("Off");
   await until(() => !find("After 1 min away"), "the lock stays on");
 });

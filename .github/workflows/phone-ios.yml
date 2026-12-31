@@ -118,8 +118,6 @@ jobs:
           # Its Mac keyboard would keep the software keyboard away.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl bootstatus "$device" -b
-          # Typed text looks like a hardware keyboard, which would hide the software one too.
-          xcrun simctl spawn "$device" defaults write com.apple.Preferences AutomaticMinimizationEnabled -bool false
       - name: Use Chat
         if: ${{ !cancelled() }}
         run: node phone/drive.mjs ios "$(echo "$RUNNER_TEMP"/chat/*.app)" "$SHOTS"

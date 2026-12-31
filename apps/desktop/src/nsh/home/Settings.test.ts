@@ -64,6 +64,44 @@ test("a dialog of the settings shows in their window once, and goes with it", as
   await app.waitFor("text:Listener and client access");
 }, 90_000);
 
+test("an editor in one window keeps what is written when another opens in the other window", async () => {
+  const app = await start("macos");
+  await app.keyboard.press("mod+1");
+  await app.press("label:Local API settings");
+  await app.clear("label:Port");
+  await app.type("label:Port", "4999");
+  await app.keyboard.press("mod+,");
+  await inSettings(app);
+  await app.press("label:Notifications");
+  await app.waitFor("text:Local API problems");
+  expect(app.value("label:Port")).toBe("4999");
+  await app.press("role:button[Done]");
+  // The same one opens once: two would overwrite each other.
+  await app.press("text:Connections");
+  await app.press("label:Local API");
+  await app.waitUntil(() => app.window("main").state()?.focused === true);
+  expect(app.count("label:Port")).toBe(1);
+  expect(app.value("label:Port")).toBe("4999");
+}, 90_000);
+
+test("an editor in the settings keeps no page and no editor of the main window waiting", async () => {
+  const app = await start("macos");
+  await app.keyboard.press("mod+,");
+  await inSettings(app);
+  await app.press("text:Connections");
+  await app.press("label:Local API");
+  await app.clear("label:Port");
+  await app.type("label:Port", "4999");
+  await app.keyboard.press("mod+1");
+  await app.waitFor("text:Recent usage");
+  await app.press("label:Privacy verification");
+  await app.keyboard.press("mod+3");
+  expect(app.shows("text:Recent usage")).toBe(true);
+  await app.press("role:button[Done]");
+  await app.waitUntil(() => !app.shows("text:Recent usage"));
+  expect(app.value("label:Port")).toBe("4999");
+}, 90_000);
+
 test("on Windows they are a page of the only window", async () => {
   const app = await start("windows");
   await app.keyboard.press("mod+,");

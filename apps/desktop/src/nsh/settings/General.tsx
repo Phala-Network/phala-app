@@ -1,6 +1,7 @@
 import { cleanup, effect, signal, View } from "nsh";
 import type { JSX } from "nsh";
 import { api, appearance, backendConnected, capabilities, report, resettingSettings, saveAppearance, setPanel } from "../session";
+import { placeHere } from "../settings-window";
 import { agentsView } from "../pages/agents";
 import type { Appearance, LaunchPreference, LaunchPreferences } from "../../shared/contracts";
 import { icons, Segmented, Select, type IconSource } from "../ui";
@@ -10,6 +11,7 @@ import { language, languageOptions } from "../language";
 
 /** Launch at login, background service and protect on launch. */
 export function General(props: { bare?: boolean }): JSX.Element {
+  const place = placeHere();
   const preferences = signal<LaunchPreferences | undefined>(undefined);
   const saving = operation();
   effect(() => {
@@ -52,7 +54,7 @@ export function General(props: { bare?: boolean }): JSX.Element {
       <LanguageRow />
       <AppearanceRow />
       <If when={capabilities.notifications}>
-        <Link title={t("common.notifications")} onPress={() => setPanel("notifications")} />
+        <Link title={t("common.notifications")} onPress={() => setPanel("notifications", place)} />
       </If>
     </List>
     <Notice text={saving.error() && t("general.failed", { error: saving.error() ?? "" })} />

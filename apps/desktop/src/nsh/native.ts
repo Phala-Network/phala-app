@@ -22,8 +22,8 @@ function eventStream(onProgress: (event: DownloadEvent) => void): UiTransport["s
   async function next() {
     running = true;
     try {
-      // The app root is an invisible host. Only the workspace window owns focus.
-      const background = Window.get("main")?.state()?.focused === false;
+      // The app root is an invisible host. Only the workspace window and that of the settings own focus.
+      const background = Window.get("main")?.state()?.focused === false && !Window.get(SETTINGS_WINDOW)?.state()?.focused;
       const messages: (Message | { event: "pap://download"; payload: DownloadEvent })[] = JSON.parse(await PapHost.drainEvents(background));
       for (const message of messages) {
         if (message.event === "pap://download") onProgress(message.payload);

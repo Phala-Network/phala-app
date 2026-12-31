@@ -1,7 +1,7 @@
 import { View } from "nsh";
 import type { JSX } from "nsh";
-import { capabilities, isWeb, navigate, page, panelPlace, section, setPanel, settingsApart, signOut, state, status, type Destination, type Page } from "./session";
-import type { Place } from "./settings-window";
+import { capabilities, editorOf, isWeb, navigate, page, section, setPanel, settingsApart, signOut, state, status, type Destination, type Page } from "./session";
+import { type Place, placeHere } from "./settings-window";
 import { Button, providerMark, SheetContent, SheetFrame } from "./ui";
 import { serviceHost } from "../shared/lib/format";
 import { activeProfile, profileIsAvailable } from "../shared/lib/protection";
@@ -23,8 +23,8 @@ const SETTINGS_DIALOGS = [
   { id: "privacy", title: "common.privacy" },
 ] as const;
 
-function activeDialog() {
-  const id = section() === "profile-setup" ? "profiles" : section();
+function activeDialog(place: Place = "main") {
+  const id = editorOf(section(place));
   if (id === "web-ui" && !capabilities.webUi) return;
   if (id === "notifications" && !capabilities.notifications) return;
   return SETTINGS_DIALOGS.find((entry) => entry.id === id);
@@ -49,7 +49,7 @@ export function createMenuNavigation() {
     const dialog = activeDialog();
     const profiles = target === "profiles" || target === "profile-setup";
     if (dialog || pageSheetOpen) pending = profiles && dialog?.id === "profiles" ? undefined : target;
-    else if (profiles) setPanel(target, "main");
+    else if (profiles) setPanel(target);
     else navigate(target);
   }
   function resume() {
@@ -78,11 +78,12 @@ export function FileNotices(): JSX.Element {
 }
 
 export function Connections(props: { bare?: boolean }): JSX.Element {
+  const place = placeHere();
   return <List bare={props.bare}>
-    <Link title={t("common.profiles")} mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles")} />
-    <Link title={t("common.localApi")} description={t("settings.localApiAbout")} onPress={() => setPanel("local-api")} />
+    <Link title={t("common.profiles")} mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles", place)} />
+    <Link title={t("common.localApi")} description={t("settings.localApiAbout")} onPress={() => setPanel("local-api", place)} />
     <If when={capabilities.webUi}>
-      <Link title={t("common.webUi")} description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui")} />
+      <Link title={t("common.webUi")} description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui", place)} />
     </If>
     <If when={isWeb}>
       <Row title={t("settings.browser")} description={t("settings.browserAbout")}><Button label={t("settings.signOut")} onPress={signOut} /></Row>
@@ -106,9 +107,10 @@ export function Settings(): JSX.Element {
   </View>;
 }
 
-export function WorkspaceDialog(props: { place?: Place }): JSX.Element {
-  const close = () => setPanel("");
-  return <If when={panelPlace() === (props.place ?? "main") ? activeDialog() : undefined}>
+export function WorkspaceDialog(): JSX.Element {
+  const place = placeHere();
+  const close = () => setPanel("", place);
+  return <If when={activeDialog(place)}>
     {(dialog) => <If when={dialog().id === "profiles"} else={
       <SheetFrame open title={t(dialog().title)} onClose={close}>
         <If when={dialog().id === "local-api"}><LocalApi onClose={close} /></If>

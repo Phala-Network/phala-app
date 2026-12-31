@@ -5,7 +5,7 @@ import { currentWindow, Window } from "nsh/desktop";
 import { t } from "../i18n";
 import { mainWindow } from "../main-window";
 import { PageContent } from "../pages/PageContent";
-import { api, panelPlace, report, setPanel, settingsPane } from "../session";
+import { api, report, setPanel, settingsPane } from "../session";
 import { Connections, FileNotices, WorkspaceDialog } from "../Settings";
 import { type Place, placeInUse, SETTINGS_WINDOW } from "../settings-window";
 import { General } from "../settings/General";
@@ -87,7 +87,7 @@ function SettingsWindow(props: SettingsProps) {
   effect(() => win.set({ title: PANES.find(({ name }) => name === settingsPane.value())?.title() }));
   cleanup(() => untracked(() => {
     placeInUse.set("main");
-    if (panelPlace() === "settings") setPanel("");
+    setPanel("", "settings");
     // The app is in the menu bar alone again if the settings were all that showed.
     const main = Window.get("main")?.state();
     if (!main || (!main.visible && !main.minimized)) void api.closeWindow?.().catch(report);
@@ -95,7 +95,7 @@ function SettingsWindow(props: SettingsProps) {
   return (
     <View class="flex-1 bg-background">
       <SettingsPanes {...props} inset={24} centered />
-      <WorkspaceDialog place="settings" />
+      <WorkspaceDialog />
       <Notifications noField />
     </View>
   );

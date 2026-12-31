@@ -5,7 +5,7 @@ import idleIcon from "../../assets/tray/unprotected.svg";
 import protectedLinuxIcon from "../../assets/tray/protected-linux.png";
 import idleLinuxIcon from "../../assets/tray/unprotected-linux.png";
 import { AuthoredError } from "../shared/lib/error-message";
-import { api, applyState, capabilities, navigate, notify, pages, panelPlace, protectionPending, section, settingsApart, settingsPane, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
+import { api, applyState, capabilities, notify, pages, protectionPending, settingsApart, settingsPane, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
 import { ask } from "./confirm";
 import type { Chat } from "./shell";
 import { agentsView, setConnection } from "./pages/agents";
@@ -54,9 +54,8 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
   }
 
   function show(target: Destination | Page) {
-    // An editor that is open there stays, and what was asked for waits for it.
-    if (settingsApart() && (target === "settings" || (section() && panelPlace() === "settings"))) navigate("settings");
-    else focus();
+    // The settings bring their own window forward.
+    if (target !== "settings" || !settingsApart()) focus();
     request(target);
   }
   const openAtLogin = signal<boolean | undefined>(undefined);

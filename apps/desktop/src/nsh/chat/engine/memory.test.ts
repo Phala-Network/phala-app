@@ -91,6 +91,15 @@ test("a list edited since an older one keeps what came to it meanwhile, and what
   expect(memories()).toEqual(["new", "c", "d"]);
 });
 
+test("two lists open at once lose nothing of each other, not even when both change the same memory", async () => {
+  const { engine, memories } = await device(memoryStorage(), () => "");
+  const seen = [memory("tea"), memory("cats")];
+  engine.setMemory({ memories: seen });
+  engine.setMemory({ memories: [memory("green tea"), memory("cats"), memory("first")] }, seen);
+  engine.setMemory({ memories: [memory("black tea"), memory("cats"), memory("second")] }, seen);
+  expect([...memories()].sort()).toEqual(["black tea", "cats", "first", "green tea", "second"]);
+});
+
 test("a memory that could not be saved goes with the next one", async () => {
   const storage = memoryStorage();
   let broken = false;

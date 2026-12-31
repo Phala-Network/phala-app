@@ -408,6 +408,19 @@ test("a reply flows in, is followed evenly, and is there at once when it is open
   await context.close();
 });
 
+test("long code at the end of a reply stays whole in front of the reader, and is folded when the chat is opened again", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, `Code\n\`\`\`\n${Array.from({ length: 60 }, (_, n) => `line ${n + 1}`).join("\n")}\n\`\`\`\nThat is all.`);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const all = page.getByRole("button", { name: "Show all 60 lines" });
+  // The text is still on its way to the screen when the reply ends.
+  await page.waitForTimeout(1000);
+  await expect(page.getByText("That is all.").last()).toBeVisible();
+  await expect(all).toHaveCount(0);
+  await page.reload();
+  await expect(all).toBeVisible();
+});
+
 for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {
   test(`${key} leaves a reply that is followed${focused ? "" : ", after a click into the text"}`, async ({ browser }) => {
     const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });

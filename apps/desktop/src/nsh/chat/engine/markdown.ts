@@ -1,7 +1,7 @@
 import type { Source } from "./types";
 
-/** What opens or closes a block of code, wherever it stands. */
-const FENCE = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*(`{3,}|~{3,})/;
+/** What opens or closes a block of code, wherever it stands. A line with more backticks after the marks is a sentence that begins with code. */
+const FENCE = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*(`{3,}(?!.*`)|~{3,})/;
 
 /** Changes each line that is not code. */
 function outsideCode(markdown: string, change: (line: string) => string): string {

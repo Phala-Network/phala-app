@@ -79,5 +79,6 @@ test("code whose end is yet to come is told from the text before it", () => {
   expect(openCode("One\n\n```ts x\na\n\nb")).toEqual({ before: "One\n\n", fence: "```", language: "ts", code: "a\n\nb" });
   expect(openCode("````md\n```ts\n```\n")).toEqual({ before: "", fence: "````", language: "md", code: "```ts\n```\n" });
   expect(openCode("```")).toEqual({ before: "", fence: "```", language: "", code: "" });
-  for (const text of ["", "One\n", "```\na\n```", "- one\n  ```ts\n  a", "> ```\n> a"]) expect(openCode(text)).toBe(undefined);
+  expect(openCode("~~~ a `b`\nc")).toEqual({ before: "", fence: "~~~", language: "a", code: "c" });
+  for (const text of ["", "One\n", "```npm install```\n\nThen", "````a``` b\n", "```\na\n```", "- one\n  ```ts\n  a", "> ```\n> a"]) expect(openCode(text)).toBe(undefined);
 });

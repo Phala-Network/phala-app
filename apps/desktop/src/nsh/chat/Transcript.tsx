@@ -176,8 +176,7 @@ export function Transcript(props: {
   /** Replies seen while they were written. */
   const written = new Set<string>();
   const foldsOf = ({ id, status }: AssistantMessage) => {
-    if (status === "streaming") written.add(id);
-    return written.has(id) ? undefined : {
+    return status === "streaming" || written.has(id) ? undefined : {
       moving,
       isOpen: (code: string) => openCode().has(`${id} ${code}`),
       found: (code: string) => {
@@ -291,6 +290,8 @@ export function Transcript(props: {
         >
           {(message) => {
             const role = computed(() => message().role);
+            // Its code may come to the screen only after its end.
+            effect(() => { if ((message() as AssistantMessage).status === "streaming") written.add(message().id); });
             return (
               <View class="w-full max-w-3xl self-center px-4"
                 style={{ minHeight: props.messages.at(-1)?.id === message().id && room() || undefined }}>

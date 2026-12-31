@@ -689,24 +689,14 @@ async function paidBy(page, user, workspace) {
 }
 const closeSheet = (page) => page.keyboard.press("Escape");
 
-test("RedPill: switching what pays takes two clicks and counts from the next message, while a running reply finishes", async ({ page }) => {
-  const user = newUser("team");
+/** Signs in with RedPill's plan. The app asks what RedPill's page does not. */
+async function withPlan(page, user) {
   await signIn(page, user);
-  // The app asks what RedPill's page does not.
   await page.getByRole("button", { name: "Studio · Plan" }).click();
   await firstChats(page);
-  await send(page, "Who pays?");
-  await expect(page.getByText("You said: 2 subscription")).toBeVisible();
-  await expect(reply(page, "Encrypted")).toBeVisible();
-
-  // Leaving the provider's page changes nothing.
-  await paidBy(page, user, "Studio");
-  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
-  await page.getByRole("button", { name: "Add another…" }).click();
-  await expect(page.getByLabel("User", { exact: true })).toBeVisible();
-  await page.goto("/");
-  await expect(encrypted(page)).toBeVisible();
-
+}
+/** Adds the balance, which pays from then on. */
+async function addBalance(page, user) {
   await paidBy(page, user, "Studio");
   await expect(page.getByRole("radio")).toHaveCount(1);
   await page.getByRole("button", { name: "Add another…" }).click();
@@ -714,28 +704,61 @@ test("RedPill: switching what pays takes two clicks and counts from the next mes
   await expect(page.getByRole("button", { name: "Studio · Plan" })).toHaveCount(0);
   await page.getByRole("button", { name: "Default · Balance" }).click();
   await expect(encrypted(page)).toBeVisible();
+}
 
-  const ended = [];
-  page.on("request", (request) => { if (request.method() === "DELETE") ended.push(request.url()); });
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
-  await useModel(page, "Slow");
-  await send(page, "Take your time");
-  await expect(page.getByText(/n1 /)).toBeVisible();
+/** Two clicks from the account's menu. */
+async function switchToPlan(page, user) {
   await paidBy(page, user, "Default");
   await expect(page.getByRole("radio", { name: "Default, Balance $12.40" })).toBeChecked();
   await page.getByRole("radio", { name: /^Studio, / }).click();
   await expect(page.getByRole("radio", { name: /^Studio, / })).toBeChecked();
   await closeSheet(page);
-  await expect(reply(page, "Encrypted")).toHaveCount(2, { timeout: 40_000 });
-  await expect(page.getByText(/n59 n60/).first()).toBeVisible();
-  await useModel(page, "Echo");
-  await send(page, "Who pays?");
-  await expect(page.getByText("You said: 2 subscription")).toHaveCount(2);
-  expect(ended).toEqual([]);
+}
 
-  // Both keys end with the sign-out, also the one that was removed before.
+test("RedPill: switching what pays takes two clicks and counts from the next message", async ({ page }) => {
+  const user = newUser("team");
+  await withPlan(page, user);
+  await addBalance(page, user);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 1 credits")).toBeVisible();
+  await switchToPlan(page, user);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 2 subscription")).toBeVisible();
+});
+
+test("RedPill: a reply that runs while what pays is switched finishes, and no key ends", async ({ page }) => {
+  const user = newUser("team");
+  await withPlan(page, user);
+  await addBalance(page, user);
+  const ended = [];
+  page.on("request", (request) => { if (request.method() === "DELETE") ended.push(request.url()); });
+  await useModel(page, "Slow");
+  await send(page, "Take your time");
+  await expect(page.getByText(/n1 /)).toBeVisible();
+  await switchToPlan(page, user);
+  await expect(page.getByText(/n59 n60/)).toHaveCount(0);
+  await expect(reply(page, "Encrypted")).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByText(/n59 n60/).first()).toBeVisible();
+  expect(ended).toEqual([]);
+});
+
+test("RedPill: leaving the provider's page changes nothing, and signing out also ends the key that was removed", async ({ page }) => {
+  const user = newUser("team");
+  await withPlan(page, user);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 2 subscription")).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
+
   await paidBy(page, user, "Studio");
-  await page.getByRole("button", { name: "Remove: Default, Balance" }).click();
+  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await expect(page.getByLabel("User", { exact: true })).toBeVisible();
+  await page.goto("/");
+  await expect(encrypted(page)).toBeVisible();
+
+  await addBalance(page, user);
+  await paidBy(page, user, "Default");
+  await page.getByRole("button", { name: "Remove: Studio, Plan" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("radio")).toHaveCount(1);
   await closeSheet(page);

@@ -20,8 +20,7 @@ const FOLLOW = 40;
 const BAR = platform.os !== "ios" && platform.os !== "android";
 /** The room above and below the messages, `py-3`. */
 const PADDING = 12;
-/** A question taller than this rests with only its last lines in view, so that its reply has room: the measures of assistant-ui (MIT). */
-const TALL = 160;
+/** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
 const TALL_SHOWN = 96;
 
 /** The message at the top of each conversation the reader left before its end, and how far into it. Kept while the app runs. */
@@ -60,18 +59,24 @@ export function Transcript(props: {
   const place = places.get(conversationId);
   const offset = signal(0);
   const contentHeight = signal(0);
-  const atEnd = () => offset() + height() >= contentHeight() - FOLLOW;
+  const atEnd = () => offset() + height() >= contentHeight() - unused() - FOLLOW;
   const following = signal(false);
   const height = signal(0);
-  /** The heights of the questions laid out so far. */
+  /** The heights of the messages laid out so far, without the room kept below the last one. */
   const heights = signal<Readonly<Record<string, number>>>({});
   /** The question that rests at the top while it and its reply are the last messages. */
   const resting = signal<string | undefined>(undefined);
+  /** A question over half the page rests with only its last lines in view, so that its reply has room. */
+  const tall = (question: number) => question > height() / 2;
   /** How much of it is in view, above its reply. */
-  const shown = () => {
+  const shown = computed(() => {
     const question = heights()[resting() ?? ""] ?? 0;
-    return question > TALL ? TALL_SHOWN : question;
-  };
+    return tall(question) ? TALL_SHOWN : question;
+  });
+  /** The least height of the last reply, so that its question can rest at the top. */
+  const room = computed(() => resting() && props.messages.at(-1)?.parentId === resting() ? Math.max(0, height() - shown() - PADDING) : 0);
+  /** How much of that is empty: nothing to go to. */
+  const unused = () => Math.max(0, room() - (heights()[props.messages.at(-1)?.id ?? ""] ?? 0));
   let last: string | undefined;
   effect(() => {
     const reply = props.messages.at(-1);
@@ -93,7 +98,7 @@ export function Transcript(props: {
     const first = !heights()[id];
     heights.update((all) => ({ ...all, [id]: size }));
     // It was out of view until now, so the way there did not count with its size.
-    if (first && id === resting() && size > TALL) rest();
+    if (first && id === resting() && tall(size)) rest();
   };
   // Who had scrolled away from the end finds the same lines again.
   const keepPlace = async () => {
@@ -233,8 +238,8 @@ export function Transcript(props: {
             const role = computed(() => message().role);
             return (
               <View class="w-full max-w-3xl self-center px-4"
-                style={{ minHeight: resting() && message().parentId === resting() && props.messages.at(-1)?.id === message().id ? Math.max(0, height() - shown() - PADDING) : undefined }}
-                onLayout={({ bounds }) => { if (role() === "user") measure(message().id, bounds.size.height); }}>
+                style={{ minHeight: props.messages.at(-1)?.id === message().id && room() || undefined }}>
+                <View onLayout={({ bounds }) => measure(message().id, bounds.size.height)}>
                 <If when={!message().erased} else={<DeletedMessage message={message()} version={version(message())} actions={props.actions} />}>
                   <If when={role() === "user"} else={
                     <Reply
@@ -268,6 +273,7 @@ export function Transcript(props: {
                       open={unfolded.has(compaction().id)} onToggle={() => unfolded.toggle(compaction().id)} />
                   )}
                 </If>
+                </View>
               </View>
             );
           }}

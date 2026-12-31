@@ -285,6 +285,13 @@ export function createChatStore(options: ChatStoreOptions) {
     /** Whether the models are being read. */
     listing: () => listings() > 0,
     settings: () => state().settings,
+    /** Whether `settings` are the stored ones. Until then nothing may be written over them. */
+    settingsState: (): "loading" | "ready" | "failed" | "unreadable" => {
+      const { state: read, settingsUnreadable, behind } = state().history;
+      if (read !== "ready") return read;
+      // The service may have newer ones, and is about to tell.
+      return behind ? "loading" : settingsUnreadable ? "unreadable" : "ready";
+    },
     history: () => state().history,
     chooseModel(id: string) {
       batch(() => {

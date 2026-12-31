@@ -26,11 +26,13 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
   let field: InputRef | undefined;
   const rows = createRows(() => memories().map(({ id }) => id).reverse());
 
+  /** What is stored was not read yet. */
+  const unknown = () => store.settingsState() !== "ready";
   const isFull = () => memories().length >= MAX_MEMORIES;
   const isKnown = (text: string, id?: string) => memories().some((memory) => memory.id !== id && memory.text === text);
   const add = () => {
     const text = inOneLine(added());
-    if (!text || isFull() || isKnown(text)) return;
+    if (!text || unknown() || isFull() || isKnown(text)) return;
     change([...memories(), made(text)]);
     added.set("");
   };
@@ -78,13 +80,13 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
         <View class="gap-2">
           <View class="flex-row items-end gap-2">
             <View class="min-w-0 flex-1">
-              <Field ref={(node) => { field = node; }} label={t("memory.add")} placeholder={t("memory.example")} value={added()} maxLength={MAX_MEMORY} disabled={isFull()} onChange={added.set} onSubmit={add} />
+              <Field ref={(node) => { field = node; }} label={t("memory.add")} placeholder={t("memory.example")} value={added()} maxLength={MAX_MEMORY} disabled={unknown() || isFull()} onChange={added.set} onSubmit={add} />
             </View>
-            <Button size="md" label={t("common.add")} disabled={!inOneLine(added()) || isFull() || isKnown(inOneLine(added()))} onPress={add} />
+            <Button size="md" label={t("common.add")} disabled={unknown() || !inOneLine(added()) || isFull() || isKnown(inOneLine(added()))} onPress={add} />
           </View>
           <If when={isFull()} else={<Twice shown={isKnown(inOneLine(added()))} />}><Muted text={t("memory.full", { count: MAX_MEMORIES })} /></If>
         </View>
-        <If when={memories().length} else={<Muted text={t("memory.none")} />}>
+        <If when={memories().length} else={<Muted text={t(unknown() ? "settings.loading" : "memory.none")} />}>
           <View role="group" accessibilityLabel={t("memory.list")}>
             <Each of={[...memories()].reverse()} key={({ id }) => id}>
               {(memory) => (

@@ -91,6 +91,19 @@ function Group(props: { title: string; bare?: boolean; children?: JSX.Element })
   return <If when={props.bare} else={<Section title={props.title}>{props.children}</Section>}><View>{props.children}</View></If>;
 }
 
+/** Why the settings cannot be changed yet. */
+function SettingsState(props: { store: ChatStore }) {
+  const state = () => props.store.settingsState();
+  return (
+    <If when={state() !== "ready"}>
+      <View role="status" class="items-start gap-2">
+        <Muted text={t(state() === "loading" ? "settings.loading" : state() === "failed" ? "settings.failed" : "settings.unreadable")} />
+        <If when={state() === "failed"}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void props.store.engine.load()} /></If>
+      </View>
+    </If>
+  );
+}
+
 export function ChatSettings(props: ChatSettingsProps) {
   const { store } = props;
   const shows = (pane: ChatPane) => !props.pane || props.pane === pane;
@@ -114,6 +127,7 @@ export function ChatSettings(props: ChatSettingsProps) {
       instructions.set(stored);
     });
   });
+  const unknown = () => store.settingsState() !== "ready";
   const memories = () => store.settings().memories?.length ?? 0;
   const days = () => store.settings().autoDeleteDays;
   /** Another version of the app may offer other times. */
@@ -177,15 +191,16 @@ export function ChatSettings(props: ChatSettingsProps) {
           <View class="gap-2">
             <Muted text={t("settings.instructionsAbout")} />
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
-              onChange={instructions.set} onBlur={keepInstructions} />
+              disabled={unknown()} onChange={instructions.set} onBlur={keepInstructions} />
+            <SettingsState store={store} />
           </View>
         </Section>
         <Section title={t("memory.title")}>
           <SettingRow title={t("memory.use")} description={t("memory.about")}>
-            <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
+            <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} disabled={unknown()} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
           </SettingRow>
-          <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
-            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} {...opens("memory")} />
+          <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : unknown() ? undefined : t("memory.none")} last>
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} disabled={unknown()} {...opens("memory")} />
           </SettingRow>
         </Section>
         <Section title={t("settings.messages")}>
@@ -238,7 +253,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && t("auto.next", next()!))}>
-            <Select compact label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
+            <Select compact disabled={unknown()} label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
           <If when={store.links.offer()}>

@@ -993,20 +993,21 @@ async function sharedChat(about: Partial<Conversation> | "no chat" = {}) {
     return { engine, own, chat };
   };
   const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext)));
-  const settings = () => decode<ChatSettings>(fromUtf8(fromBase64(records.get(VAULT)!.ciphertext)));
+  const settingsData = () => fromUtf8(fromBase64(records.get(VAULT)!.ciphertext));
+  const settings = () => decode<ChatSettings>(settingsData());
   /** As another device does. */
   const forgetElsewhere = (memory: string) => settingsElsewhere({
     memories: settings().memories?.filter(({ id }) => id !== memory), forgotten: { ...settings().forgotten, [memory]: Date.now() },
   });
-  const settingsElsewhere = async (change: Partial<ChatSettings>) => {
+  const settingsElsewhere = async (change: Partial<ChatSettings>, data?: string) => {
     const revision = records.get(VAULT)?.revision ?? 0;
-    await elsewhere.write({ chat: VAULT, id: VAULT, revision: revision + 1, data: encode({ instructions: "", ...revision && settings(), ...change }) });
+    await elsewhere.write({ chat: VAULT, id: VAULT, revision: revision + 1, data: data ?? encode({ instructions: "", ...revision && settings(), ...change }) });
   };
   /** Another device uses the chat. */
   const elsewhereChange = async (change: Partial<Conversation>) => {
     await elsewhere.write({ chat: id(10), id: id(10), revision: records.get(id(10))!.revision + 1, data: encode({ ...stored(), ...change }) });
   };
-  return { open, stored, copy, elsewhereChange, settings, settingsElsewhere, forgetElsewhere };
+  return { open, stored, copy, elsewhereChange, settings, settingsData, settingsElsewhere, forgetElsewhere };
 }
 
 test("of two names from two tabs the newer one holds, whichever tab reaches the service first", async () => {
@@ -1253,5 +1254,30 @@ test("the settings of an account without a chat are shown before the service is 
   expect(await copy.keysOf("noted/")).toHaveLength(1);
   const next = await open({ up: false });
   expect([next.engine.state().settings.instructions, next.engine.state().history.state]).toEqual(["Be brief.", "ready"]);
+  next.engine.dispose();
+});
+
+test("instructions are not written before the stored ones were read, nor over those of a newer version", async () => {
+  const { open, copy, settings, settingsData, settingsElsewhere } = await sharedChat("no chat");
+  await settingsElsewhere({ instructions: "The old ones." });
+  const { engine, own } = await open({ up: false });
+  expect(engine.state().history.state).toBe("failed");
+  engine.setInstructions("");
+  own.up = true;
+  await engine.load();
+  await engine.saved();
+  expect([engine.state().settings.instructions, settings().instructions, await copy.keysOf("noted/")]).toEqual(["The old ones.", "The old ones.", []]);
+  engine.dispose();
+
+  const newer = JSON.stringify({ version: 99, value: { other: 1 } });
+  await settingsElsewhere({}, newer);
+  // This device still has the old ones, and hears of the new ones.
+  const next = await open();
+  for (let tries = 0; tries < 100 && !next.engine.state().history.settingsUnreadable; tries++) await pause();
+  expect(next.engine.state().history).toEqual({ state: "ready", settingsUnreadable: true, unreadable: 0 });
+  next.engine.setInstructions("Mine.");
+  await next.engine.saved();
+  await pause();
+  expect(settingsData()).toBe(newer);
   next.engine.dispose();
 });

@@ -54,9 +54,9 @@ export function Field(props: FieldProps) {
 }
 
 /** Several lines of text. The label is for screen readers: the page shows its own. */
-export function TextArea(props: Pick<FieldProps, "label" | "value" | "onChange" | "placeholder" | "maxLength" | "autoFocus"> & { tall?: boolean; onBlur?: () => void }) {
+export function TextArea(props: Pick<FieldProps, "label" | "value" | "onChange" | "placeholder" | "maxLength" | "autoFocus" | "disabled"> & { tall?: boolean; onBlur?: () => void }) {
   return (
-    <Input multiline autoFocus={props.autoFocus} accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} maxLength={props.maxLength} onChange={({ value }) => props.onChange(value)} onBlur={() => props.onBlur?.()}
+    <Input multiline autoFocus={props.autoFocus} disabled={props.disabled} classList={{ "opacity-50": Boolean(props.disabled) }} accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} maxLength={props.maxLength} onChange={({ value }) => props.onChange(value)} onBlur={() => props.onBlur?.()}
       class={`${props.tall ? "h-64" : "h-28"} rounded-(--radius-group) border border-input bg-field px-3 py-2 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`} />
   );
 }

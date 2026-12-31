@@ -363,6 +363,8 @@ export interface ChatState {
     state: "loading" | "ready" | "failed";
     /** Saved chats that this version cannot read. They are left as they are. */
     unreadable: number;
+    /** So are the settings, and what is shown of them is not what is stored. */
+    settingsUnreadable?: boolean;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
     behind?: boolean;
     /** The last change could not be saved. */

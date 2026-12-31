@@ -102,11 +102,11 @@ export function createChatEngine(options: EngineOptions) {
     const stops = await options.device.keys().catch(() => []);
     for (const key of stops) if (key.startsWith(stopKey)) void cancel(key.slice(stopKey.length));
     try {
-      const { conversations, projects, unfinished, settings, unreadable, behind } = await records.load();
+      const { conversations, projects, unfinished, settings, settingsUnreadable, unreadable, behind } = await records.load();
       // A chat started meanwhile stays.
       const known = new Set(state().conversations.map(({ id }) => id));
       publish({
-        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable, behind: (behind && Boolean(storage.changes)) || undefined },
+        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable, settingsUnreadable, behind: (behind && Boolean(storage.changes)) || undefined },
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       renewDates();
@@ -152,12 +152,12 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
   const take = async (changes: readonly HeadChange[]) => {
-    const { added, projects, gone, settings } = await records.take(changes);
+    const { added, projects, gone, settings, settingsUnreadable } = await records.take(changes);
     const isListed = ({ id }: { id: string }) => Boolean(find(id));
     const goneHere = state().conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
     if (goneHere.length) drop(goneHere);
     publish({
-      ...state(), settings: settings ?? state().settings,
+      ...state(), settings: settings ?? state().settings, history: settings || settingsUnreadable ? { ...state().history, settingsUnreadable } : state().history,
       conversations: [...state().conversations, ...added.filter((conversation) => !isListed(conversation))],
       projects: [...state().projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
     });
@@ -523,6 +523,8 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     setInstructions(instructions: string) {
+      // Nobody saw the ones that this would replace.
+      if (state().history.state !== "ready" || state().history.settingsUnreadable) return;
       const change = { instructions: instructions.trim() };
       publish({ ...state(), settings: { ...state().settings, ...change } });
       records.saveSettings(change);

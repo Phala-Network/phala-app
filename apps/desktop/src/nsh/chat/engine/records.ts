@@ -33,6 +33,8 @@ interface News {
   /** Chats and projects that were deleted. */
   gone: string[];
   settings?: ChatSettings;
+  /** There are other settings, which this version cannot read. */
+  settingsUnreadable?: boolean;
 }
 
 /** How often to read a chat again that other devices write in at the same time. */
@@ -488,6 +490,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
           }
         } catch {
           // What this version cannot read stays as it is here.
+          if (chat === account) news.settingsUnreadable = true;
         }
       }
       // With what was changed here while the rest was read.
@@ -501,6 +504,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const unfinished: string[] = [];
       const found: Project[] = [];
       let unreadable = 0;
+      let settingsUnreadable: boolean | undefined;
       const here = await storage.heads(true);
       // One that does not open may need what the service has: after a change of the account key every chat does.
       // Without a chat there may still be settings that wait here.
@@ -536,10 +540,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
           conversations.push(listed(record, ours?.head ?? head));
           if (head.unfinished) unfinished.push(record.chat);
         } catch {
-          if (!record.binnedUntil) unreadable += 1;
+          if (record.chat === account) settingsUnreadable = true;
+          else if (!record.binnedUntil) unreadable += 1;
         }
       }
-      return { conversations, projects: found, unfinished, settings: settingsNew(), unreadable, behind };
+      return { conversations, projects: found, unfinished, settings: settingsNew(), settingsUnreadable, unreadable, behind };
     },
 
     /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. `here`: as this device has them. */

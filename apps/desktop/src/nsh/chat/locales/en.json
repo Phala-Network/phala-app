@@ -66,7 +66,7 @@
   "signOut.onlyHere": "What only this device has of these chats will be lost.",
   "signOut.deletions.one": "1 deletion has not reached your account yet. That chat comes back unless you connect to the internet first.",
   "signOut.deletions.other": "%{count} deletions have not reached your account yet. Those chats come back unless you connect to the internet first.",
-  "signOut.maybeLinks": "Your shared links could not be checked. Any you made stay active until they expire. To turn them off, open Settings, then Shared links, on a device where your chats are open.",
+  "signOut.maybeLinks": "Your shared links could not be checked. Anyone who has one that is still active can open it until it expires. To turn them off, open Settings, then Shared links, on a device where your chats are open.",
   "signOut.others": "Copies of other accounts’ chats are deleted here too. They load again when you sign in to those accounts.",
   "signOut.way.code": "You need your recovery code or a passkey to open your chats again.",
   "signOut.way.passkey": "You have no recovery code. Only your passkey opens your chats again.",

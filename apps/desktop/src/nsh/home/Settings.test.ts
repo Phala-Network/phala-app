@@ -64,6 +64,25 @@ test("a dialog of the settings shows in their window once, and goes with it", as
   await app.waitFor("text:Listener and client access");
 }, 90_000);
 
+test("the question before signing out shows in the window that asked, once, and goes with it", async () => {
+  const app = await start("macos");
+  // With an active link there is something to tick, which the system's alert cannot hold.
+  await app.press("text:Kyoto in four days");
+  await app.press("role:button[Share…]");
+  await app.press("role:button[Create link]");
+  await app.waitFor("text:The link is ready.");
+  await app.keyboard.press("Escape");
+  await app.keyboard.press("mod+,");
+  await inSettings(app);
+  await app.press("text:Account");
+  await app.press("role:button[Sign out]");
+  await app.waitFor("text:Sign out?");
+  expect(app.count("text:Sign out?")).toBe(1);
+  await app.window("settings").pressClose();
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(app.shows("text:Sign out?")).toBe(false);
+}, 90_000);
+
 test("an editor in one window keeps what is written when another opens in the other window", async () => {
   const app = await start("macos");
   await app.keyboard.press("mod+1");

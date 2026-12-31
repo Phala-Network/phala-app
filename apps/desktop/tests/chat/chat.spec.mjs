@@ -196,20 +196,30 @@ test("back and forward go between the chats, and the address names a chat by its
   await expect(page.getByText("You said:")).toHaveCount(0);
 });
 
-test("a new chat asked for while the chats load stays, and not the one that the address names", async ({ page }) => {
-  await setUp(page, newUser());
-  await startChat(page, "First");
-  const quicken = await standIn(page, "**/ohttp-gateway", async (route) => {
+test("a new chat asked for while the chats load stays, and not the one that the address names", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const first = await startChat(page, "First");
+  // It has nothing of the chats yet. One that has would show them at once.
+  const other = await newDevice(browser);
+  await other.goto(first);
+  await other.getByRole("button", { name: "Continue with RedPill" }).click();
+  await agree(other, user);
+  const quicken = await standIn(other, "**/ohttp-gateway", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     await route.continue();
   });
-  await page.reload();
-  await expect(page.getByRole("status", { name: "Loading your chats" })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "New chat" }).click();
+  await unlock(other, code, false);
+  const loading = other.getByRole("status", { name: "Loading your chats" });
+  const notNow = other.getByRole("button", { name: "Not now" });
+  await expect(loading.or(notNow)).toBeVisible({ timeout: 20_000 });
+  if (await notNow.isVisible()) await notNow.click();
+  await expect(loading).toBeVisible({ timeout: 20_000 });
+  await other.getByRole("button", { name: "New chat" }).click();
   quicken();
-  await expect(chatRow(page, "A title from the model")).toBeVisible();
-  await expect(page).toHaveURL("/");
-  await expect(page.getByText("You said: First")).toHaveCount(0);
+  await expect(chatRow(other, "A title from the model")).toBeVisible();
+  await expect(other).toHaveURL("/");
+  await expect(other.getByText("You said: First")).toHaveCount(0);
 });
 
 test("back to a chat that is gone gives a new one, and forward still goes on", async ({ page }) => {

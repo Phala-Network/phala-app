@@ -463,7 +463,7 @@
   "webSearch.running": "Searching for “%{query}”",
   "webSearch.done": "Searched for “%{query}” · Sources: %{count}",
   "webSearch.unfinished": "The search for “%{query}” did not finish.",
-  "webSearch.unreachable": "The search for “%{query}” got no answer.",
+  "webSearch.unreachable": "The search for “%{query}” failed.",
   "webSearch.limit": "Your searches for today are used up. Nothing was sent.",
   "webSearch.empty": "Nothing was left to search for once personal details were taken out. Nothing was sent.",
   "webSearch.sent": "What was sent",

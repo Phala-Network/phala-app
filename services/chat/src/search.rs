@@ -108,18 +108,22 @@ impl Search {
                 "numResults": RESULTS,
                 "contents": { "text": { "maxCharacters": TEXT_LENGTH } },
             }));
+        let mut status = None;
         let answer = async {
-            let response = request.send().await.ok()?;
-            let status = response.status();
-            if status != StatusCode::OK {
-                tracing::warn!(status = status.as_u16(), "the search provider refused");
-                return None;
+            let response = request.send().await.map_err(|_| "connection")?;
+            status = Some(response.status().as_u16());
+            if response.status() != StatusCode::OK {
+                return Err("refused");
             }
-            let answer = read(response, ANSWER_LIMIT).await.ok()?;
-            serde_json::from_slice::<Answer>(&answer).ok()
+            let answer = read(response, ANSWER_LIMIT).await.map_err(|_| "answer")?;
+            serde_json::from_slice::<Answer>(&answer).map_err(|_| "answer")
         };
-        let answer = timeout(TIME, answer).await.ok().flatten();
-        let found = answer.ok_or(SearchError::Unreachable)?.results.into_iter();
+        let answer = timeout(TIME, answer).await.unwrap_or(Err("timeout"));
+        let found = answer.map_err(|kind| {
+            tracing::warn!(kind, status, "a search failed");
+            SearchError::Unreachable
+        })?;
+        let found = found.results.into_iter();
         Ok(found
             .filter(|found| is_web_address(&found.url))
             .take(RESULTS)
@@ -508,7 +512,54 @@ fn is_date(word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use tokio::net::TcpListener;
+
     use super::*;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_search_leaves_one_line_with_its_kind_alone() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addresses = [&silent, &closed].map(|at| at.local_addr().unwrap());
+        drop(closed);
+        for (address, kind) in addresses.into_iter().zip(["timeout", "connection"]) {
+            let log = Log::default();
+            let writer = log.clone();
+            let _guard = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_ansi(false)
+                    .without_time()
+                    .with_writer(move || writer.clone())
+                    .finish(),
+            );
+            let config = SearchConfig {
+                address: format!("http://{address}/search").parse().unwrap(),
+                key: "PLANTED".to_owned().into(),
+                per_day: 1,
+            };
+            let asked = Search::new(config, Client::new()).ask("PLANTED").await;
+            assert!(matches!(asked, Err(SearchError::Unreachable)));
+            let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+            let expected = format!(" WARN chat_service::search: a search failed kind=\"{kind}\"\n");
+            assert_eq!(log, expected);
+        }
+    }
 
     #[test]
     fn what_looks_private_does_not_leave() {

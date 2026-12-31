@@ -47,7 +47,7 @@ So nothing limits a person as such, and need not: made-up secrets are as many as
 
 Four rules stand behind the table:
 
-1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others.
+1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others. The one exception is Postgres's own: transactions that tell the instances of a change commit one after another.
 2. Every byte is counted from its arrival until it is released: up to 64 KiB of a request or an answer as part of its connection, more in a budget. Not counted are the copies made while an answer is written out, at most one for each connection to the database.
 3. What is not expected is refused.
 4. A limit counts for what the request itself proves, never for what the database says of it. Only the 20 starts a minute and the searches of a day are counted in the database, which can refuse service anyway (§7).

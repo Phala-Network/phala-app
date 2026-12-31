@@ -79,7 +79,7 @@ test("two devices change the list at the same time, and neither change is lost",
   await first.engine.saved();
   second.engine.setMemory({ memories: [memory("a"), memory("b"), memory("d")] });
   await second.engine.saved();
-  expect(second.memories()).toEqual(["b", "c", "d"]);
+  expect(second.memories()).toEqual(["b", "d", "c"]);
 });
 
 test("a list edited since an older one keeps what came to it meanwhile, and what is gone stays gone", async () => {
@@ -89,6 +89,23 @@ test("a list edited since an older one keeps what came to it meanwhile, and what
   engine.setMemory({ memories: [memory("b"), memory("c"), memory("d")] });
   engine.setMemory({ memories: [memory("a"), memory("new"), memory("c")] }, seen);
   expect(memories()).toEqual(["new", "c", "d"]);
+});
+
+test("a memory that could not be saved goes with the next one", async () => {
+  const storage = memoryStorage();
+  let broken = false;
+  const { engine } = await device({ ...storage, write: async (record) => { if (broken) throw new Error("No connection."); await storage.write(record); } }, () => "");
+  engine.setMemory({ memories: [memory("a")] });
+  await engine.saved();
+  broken = true;
+  engine.setMemory({ memories: [memory("a"), memory("b")] });
+  await engine.saved();
+  broken = false;
+  engine.setMemory({ memories: [memory("a"), memory("b"), memory("c")] });
+  // Taken back before the one with it is written.
+  engine.setMemory({ memories: [memory("a"), memory("b")] });
+  await engine.saved();
+  expect((await device(storage, () => "")).memories()).toEqual(["a", "b"]);
 });
 
 test("reads only the lines it asked for", () => {

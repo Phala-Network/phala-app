@@ -9,7 +9,6 @@ import { cutTitle } from "./reply";
 import { createRuns, type RunsOptions } from "./runs";
 import { createState, type NewChat } from "./state";
 import { BIN, type ChatStorage, type HeadChange } from "./storage";
-import { mergeProject } from "./stored";
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
   ChatError, type Attachment, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
@@ -307,16 +306,13 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     /** Makes a project, or changes `seen`, as it was when the user began: what changed since stays changed. Rejects when it could not be stored. */
-    async saveProject(draft: ProjectDraft, seen?: Project): Promise<Project> {
-      const current = seen && state().projects.find(({ id }) => id === seen.id);
-      if (seen && !current) throw new ChatError("notFound", "The project was deleted.");
-      const trimmed = { ...draft, name: draft.name.trim(), instructions: draft.instructions.trim() };
-      const { name, instructions, files } = current ? mergeProject<ProjectDraft>(seen, current, trimmed) : trimmed;
+    async saveProject({ files, ...draft }: ProjectDraft, seen?: Project): Promise<Project> {
+      if (seen && !state().projects.some(({ id }) => id === seen.id)) throw new ChatError("notFound", "The project was deleted.");
       const added = new Map(files.flatMap((file) => file.text === undefined ? [] : [[file.id, file.text] as const]));
       const saved = await records.saveProject({
-        id: newId(), createdAt: now(), ...current, name, instructions,
+        id: newId(), createdAt: now(), ...seen, name: draft.name.trim(), instructions: draft.instructions.trim(),
         files: files.map(({ text: _, ...file }) => file),
-      }, added);
+      }, added, seen);
       publish({ ...state(), projects: [...state().projects.filter(({ id }) => id !== saved.id), saved] });
       return saved;
     },

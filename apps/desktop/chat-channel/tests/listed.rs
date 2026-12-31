@@ -18,7 +18,8 @@ async fn only_a_service_whose_release_is_on_the_signed_list_gets_a_request() {
     assert_ne!(other, service.release);
     let gateway = ("gateway-stable.json", STABLE);
     let host = Host::new().await;
-    let cases: [(&[(&str, &[u8])], bool); 4] = [
+    type Entries<'a> = &'a [(&'a str, &'a [u8])];
+    let cases: [(Entries, bool); 4] = [
         (&[gateway, ("chat-1.json", running)], true),
         (&[gateway, ("chat-2.json", other.as_bytes())], false),
         (&[gateway], false),

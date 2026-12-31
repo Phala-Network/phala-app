@@ -1,6 +1,7 @@
 import { signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { type AlertDialogAction, Dialog } from "nsh/base";
+import type { AlertDialogAction } from "nsh/base";
 import { Button } from "./Button";
+import { Dialog } from "./Dialog";
 
 interface Question {
   title: string;
@@ -27,10 +28,9 @@ export function Choices(): JSX.Element {
         // As it opens rather than in `onOpen`: a quick Return would find nothing.
         const focus = (node: ViewRef) => queueMicrotask(() => node.focus());
         return (
-          // No fade: a question asked again at once would show beside the last one leaving.
-          <Dialog open role="alertdialog" animation="none" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
+          <Dialog open role="alertdialog" accessibilityLabel={asked().title} accessibilityDescription={asked().description}
             onOpenChange={({ open }) => { if (!open) asked().answer(); }}
-            class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-popover p-5 shadow-md" backdropClass="bg-neutral-950/40">
+            class="m-auto w-[94%] max-w-sm gap-4 rounded-(--radius-dialog) border border-border bg-popover p-5 shadow-md">
             <View class="gap-2">
               <Text role="header" class="text-base font-medium text-foreground">{asked().title}</Text>
               <Text class="text-sm leading-5 text-muted-foreground">{asked().description}</Text>

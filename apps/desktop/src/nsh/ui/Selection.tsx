@@ -4,6 +4,7 @@ import { CONTROL, CONTROL_TEXT } from "./Field";
 import { BrandMark } from "./Marks";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
+import { popup } from "./motion";
 
 interface Option<T extends string> {
   value: T;
@@ -63,7 +64,7 @@ export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-
 /** The list of a select, which looks as a `Menu` does: a popup at its field, or a sheet from the bottom on phones. */
 export const PICKER_LIST = {
   offset: 4,
-  popupClass: "rounded-(--radius-popup) border border-border bg-popover pb-[env(safe-area-inset-bottom)] shadow-lg",
+  ...popup("rounded-(--radius-popup) border border-border bg-popover pb-[env(safe-area-inset-bottom)] shadow-lg"),
   backdropClass: "bg-neutral-950/40",
   searchClass: `${CONTROL} ${CONTROL_TEXT} border-b border-border px-3 text-popover-foreground placeholder:text-muted-foreground`,
   listClass: "p-1",

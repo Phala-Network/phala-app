@@ -1,7 +1,7 @@
 import { cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, Popover } from "nsh/base";
 import { currency, formatCompact } from "../../shared/lib/intl";
-import { CONTROL_TEXT, Icon, IconButton, icons, isPhone, ModelMark, Segmented, SheetFrame } from "../ui";
+import { CONTROL_TEXT, Icon, IconButton, icons, isPhone, ModelMark, popup, Segmented, SheetFrame } from "../ui";
 import { t } from "./i18n";
 import { type ListedModel, listModels, modelName } from "./models";
 import type { ChatStore } from "./store";
@@ -55,7 +55,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
       anchor={props.box} placement="top" align="end" offset={6} margin={8}
       onPosition={({ available }) => room.set(available.height)}
       popupStyle={{ maxHeight: room() }}
-      popupClass="max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg"
+      {...popup("max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg")}
       trigger={button()}
     >
       {list(windowSize().width >= WIDE)}

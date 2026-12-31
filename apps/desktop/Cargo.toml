@@ -4,6 +4,7 @@ members = [
     "agent-bridge",
     "apple-speech",
     "chat-channel",
+    "chat-colors",
     "chat-recorder",
     "chat-records",
     "cli",

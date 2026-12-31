@@ -6,7 +6,7 @@ import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons, isLow, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { copyItem } from "../clipboard";
-import { coloredAs } from "../code-language";
+import { colorCode } from "../code-colors";
 import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
@@ -169,10 +169,20 @@ function Body(props: PreviewProps) {
       }>
         <Scroll focusable role="group" accessibilityLabel={nameOf(props.item)} class="min-h-0 flex-1" contentClass="px-4 py-4">
           <If when={source()} else={<Markdown text={props.item.source} streaming={false} saveFile={props.saveFile} />}>
-            <TextView selectable document={{ blocks: [{ type: "codeBlock", code: props.item.source, language: props.item.source.length > COLORED ? undefined : coloredAs(LANGUAGE[props.item.kind] || undefined, props.item.source) }] }} codeBlockActions={[]} />
+            <Source item={props.item} />
           </If>
         </Scroll>
       </If>
+    </View>
+  );
+}
+
+function Source(props: { item: PreviewItem }) {
+  const block = colorCode(() => props.item.source, () => props.item.source.length > COLORED ? undefined : LANGUAGE[props.item.kind]);
+  return (
+    // As for the code of a reply: a change of a View tells NSH to draw.
+    <View testID={block.colored() ? "source-colored" : "source"}>
+      <TextView selectable document={block.document()} codeBlockActions={[]} />
     </View>
   );
 }

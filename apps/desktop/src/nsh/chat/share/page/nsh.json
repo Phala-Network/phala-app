@@ -15,6 +15,6 @@
   },
   "capabilities": {
     "clipboard": true,
-    "host": ["page.address", "page.open"]
+    "host": ["asset.url", "page.address", "page.open"]
   }
 }

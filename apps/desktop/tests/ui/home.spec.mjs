@@ -479,6 +479,15 @@ test("the keyboard passes the sidebar to a page of Protection", async ({ page })
   await expect(page.getByRole("switch", { name: "Claude Code connection" })).toBeFocused();
 });
 
+test("a page of Protection opens without its states being read out", async ({ page }) => {
+  await open(page);
+  await place(page).click({ force: true });
+  await button(page, "Agents").click();
+  const agents = page.getByRole("region", { name: "Agents" });
+  await expect(agents.getByText("Connected", { exact: true })).toHaveCount(2);
+  await expect(agents.getByRole("status")).toHaveCount(0);
+});
+
 test("the button of the sidebar keeps the focus on its way to the page and back", async ({ page }) => {
   await open(page);
   const toggle = button(page, "Show or hide the sidebar");

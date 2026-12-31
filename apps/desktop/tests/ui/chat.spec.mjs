@@ -257,6 +257,15 @@ test("the keyboard passes the sidebar in one step, and a chat in the list with i
   await expect(chat).toBeFocused();
 });
 
+test("a screen reader hears that a file was added", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Milk") });
+  await expect(page.locator(".nsh-live")).toContainText("notes.txt was added.");
+});
+
 test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

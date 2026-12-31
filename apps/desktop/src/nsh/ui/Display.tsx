@@ -22,7 +22,7 @@ const TONE_DOT: Record<Tone, string> = {
 /** A dot and a short state, such as "Connected" or "Protected". */
 export function StateLabel(props: { tone: Tone; text: string }): JSX.Element {
   return (
-    <View class="min-h-5 max-w-full flex-row items-center gap-1 self-start rounded-(--radius-tag) bg-accent px-2" role="status" accessibilityLabel={props.text}>
+    <View class="min-h-5 max-w-full flex-row items-center gap-1 self-start rounded-(--radius-tag) bg-accent px-2">
       <View class={`size-1.5 rounded-full ${TONE_DOT[props.tone]}`} />
       <Text class="shrink text-xs font-medium text-muted-foreground">{props.text}</Text>
     </View>

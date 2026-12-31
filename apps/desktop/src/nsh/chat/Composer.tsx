@@ -88,7 +88,10 @@ async function addAttachments(store: ChatStore, choose: (limit: number) => Promi
           else notify(result, "neutral");
           return;
         }
-        if (isOpen) added.add(result.id);
+        if (isOpen) {
+          added.add(result.id);
+          announce(t("attach.added", { name: result.name }));
+        }
         // It takes the place of its own mark.
         store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
       }).catch(() => {});
@@ -295,7 +298,6 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
                 if (!files.length && !uris.length) {
                   if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
                   void addAttachments(store, async () => [sourceOf(new File([pasted], pastedName(), { type: "text/plain" }))]);
-                  announce(t("paste.added"));
                 } else if (!props.editing) void receive(store, { files, uris });
               }}
             />

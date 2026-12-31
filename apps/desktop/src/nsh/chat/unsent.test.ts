@@ -24,6 +24,9 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
     ...conversation, messages: conversation.messages.map((message, index, { length }) => index === length - 1 && message.role === "assistant"
       ? { ...message, status, run: { ...message.run, state: run }, ...more } : message),
   }));
+  /** Whether the queue was known each time the engine was woken. */
+  const woken: boolean[] = [];
+  let waits = () => false;
   const engine = {
     state,
     send(draft: { text: string; id?: string }, model: string) {
@@ -35,12 +38,14 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
       return true;
     },
     stop: () => reply("stopped", "over"),
+    reconnect: () => { woken.push(waits()); },
   };
   const start = async (opened?: Promise<ChatStorage>) => {
     const unsent = createUnsent({
       engine, state, open: online, storage: memoryStorage(), loaded: Promise.resolve(), signal: new AbortController().signal,
       device: opened ?? Promise.resolve(sealedStorage(plainStorage(values), secret)),
     });
+    waits = () => unsent.waiting("chat");
     await settle();
     const write = (text: string) => unsent.writeDraft((draft) => ({ ...draft, text }));
     return {
@@ -49,7 +54,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
       waiting: () => unsent.queue().map(({ text }) => text),
     };
   };
-  return { start, values, secret, state, sent, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
+  return { start, values, secret, state, sent, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
 }
 
 test("each queued message goes when the reply before it is whole and the service is done with it", async () => {
@@ -122,6 +127,8 @@ test("the queue survives closing the app, unreadable on the device, and waits wh
   const running = await device(closed);
   const again = await running.start();
   expect([again.waiting(), again.hold()]).toEqual([["private words", "last"], undefined]);
+  // It may have left the reply, as nobody was looking.
+  expect(running.woken).toEqual([true]);
   running.end();
   await settle();
   expect(running.sent).toEqual(["private words (m)"]);

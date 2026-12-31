@@ -13,6 +13,8 @@ export interface RunsOptions {
   device: KeyValues;
   /** Called when a reply ends and the user did not stop it. `whole`: nothing of it is missing. */
   onReply?: (id: string, whole: boolean) => void;
+  /** Whether something on this device waits for the reply of a chat, though nobody looks. */
+  awaited?: (id: string) => boolean;
   /**
    * Runs the callback later to apply the text that arrived meanwhile, so a fast
    * stream renders once per frame. Without it every event applies at once.
@@ -23,6 +25,8 @@ export interface RunsOptions {
   proof: Proof;
   /** Where the device notes a run to stop. */
   stopKey: string;
+  /** Whether nobody looks. */
+  resting: () => boolean;
   now: () => number;
   answered: <T>(task: Promise<T>) => Promise<T>;
   retryDelay: (attempts: number) => number;
@@ -46,6 +50,8 @@ interface Follower {
   /** Events in the order they arrived, not applied yet. */
   pending: RunEvent[];
   scheduled: boolean;
+  /** Its question may be remembered once the reply is whole. */
+  begun: boolean;
   /** Ends the pause before the next attempt. */
   wake: () => void;
 }
@@ -62,7 +68,7 @@ export interface Start {
 }
 
 export function createRuns(options: RunsOptions) {
-  const { transport, records, stopKey, now, answered, retryDelay, filesFor, remember, goOn, makeRoom } = options;
+  const { transport, records, stopKey, resting, now, answered, retryDelay, filesFor, remember, goOn, makeRoom } = options;
   const { lifetime, state, publish, find, change, updateReply, replyOf, open } = options.chats;
   const { fail, prove } = options.proof;
   const { save } = records;
@@ -75,6 +81,14 @@ export function createRuns(options: RunsOptions) {
     if (state().reconnecting.includes(replyId) === value) return;
     publish({ ...state(), reconnecting: value ? [...state().reconnecting, replyId] : state().reconnecting.filter((id) => id !== replyId) });
   };
+
+  /**
+   * Whether to leave a run alone until somebody looks again: the service writes
+   * the reply without anybody following. It does not store that of a temporary
+   * chat, and after a compaction or for the memory this device asks further.
+   */
+  const isLeft = ({ conversationId, replyId, begun }: Follower) => resting() && !find(conversationId)?.temporary
+    && !replyOf(conversationId, replyId)?.compaction && !(begun && state().settings.remember) && !options.awaited?.(conversationId);
 
   /** Applies what has arrived. */
   const flush = (run: Follower) => {
@@ -180,7 +194,7 @@ export function createRuns(options: RunsOptions) {
     const progress = replyOf(id, replyId)?.run;
     if (progress?.state !== "open" || followers.has(replyId)) return;
     const run: Follower = {
-      abort: new AbortController(), conversationId: id, replyId, cursor: progress.cursor, pending: [], scheduled: false, wake: () => {},
+      abort: new AbortController(), conversationId: id, replyId, cursor: progress.cursor, pending: [], scheduled: false, begun: Boolean(begin && !begin.turn.resume), wake: () => {},
     };
     followers.set(replyId, run);
     const { signal } = run.abort;
@@ -188,7 +202,7 @@ export function createRuns(options: RunsOptions) {
       const stored = await answered(recall(id, replyId));
       if (signal.aborted) return;
       settle(run, (reply) => ended(reply, stored, end));
-      if (begin && !begin.turn.resume && end.state === "done") void remember(id, replyId);
+      if (run.begun && end.state === "done") void remember(id, replyId);
     };
     /** Set until the service has confirmed the start. */
     let unconfirmed = begin;
@@ -199,7 +213,7 @@ export function createRuns(options: RunsOptions) {
     let attempts = 0;
     let wait = 0;
     while (!signal.aborted) {
-      if (!open()) {
+      if (!open() || (!unconfirmed && isLeft(run))) {
         await pause(run);
         continue;
       }
@@ -245,9 +259,11 @@ export function createRuns(options: RunsOptions) {
           unconfirmed = undefined;
           attempts = 0;
           setReconnecting(replyId, false);
-          if (item === "alive") continue;
-          if (item.event.type === "end") return await finish(item.event);
-          receive(run, item);
+          if (item !== "alive") {
+            if (item.event.type === "end") return await finish(item.event);
+            receive(run, item);
+          }
+          if (isLeft(run)) break;
         }
       } catch (thrown) {
         if (signal.aborted) return;
@@ -281,6 +297,7 @@ export function createRuns(options: RunsOptions) {
         signal.removeEventListener("abort", abandon);
         abandon();
       }
+      if (!unconfirmed && isLeft(run)) continue;
       setReconnecting(replyId, true);
       if (open()) await pause(run, Math.max(wait, retryDelay(attempts++)));
       wait = 0;

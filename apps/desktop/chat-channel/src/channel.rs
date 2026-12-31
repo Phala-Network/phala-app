@@ -47,7 +47,7 @@ const SUITE: SymmetricSuite = SymmetricSuite::new(Kdf::HkdfSha256, Aead::Aes256G
 /// The 300-second window of the service plus one second for rounding.
 const CLOCK_BEHIND: i64 = 301_000;
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
-/// The service breaks every silence after 15 seconds, so a longer one is a dead connection.
+/// The service writes every 100 ms, an older one breaks every silence after 15 seconds: a longer one is a dead connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(40);
 const MAX_KEYS: usize = 64 * 1024;
 const MAX_REPORT: usize = 8 * 1024 * 1024;
@@ -301,6 +301,8 @@ impl Channel {
 pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
+    /// How much content is still to come, if the answer says so. Zeros follow it.
+    content: Option<usize>,
     /// Already read, and not handed out yet.
     buffered: Option<Vec<u8>>,
     message: AsyncMessage<Opened>,
@@ -317,7 +319,7 @@ impl Reply {
             .status()
             .ok_or(ChannelError::InvalidResponse)?
             .code();
-        let headers = head
+        let headers: Vec<(String, String)> = head
             .fields()
             .iter()
             .map(|field| {
@@ -325,9 +327,14 @@ impl Reply {
                 (text(field.name()).to_ascii_lowercase(), text(field.value()))
             })
             .collect();
+        let content = headers.iter().find(|(name, _)| name == "content-size");
+        let content = content
+            .map(|(_, size)| size.parse().map_err(|_| ChannelError::InvalidResponse))
+            .transpose()?;
         Ok(Self {
             status,
             headers,
+            content,
             buffered: None,
             message,
             opened,
@@ -352,16 +359,23 @@ impl Reply {
             return Ok(None);
         }
         let mut piece = vec![0; 16 * 1024];
-        let read = self
-            .message
-            .body()
-            .map_err(|error| reason(&error))?
-            .read(&mut piece)
-            .await
-            .map_err(|error| reason(&error))?;
-        if read > 0 {
-            piece.truncate(read);
-            return Ok(Some(piece));
+        loop {
+            let read = self
+                .message
+                .body()
+                .map_err(|error| reason(&error))?
+                .read(&mut piece)
+                .await
+                .map_err(|error| reason(&error))?;
+            if read == 0 {
+                break;
+            }
+            let wanted = self.content.map_or(read, |left| left.min(read));
+            self.content = self.content.map(|left| left - wanted);
+            if wanted > 0 {
+                piece.truncate(wanted);
+                return Ok(Some(piece));
+            }
         }
         self.message
             .trailer()
@@ -375,6 +389,9 @@ impl Reply {
             .map_err(|error| reason(&error))?
             > 0
         {}
+        if self.content.is_some_and(|left| left > 0) {
+            return Err(ChannelError::InvalidResponse);
+        }
         self.ended = true;
         Ok(None)
     }
@@ -471,7 +488,22 @@ fn encode(
     message
         .write_bhttp(Mode::KnownLength, &mut *plain)
         .map_err(|_| ChannelError::UnsupportedRequest("it could not be encoded"))?;
+    // RFC 9292 §3.8. The seal hides everything but the length.
+    let length = padded(plain.len());
+    plain.resize(length, 0);
     Ok(plain)
+}
+
+/// The size that a message of this length gets: 4 to 64 KiB, and above that
+/// Padmé's, with 32 between each power of two and the next
+/// (<https://petsymposium.org/popets/2019/popets-2019-0056.php>).
+fn padded(length: usize) -> usize {
+    if length <= 64 * 1024 {
+        return length.max(4 * 1024).next_power_of_two();
+    }
+    let exponent = length.ilog2();
+    let kept = exponent.ilog2() + 1;
+    length.next_multiple_of(1 << (exponent - kept))
 }
 
 /// The first listed key of the one suite this channel speaks.
@@ -609,5 +641,21 @@ pub fn on_network<T: Send + 'static>(
             Box::pin(async move { task.await.map_err(|_| ChannelError::Network) })
         }
         None => Box::pin(async { Err(ChannelError::Network) }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sizes_are_those_the_service_uses() {
+        #[derive(serde::Deserialize)]
+        struct Size {
+            length: usize,
+            padded: usize,
+        }
+        let sizes = include_str!("../../../../services/chat/fixtures/sizes.json");
+        for size in serde_json::from_str::<Vec<Size>>(sizes).unwrap() {
+            assert_eq!(super::padded(size.length), size.padded, "{}", size.length);
+        }
     }
 }

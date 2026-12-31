@@ -556,7 +556,8 @@ async fn a_commit_whose_answer_is_lost_costs_no_text(pool: PgPool) {
     losses.store(1, SeqCst);
     until("a save is lost", || losses.load(SeqCst) == 0).await;
     let mut events = device.follow(run, 0).await;
-    while !events.event().await.unwrap().to_string().contains("word99") {}
+    // The last word may be read after the end, as events come every 100 ms.
+    while !events.event().await.unwrap().to_string().contains("word96") {}
     losses.store(2, SeqCst);
     let last = events.events().await.pop().unwrap();
     assert!(losses.load(SeqCst) < 2);

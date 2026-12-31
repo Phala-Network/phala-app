@@ -86,6 +86,8 @@ test("the network sees neither the message nor the sign-in key", async ({ page }
   await expect(reply(page, "Encrypted")).toBeVisible();
   const toService = seen.filter((request) => /instances|ohttp/.test(request.url()));
   expect(toService.length).toBeGreaterThan(5);
+  // Nor how long either is, or what is asked for.
+  expect(new Set(toService.filter((request) => request.method() === "POST").map((request) => request.postDataBuffer().length)).size).toBe(1);
   for (const request of toService) {
     const sent = `${request.url()} ${JSON.stringify(await request.allHeaders())} ${request.postDataBuffer()?.toString("latin1") ?? ""}`;
     for (const secret of ["private sentence", user, "x-access-secret", "/v1/runs", "/v1/vault"]) expect(sent).not.toContain(secret);
@@ -117,8 +119,12 @@ test("a reply goes on while the page is closed, and another device follows it on
     await other.reload();
     await other.getByRole("button", { name: "A title from the model" }).first().click();
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
-    // Leaving while a proof is read would make the verifier try another address.
+    // Leaving while a proof is read would make the verifier try another address. The
+    // instance with the run has a proof of its own, which is read before text comes from it.
     await expect(encrypted(other)).toBeVisible();
+    const written = async () => (await other.getByTestId("transcript").textContent()).match(/\bn\d+/g)?.length ?? 0;
+    const stored = await written();
+    await expect.poll(written).toBeGreaterThan(stored);
   }
   await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(other, "Encrypted")).toHaveCount(2);
@@ -301,8 +307,9 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(other.getByText("You said: After")).toBeVisible();
 });
 
-test("a project's file reaches the model, and is there again after a reload", async ({ page }) => {
-  await setUp(page, newUser());
+test("a project's file reaches the model, and is there again after a reload and on another device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByRole("textbox", { name: "Name" }).fill("Shed");
   const chooser = page.waitForEvent("filechooser");
@@ -320,6 +327,16 @@ test("a project's file reaches the model, and is there again after a reload", as
   await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
   await send(page, "Second");
   await expect(page.getByText("You said: Second I know the word lantern")).toBeVisible();
+
+  // That one has to fetch the file from the service.
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: "Shed", exact: true }).click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText("You said: Second I know the word lantern")).toBeVisible();
+  await send(other, "Third");
+  await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
 });
 
 test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {
@@ -582,6 +599,30 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   await expect(page.getByText(notReleased)).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
+});
+
+test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Slow");
+  await send(page, "Count");
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  const see = (state) => page.evaluate((value) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+  await see("hidden");
+  await page.waitForTimeout(1000);
+  const text = await page.getByTestId("transcript").textContent();
+  let asked = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked++; });
+  // The reply is whole by then, and was stored several times.
+  await page.waitForTimeout(13_000);
+  expect(asked).toBe(0);
+  expect(await page.getByTestId("transcript").textContent()).toBe(text);
+  await see("visible");
+  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
 });
 
 test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {

@@ -15,7 +15,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "thinking"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "thinking"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -42,7 +42,7 @@ export interface Draft {
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
 export const STOPS = "chat.stop.";
 
-/** The service writes at least every 15 seconds: this is three times in a row that nothing came. */
+/** The service writes every 100 ms while a run is followed, and an older one at least every 15 seconds: this is three times in a row that nothing came. */
 const SILENCE = 45_000;
 
 /** The text of a file is there only when it is new. */
@@ -77,8 +77,8 @@ export function createChatEngine(options: EngineOptions) {
   const proof = createProof({ transport, chats, records, answered, reconnect: () => runs.reconnect() });
   const { verify, prove } = proof;
   const runs = createRuns({
-    transport, chats, records, proof, stopKey, now, answered, retryDelay,
-    device: options.device, onReply: options.onReply, schedule: options.schedule,
+    transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
+    device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
     remember: (id, replyId) => asking.remember(id, replyId),
     goOn: (id, compaction) => asking.goOn(id, compaction),
@@ -113,11 +113,18 @@ export function createChatEngine(options: EngineOptions) {
   };
 
   let watching = false;
+  let resting = false;
+  /** Ends the rest of `watch`. */
+  let wake = () => {};
   /** Shows what other devices change, as long as this engine lives. */
   const watch = async () => {
     if (watching || !storage.changes) return;
     watching = true;
     for (let attempts = 0; !lifetime.signal.aborted;) {
+      if (resting) {
+        await new Promise<void>((resolve) => { wake = resolve; });
+        continue;
+      }
       try {
         if (!open()) throw new ChatError("network", "There is no channel.");
         const changes = await storage.changes();
@@ -247,6 +254,15 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     reconnect,
+
+    /** While nobody looks, asks for no changes and leaves the replies to the service. What was missed comes at once afterwards. */
+    rest(value: boolean) {
+      if (resting === value) return;
+      resting = value;
+      if (value) return;
+      wake();
+      reconnect();
+    },
 
     /** Opens a new chat; the one already open when nothing is written in it. */
     create(kind: NewChat = {}) {

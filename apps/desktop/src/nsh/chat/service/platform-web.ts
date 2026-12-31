@@ -3,7 +3,7 @@
 import { host } from "nsh";
 import type { ChannelCheckId, ChannelProof } from "../engine/types";
 import type { KeyValues } from "../engine/storage";
-import { answerTime, channelError, dated, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
+import { answerTime, channelError, contentOf, dated, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
 import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import type { Transcript } from "./web/verifier.js";
 import wasm from "./web/records.wasm?url";
@@ -70,7 +70,9 @@ function openChannel(origin: string, releases: Releases, credential: () => Crede
       const response = await proven().then(() => client).then((ready) => ready.fetch(`${origin}${path}`, {
         method, signal, body: body as Uint8Array<ArrayBuffer>, headers: { ...headers, authorization: `Bearer ${token}`, "x-issuer": issuer },
       })).catch((error) => explained(error));
-      return { status: response.status, body: response.body ?? new ReadableStream({ start: (controller) => controller.close() }) };
+      const answer = response.body ?? new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+      const size = response.headers.get("content-size");
+      return { status: response.status, body: size === null ? answer : contentOf(answer, size) };
     },
   };
 }

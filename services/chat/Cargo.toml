@@ -73,6 +73,11 @@ ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "a5c6e6248339be8
 tokio = { version = "1", features = ["process", "test-util"] }
 uuid = { version = "1", features = ["v7"] }
 
+# Without it the ciphers are so slow that the largest save of the tests takes up to half
+# a minute.
+[profile.dev.package."*"]
+opt-level = 1
+
 [profile.release]
 codegen-units = 1
 lto = true

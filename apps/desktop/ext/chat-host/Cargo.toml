@@ -6,8 +6,6 @@ license = "Apache-2.0"
 edition = "2021"
 publish = false
 
-[workspace]
-
 [features]
 # Dictation. An app without it asks for no microphone.
 microphone = ["dep:apple-speech", "dep:chat-recorder", "dep:nsh-platform-android"]

@@ -12,10 +12,12 @@ on:
       - apps/desktop/chat-recorder/**
       - apps/desktop/chat-records/**
       - apps/desktop/hardware-check/**
+      - apps/desktop/ext/Cargo.*
       - apps/desktop/ext/chat-host/**
       - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**
       - apps/desktop/phone/**
+      - apps/desktop/scripts/package-crates.mjs
       - apps/desktop/scripts/stage-*.mjs
       - services/chat/fixtures/sealed.json
   push:
@@ -55,8 +57,8 @@ jobs:
           path: &test-cache |
             ~/.cargo/registry
             ~/.cargo/git
-            apps/desktop/ext/phone-host/target
-          key: phone-host-test-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+            apps/desktop/ext/target
+          key: phone-host-test-${{ hashFiles('apps/desktop/ext/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features mock-service -- -D warnings
       - run: cargo test --locked --features mock-service
@@ -89,7 +91,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.nsh/builds
-            apps/desktop/ext/phone-host/target
+            apps/desktop/ext/target
           key: &android-key phone-host-${{ matrix.app }}-${{ github.sha }}
           restore-keys: phone-host-${{ matrix.app }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -116,6 +118,7 @@ jobs:
         run: |
           rm -f ~/.android/debug.keystore
           (cd "../../.nsh/$APP" && nsh package . --target android --abi x86_64 --out "$RUNNER_TEMP/out")
+          node ../../scripts/package-crates.mjs "../../.nsh/$APP" ../../phone/Cargo.lock
           cp "$(find "$RUNNER_TEMP/out" -name '*.apk')" "$RUNNER_TEMP/app.apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$RUNNER_TEMP/app.apk" | grep -E "^package|native-code|dkVersion|uses-permission"
       # Before the emulator, so that a failing test does not lose a long build.
@@ -136,7 +139,7 @@ jobs:
           working-directory: apps/desktop/ext/phone-host
           script: >-
             ${{ matrix.app == 'probe'
-            && 'node probe/drive.mjs android "$RUNNER_TEMP/app.apk" target/debug/examples/mock-service "$RUNNER_TEMP/shots"'
+            && 'node probe/drive.mjs android "$RUNNER_TEMP/app.apk" ../target/debug/examples/mock-service "$RUNNER_TEMP/shots"'
             || 'node ../../phone/drive.mjs android "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/shots"' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -155,7 +158,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.nsh/builds
-          key: phone-host-arm64-${{ hashFiles('apps/desktop/ext/phone-host/Cargo.lock') }}
+          key: phone-host-arm64-${{ hashFiles('apps/desktop/phone/Cargo.lock') }}
           restore-keys: phone-host-arm64-
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
         with: { version: v0.12.0, components: android }
@@ -168,6 +171,7 @@ jobs:
           npm ci --ignore-scripts --prefix ../..
           node ../../scripts/stage-phone.mjs
           (cd ../../.nsh/probe && nsh package . --target android --abi arm64-v8a --out "$RUNNER_TEMP/apk")
+          node ../../scripts/package-crates.mjs ../../.nsh/probe ../../phone/Cargo.lock
           unzip -lv "$(find "$RUNNER_TEMP/apk" -name '*.apk')" | grep -E 'lib/|files$'
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: env.SAVES_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'

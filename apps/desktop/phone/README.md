@@ -14,6 +14,12 @@ This is the demo, with sample data. `node scripts/stage-phone.mjs --service <set
 puts the app with the real sign-in and service in `.nsh/phone-service`; the settings
 are those of `scripts/stage-chat.mjs`, without `signIn`.
 
+`Cargo.lock` here has every crate of the phone apps, and RustSec audits it. The staging
+puts it in place, and `node scripts/package-crates.mjs .nsh/phone phone/Cargo.lock` after
+`nsh package` fails when the build took another one. How to refresh such a file is in
+[packaging/nsh](../packaging/nsh/README.md); `nsh-oauth2` is not compared, as NSH installs
+it beside the workspace, in the version of `nsh.json`.
+
 The app's id is `com.phala.app`, here in `nsh.json` only. The staged test build
 adds `.test`, so that it never takes the real app's place.
 

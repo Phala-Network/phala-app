@@ -6,6 +6,7 @@
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { useAuditedCrates } from "./package-crates.mjs";
 import "./stage-chat.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -22,6 +23,7 @@ async function stage(name, source, build, files) {
   await writeFile(path.join(app, "nsh.json"), JSON.stringify({ ...settings, id: `${id}.${build}`, name: `${settings.name} Test` }, null, 2));
   await cp(path.join(module, "files.ts"), path.join(app, "src/phone/files.ts"));
   for (const file of files) await cp(file, path.join(app, path.basename(file)), { recursive: true });
+  await useAuditedCrates(app, path.join(root, "phone/Cargo.lock"));
   console.log(app);
 }
 

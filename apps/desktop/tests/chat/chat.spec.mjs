@@ -426,6 +426,31 @@ test("a new question goes to the other instance while one is drained for an upda
   });
 });
 
+for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
+  test(`a fresh page opens and works while the connection to instance ${which} ${how}`, async ({ page, browser }) => {
+    const user = newUser();
+    const code = await setUp(page, user);
+    await send(page, "Before");
+    await expect(reply(page, "Encrypted")).toBeVisible();
+    // What a restart looks like from outside.
+    const other = await newDevice(browser);
+    await other.route(`${addresses[which]}/**`, (route) => which ? route.abort("connectionrefused") : undefined);
+    // The app waits 5 s for the one that hangs before it asks the other.
+    if (which === 0) other.setDefaultTimeout(30_000);
+    await signIn(other, user);
+    await unlock(other, code);
+    await expect(encrypted(other)).toBeVisible();
+    await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
+    await alone(async () => {
+      await send(other, "Meanwhile");
+      await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    });
+    await other.reload();
+    await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    await expect(encrypted(other)).toBeVisible();
+  });
+}
+
 test("a part of the app that did not load once is loaded by the next try, without a reload", async ({ page }) => {
   const back = await standIn(page, /\/records\.\w+\.js/, gone);
   await setUp(page, newUser());

@@ -10,8 +10,8 @@ import { Agents } from "../Agents";
 import { Models } from "../Models";
 import { Overview } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
-import { ProtectionStatus, ProtectionSwitch } from "../pages/protection";
-import { lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, state, titleOf, type Page } from "../session";
+import { ProtectionStatus, ProtectionSwitch, protectionTone } from "../pages/protection";
+import { lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
 import { Hint, Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
@@ -100,7 +100,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
       </View>
       {/* The name of the row says it, too. */}
       <If when={protectionState()}>
-        {(words) => <View accessibilityElementsHidden class="pb-2 pl-9.5 pr-2"><Text class={`text-xs ${TONE_TEXT[state().protection.tone]}`}>{words()}</Text></View>}
+        {(words) => <View accessibilityElementsHidden class="pb-2 pl-9.5 pr-2"><Text class={`text-xs ${TONE_TEXT[protectionTone()]}`}>{words()}</Text></View>}
       </If>
     </View>
     <If when={unfolded()}>

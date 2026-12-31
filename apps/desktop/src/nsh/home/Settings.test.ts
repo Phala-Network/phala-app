@@ -29,11 +29,11 @@ test("on a Mac the settings are a window beside the open chat, and what changes 
   await app.keyboard.press("mod+,");
   await inSettings(app);
   await app.press("label:Language");
-  await app.press("text:简体中文");
+  await app.chooseMenuItem("简体中文");
   await app.waitFor("text:通用");
   await app.waitFor("text:搜索聊天");
   await app.press("label:语言");
-  await app.press("text:English");
+  await app.chooseMenuItem("English");
   await app.press("text:Chat");
   await app.waitFor("text:Custom instructions");
   expect(app.value("id:composer")).toBe("half a thought");
@@ -47,7 +47,9 @@ test("on a Mac the settings are a window beside the open chat, and what changes 
 
 test("a dialog of the settings shows in their window once, and goes with it", async () => {
   const app = await start("macos");
-  await app.keyboard.press("mod+,");
+  // Buttons have the system's menus, too.
+  await app.press("label:Account: Alex Chen");
+  await app.chooseMenuItem("Settings");
   await inSettings(app);
   await app.press("text:Connections");
   await app.press("label:Local API");

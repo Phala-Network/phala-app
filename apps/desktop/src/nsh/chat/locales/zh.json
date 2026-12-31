@@ -608,7 +608,7 @@
   "computer.files.title": "电脑中的文件",
   "computer.saved": "%{size}，保存于 %{time}",
   "computer.none": "没有保存的文件。",
-  "computer.attached": "你添加的附件已为电脑存好。还没有保存其他文件。",
+  "computer.attached": "你添加的附件已存好，供电脑使用。还没有保存其他文件。",
   "computer.part": "有一次保存没有完成，可能存有部分文件。",
   "computer.waits": "等待删除。此设备联网后会立即删除。",
   "computer.delete": "删除电脑及其文件",

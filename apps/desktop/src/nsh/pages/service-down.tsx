@@ -17,7 +17,7 @@ export function ServiceDownReason(): JSX.Element {
       </View>
     }>
       <View class="gap-0.5">
-        <Text class="text-xs font-medium text-foreground">{t("overview.updated")}</Text>
+        <Text class="text-sm font-medium text-foreground">{t("overview.updated")}</Text>
         <Muted text={t("overview.updatedText")} />
       </View>
     </If>

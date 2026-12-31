@@ -2,6 +2,7 @@ import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, 
 import { Checkbox, Toolbar } from "nsh/base";
 import { inLanguage } from "../../shared/lib/intl";
 import { ActionArea, ActionMenu, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
+import { noticeOver } from "../ui/Notifications";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
@@ -176,6 +177,8 @@ export function ConversationList(props: {
         <If when={history().unreadable}>
           {(count) => <View class="px-3 pt-3"><Muted text={countText("list.unreadable", count())} /></View>}
         </If>
+        {/* So that the last chat can be scrolled out from under a notice. `top` is there in the sheet of a small screen alone. */}
+        <If when={props.top}><View style={{ height: noticeOver() }} /></If>
       </Scroll>
       <If when={history().unsaved}>
         <View class="px-5 py-2"><Trouble text={t("list.unsaved")} /></View>

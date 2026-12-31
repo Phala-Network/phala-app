@@ -1,4 +1,4 @@
-import { cleanup, computed, context, keyboardFrame, platform, safeArea, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { cleanup, computed, context, keyboardFrame, platform, safeArea, Scroll, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Dialog as SystemSheet, Sheet as BottomSheet } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
@@ -7,13 +7,25 @@ import { labels } from "./labels";
 import { Layer } from "./Layer";
 import { Notifications } from "./Notifications";
 import { isMobileApp } from "./platform";
-import { isCramped, isLow, keyboardRoom } from "./room";
+import { isCramped, isLow, isTiny } from "./room";
 
 /** A workspace can defer menu commands while a page owns a sheet. */
 export const PageSheets = context<(() => () => void) | undefined>(undefined);
 
 /** Names what scrolls in a sheet. */
 const Title = context((): string => "");
+
+/** The head of the sheet around it, and whether something takes it along. */
+const Head = context<{ head: () => JSX.Element; taken: Signal<boolean> } | undefined>(undefined);
+
+/** At the top of what scrolls in a sheet: its head, where that and a field do not fit together. A finger moves nothing but what scrolls. */
+export function SheetHead(): JSX.Element {
+  const frame = Head();
+  if (!frame) return null;
+  frame.taken.set(true);
+  cleanup(() => frame.taken.set(false));
+  return <If when={isTiny()}>{frame.head()}</If>;
+}
 
 interface FrameProps {
   open: boolean;
@@ -68,7 +80,7 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
       class={fills() ? `size-full bg-popover pt-[env(safe-area-inset-top)] ${SIDES}`
         : `m-auto max-h-[88%] w-[94%] ${props.wide ? "h-160 max-w-3xl" : "max-w-xl"} shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md`}
     >
-      <View class="min-h-0 shrink" classList={{ grow: fills() || !!props.wide }} style={{ paddingBottom: fills() ? Math.max(keyboardRoom(), safeArea().bottom) : 0 }}>{props.children}</View>
+      <View class="min-h-0 shrink" classList={{ grow: fills() || !!props.wide }} style={{ paddingBottom: fills() ? Math.max(keyboardFrame().height, safeArea().bottom) : 0 }}>{props.children}</View>
     </Dialog>
   );
 }
@@ -79,20 +91,24 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   if (register) cleanup(register());
   /** The first control has the focus at first, and Enter must not do one of the actions by surprise. */
   const focusClose = (close: ViewRef) => { if (props.actions && platform.desktop) requestAnimationFrame(() => close.focus()); };
+  const taken = signal(false);
+  const head = () => (
+    <View class="gap-1 border-b border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1": isLow() }}>
+      <View class="flex-row items-center justify-between gap-2">
+        {props.mark}
+        <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
+        <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))] flex-row items-center gap-1 pointer-coarse:gap-0">{props.actions}<IconButton ref={focusClose} ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
+      </View>
+      <If when={isCramped() && keyboardFrame().height ? undefined : props.description}>
+        <Text class="text-sm text-muted-foreground">{props.description}</Text>
+      </If>
+    </View>
+  );
   return (
     <Panel open={props.open} title={props.title} wide={props.wide} full={props.full} onClose={props.onClose}>
-      <View class="gap-1 border-b border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1": isLow() }}>
-        <View class="flex-row items-center justify-between gap-2">
-          {props.mark}
-          <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
-          <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))] flex-row items-center gap-1 pointer-coarse:gap-0">{props.actions}<IconButton ref={focusClose} ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
-        </View>
-        <If when={isCramped() && keyboardFrame().height ? undefined : props.description}>
-          <Text class="text-sm text-muted-foreground">{props.description}</Text>
-        </If>
-      </View>
+      <If when={!(isTiny() && taken())}>{head()}</If>
       <If when={props.open}><Notifications inSheet /></If>
-      <Title.Provider value={() => props.title}>{props.children}</Title.Provider>
+      <Title.Provider value={() => props.title}><Head.Provider value={{ head, taken }}>{props.children}</Head.Provider></Title.Provider>
     </Panel>
   );
 }
@@ -101,12 +117,14 @@ export function SheetFrame(props: FrameProps): JSX.Element {
 type Place = { offset: number };
 
 /** What scrolls in a sheet. */
-export function SheetScroll(props: { children?: JSX.Element; place?: Place }): JSX.Element {
+export function SheetScroll(props: { children?: JSX.Element; place?: Place; /** What stands over the head, and goes along with it. */ over?: () => JSX.Element }): JSX.Element {
   const { place } = props;
   const title = Title();
   return (
     // A Tab stop wherever there is a Tab key: Firefox makes it one anyway, and from one that NSH 0.10.0 does not know, Tab goes back to the first control. On a phone it could hide the text inside from TalkBack.
     <Scroll focusable={!isMobileApp} role={isMobileApp ? undefined : "group"} accessibilityLabel={isMobileApp ? undefined : title()} classList={{ grow: isLow() }} class="min-h-0 shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
+      <SheetHead />
+      <If when={isTiny()}>{props.over?.()}</If>
       <View class="px-4 md:px-5" classList={{ "py-4": !isCramped(), "py-2": isCramped() }}>{props.children}</View>
     </Scroll>
   );
@@ -119,9 +137,7 @@ export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Eleme
   const overTitle = () => isCramped() && keyboardFrame().height > 0;
   const beside = () => isCramped() && !overTitle() ? undefined : props.problem;
   const Problem = (own: { text: string; class: string }) => <Text role="alert" class={`text-sm text-destructive ${own.class}`}>{own.text}</Text>;
-  return <>
-    <If when={beside() ? undefined : props.problem}>{(problem) => <Problem text={problem()} class="px-4 pt-2 md:px-5" />}</If>
-    <SheetScroll place={props.place}>{props.children}</SheetScroll>
+  const foot = () => (
     <If when={footer()}>
       {/* In the head beside what closes it, as in the full-screen dialogs of Material, where a foot would leave nothing for a field. */}
       <View class={isCramped() ? `absolute top-1 right-14 flex-row items-start justify-end gap-2 bg-popover ${beside() ? "left-4 md:left-5" : "pl-2"}`
@@ -131,6 +147,11 @@ export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Eleme
         <View class="max-w-full flex-row flex-wrap items-center justify-end gap-2">{footer()}</View>
       </View>
     </If>
+  );
+  return <>
+    <If when={beside() ? undefined : props.problem}>{(problem) => <Problem text={problem()} class="px-4 pt-2 md:px-5" />}</If>
+    <SheetScroll place={props.place} over={foot}>{props.children}</SheetScroll>
+    <If when={!isTiny()}>{foot()}</If>
   </>;
 }
 

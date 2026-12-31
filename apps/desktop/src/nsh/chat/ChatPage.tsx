@@ -1,5 +1,5 @@
-import { announce, cleanup, computed, effect, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, keyboardRoom, SheetFrame } from "../ui";
+import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { hasHistoryStep } from "../ui/HistoryStep";
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
@@ -283,7 +283,7 @@ export function ChatPage(props: {
   // Notices stand over a message box at the foot.
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
-    <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardRoom(), insets().bottom) }}
+    <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>

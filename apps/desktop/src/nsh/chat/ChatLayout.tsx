@@ -5,7 +5,7 @@ import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untrack
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
-import { Button, IconButton, icons, isMobileApp } from "../ui";
+import { Button, IconButton, icons, isMobileApp, isTiny } from "../ui";
 import { HistoryStep } from "../ui/HistoryStep";
 import { Notifications } from "../ui/Notifications";
 import { windowMaterial } from "../ui/platform";
@@ -139,7 +139,7 @@ export function ChatLayout(props: {
             </NavPage>
           ) : (
             <NavPage title={title()} headerClass={HEADER} headerLeft={<View class={HEADER_ITEM}>{opener()}</View>} headerRight={<View class={HEADER_ITEM}>{trailing()}</View>}
-              header={<Bar edge>{opener()}{heading()}{trailing()}</Bar>} class="flex-1 bg-background">
+              header={<If when={!isTiny()}><Bar edge>{opener()}{heading()}{trailing()}</Bar></If>} class="flex-1 bg-background">
               {content()}
             </NavPage>
           )}

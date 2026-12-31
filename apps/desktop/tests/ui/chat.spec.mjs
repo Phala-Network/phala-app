@@ -831,6 +831,13 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   const inSight = async (target, seen) => expect.poll(async () => { const { y, height } = await target.boundingBox(); return y >= 0 && y + Math.min(height, 40) <= seen; }).toBe(true);
   await page.evaluate(() => window.keyboard([170, 40]));
   for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 138);
+  // Chrome on Android leaves 71, too little for the head and a field. A finger brings the head back: it moves only what scrolls in the app.
+  await page.evaluate(() => window.keyboard([237, 40]));
+  await inSight(field, 71);
+  await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+  await page.mouse.move(300, 40);
+  await page.mouse.wheel(0, -400);
+  for (const target of [sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 71);
   await page.setViewportSize({ width: 412, height: 786 });
   await page.evaluate(() => window.keyboard([312, 40]));
   for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 474);

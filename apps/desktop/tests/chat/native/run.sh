@@ -15,7 +15,7 @@ rm -f "$run"/*.json
 trap 'kill $(jobs -p) 2>/dev/null || true; wait' EXIT
 
 cargo build --quiet --locked --manifest-path tests/chat/Cargo.toml
-stand_in=${CARGO_TARGET_DIR:-tests/chat/target}/debug/chat-stand-in
+stand_in=${CARGO_TARGET_DIR:-../../services/chat/target}/debug/chat-stand-in
 "$stand_in" "$run/settings.json" http://localhost:8123 >"$run/ready" 2>"$run/service.log" &
 until grep -q ready "$run/ready"; do
   kill -0 $! 2>/dev/null || { cat "$run/service.log"; exit 1; }

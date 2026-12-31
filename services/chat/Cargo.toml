@@ -1,3 +1,7 @@
+# With the stand-ins of the browser run, for one lock file. The service ships none of them.
+[workspace]
+members = ["../../apps/desktop/tests/chat"]
+
 [package]
 name = "phala-chat-service"
 version = "0.1.0"

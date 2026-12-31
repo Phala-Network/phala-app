@@ -22,11 +22,13 @@ export async function askSignOut({ accounts, vault, unsent, links, onSaveCode }:
   const lacksCode = onSaveCode && (way === "passkey" || way === "none");
   const unsure = await unsureOfLinks(links, vault);
   const shared = links?.active().length ?? 0;
+  const deletions = await vault?.deletionsWaiting() ?? 0;
   const answer = await choose({
     title: t("signOut.title"),
     description: [
       t("signOut.about"), t(`signOut.way.${way}`), ...vault?.onlyHere() ? [t("signOut.onlyHere")] : [],
       ...unsent === false ? [] : [t(unsent ? "signOut.unsent" : "signOut.maybeUnsent")],
+      ...deletions ? [t("signOut.deletions", { count: deletions })] : [],
       ...shared ? [t("signOut.links", { count: shared })] : [], ...unsure ? [t("signOut.maybeLinks")] : [],
       ...accounts.clearsAllCopies ? [t("signOut.others")] : [],
     ].join("\n\n"),

@@ -104,6 +104,10 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
           if (own.over) throw new Error("The account was signed out.");
           await tracked(own, copy.setItem(key, value));
         },
+        async write(changes) {
+          if (own.over) throw new Error("The account was signed out.");
+          await tracked(own, copy.write(changes));
+        },
       });
     },
     openDrafts: (account, vault) => openNativeDevice(files)(account, `${vault}.`),

@@ -51,6 +51,7 @@ test("signing out leaves nothing of the account: no key, copy or draft, and no l
     set = async (key: string, value: string) => { await null; copies.set(key, value); };
     remove = async (key: string) => void copies.delete(key);
     keys = async () => [...copies.keys()];
+    write = async (changes: string) => { await null; for (const [key, value] of JSON.parse(changes)) copies.set(key, value); };
   }
   const device = nativeVaultDevice(files, { ChatCopy, ChatCopies: { clear: async () => copies.clear() } } as unknown as ChatHostModule);
   const raw = newAccountKey();
@@ -62,11 +63,11 @@ test("signing out leaves nothing of the account: no key, copy or draft, and no l
   await drafts.write(draft);
   expect((await (await device.openDrafts("alice", "other")).heads()).length).toBe(0);
 
-  const late = copy.setItem("cursor/", "2");
+  const late = [copy.setItem("cursor/", "2"), copy.write([["chat/one", "3"]])];
   await device.forget("alice");
-  await late.catch(() => {});
+  await Promise.allSettled(late);
   expect([copies.size, [...saved.keys()], await device.readKey("alice")]).toEqual([0, ["vault.bob"], undefined]);
-  expect(await copy.setItem("cursor/", "3").then(() => true, () => false)).toBe(false);
+  for (const write of [copy.setItem("cursor/", "3"), copy.write([["cursor/", "3"]])]) expect(await write.then(() => true, () => false)).toBe(false);
   expect(copies.size).toBe(0);
 
   // A key whose writing began before is not left behind either.

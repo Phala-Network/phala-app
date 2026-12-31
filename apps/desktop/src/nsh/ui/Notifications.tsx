@@ -40,14 +40,17 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
     effect(() => untracked(() => sheets.set([...sheets(), sheet])));
     cleanup(() => sheets.update((open) => open.filter((other) => other !== sheet)));
   }
+  /** The pointer is on it, or a finger down on it. */
   const expanded = signal(false);
+  /** One of its buttons has the focus. */
+  const focused = signal(false);
   const dismiss = () => notify("");
   /** By one of its buttons, which has the focus. */
   const close = () => { dismiss(); if (!props.inSheet && place === "main") noticeField.focus?.(); };
   const current = () => windowInUse() === place && sheets().findLast((open) => open.place === place) === sheet ? notice() : undefined;
   effect(() => {
     const shown = current();
-    if (shown?.tone !== "success" || expanded()) return;
+    if (shown?.tone !== "success" || expanded() || focused()) return;
     // An action takes time to reach.
     const timer = setTimeout(dismiss, shown.action ? 10_000 : 4000);
     return () => clearTimeout(timer);
@@ -55,8 +58,8 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
   const stack = () => (
     <ToastStack class={props.inSheet ? "w-full" : "w-80 max-w-full"} placement="bottomRight" closeOnEscape={false} onExpandedChange={({ expanded: open }) => expanded.set(open)}>
       <If when={current()}>
-        {(item) => (
-          <Toast transitionStatus="present" role={item().tone === "danger" ? "alert" : "status"}
+        {(item) => { cleanup(() => focused.set(false)); return (
+          <Toast transitionStatus="present" onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)} role={item().tone === "danger" ? "alert" : "status"}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
             class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${props.inSheet ? "bg-muted" : "bg-popover shadow-lg"}`}>
             <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
@@ -66,7 +69,7 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
             <If when={item().action}>{(action) => <Button size="sm" label={action().label} onPress={() => { close(); action().onPress(); }} />}</If>
             <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={close} />
           </Toast>
-        )}
+        ); }}
       </If>
     </ToastStack>
   );

@@ -5,7 +5,6 @@ import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { citeSources } from "./engine/markdown";
-import { proofOf } from "./engine/reply";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
 import type { AssistantMessage, Attachment, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
@@ -18,6 +17,7 @@ import { MessageInput } from "./MessageInput";
 import { itemInPlaceOf, type PreviewItem } from "./preview/find";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
+import { cutShort, endedBy, shownProof } from "./reply-end";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
@@ -161,6 +161,8 @@ export function createEdits() {
 
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
+  /** The first passage in the user's own words. */
+  const own = () => passagesOf(text()).findIndex(({ quote }) => !quote);
   const editing = () => props.edits.text(props.message.id) !== undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
@@ -189,7 +191,9 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
                   <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
                     class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
                 }>
-                <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
+                {/* A heading, as over a reply. Without a role a browser leaves the label out. */}
+                <Text role={index() === own() ? "header" : undefined} accessibilityLevel={index() === own() ? 2 : undefined}
+                  accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() === own() ? t("message.sent", { text: passage().text }) : undefined}
                   class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
                 </If>
               </View>
@@ -315,16 +319,8 @@ export function Reply(props: {
   };
   /** The part being written now. */
   const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
-  /** Why the reply ends early, when it can go on from there. */
-  const early = () => props.message.truncated ? t("message.truncated")
-    : props.message.status === "interrupted" ? props.temporary
-      ? t("message.temporaryLost")
-      : t("message.interrupted") : undefined;
-  /** What the check has found. While the reply is written there is only a failure to tell, of the part it goes on from. */
-  const proof = () => {
-    const found = proofOf(props.message);
-    return streaming() && found?.state !== "failed" ? undefined : found;
-  };
+  const early = () => cutShort(props.message, props.temporary);
+  const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
   const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
   /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
@@ -358,8 +354,7 @@ export function Reply(props: {
           </If>
         </View>
       </If>
-      <If when={props.message.finishReason === "content_filter"}><Note text={t("message.filtered")} /></If>
-      <If when={props.message.status === "stopped"}><Note text={t("message.stopped")} /></If>
+      <If when={endedBy(props.message)}>{(end) => <Note text={end()} />}</If>
       <If when={waiting()}><View role="status"><Note text={t("compact.waiting")} /></View></If>
       <If when={waiting() ? undefined : props.message.error}>
         {(error) => (

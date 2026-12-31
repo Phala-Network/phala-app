@@ -203,7 +203,7 @@ export function ChatPage(props: {
 
   const shown = (id: string) => store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
-  announceReply(() => selected().id, () => store.messages().at(-1));
+  announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Said on the page of a new chat, and in the list only where that page or its message box is not in view. */
   const unread = () => store.history().state === "failed" && !written() && !around?.page() && (wide() || !navigation.menu());
@@ -318,7 +318,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />

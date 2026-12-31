@@ -45,12 +45,20 @@ export async function accessSecret({ vault, version, key }: AccountKey): Promise
   return { secret: toBase64(secret), verifier: await sha256Hex(secret) };
 }
 
+/** What wraps the keys of all chats. */
+const chatWraps = new WeakMap<AccountKey, Promise<CryptoKey>>();
+const chatWrap = (account: AccountKey) => {
+  let made = chatWraps.get(account);
+  if (!made) chatWraps.set(account, made = deriveAes(account.key, chatKeyInfo(account)));
+  return made;
+};
+
 const chatKeyInfo = ({ vault, version }: KeyPlace) => `phala-chat chat keys v1|${vault}|${version}`;
 
 /** A chat key as the service keeps it: version 1, a nonce, and AES-256-GCM bound to the chat. */
 export async function wrapChatKey(account: AccountKey, chat: string, chatKey: Bytes): Promise<string> {
   const nonce = randomBytes(NONCE);
-  const aes = await deriveAes(account.key, chatKeyInfo(account));
+  const aes = await chatWrap(account);
   const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: utf8(chat) }, aes, chatKey));
   const whole = new Uint8Array(1 + NONCE + sealed.length);
   whole[0] = 1;
@@ -63,7 +71,7 @@ export async function wrapChatKey(account: AccountKey, chat: string, chatKey: By
 export async function unwrapChatKey(account: AccountKey, chat: string, wrapped: string): Promise<Bytes> {
   const whole = fromBase64(wrapped);
   if (whole[0] !== 1) throw new Error("The chat's key was wrapped by a newer version.");
-  const aes = await deriveAes(account.key, chatKeyInfo(account));
+  const aes = await chatWrap(account);
   const nonce = whole.slice(1, 1 + NONCE);
   return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: utf8(chat) }, aes, whole.slice(1 + NONCE)));
 }

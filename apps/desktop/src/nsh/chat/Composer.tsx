@@ -115,7 +115,10 @@ async function addAttachments(store: ChatStore, name: string, choose: (limit: nu
         onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
       });
       if (typeof result === "string") return end(id)(result);
-      if (store.unsent.draft().reading.some((item) => item.id === id)) added.add(result.id);
+      if (store.unsent.draft().reading.some((item) => item.id === id)) {
+        added.add(result.id);
+        announce(t("attach.added", { name: result.name }));
+      }
       // It takes the place of its own mark.
       store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
     }).catch(() => {});
@@ -331,7 +334,6 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
                 if (!files.length && !uris.length) {
                   if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
                   void addAttachments(store, t("attach.files"), async () => [sourceOf(new File([pasted], pastedName(), { type: "text/plain" }))]);
-                  announce(t("paste.added"));
                 } else if (!props.editing) void receive(store, { files, uris });
               }}
             />

@@ -5,6 +5,10 @@
 //! here.
 
 use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 
 use aci_verify::quote::quote_bytes;
@@ -48,8 +52,9 @@ pub(super) async fn verify_quote_to_root(
     now_secs: u64,
     claimed_tee_type: &str,
 ) -> Result<VerifiedQuote, QuoteStepError> {
+    let asked = Arc::new(AtomicBool::new(false));
     let http = webpki_client(COLLATERAL_CONNECT_TIMEOUT, COLLATERAL_REQUEST_TIMEOUT)
-        .map(CollateralHttp)
+        .map(|client| CollateralHttp(client, asked.clone()))
         .map_err(|reason| QuoteStepError::Collateral {
             url: pccs_url.to_string(),
             reason,
@@ -57,9 +62,14 @@ pub(super) async fn verify_quote_to_root(
     let collateral = CollateralClient::<DefaultConfig, _>::new(http, pccs_url)
         .fetch(raw_quote)
         .await
-        .map_err(|error| QuoteStepError::Collateral {
-            url: pccs_url.to_string(),
-            reason: format!("{error:#}"),
+        .map_err(|error| {
+            let reason = format!("{error:#}");
+            // Before the first request only the quote itself can be wrong.
+            if !asked.load(Ordering::Relaxed) {
+                return QuoteStepError::Verification(reason);
+            }
+            let url = pccs_url.to_string();
+            QuoteStepError::Collateral { url, reason }
         })?;
     let verified = root
         .verify(raw_quote, &collateral, now_secs)
@@ -111,12 +121,13 @@ fn with_advisories(mut text: String, advisory_ids: &[String]) -> String {
 /// The collateral services' transport: [`webpki_client`] rather than
 /// `dcap_qvl`'s default client, which verifies certificates with the OS
 /// (Security.framework on macOS) and failed there to reach the Phala PCCS
-/// that curl and this client's attestation fetch reached.
-struct CollateralHttp(reqwest::Client);
+/// that curl and this client's attestation fetch reached. It notes that it was used.
+struct CollateralHttp(reqwest::Client, Arc<AtomicBool>);
 
 impl HttpClient for CollateralHttp {
     async fn get(&self, url: &str) -> anyhow::Result<HttpResponse> {
         let transport_error = |error: reqwest::Error| anyhow::anyhow!(error_chain_message(&error));
+        self.1.store(true, Ordering::Relaxed);
         let response = self.0.get(url).send().await.map_err(transport_error)?;
         let status = response.status();
         if status.is_server_error() {
@@ -189,8 +200,8 @@ mod tests {
 
     #[tokio::test]
     async fn transport_failures_and_server_errors_surface_their_cause() {
-        let http =
-            CollateralHttp(webpki_client(Duration::from_secs(5), Duration::from_secs(5)).unwrap());
+        let http = webpki_client(Duration::from_secs(5), Duration::from_secs(5)).unwrap();
+        let http = CollateralHttp(http, Arc::default());
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let closed = format!("http://{}/", listener.local_addr().unwrap());

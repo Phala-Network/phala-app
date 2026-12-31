@@ -126,3 +126,18 @@ test("a chat that could not be put into the bin is back in the list, and one tha
   expect(await second.engine.restore("one")).toBe("failed");
   expect(second.find("one")!.binnedUntil).toBe(31 * DAY);
 });
+
+test("deleting all chats means those there are now: one that is being saved goes too, and one that another device adds later stays", async () => {
+  const { storage, start } = await saved();
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  const { engine } = await start({ ...storage, write: async (record) => { await held; await storage.write(record); } });
+  await engine.readAll();
+  engine.rename("one", "Renamed");
+  const removed = engine.removeAll();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  for (const record of recordsOf(chat("three"))) await storage.write(record);
+  go();
+  expect(await removed).toBe(true);
+  expect((await storage.heads()).map((head) => head.chat)).toEqual(["three"]);
+});

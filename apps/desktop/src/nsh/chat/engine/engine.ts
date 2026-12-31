@@ -114,6 +114,7 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
 
+  let created = false;
   let watching = false;
   let resting = false;
   /** Ends the rest of `watch`. */
@@ -192,6 +193,8 @@ export function createChatEngine(options: EngineOptions) {
     prove(id);
   };
 
+  const goOn = () => { reconnect(); proof.proveAll(); };
+
   /** Shows a conversation. Leaving a temporary one, or one never written in, drops it. */
   const show = (conversations: readonly Conversation[], selectedId: string) => {
     for (const { id, temporary } of conversations) if (temporary && id !== selectedId) discard(id);
@@ -221,6 +224,8 @@ export function createChatEngine(options: EngineOptions) {
     publish({ ...state(), conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state().selectedId });
     options.onGone?.(ids);
   };
+  /** Those of the chats that are stored, or about to be. */
+  const kept = (chats: readonly Conversation[]) => chats.filter(({ temporary, body, messages }) => !temporary && (body || messages.length)).map(({ id }) => id);
   /** Lists again those of the chats that could not be deleted. They are read when they are opened. Tells whether none was left. */
   const putBack = (chats: readonly Conversation[], left: ReadonlySet<string> | undefined) => {
     const back = chats.filter(({ id }) => left?.has(id) && !find(id));
@@ -253,16 +258,18 @@ export function createChatEngine(options: EngineOptions) {
       return readTo;
     },
 
-    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time. Nothing of it stays here. */
-    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>) => void) {
+    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time, and tells how many chats are left. Nothing of it stays here. */
+    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>, left: number) => void) {
       const ids = state().conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
-      for (let from = 0; from < ids.length && !signal.aborted; from += AT_ONCE) {
-        const texts = await records.texts(ids.slice(from, from + AT_ONCE));
-        if (!signal.aborted) onRead(texts);
+      onRead(new Map(), ids.length);
+      while (ids.length && !signal.aborted) {
+        const texts = await records.texts(ids.splice(0, AT_ONCE));
+        if (!signal.aborted) onRead(texts, ids.length);
       }
     },
 
-    reconnect,
+    /** The connection is back: goes on with what waited for it. */
+    reconnect: goOn,
 
     /** While nobody looks, asks for no changes and leaves the replies to the service. What was missed comes at once afterwards. */
     rest(value: boolean) {
@@ -270,16 +277,20 @@ export function createChatEngine(options: EngineOptions) {
       resting = value;
       if (value) return;
       wake();
-      reconnect();
+      goOn();
     },
 
     /** Opens a new chat; the one already open when nothing is written in it. */
     create(kind: NewChat = {}) {
+      created = true;
       const selected = find(state().selectedId);
       if (selected && !selected.messages.length && !selected.body && Boolean(selected.temporary) === Boolean(kind.temporary) && selected.project === kind.project) return;
       const conversation = empty(kind);
       show([conversation, ...state().conversations], conversation.id);
     },
+
+    /** Whether a new chat was asked for since the app opened. */
+    created: () => created,
 
     /** Adds a new chat without opening it, as opening it would end a temporary one. Without a message it does not stay. */
     add(): string {
@@ -422,14 +433,14 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Puts every chat into the bin, those this version cannot read included. Those that could not go there are back in the list. Tells whether all went. */
     async binAll() {
-      const before = new Set(state().conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id));
+      const before = new Set(kept(state().conversations.filter(({ binnedUntil }) => !binnedUntil)));
       const { unreadable } = state().history;
       publish({
         ...state(), history: { ...state().history, unreadable: 0 },
         conversations: state().conversations.map((conversation) => conversation.binnedUntil || conversation.temporary ? conversation : { ...conversation, binnedUntil: now() + BIN }),
       });
       leave();
-      const left = await records.binAll();
+      const left = await records.binAll([...before]);
       if (left) {
         publish({
           ...state(), history: { ...state().history, unreadable },
@@ -457,7 +468,7 @@ export function createChatEngine(options: EngineOptions) {
     async emptyBin() {
       const chats = state().conversations.filter(({ binnedUntil }) => binnedUntil);
       drop(chats.map(({ id }) => id));
-      return putBack(chats, await records.emptyBin());
+      return putBack(chats, await records.emptyBin(kept(chats)));
     },
 
     /** Deletes a chat for good, from the bin or not. */
@@ -473,7 +484,7 @@ export function createChatEngine(options: EngineOptions) {
       for (const { id } of chats) discard(id);
       const next = empty();
       publish({ ...state(), conversations: [next], selectedId: next.id, history: { ...state().history, unreadable: 0 } });
-      const left = await records.removeAll();
+      const left = await records.removeAll(kept(chats));
       if (left) publish({ ...state(), history: { ...state().history, unreadable } });
       return putBack(chats, left);
     },

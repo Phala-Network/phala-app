@@ -1,6 +1,6 @@
 // Finding, grouping and exporting conversations. All of it runs on this device.
 import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
-import type { ChatSettings, Conversation, WholeProject } from "./types";
+import type { ChatSettings, Conversation, Message, WholeProject } from "./types";
 
 /** The list as other chat apps have it: the pinned chats, and all others, each with the last used first. */
 export function groupConversations(conversations: readonly Conversation[]) {
@@ -29,15 +29,19 @@ export function searchConversations(conversations: readonly Conversation[], quer
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).flatMap((conversation): SearchResult[] => {
     for (const message of [...activePath(conversation), ...conversation.messages]) {
       const text = textOf(message);
-      if (matches(text)) return [{ conversation, snippet: snippet(text, words[0]!), messageId: message.id }];
+      if (matches(text)) return [{ conversation, snippet: snippet(message, words[0]!), messageId: message.id }];
     }
     return matches(conversation.title) ? [{ conversation }] : [];
   });
 }
 
-function snippet(text: string, word: string): string {
+/** Each message on one line, made once and not at every key: a message that changes is another object. */
+const lines = new WeakMap<Message, string>();
+
+function snippet(message: Message, word: string): string {
   // Table rules and Markdown marks only get in the way of the few words shown.
-  const line = text.replace(/[|*#`]+|-{3,}:?/g, " ").replace(/\s+/g, " ").trim();
+  const line = lines.get(message) ?? textOf(message).replace(/[|*#`]+|-{3,}:?/g, " ").replace(/\s+/g, " ").trim();
+  lines.set(message, line);
   const at = Math.max(0, line.toLowerCase().indexOf(word) - LEAD);
   return `${at ? "…" : ""}${line.slice(at, at + 160)}`;
 }

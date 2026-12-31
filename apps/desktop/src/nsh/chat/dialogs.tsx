@@ -47,9 +47,8 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
   try {
     // The list may take a moment.
     notify(t("bin.moving"), "neutral");
-    await store.links.fresh();
+    const ends = await store.links.ending(ids);
     notify("");
-    const ends = store.links.warning(ids);
     if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
   } finally {
     binning.set(false);
@@ -123,9 +122,9 @@ export async function emptyBin(store: ChatStore) {
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
-  await store.links.fresh();
+  const ends = await store.links.ending();
   const answer = await choose({
-    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), store.links.warning(), t("delete.how")), cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, t("delete.how")), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer && !await (answer === "bin" ? store.binAll() : store.removeAll())) notify(t("vault.error.failed"), "danger");

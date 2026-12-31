@@ -78,7 +78,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const withChanges = (theirs: ChatSettings, changes = waiting) => changes.reduce((changed, change) => change(changed), theirs);
   const known = ({ chat, id, revision }: ChatRecord) => revisions.set(place(chat, id), revision);
 
-  // One write after another, so an older state never lands on a newer one.
+  // One write after another, so an older state never lands on a newer one. Nothing in here may
+  // wait until a deletion or a restore is delivered: that waits for these writes.
   let writes = Promise.resolve();
   const unsaved = new Set<string>();
   const enqueue = (id: string, task: () => Promise<void>) => {
@@ -101,8 +102,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   /** Another device put the chat into the bin. What was not saved is, once it is restored. */
   const noteBinned = async (id: string, error: unknown) => {
     if (!(error instanceof ChatError && error.kind === "binned")) throw error;
-    const binnedUntil = (await storage.heads()).find(({ chat }) => chat === id)?.binnedUntil;
-    update(id, (conversation) => ({ ...conversation, binnedUntil }));
+    const head = (await storage.heads()).find(({ chat }) => chat === id);
+    // This device is still taking it out.
+    if (head && !head.binnedUntil) throw error;
+    update(id, (conversation) => ({ ...conversation, binnedUntil: head?.binnedUntil }));
   };
 
   /** Writes the next revision, merged with the stored one when that is news. Returns what is stored then. */
@@ -184,6 +187,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     const conversation = find(id);
     if (!conversation) return;
     for (const message of changed(conversation)) await writeMessage(id, message);
+    // Deleted meanwhile.
+    if (!find(id)) return;
     const base = heads.get(id);
     const head = nextHead(conversation);
     if (!head) return;
@@ -197,7 +202,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   /** Every chat, also one this version cannot read, but nothing that only takes the place of one. */
-  const chatHeads = async () => (await storage.heads()).filter(({ chat, data }) => {
+  const chatHeads = async (here?: boolean) => (await storage.heads(here)).filter(({ chat, data }) => {
     if (chat === account) return false;
     try {
       return isChat(decode(data));
@@ -206,19 +211,38 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }
   });
 
-  /** Does it to one chat after another, those this version cannot read included. Resolves with the known ones that are left when one fails. */
-  const eachChat = (task: (head: ChatHead) => Promise<void>) => inTurn(async () => {
-    const left = new Set(heads.keys());
-    try {
-      for (const head of await chatHeads()) {
-        await task(head);
-        left.delete(head.chat);
+  /**
+   * Does it to every chat there is now, one after another, those this version cannot read
+   * included: first to the `known` ones, whose writes may be under way, and to all that this
+   * device has, without waiting for anybody. Resolves with those of them that are left when
+   * one fails.
+   */
+  const eachChat = (known: readonly string[], task: (chat: string, after: Promise<unknown>) => Promise<unknown>, wanted: (head: ChatHead) => boolean = () => true) => {
+    const before = writes;
+    const left = new Set([...known, ...heads.keys()]);
+    // Asked for now: what another device adds later was not meant.
+    const all = chatHeads();
+    all.catch(() => {});
+    const done = new Set<string>();
+    const each = async (chats: readonly string[]) => {
+      for (const chat of chats) {
+        if (!done.has(chat)) await task(chat, before);
+        done.add(chat);
+        left.delete(chat);
       }
-      return undefined;
-    } catch {
-      return left;
-    }
-  });
+    };
+    const those = (found: readonly ChatHead[]) => {
+      for (const head of found) if (!wanted(head)) left.delete(head.chat);
+      return found.filter(wanted).map(({ chat }) => chat);
+    };
+    const ended = (async () => {
+      await each(known);
+      await each(those(await chatHeads(true)));
+      await each(those(await all));
+    })().then(() => undefined, () => left);
+    writes = ended.then(() => {});
+    return ended;
+  };
 
   /** By what is stored now: another device may have written in a chat. */
   const setDates = async (days: number | undefined, now: number) => {
@@ -298,7 +322,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (chat === account) {
             if (isNew) settings = decode<ChatSettings>(head.data);
             known(head);
-            news.settings = withChanges(settings);
+            news.settings = settings;
             continue;
           }
           const stored = decode<Head | StoredProject>(head.data);
@@ -325,6 +349,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           // What this version cannot read stays as it is here.
         }
       }
+      // With what was changed here while the rest was read.
+      if (news.settings) news.settings = withChanges(settings);
       return news;
     }),
 
@@ -512,36 +538,42 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }),
 
     /** The chat is back in the list when this fails. Tells whether it is in the bin. */
-    bin: (id: string) => new Promise<boolean>((resolve) => enqueue(id, async () => {
-      try {
-        const binnedUntil = await storage.bin(id);
+    bin(id: string): Promise<boolean> {
+      const binned = storage.bin(id, writes).then((binnedUntil) => {
         // Unless it was taken out again meanwhile.
         update(id, (conversation) => conversation.binnedUntil ? { ...conversation, binnedUntil } : conversation);
-        resolve(true);
-      } catch (error) {
+      }, (error) => {
         update(id, (conversation) => ({ ...conversation, binnedUntil: undefined }));
-        resolve(false);
         throw error;
-      }
-    })),
+      });
+      enqueue(id, () => binned);
+      return binned.then(() => true, () => false);
+    },
 
     /** Tells whether the chat is out of the bin, or `gone` for good. */
-    restore: (id: string) => new Promise<"restored" | "gone" | "failed">((resolve) => enqueue(id, () => storage.restore(id).then(() => resolve("restored"), (error) => {
-      resolve(error instanceof ChatError && error.kind === "notFound" ? "gone" : "failed");
-    }))),
+    restore(id: string): Promise<"restored" | "gone" | "failed"> {
+      return storage.restore(id, writes).then(() => "restored", (error) => error instanceof ChatError && error.kind === "notFound" ? "gone" : "failed");
+    },
 
     /** Puts every chat into the bin. */
-    binAll: () => eachChat(async ({ chat, binnedUntil }) => {
-      if (binnedUntil) return;
-      const until = await storage.bin(chat);
-      update(chat, (conversation) => ({ ...conversation, binnedUntil: until }));
-    }),
+    binAll: (known: readonly string[]) => eachChat(known, async (chat, after) => {
+      const binnedUntil = await storage.bin(chat, after);
+      update(chat, (conversation) => ({ ...conversation, binnedUntil }));
+    }, ({ binnedUntil }) => !binnedUntil),
 
     /** Deletes what is in the bin for good. */
-    emptyBin: () => eachChat(async ({ chat, binnedUntil }) => { if (binnedUntil) await storage.remove(chat); }),
+    emptyBin: (known: readonly string[]) => eachChat(known, storage.remove, ({ binnedUntil }) => binnedUntil !== undefined),
 
     /** Deletes a chat, or a project with its files. */
-    remove: (id: string) => insist(id, () => storage.remove(id)),
+    remove(id: string) {
+      let first: Promise<void> | undefined = storage.remove(id, writes);
+      first.catch(() => {});
+      insist(id, () => {
+        const removed = first ?? storage.remove(id);
+        first = undefined;
+        return removed;
+      });
+    },
 
     /** Stores a project, or the changes made to `seen`, with the texts of the files that are new. The files are there before the project names them. */
     saveProject: ({ id, ...project }: Project, texts: ReadonlyMap<string, string>, seen?: Project) => inTurn(async () => {
@@ -564,8 +596,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     },
 
     /** Deletes every chat for good. */
-    async removeAll() {
-      const left = await eachChat(({ chat }) => storage.remove(chat));
+    async removeAll(known: readonly string[]) {
+      const left = await eachChat(known, storage.remove);
       if (!left) {
         unsaved.clear();
         onUnsaved(false);

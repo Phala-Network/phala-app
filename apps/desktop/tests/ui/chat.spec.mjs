@@ -180,6 +180,104 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
   });
 }
 
+test("a screen reader hears how a reply ended, in the words that stand under it", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    window.heard = [];
+    new MutationObserver(([{ target }]) => window.heard.push(target.textContent)).observe(document.querySelector(".nsh-live"), { childList: true, characterData: true, subtree: true });
+  });
+  const heard = () => page.evaluate(() => window.heard.join(" "));
+  const copy = page.getByRole("button", { name: "Copy reply" });
+  await ask(page);
+  await expect.poll(heard).toContain("The reply is being written.");
+  await expect.poll(heard).toContain("The reply is finished.");
+  await expect(copy).toBeVisible();
+  for (const [state, words] of [["Reply cut off", "The reply reached the model's length limit."], ["Reply not verified", "Not verified"]]) {
+    await page.evaluate(() => { window.heard = []; });
+    await page.getByRole("button", { name: "Demo" }).click();
+    await page.getByRole("menuitemradio", { name: state }).click();
+    await expect.poll(heard, { timeout: 10_000 }).toContain(words);
+    if (state === "Reply cut off") expect(await heard()).not.toContain("finished");
+    await expect(copy).toBeVisible();
+  }
+});
+
+test("a screen reader finds the question as a heading, and hears the formulas in words", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await expect(page.getByRole("heading", { name: "You: Show me the quadratic formula with an example", level: 2 })).toBeVisible();
+  await expect(page.getByRole("img", { name: "a, x, squared, plus, b, x, plus, c, equals, 0", exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: /start fraction, minus, b, plus minus, square root of/ })).toBeVisible();
+  // A screen reader that finds something within the picture reads that instead of its name.
+  await expect(page.getByRole("img", { name: /^a, x, squared/ }).locator("> *")).toHaveAttribute("aria-hidden", "true");
+  // What is copied off the page still has the formula in its place.
+  const { x, y } = await page.getByText("The quadratic formula solves").boundingBox();
+  await page.mouse.click(x + 5, y + 8, { clickCount: 3 });
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("The quadratic formula solves $ax^2 + bx + c = 0$:");
+});
+
+test("a notice stays while the keyboard or the pointer is on it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.install();
+  await open(page);
+  // The page answers a key or the pointer in its next frame.
+  const wait = async (time) => { await page.clock.runFor(100); await page.clock.runFor(time); };
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Move to the bin" }).click();
+  const undo = page.getByRole("button", { name: "Undo" });
+  // The list first gives the focus to the chat after the one that left.
+  await expect(page.getByRole("button", { name: "Water cycle diagram", exact: true })).toBeFocused();
+  await undo.focus();
+  await wait(30_000);
+  await expect(undo).toBeFocused();
+  await undo.hover();
+  await undo.evaluate((button) => button.blur());
+  await wait(30_000);
+  await expect(undo).toBeVisible();
+  await page.mouse.move(700, 300);
+  await wait(11_000);
+  await expect(undo).toHaveCount(0);
+});
+
+test("the keyboard passes the sidebar in one step, and a chat in the list with its menu in one stop", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const field = page.getByRole("textbox", { name: "Message" });
+  // The last control of the page, after which the keyboard starts over.
+  await page.getByRole("button", { name: "Dictate" }).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Skip to the chat" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(field).toBeFocused();
+  const chat = page.getByRole("button", { name: "Tip calculator", exact: true });
+  const options = page.getByRole("button", { name: "Options for Tip calculator" });
+  await chat.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Action items from Monday's meeting", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowRight");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(chat).toBeFocused();
+});
+
+test("a screen reader hears that a file was added", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Milk") });
+  await expect(page.locator(".nsh-live")).toContainText("notes.txt was added.");
+});
+
 test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -211,7 +309,7 @@ test("a finger that rests on a chat opens its menu, and the row is not lit any m
   const row = page.getByRole("button", { name: "Tip calculator", exact: true });
   await expect(row).toBeVisible();
   // The row around its button, and around what has the hint, is what lights up.
-  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement.parentElement).backgroundColor);
+  const lit = () => row.evaluate((button) => getComputedStyle(button.closest("[role=toolbar]").parentElement).backgroundColor);
   const before = await lit();
   const { x, y } = await row.boundingBox();
   const touch = await context.newCDPSession(page);
@@ -228,7 +326,8 @@ test("a finger that rests on a chat opens its menu, and the row is not lit any m
 test("the keyboard keeps its place when a chat leaves the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Options for Flat sourdough" }).press("Enter");
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).press("ArrowRight");
+  await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "Archive" }).press("Enter");
   await expect(page.getByRole("button", { name: "Water cycle diagram", exact: true })).toBeFocused();
   await page.getByRole("button", { name: "Undo" }).press("Enter");
@@ -331,6 +430,21 @@ test("what can be done with an older message shows with the pointer or the keybo
   expect(await opacity(older)).toBe(1);
 });
 
+test("a short chat is in the document in its order after it is opened anew", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const copies = page.getByRole("button", { name: "Copy reply" });
+  for (const count of [1, 2]) {
+    await ask(page);
+    await expect(copies).toHaveCount(count, { timeout: 20_000 });
+  }
+  await page.reload();
+  await expect(copies).toHaveCount(2);
+  // Firefox and Safari go through it with Tab in this order.
+  const tops = await copies.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().top));
+  expect(tops[0]).toBeLessThan(tops[1]);
+});
+
 test("code stands under its language and a button that copies it", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -391,6 +505,33 @@ test("of 2,000 chats only those near the screen are drawn, and a search reads th
   // This is in what was written, not in a title.
   await page.keyboard.type("usually 4 to 6 hours");
   await expect(page.getByRole("option", { name: /^500 messages/ })).toBeVisible();
+});
+
+test("the search keeps its place while a reply is written, and typing starts at the first chat found", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+  await page.keyboard.press("Alt+r");
+  const stop = page.getByRole("button", { name: "Stop the reply", includeHidden: true });
+  await expect(stop).toHaveCount(1);
+  await page.keyboard.press("Control+k");
+  const list = page.getByRole("dialog").getByRole("listbox");
+  await list.hover();
+  await page.mouse.wheel(0, 1000);
+  const place = () => list.evaluate((element) => element.scrollTop);
+  await expect.poll(place).toBeGreaterThan(100);
+  const before = await place();
+  await page.waitForTimeout(1000);
+  expect(await place()).toBe(before);
+  await expect(stop).toHaveCount(1);
+  await page.mouse.move(1, 1);
+  await page.keyboard.type("heat pump");
+  await expect(list.getByRole("option")).toHaveCount(2);
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Questions for the week", level: 1 })).toBeVisible();
 });
 
 test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {
@@ -526,7 +667,7 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   expect(code.scrolls).toBe(true);
   const copy = await page.getByRole("button", { name: "Copy code" }).boundingBox();
   expect(code.top).toBeGreaterThanOrEqual(copy.y + copy.height);
-  const formula = await scroller(page.getByLabel(/text\{cost\}/));
+  const formula = await scroller(page.getByLabel(/text\{cost\}/).last());
   expect(await formula.evaluate((node) => { node.scrollLeft = 9999; return node.scrollLeft; })).toBeGreaterThan(0);
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
 });
@@ -597,7 +738,7 @@ test("on a phone held sideways the chats scroll with what stands above them, and
   const [create, last] = [list.getByRole("button", { name: "New chat", exact: true }), list.getByRole("button", { name: "Why the orders query is slow", exact: true })];
   await expect(create).toBeInViewport();
   const fold = list.getByRole("button", { name: "Chats of Home renovation" });
-  await fold.press("Enter");
+  await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await page.mouse.move(100, 200);
   await page.mouse.wheel(0, 200);
@@ -1426,9 +1567,9 @@ test("a chat in the list shows when it last changed, under the pointer and where
   await page.mouse.move(0, 0);
   await expect(shown).toHaveCount(0);
   await chat("Flat sourdough").focus();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowRight");
   await expect(shown).toHaveCount(0);
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowLeft");
   await expect(chat("Flat sourdough")).toBeFocused();
   await expect(shown).toHaveCount(1);
 });

@@ -1,5 +1,5 @@
 import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
-import { Checkbox } from "nsh/base";
+import { Checkbox, Toolbar } from "nsh/base";
 import { inLanguage } from "../../shared/lib/intl";
 import { ActionArea, ActionMenu, Button, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
@@ -15,6 +15,8 @@ const REVEALED = "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expan
 
 /** The list says only what is newer, so the time itself shows under the pointer, and where the keyboard is. */
 const exactly = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }));
+/** From the end of a chat's name to beside the list: the row's menu, 28 and 2, the room at the list's edge, 8, and a gap of 6. */
+const BESIDE_LIST = 44;
 
 function toggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(ids);
@@ -193,6 +195,8 @@ export function Entry(props: { label: string; accessibilityLabel?: string; icon?
   );
 }
 
+// A row is one stop of the keyboard: its `Toolbar` has the arrows go between the row and its menu.
+
 /** Opens the project's page. Its arrow shows or hides the chats below it. */
 function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; /** Its page shows. */ current: boolean; unread: boolean; wide: boolean; /** Absent while chats are chosen, as then all are shown. */ onToggle?: () => void; onOpen: () => void; onCreate: () => void; onEdit: () => void }) {
   const actions = () => projectActions(props.store, props.project, props);
@@ -201,7 +205,7 @@ function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; 
     state: () => ({ current: props.current ? "page" : undefined }), current: () => props.current, disabled: () => !props.onToggle, onPress: () => props.onOpen(),
   });
   return (
-    <ActionArea sections={actions()}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={row.look()}>
+    <ActionArea sections={actions()}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) rounded-(--radius-nav)" classList={row.look()}><Toolbar class="h-full flex-row items-center pr-0.5">
       <row.Target />
       <View class="min-w-0 flex-1 flex-row items-center gap-2.5 pl-3">
         <Icon source={icons.folder} />
@@ -212,7 +216,7 @@ function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; 
       <ActionMenu align="end" label={t("list.options", { title: props.project.name })} sections={actions()} class={`${MORE} ${props.wide ? REVEALED : ""}`}>
         <Icon source={icons.ellipsis} />
       </ActionMenu>
-    </View></ActionArea>
+    </Toolbar></View></ActionArea>
   );
 }
 
@@ -225,16 +229,16 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
     onPress: () => { props.store.engine.select(props.conversation.id); props.onChosen?.(); },
   });
   return (
-    // Around the button, so that the keyboard shows the hint too. It stands outside the list, whose edge is 8 away.
-    <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View {...row.area} tooltip={<Hint beside={14} label={exactly().format(props.conversation.updatedAt)} />} class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={row.look()}>
-      <View class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
+    <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) rounded-(--radius-nav)" classList={row.look()}><Toolbar class="h-full flex-row items-center pr-0.5">
+      {/* Around the button, so that the keyboard shows the hint too, but not the menu, whose arrow key would put it away. It stands outside the list. */}
+      <View tooltip={<Hint beside={BESIDE_LIST} label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
         <row.Target ref={props.ref} />
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>
       </View>
       <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onLeave={props.onLeave} onSelect={props.onSelect}
         class={props.wide && !selected() ? REVEALED : ""} />
-    </View></ActionArea>
+    </Toolbar></View></ActionArea>
   );
 }
 

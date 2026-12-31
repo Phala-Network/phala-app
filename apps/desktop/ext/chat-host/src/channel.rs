@@ -183,7 +183,7 @@ pub struct ChatReceipts;
 #[module]
 impl ChatReceipts {
     /// Why the receipt proves nothing. `report` is the gateway's, for `nonce`;
-    /// `releases` are the accepted ones.
+    /// `releases` are the accepted ones. Fails when that could not be found out now.
     pub async fn refute(
         receipt: String,
         report: String,
@@ -199,6 +199,7 @@ impl ChatReceipts {
                 .await
         })
         .await
+        .map_err(js_error)?
         .map_err(js_error)
     }
 }

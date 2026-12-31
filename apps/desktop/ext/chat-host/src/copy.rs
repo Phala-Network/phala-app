@@ -59,6 +59,24 @@ impl ChatCopy {
         with_files(this, move |files| files.remove(&key)).await
     }
 
+    /// The values of many keys in their order, `null` where there is none, as JSON.
+    pub async fn get_all(this: Instance<Self>, keys: Vec<String>) -> Result<String, JsError> {
+        with_files(this, move |files| json(&files.get_all(&keys)?)).await
+    }
+
+    /// The pairs of key and value whose key begins with one of the prefixes, as JSON.
+    pub async fn entries(this: Instance<Self>, prefixes: Vec<String>) -> Result<String, JsError> {
+        with_files(this, move |files| json(&files.entries(&prefixes)?)).await
+    }
+
+    /// Writes pairs of key and value, given as JSON, one after another. `null` removes.
+    pub async fn write(this: Instance<Self>, changes: String) -> Result<(), JsError> {
+        with_files(this, move |files| {
+            files.write(&serde_json::from_str::<Vec<_>>(&changes)?)
+        })
+        .await
+    }
+
     pub async fn keys(this: Instance<Self>) -> Result<Vec<String>, JsError> {
         with_files(this, Files::keys).await
     }
@@ -103,6 +121,10 @@ async fn with_files<T: Send + 'static>(
     }
 }
 
+fn json(value: &impl serde::Serialize) -> io::Result<String> {
+    Ok(serde_json::to_string(value)?)
+}
+
 struct Files {
     dir: PathBuf,
 }
@@ -137,6 +159,37 @@ impl Files {
 
     fn remove(&self, key: &str) -> io::Result<()> {
         gone(fs::remove_file(self.path(key)?))
+    }
+
+    fn get_all(&self, keys: &[String]) -> io::Result<Vec<Option<String>>> {
+        keys.iter().map(|key| self.get(key)).collect()
+    }
+
+    fn entries(&self, prefixes: &[String]) -> io::Result<Vec<(String, String)>> {
+        let mut entries = Vec::new();
+        for key in self.keys()? {
+            if prefixes.iter().any(|prefix| key.starts_with(prefix)) {
+                // One that was removed meanwhile is none.
+                if let Some(value) = self.get(&key)? {
+                    entries.push((key, value));
+                }
+            }
+        }
+        Ok(entries)
+    }
+
+    /// In this order, so that what is last tells that all before it is there.
+    fn write(&self, changes: &[(String, Option<String>)]) -> io::Result<()> {
+        for (key, _) in changes {
+            self.path(key)?;
+        }
+        for (key, value) in changes {
+            match value {
+                Some(value) => self.set(key, value)?,
+                None => self.remove(key)?,
+            }
+        }
+        Ok(())
     }
 
     fn keys(&self) -> io::Result<Vec<String>> {
@@ -183,6 +236,30 @@ mod tests {
         files.remove("record/a-1/b").unwrap();
         files.remove("record/a-1/b").unwrap();
         assert_eq!(files.get("record/a-1/b").unwrap(), None);
+        let pair = |key: &str, value: Option<&str>| (key.to_owned(), value.map(str::to_owned));
+        let changes = [
+            pair("record/a-1/b", Some("one")),
+            pair("record/a-2/b", Some("two")),
+            pair("cursor/", None),
+        ];
+        files.write(&changes).unwrap();
+        assert_eq!(
+            files
+                .entries(&["record/a-2/".into(), "cursor/".into()])
+                .unwrap(),
+            [("record/a-2/b".into(), "two".into())]
+        );
+        assert_eq!(
+            files
+                .get_all(&["cursor/".into(), "record/a-1/b".into()])
+                .unwrap(),
+            [None, Some("one".into())]
+        );
+        // One wrong key, and nothing is written.
+        assert!(files
+            .write(&[pair("cursor/", Some("4")), pair("../a", None)])
+            .is_err());
+        assert_eq!(files.get("cursor/").unwrap(), None);
         for outside in ["", "../a", "a_b", "a.tmp", "a\\b"] {
             assert!(files.set(outside, "x").is_err(), "{outside}");
         }

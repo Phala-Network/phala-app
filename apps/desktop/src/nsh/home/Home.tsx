@@ -1,6 +1,6 @@
 // The app with Chat: one sidebar, with Protection and its pages above the chats, and a new chat as the home.
 // All that is particular to this arrangement is in this file.
-import { cleanup, effect, platform, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { cleanup, effect, linkedSignal, platform, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Sheet } from "nsh/base";
 import { Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
@@ -76,8 +76,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
   // Whoever goes to one of its pages sees them all. They stay in view until the arrow puts them away.
   effect(() => { if (inProtection()) untracked(() => protectionPages.set("shown")); });
   /** Beside a page in a narrow window what shows without Chat is a menu, as the list of chats is. */
-  const menu = signal(false);
-  effect(() => { page(); menu.set(false); });
+  const menu = linkedSignal(() => { page(); return false; });
   const Protection = (place: { /** Closes the menu it is in, also when the page chosen is the open one. */ onChosen: () => void }) => {
     const open = () => { place.onChosen(); protectionPages.set("shown"); props.request("overview"); };
     const row = pressRow({ label: () => t("home.entry", { state: protectionWord() }), state: () => ({ current: here() ? "page" : undefined }), current: here, onPress: open });

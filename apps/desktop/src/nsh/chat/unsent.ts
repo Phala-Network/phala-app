@@ -30,7 +30,7 @@ export interface ComposerDraft {
 }
 
 /** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. `unverified`: the proof failed. `images`: the model reads none. */
-export type Hold = "stopped" | "failed" | "closed" | "unverified" | "images";
+type Hold = "stopped" | "failed" | "closed" | "unverified" | "images";
 
 const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
 /** The place of the draft for a chat that does not exist yet. */

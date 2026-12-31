@@ -1,5 +1,5 @@
 import { announce, type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
-import { Button, IconButton, icons, isPhone } from "../ui";
+import { Button, IconButton, icons, isMobileApp, isPhone } from "../ui";
 import { compactionBelow } from "./engine/compaction";
 import { textOf, versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
@@ -16,8 +16,6 @@ import { Summary } from "./Summary";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
-/** The apps for phones have it in the menu of a selection, which the web cannot extend. */
-const BAR = platform.os !== "ios" && platform.os !== "android";
 /** From how far away the button to the end shows, and how close to it it goes again. */
 const FAR = 200;
 const NEAR = 60;
@@ -79,7 +77,6 @@ export function Transcript(props: {
   const contentHeight = signal(0);
   const toEnd = () => contentHeight() - unused() - offset() - height();
   const atEnd = () => toEnd() <= FOLLOW;
-  const away = signal(false);
   const following = signal(false);
   const height = signal(0);
   /** The heights of the messages laid out so far, without the room kept below the last one. */
@@ -176,11 +173,8 @@ export function Transcript(props: {
   const hold = () => { held = true; };
   const release = () => { held = false; follow(); };
   cleanup(() => cancelAnimationFrame(frame));
-  effect(() => {
-    const left = toEnd();
-    if (left > FAR) away.set(true);
-    else if (left < NEAR) away.set(false);
-  });
+  let far = false;
+  const away = computed(() => far = toEnd() > (far ? NEAR : FAR));
 
   const moving = signal(false);
   let still: ReturnType<typeof setTimeout> | undefined;
@@ -288,7 +282,7 @@ export function Transcript(props: {
           onStep={(step) => { const { length } = matches(); if (length) goTo((at() + step + length) % length); }}
           onField={(field) => { findField = field; }} onClose={() => { finding.set(false); query.set(""); props.onFindEnd(); }} />
       </If>
-      <View selectable class="min-h-0 flex-1" contextMenu={[{ role: "copy" }, { role: "selectAll" }, { label: t("message.quote"), onSelect: quote }]} onSelectionChange={(event) => {
+      <View selectable class="min-h-0 flex-1" contextMenu={isMobileApp ? undefined : [{ role: "copy" }, { role: "selectAll" }, { label: t("message.quote"), onSelect: quote }]} onSelectionChange={(event) => {
         const text = event.text.trim();
         selection.set(text);
         if (text) marked.set(!event.dragging && event.pageBounds ? { text, bounds: event.pageBounds } : undefined);
@@ -369,7 +363,7 @@ export function Transcript(props: {
           }}
         </List>
       </View>
-            <If when={BAR ? marked() : undefined}>
+      <If when={isMobileApp ? undefined : marked()}>
         {(passage) => (
           <Overlay anchor={passage().bounds} placement={platform.desktop ? "top" : "bottom"} offset={6} margin={8} onPressOutside={() => marked.set(undefined)} onCancel={() => marked.set(undefined)}>
             <Button size="sm" label={t("message.quote")} icon={icons.textQuote} onPress={quote} />

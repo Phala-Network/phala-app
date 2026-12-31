@@ -50,7 +50,7 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
     notify(t("bin.moving"), "neutral");
     const ends = await store.links.ending(ids);
     notify("");
-    if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
+    if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("bin.move"), cancel: t("common.cancel") })) return;
   } finally {
     binning.set(false);
   }
@@ -149,7 +149,7 @@ export async function binAll(store: ChatStore) {
   const ends = await store.links.ending() ?? store.links.maybe();
   const answer = await choose({
     title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()]), t("delete.how")), cancel: t("common.cancel"),
-    answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
+    answers: [{ id: "bin", label: t("bin.move") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll", binAll);
 }

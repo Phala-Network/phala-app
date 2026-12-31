@@ -13,9 +13,9 @@ import { type Sample, samples } from "./samples";
 
 /** What the preview shows. Everything but `normal` is a state real use can reach. */
 export type DemoState =
-  | "normal" | "checking" | "checkFailed" | "unreachable" | "offline"
-  | "outOfCredit" | "summarised" | "tooLong" | "modelGone" | "unverified" | "cutOff" | "lost"
-  | "loading" | "empty" | "long" | "unread" | "unsaved";
+  | "normal" | "checkFailed" | "unreachable" | "offline"
+  | "outOfCredit" | "modelGone" | "unverified" | "cutOff"
+  | "loading" | "long" | "unread" | "unsaved";
 
 const GLM = "z-ai/glm-5.3";
 const KIMI = "moonshotai/kimi-k3.1-pro";
@@ -86,7 +86,6 @@ export async function failing(): Promise<never> {
  */
 export function sampleStorage(account: Account, state: DemoState, values: KeyValues, now: number): ChatStorage {
   if (state === "loading") return { ...memoryStorage(), heads: () => new Promise(() => {}) };
-  if (state === "empty") return memoryStorage();
   if (state === "unread") return { ...memoryStorage(), heads: failing };
   if (state === "long") return seeded(memoryValues(), "", now, () => [longChat(now - 60 * 1000), ...sampleChats(now), ...manyChats(now - 30 * DAY)]);
   return seeded(values, `${CHATS}${account.id}.`, now, () => account.provider === "redpill" ? sampleChats(now) : []);

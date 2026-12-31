@@ -64,7 +64,7 @@ test("what one device writes shows in the chat that is open on another", async (
   // Nobody has to be told of a reply that was read on the other device.
   expect(there!.now()!.unread).toBe(undefined);
   // Another version does not take the place of the one that is being read.
-  here!.engine.edit(activePath(here!.now()!)[1]!.id, "Else", "m");
+  here!.engine.edit(activePath(here!.now()!)[1]!.id, { text: "Else" }, "m");
   await until(() => there!.now()!.messages.length === 5 && texts(here!.now()).join() === "Question,Else,Yes");
   expect(texts(there!.now())).toEqual(["Question", "More", "Yes"]);
   await here!.engine.erase(activePath(here!.now()!)[1]!.id, false);

@@ -22,7 +22,7 @@ const kept = (text: string) => ({ text, attachments: [{ type: "image" as const, 
 
 test("drafts go to the sealed files of their account and come back after a restart", async () => {
   const { files, saved } = host();
-  const start = async (account: string) => createDrafts({ storage: await openNativeDevice(files)(account), isStored: async () => false });
+  const start = async (account: string) => createDrafts({ storage: await openNativeDevice(files)(account), isStored: async () => false, isThere: async () => false });
   const drafts = await start("alice");
   drafts.keep("chat", kept("a plan"));
   await drafts.flush();

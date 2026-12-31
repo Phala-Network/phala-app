@@ -65,7 +65,8 @@ export function ChatPage(props: {
   const wide = () => !isPhone && windowSize().width >= (around ? WIDE_IN_APP : WIDE);
   const navigation = createChatNavigation(around?.onChat);
   const places: Places = new Map();
-  const edits = createEdits();
+  const edits = createEdits(store.unsent.endEdit);
+  effect(() => { for (const [id, { text }] of Object.entries(store.unsent.returned())) untracked(() => edits.bringBack(id, text)); });
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
   /** The reply to write again with another model, or with a change the user describes. */
@@ -96,7 +97,7 @@ export function ChatPage(props: {
   const endEditing = () => { changed.set(undefined); editing.set(undefined); wishing.set(undefined); store.unsent.editing.set(undefined); };
   const change = (): Editing | undefined => {
     const message = editing();
-    if (message) return { ...textFor(message.id, textOf(message)), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => store.engine.edit(message.id, text, store.model()) };
+    if (message) return { ...textFor(message.id, textOf(message)), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => void store.unsent.edit(message.id, text, store.model()) };
     const reply = wishing();
     if (reply) return { ...textFor(reply.id, ""), attachments: [], note: t("again.note"), save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
     const item = queued();
@@ -302,7 +303,7 @@ export function ChatPage(props: {
               openAttachment: attachment.set,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              sendEdited: (message, text) => { endEditing(); store.engine.edit(message.id, text, store.model()); backToMessage(); },
+              sendEdited: (message, text) => { endEditing(); void store.unsent.edit(message.id, text, store.model()); backToMessage(); },
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry,
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],

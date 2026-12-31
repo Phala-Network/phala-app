@@ -3,6 +3,7 @@ import { expect, test } from "nsh/test";
 import { KeyLost, sealedStorage } from "./engine/sealed";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./engine/storage";
 import { append } from "./engine/tree";
+import { encodeMessage } from "./engine/stored";
 import type { AssistantMessage, ChatState, Conversation, Message } from "./engine/types";
 import { createUnsent } from "./unsent";
 
@@ -27,6 +28,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   /** Whether the queue was known each time the engine was woken. */
   const woken: boolean[] = [];
   let waits = () => false;
+  const refuses = signal(false);
   const engine = {
     state,
     send(draft: { text: string; id?: string }, model: string) {
@@ -35,6 +37,13 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
       sent.push(`${draft.text} (${model})`);
       add({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text: draft.text }] });
       add({ role: "assistant", id: `${id}-reply`, parentId: id, createdAt: 0, model, status: "streaming", parts: [], responses: [], run: { id, cursor: 0, at: 0, state: "open" } });
+      return true;
+    },
+    edit(messageId: string, { id = crypto.randomUUID(), text }: { id?: string; text: string }) {
+      const original = state().conversations[0]!.messages.find((message) => message.id === messageId);
+      if (original?.role !== "user" || refuses()) return false;
+      sent.push(`${text} for ${messageId}`);
+      add({ ...original, id, parts: [{ type: "text", text }] });
       return true;
     },
     stop: () => reply("stopped", "over"),
@@ -54,7 +63,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
       waiting: () => unsent.queue().map(({ text }) => text),
     };
   };
-  return { start, values, secret, state, sent, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
+  return { start, add, refuses, values, secret, state, sent, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
 }
 
 test("each queued message goes when the reply before it is whole and the service is done with it", async () => {
@@ -212,4 +221,50 @@ test("a draft from before is not taken for something written now", async () => {
   expect([again.draft().text, again.written()]).toEqual(["half a thought", false]);
   again.write("half a thought more");
   expect(again.written()).toBe(true);
+});
+
+test("an edit is noted before it goes, and comes back until it is stored, sent again or given up", async () => {
+  const first = await device();
+  const original: Message = { role: "user", id: "m1", parentId: null, createdAt: 0, parts: [{ type: "text", text: "one" }] };
+  first.add(original);
+  const before = first.state();
+  const storage = memoryStorage();
+  await storage.write({ chat: "chat", id: "m1", revision: 1, data: encodeMessage(original) });
+  const { edit } = await first.start(undefined, storage);
+  const going = edit("m1", "two", "m");
+  expect(first.sent).toEqual([]);
+  await going;
+  expect(first.sent).toEqual(["two for m1"]);
+
+  const texts = ({ returned }: { returned: () => Readonly<Record<string, { text: string }>> }) => Object.entries(returned()).map(([id, { text }]) => [id, text]);
+  const reopen = async () => {
+    const opened = await device({ ...first, state: () => before });
+    return { ...opened, unsent: await opened.start(undefined, storage) };
+  };
+  await (await reopen()).unsent.flush();
+  const again = await reopen();
+  expect([texts(again.unsent), again.unsent.draft().text, again.sent, again.unsent.any()]).toEqual([[["m1", "two"]], "", [], true]);
+  // The service took none just then: the wording is back in its place.
+  again.refuses.set(true);
+  again.unsent.endEdit("m1");
+  await again.unsent.edit("m1", "three", "m");
+  expect([texts(again.unsent), again.sent]).toEqual([[["m1", "three"]], []]);
+  const last = await reopen();
+  expect(texts(last.unsent)).toEqual([["m1", "three"]]);
+  last.unsent.endEdit("m1");
+  await last.unsent.flush();
+  expect([texts((await reopen()).unsent), last.unsent.any()]).toEqual([[], false]);
+});
+
+test("another wording of a message that never arrived takes its place in the draft", async () => {
+  const first = await device();
+  const before = first.state();
+  const { write, sendDraft, edit, flush } = await first.start();
+  write("one");
+  sendDraft("m");
+  first.reply("error", "over");
+  await edit(first.state().conversations[0]!.messages[0]!.id, "two", "m");
+  await flush();
+  const again = await (await device({ ...first, state: () => before })).start();
+  expect([again.draft().text, again.returned()]).toEqual(["two", {}]);
 });

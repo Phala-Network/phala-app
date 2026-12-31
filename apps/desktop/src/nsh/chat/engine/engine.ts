@@ -592,16 +592,16 @@ export function createChatEngine(options: EngineOptions) {
       run(id, reply, { resume: true });
     },
 
-    /** Sends another version of a message. Its attachments stay. */
-    edit(messageId: string, text: string, model: string) {
-      const id = state().selectedId;
+    /** Sends another version of a message, in the selected chat unless another is named. Its attachments stay. Returns whether it was accepted. */
+    edit(messageId: string, { id: newVersion = newId(), text }: Pick<Draft, "id" | "text">, model: string, id = state().selectedId): boolean {
       const original = messageOf(id, messageId);
-      if (original?.role !== "user") return;
+      if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
-      if (!parts.length || !free(id)) return;
-      const message: UserMessage = { ...original, id: newId(), createdAt: now(), parts };
+      if (!parts.length || !free(id)) return false;
+      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), parts };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
+      return true;
     },
 
     /**

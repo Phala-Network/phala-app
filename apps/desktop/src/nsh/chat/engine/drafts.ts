@@ -8,6 +8,8 @@ import type { Attachment } from "./types";
 /** A message on its way: in its chat here or about to be, and not known to be stored. */
 export interface Sending extends Required<Draft> {
   chat: string;
+  /** The message that this is another wording of. */
+  edits?: string;
 }
 
 /** A message that waits for the reply before it, or for the proof of the connection. */
@@ -29,11 +31,16 @@ interface DraftsOptions {
   storage: ChatStorage;
   /** Whether a chat has stored this message. */
   isStored: (chat: string, messageId: string) => Promise<boolean>;
+  /** Whether a chat still has this message, so that an edit of it has its place. */
+  isThere: (chat: string, messageId: string) => Promise<boolean>;
   /** The pause between two writes of one place, in milliseconds. */
   pause?: number;
 }
 
-type Unsent = Omit<Kept, "sending">;
+interface Unsent extends Omit<Kept, "sending"> {
+  /** The edits that never arrived. */
+  edits: readonly Sending[];
+}
 const isEmpty = ({ text, attachments, sending, queue }: Kept) => !text.trim() && !attachments.length && !sending.length && !queue.length;
 const attachmentsIn = ({ attachments, sending, queue }: Kept) => [attachments, ...[...sending, ...queue].map((message) => message.attachments)].flat();
 
@@ -43,7 +50,7 @@ export const joinDrafts = (first: Draft, second: Draft) => ({
   attachments: [...first.attachments ?? [], ...second.attachments ?? []],
 });
 
-export function createDrafts({ storage, isStored, pause = 300 }: DraftsOptions) {
+export function createDrafts({ storage, isStored, isThere, pause = 300 }: DraftsOptions) {
   const revisions = new Map<string, number>();
   /** The images stored for each place. */
   const images = new Map<string, Set<string>>();
@@ -108,14 +115,17 @@ export function createDrafts({ storage, isStored, pause = 300 }: DraftsOptions) 
         const kept = decode<Kept>(data);
         revisions.set(place, revision);
         let draft = { text: kept.text, attachments: await fill(place, kept.attachments) };
+        const edits: Sending[] = [];
         for (const message of [...kept.sending].reverse()) {
           // Without an answer it comes back: a message seen twice is better than one lost.
           if (await isStored(message.chat, message.id).catch(() => false)) continue;
-          draft = joinDrafts({ text: message.text, attachments: await fill(place, message.attachments) }, draft);
+          const attachments = await fill(place, message.attachments);
+          if (message.edits && await isThere(message.chat, message.edits).catch(() => true)) edits.push({ ...message, attachments });
+          else draft = joinDrafts({ text: message.text, attachments }, draft);
         }
         const queue = await Promise.all(kept.queue.map(async (message) => ({ ...message, attachments: await fill(place, message.attachments) })));
-        if (isEmpty({ ...draft, queue, sending: [] })) await clear(place);
-        else found.set(place, { ...draft, queue });
+        if (isEmpty({ ...draft, queue, sending: edits })) await clear(place);
+        else found.set(place, { ...draft, queue, edits });
       } catch {
         // Written by another version: left as it is.
       }

@@ -116,6 +116,16 @@ test("dates set from an old copy, as the first request for the list failed, are 
   later.dispose();
 });
 
+test("the setting is stored with the dates also where this device had it already and another one switched it off", async () => {
+  const { start } = await saved();
+  await (await start()).engine.setAutoDelete(30);
+  const here = await start();
+  await (await start()).engine.setAutoDelete(undefined);
+  await here.engine.setAutoDelete(30);
+  const { engine, dates } = await start();
+  expect([engine.state().settings.autoDeleteDays, dates()]).toEqual([30, { old: 102 * DAY, new: 129 * DAY }]);
+});
+
 test("without the dates there is no setting", async () => {
   const { storage, start } = await saved();
   const { engine } = await start({ ...storage, setDeleteDates: async () => { throw new ChatError("network", "Offline."); } });

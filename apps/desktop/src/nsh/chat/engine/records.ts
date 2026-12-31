@@ -313,7 +313,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const value = { ...withSettings(settings, sent), ...more };
       const record = { chat: account, id: account, revision: (revisions.get(place(account, account)) ?? 0) + 1, data: encode(value) };
       try {
-        if (!same(value, settings)) {
+        // `more` always: another device may have changed what is the same here.
+        if (more || !same(value, settings)) {
           await storage.write(record);
           takeSettings(record);
         }

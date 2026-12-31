@@ -19,9 +19,6 @@ interface SampleServiceOptions {
   storage: KeyValues;
   /** Where the replies are stored. */
   chats: ChatStorage;
-  /** The pause between two chunks, in milliseconds. */
-  pace?: number;
-  now?: () => number;
 }
 
 /** A recorded reply and when it began. What the user wrote is not part of it. */
@@ -44,6 +41,8 @@ interface SampleRun {
   usage: Usage;
 }
 
+/** The pause between two chunks, in milliseconds. */
+const PACE = 24;
 const RUN = "demo.run.";
 /** Kept apart from the run, so a stop from another tab, or before the start, always counts. */
 const STOP = "demo.stop.";
@@ -63,12 +62,10 @@ const SAMPLE_PROOF = {
 
 export function sampleService(options: SampleServiceOptions): ChatTransport {
   const { state, storage, chats } = options;
-  const pace = options.pace ?? 24;
-  const now = options.now ?? Date.now;
   const temporary = memoryValues();
   const memoryRuns = new Set<string>();
   const place = (id: string) => memoryRuns.has(id) ? temporary : storage;
-  void expire(storage, now());
+  void expire(storage, Date.now());
 
   const load = async (id: string) => {
     const saved = await place(id).getItem(RUN + id);
@@ -101,18 +98,18 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       const checks: { id: ChannelCheckId; passed: boolean; detail: string }[] = [];
       const made = (id: ChannelCheckId, detail: string, passed = true) => {
         checks.push({ id, passed, detail });
-        report({ at: now(), checks: [...checks], ...SAMPLE_PROOF });
+        report({ at: Date.now(), checks: [...checks], ...SAMPLE_PROOF });
       };
-      await wait(pace * 10, signal);
+      await wait(PACE * 10, signal);
       if (state() === "unreachable") throw new ChatError("network", "The service did not answer.");
       made("hardware", "Sample: Intel TDX quote, signature chain to the Intel root");
-      await wait(pace * 10, signal);
+      await wait(PACE * 10, signal);
       if (state() === "checkFailed") {
         made("release", t("demo.badRelease"), false);
         throw new ChatError("verification", t("demo.badRelease"));
       }
       made("release", "Sample: compose hash, OS image and boot registers equal release 0.0.0");
-      await wait(pace * 10, signal);
+      await wait(PACE * 10, signal);
       made("key", "Sample: SHA-256 of the sealing key equals the report's data");
     },
 
@@ -122,7 +119,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
-      await wait(pace * 40, signal);
+      await wait(PACE * 40, signal);
       if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
       return { text: data.length ? t("demo.dictated") : "", receipt: { valid: state() !== "unverified" } };
     },
@@ -131,15 +128,15 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (!turn.store) memoryRuns.add(turn.id);
       const existing = await load(turn.id);
       if (existing) return { startedAt: existing.run.startedAt, created: false };
-      if (await place(turn.id).getItem(STOP + turn.id)) return { startedAt: now(), created: false };
+      if (await place(turn.id).getItem(STOP + turn.id)) return { startedAt: Date.now(), created: false };
       if (state() === "offline") throw new ChatError("network", "You are offline.");
-      await wait(pace * 10, signal);
+      await wait(PACE * 10, signal);
       if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
-      const startedAt = now();
+      const startedAt = Date.now();
       await storeStart({ ...chats, write }, turn, startedAt);
       if (turn.computer) await saveComputer(turn.computer, turn, startedAt);
-      await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, startedAt)));
+      await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), startedAt)));
       return { startedAt, created: true };
     },
 
@@ -152,27 +149,27 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
           return yield { cursor: after + 1, at: Number(stopped), event: { type: "end", state: "stopped" } };
         }
         if (state() === "offline") throw new ChatError("network", "The service did not answer.");
-        const first = cursor === after ? snapshot(run, events, now(), after) : undefined;
+        const first = cursor === after ? snapshot(run, events, Date.now(), after) : undefined;
         for (const item of first ? [first] : events) {
           if (item.cursor <= cursor) continue;
-          if (item.at > now()) break;
+          if (item.at > Date.now()) break;
           if (item.event.type === "end") await finish(id);
           yield item;
           cursor = item.cursor;
         }
         if (cursor >= events.at(-1)!.cursor) return;
-        if (!first) await wait(pace, signal);
+        if (!first) await wait(PACE, signal);
       }
     },
 
     async cancel(id) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
-      if (!await place(id).getItem(STOP + id)) await place(id).setItem(STOP + id, String(now()));
+      if (!await place(id).getItem(STOP + id)) await place(id).setItem(STOP + id, String(Date.now()));
       await finish(id);
     },
 
     async check({ valid }, _model, signal) {
-      await wait(pace * 20, signal);
+      await wait(PACE * 20, signal);
       return valid ? { state: "verified" } : { state: "failed", detail: t("demo.badReceipt") };
     },
   };
@@ -180,10 +177,10 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
 const given = (run: string) => `file-${run}`;
 
-function record(turn: Turn, state: DemoState, pace: number, startedAt: number): SampleRun {
+function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
   if (!turn.store && isMemoryAsk(turn.instructions)) {
     return {
-      id: turn.id, model: turn.model, before: [], startedAt, pace, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
+      id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
       text: /Lisbon|里斯本/.test(textOf(turn.messages[0]!)) ? `ADD ${t("demo.memory")}` : "NONE",
     };
   }
@@ -193,7 +190,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
   return {
     id: turn.id, model: turn.model,
     reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: turn.resume ? turn.messages.at(-1)!.parts : [],
-    startedAt, pace, truncated, verified: state !== "unverified",
+    startedAt, pace: PACE, truncated, verified: state !== "unverified",
     usage: { inputTokens: 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
     search: turn.search && !turn.resume ? searchSample.search : undefined,

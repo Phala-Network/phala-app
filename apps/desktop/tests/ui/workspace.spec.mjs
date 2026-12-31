@@ -209,11 +209,11 @@ test("a pending protection change cannot lock the next sign-in", async ({ page }
   await page.goto("https://pap.test/settings");
   const toggle = page.getByRole("switch", { name: "Protection", exact: true });
   await toggle.click();
-  await expect(toggle).toBeDisabled();
+  await expect(toggle).toHaveAttribute("aria-busy", "true");
   await page.getByRole("button", { name: "Sign Out" }).click();
   await page.getByRole("textbox", { name: "Password" }).fill("test");
   await page.getByRole("button", { name: "Sign In" }).click();
-  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toHaveAttribute("aria-busy", "true");
   const lateAnswer = page.waitForResponse("**/api/rpc/stop");
   stop.resolve();
   await lateAnswer;

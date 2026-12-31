@@ -1034,6 +1034,23 @@ test("a note never takes back when a chat was last used, nor when it is to be de
   again.engine.dispose();
 });
 
+test("a pin leaves the mark of a reply that another device just started in the open chat", async () => {
+  const { open, stored, copy, elsewhereChange } = await sharedChat();
+  const here = await open();
+  here.engine.select(id(10));
+  await pause();
+  expect(here.chat().body).toBe(undefined);
+  here.own.up = false;
+  here.engine.pin(id(10), true);
+  await elsewhereChange({ unfinished: true } as Partial<Conversation>);
+  here.own.up = true;
+  for (let tries = 0; tries < 100 && here.engine.waits(); tries++) await pause();
+  await pause();
+  const { pinned, unfinished } = stored() as Conversation & { unfinished?: boolean };
+  expect([pinned, unfinished, await copy.keysOf("noted/")]).toEqual([true, true, []]);
+  here.engine.dispose();
+});
+
 test("the note of a newer version is left as it is", async () => {
   const { open, copy } = await sharedChat();
   const first = await open();

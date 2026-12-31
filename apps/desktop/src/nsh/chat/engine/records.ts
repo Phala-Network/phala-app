@@ -206,12 +206,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }
   };
 
-  /** The chat's summary, when it differs from the stored one. */
-  const nextHead = (conversation: Conversation): Head | undefined => {
+  /** The chat's summary, when it differs from the stored one. `told` is what another device just said of its reply. */
+  const nextHead = (conversation: Conversation, told?: Pick<Head, "unfinished">): Head | undefined => {
     const base = heads.get(conversation.id);
     const head: Head = {
       ...base, ...headOf(conversation),
-      unfinished: conversation.body ? base?.unfinished
+      unfinished: told ? told.unfinished : conversation.body ? base?.unfinished
         : conversation.messages.some((message) => message.role === "assistant" && message.run.state !== "over") || undefined,
     };
     return JSON.stringify(head) === JSON.stringify(base) ? undefined : head;
@@ -228,12 +228,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     const conversation = find(id);
     if (!conversation) return;
     for (const message of changed(conversation)) await writeMessage(id, message);
+    let told: Pick<Head, "unfinished"> | undefined;
     for (;;) {
       await giveWay(id);
       const current = find(id);
       // Deleted meanwhile.
       if (!current) return;
-      const head = nextHead(current);
+      const head = nextHead(current, told);
       if (!head) return;
       const record = { chat: id, id, revision: (revisions.get(place(id, id)) ?? 0) + 1, data: encode(head) };
       try {
@@ -247,6 +248,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
         const theirs = decode<Head>(error.current.data);
         known(error.current);
         heads.set(id, theirs);
+        told = mergeHead(base, theirs, head);
         update(id, (conversation) => adopt(conversation, mergeHead(base, theirs, headOf(conversation))));
       }
     }

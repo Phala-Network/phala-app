@@ -1,5 +1,5 @@
 import { announce, cleanup, computed, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
-import { Command, HoverCard, Popover } from "nsh/base";
+import { Command, HoverCard, type Placement, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
 import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, SheetHead, Switch, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
@@ -16,6 +16,8 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   const { store, open } = props;
   /** The height beside the message box. */
   const room = signal<number | undefined>(undefined);
+  /** Stays as it opened: a search makes the list short enough for the other side. */
+  const side = signal<Placement>("top");
   const inSheet = signal(isPhone);
   const row = computed(() => rowOf(listModels(store.models()), store.model()));
   const uncensored = () => store.selectedModel()?.uncensored ? t("models.uncensored") : undefined;
@@ -33,6 +35,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
     const above = at?.pagePosition.y ?? 0;
     const below = at ? windowSize().height - above - at.bounds.size.height : 0;
     inSheet.set(Math.max(above, below) < LEAST);
+    side.set("top");
     open.set(true);
   };
   props.onReady?.(() => void show(true));
@@ -61,8 +64,8 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
     <Popover
       open={open() && !inSheet()}
       onOpenChange={({ open: next }) => void show(next)}
-      anchor={props.box} placement="top" align="end" offset={6} margin={8}
-      onPosition={({ available }) => room.set(available.height)}
+      anchor={props.box} placement={side()} align="end" offset={6} margin={8}
+      onPosition={({ placement, available }) => { side.set(placement); room.set(available.height); }}
       popupStyle={{ maxHeight: room() }}
       {...popup("max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg")}
       trigger={button()}
@@ -166,8 +169,8 @@ export function ModelList(props: {
       if (shown) announce([choiceOf(shown).fullName, ...factsOf(choiceOf(shown)).map(({ term, value }) => `${term}: ${value}`)].join(". "));
     }, about() ? 0 : 400);
   };
-  /** The search, the list and what is below it then scroll as one. */
-  const low = () => isLow(props.room);
+  /** The search, the list and what is below it then scroll as one. Beside the message box there is always enough for a few models between them, at the usual text size. */
+  const low = () => props.room ? props.room < LEAST * fontScale() : isLow();
   /** Under the head of a sheet. The same elements stay when a keyboard comes, or the search would lose the focus. */
   const most = () => low() ? undefined : props.room ?? windowSize().height * 0.88 - 72;
   /** The name has the line to itself, and what is said of the model stands below it. */

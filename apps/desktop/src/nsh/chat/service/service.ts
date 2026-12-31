@@ -8,7 +8,7 @@ import { answerTime, type SealedChannel, type SealedReply, type SealedRequest, t
 const TIME_LIMIT = 60_000;
 
 const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
-  "quota", "rateLimit", "unauthorized", "forbidden", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
+  "quota", "rateLimit", "unauthorized", "forbidden", "accountUnsupported", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
   "modelUnavailable", "contextTooLong", "verification", "notFound", "service",
 ]);
 
@@ -51,8 +51,8 @@ export interface Ask extends Omit<SealedRequest, "headers" | "body"> {
 
 export type Service = ReturnType<typeof createService>;
 
-/** `address` is any instance's. It tells which ones there are. */
-export function createService(platform: ServicePlatform, address: string) {
+/** `address` is any instance's. It tells which ones there are. Every answer is about `account`, whoever signs in meanwhile. */
+export function createService(platform: ServicePlatform, address: string, account: string) {
   const channels = new Map<string, SealedChannel>();
   let home: Promise<string> | undefined;
 
@@ -79,7 +79,7 @@ export function createService(platform: ServicePlatform, address: string) {
   });
   const channelTo = (origin: string) => {
     let channel = channels.get(origin);
-    if (!channel) channels.set(origin, (channel = platform.openChannel(origin)));
+    if (!channel) channels.set(origin, (channel = platform.openChannel(origin, account)));
     return channel;
   };
 

@@ -80,8 +80,8 @@ export interface DesktopApi {
   readPdf: ((file: Uint8Array, room: number) => Promise<string>) | undefined;
   /** The chat's own key, which stays on the native side; desktop only. */
   chatSignIn: {
-    /** Takes the key of an account login that was authorized. */
-    finish(id: string, profile: ConfidentialProfileInput, workspaceId?: number): Promise<void>;
+    /** Takes the key of an account login that was authorized, for the requests of this account alone. */
+    finish(id: string, account: string, profile: ConfidentialProfileInput, workspaceId?: number): Promise<void>;
     signOut(): Promise<void>;
   } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;

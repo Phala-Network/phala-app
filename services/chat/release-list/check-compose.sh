@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# What a script can tell of the rules for a compose in README.md. The last one is
-# not for the chat service, whose entries are named `chat-*`.
+# What a script can tell of the rules for a compose in README.md. Entries of the
+# chat service are named `chat-*`.
 #
 #   check-compose.sh <entry> <app_compose.json>
 #
@@ -24,7 +24,14 @@ jq -e '
 ' <<<"$compose" >/dev/null ||
     fail "$2" "has a value of the operator outside environment"
 
-case ${1##*/} in chat-*) echo "$2 passes"; exit ;; esac
+case ${1##*/} in chat-*)
+    jq -e '.manifest_version == "3" and .requirements.ephemeral_data_disk == true' "$2" >/dev/null ||
+        fail "$2" "lets a release inherit the disk of an earlier one"
+    echo "$2 passes"
+    exit
+    ;;
+esac
+
 jq -e --arg signer "$signer" '
     .configs as $configs
     | [.services[] | .configs as $mounted | .environment // {}

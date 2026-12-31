@@ -2,6 +2,7 @@
 import { batch, signal, Text, View, type JSX } from "nsh";
 import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
 import type { AccountStore } from "./account-store";
+import { SignInSheet } from "./Account";
 import { t } from "./i18n";
 import { askSignOut } from "./sign-out";
 import { StartPage } from "./StartPage";
@@ -21,9 +22,13 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
     const state = vault.state();
     return state.state === name ? state as Shown<State> : undefined;
   };
+  const signingIn = signal(false);
   const retry = (label: string) => <Button wide size="md" variant="primary" label={label} icon={icons.rotateCw} onPress={vault.retry} />;
   return (
     <StartPage corner={props.corner}>
+      <If when={signingIn()}>
+        <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); vault.retry(); }} />
+      </If>
       <If when={is("checking")}>
         <View role="status" class="flex-row items-center gap-2">
           <View class="animate-spin motion-reduce:animate-none"><Icon source={icons.loaderCircle} muted /></View>
@@ -32,6 +37,14 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
       </If>
       <If when={is("unreachable")}>
         <Step icon={icons.wifiOff} title={t("channel.unreachable.title")} text={t("channel.unreachable.text")}>{retry(t("common.tryAgain"))}</Step>
+      </If>
+      <If when={is("expired")}>
+        <Step icon={icons.lock} title={t("vault.expired")} text={t("account.againAbout")}>
+          <Button wide size="md" variant="primary" label={t("account.again")} onPress={() => signingIn.set(true)} />
+        </Step>
+      </If>
+      <If when={is("unsupported")}>
+        <Step icon={icons.lock} title={t("error.accountUnsupported")} text={t("vault.unsupportedText")}>{retry(t("common.tryAgain"))}</Step>
       </If>
       <If when={is("failed")}>
         {(state) => (

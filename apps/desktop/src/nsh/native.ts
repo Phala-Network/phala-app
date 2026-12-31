@@ -90,7 +90,7 @@ export async function createBackend(): Promise<Backend> {
     saveFile: (name, content) => invoke("save_file", { name, content }),
     readPdf: (file, room) => PapHost.readPdf(file, room),
     chatSignIn: {
-      finish: (id, profile, workspaceId) => invoke("chat_sign_in", { id, profile, workspaceId }),
+      finish: (id, account, profile, workspaceId) => invoke("chat_sign_in", { id, account, profile, workspaceId }),
       signOut: () => invoke("chat_sign_out"),
     },
     requestNotificationPermission: () => invoke("request_notification_permission"),

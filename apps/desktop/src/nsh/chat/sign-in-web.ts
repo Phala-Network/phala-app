@@ -4,6 +4,7 @@
 import { host } from "nsh";
 import type { Account, AccountProvider, AccountService } from "./account-store";
 import type { ChatStorage } from "./engine/storage";
+import { ChatError } from "./engine/types";
 import { randomBytes, toBase64Url, utf8 } from "./service/bytes";
 import type { Credential } from "./service/platform-web";
 
@@ -79,7 +80,7 @@ async function redpill({ account, key }: Registration, token: string): Promise<K
 }
 
 /** `page` is the page's address. `storage` is this device's sealed one, so that no key lies there in the open. */
-export function webSignIn(config: SignInConfig, page: URL, storage: Promise<ChatStorage>): AccountService & { credential: () => Credential } {
+export function webSignIn(config: SignInConfig, page: URL, storage: Promise<ChatStorage>): AccountService & { credential: (account: string) => Credential } {
   let kept: Kept | undefined;
   const redirect = `${page.origin}${page.pathname}`;
 
@@ -114,8 +115,8 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
   };
 
   return {
-    credential() {
-      if (!kept) throw new Error("Nobody is signed in.");
+    credential(account) {
+      if (kept?.account.id !== account) throw new ChatError("unauthorized", "This account is not signed in.");
       return { issuer: kept.account.provider, token: kept.key };
     },
     async restore() {

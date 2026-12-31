@@ -123,6 +123,7 @@
   "delete.allNow": "Delete for good now",
   "bin.title": "Bin",
   "bin.move": "Move to the bin",
+  "bin.moving": "Moving to the bin…",
   "bin.moved": "“%{title}” is in the bin.",
   "bin.about": "Chats stay here for 30 days and can be restored. Then they are deleted for good.",
   "bin.none": "The bin is empty.",

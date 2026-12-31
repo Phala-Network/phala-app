@@ -123,6 +123,7 @@
   "delete.allNow": "立即永久删除",
   "bin.title": "回收站",
   "bin.move": "移到回收站",
+  "bin.moving": "正在移到回收站…",
   "bin.moved": "“%{title}”已移到回收站。",
   "bin.about": "聊天在这里保留 30 天，期间可以恢复，之后会被永久删除。",
   "bin.none": "回收站是空的。",

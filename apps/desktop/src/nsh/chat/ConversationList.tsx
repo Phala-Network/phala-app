@@ -2,7 +2,7 @@ import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, 
 import { Checkbox } from "nsh/base";
 import { ActionArea, ActionMenu, Button, createRows, Icon, IconButton, icons, Muted, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
-import { archiveConversations, binConversations } from "./dialogs";
+import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
 import type { Conversation, Project } from "./engine/types";
 import { t } from "./i18n";
@@ -83,7 +83,7 @@ export function ConversationList(props: {
           </View>
           <View class="flex-row flex-wrap gap-1.5 px-1">
             <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => archive()} />
-            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} disabled={!chosenChats().length} onPress={() => void binConversations(store, chosenChats(), endChoice)} />
+            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} loading={binning()} disabled={!chosenChats().length} onPress={() => void binConversations(store, chosenChats(), endChoice)} />
             <Button size="sm" variant="ghost" label={t("select.all")} disabled={chosenChats().length === listed().length} onPress={() => chosen.set(new Set(listed().map(({ id }) => id)))} />
           </View>
         </View>

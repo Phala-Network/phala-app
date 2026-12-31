@@ -151,9 +151,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [vaults, more]
+                required: [vaults, more, sharing]
                 properties:
                   more: {type: boolean}
+                  sharing: {type: boolean, description: "Whether links to copies of chats are offered. A device that has no vault open cannot ask for the features."}
                   vaults:
                     type: array
                     items:

@@ -860,6 +860,11 @@ test("a chat that changed is looked at again before it is shared, and its links 
 
   const other = await newDevice(browser);
   await signIn(other, user);
+  // The chats are closed here, and the service offers links.
+  await expect(other.getByText("Unlock your chats", { exact: true })).toBeVisible();
+  await other.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(other.getByText("This device could not check your shared links.", { exact: false })).toBeVisible();
+  await other.getByRole("button", { name: "Cancel", exact: true }).click();
   await unlock(other, code);
   await other.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(other.getByLabel("You: Better forgotten")).toBeVisible();

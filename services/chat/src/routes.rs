@@ -344,7 +344,10 @@ async fn vaults(
     } = &caller.sign_in;
     let requests = &app.database.requests;
     let (vaults, more) = store::vaults(requests, issuer, subject, query.after).await?;
-    Ok(Json(json!({ "vaults": vaults, "more": more })))
+    let sharing = app.share_page.is_some();
+    Ok(Json(
+        json!({ "vaults": vaults, "more": more, "sharing": sharing }),
+    ))
 }
 
 #[derive(Deserialize)]

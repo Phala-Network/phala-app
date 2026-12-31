@@ -26,12 +26,24 @@ export async function restore(store: ChatStore, id: string) {
 const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archive.movedMany", chats: readonly Conversation[], undo: () => void) =>
   notify(chats.length === 1 ? t(one, { title: chats[0]!.title }) : t(many, { count: chats.length }), "success", { label: t("common.undo"), onPress: undo });
 
+/** Whether chats are on their way into the bin, until that is asked and begun. Meanwhile no others go. */
+export const binning = signal(false);
+
 /** No question before it, as it can be undone, unless links end with it: they do not come back. */
 export async function binConversations(store: ChatStore, chats: readonly Conversation[], onLeave?: () => void) {
+  if (binning()) return;
+  binning.set(true);
   const ids = chats.map(({ id }) => id);
-  await store.links.fresh();
-  const ends = store.links.warning(ids);
-  if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
+  try {
+    // The list may take a moment.
+    notify(t("bin.moving"), "neutral");
+    await store.links.fresh();
+    notify("");
+    const ends = store.links.warning(ids);
+    if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
+  } finally {
+    binning.set(false);
+  }
   onLeave?.();
   // A chat that could not go there keeps its links.
   for (const id of ids) void store.engine.bin(id).then((binned) => { if (binned) store.links.forget(new Set([id])); });

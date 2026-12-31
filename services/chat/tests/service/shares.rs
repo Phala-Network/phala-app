@@ -358,6 +358,11 @@ async fn links_have_limits(pool: PgPool) {
     let elsewhere = device.at(without.address).await;
     let features = elsewhere.get("/v1/features").await.json().await;
     assert!(features.get("shares").is_none());
+    // A device without the vault's key learns it from the list.
+    for (instance, sharing) in [(&elsewhere, false), (&device, true)] {
+        let vaults = thief_of(instance).get("/v1/vaults").await.json().await;
+        assert_eq!(vaults["sharing"], sharing);
+    }
     let refused = share(&elsewhere, Uuid::new_v4(), chat.id, b"copy").await;
     assert_eq!(refused, (404, json!("notFound")));
     assert_eq!(open(&elsewhere.instance, id).await.status(), 404);

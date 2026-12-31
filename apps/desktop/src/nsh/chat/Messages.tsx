@@ -72,6 +72,9 @@ function ActionsButton(props: { label: string; icon: IconSource; sections: reado
   );
 }
 
+/** What can be done with a message, where a pointer or the keyboard is at it. Its place stays. */
+const REVEALED = "opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100 pointer-coarse:opacity-100";
+
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
 const copied = signal("");
 async function copy(id: string, item: ClipboardItem) {
@@ -162,7 +165,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
     requestAnimationFrame(() => pencil?.focus());
   };
   return (
-    <View class="items-end gap-1 py-2">
+    <View class="group/message items-end gap-1 py-2">
       <If when={attachmentsOf(props.message).length}>
         <View class="max-w-full flex-row flex-wrap items-end justify-end gap-2">
           <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} />}</Each>
@@ -186,7 +189,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
           </Each>
         </View>
       </If>
-      <View class="-mr-2 flex-row items-center">
+      <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
@@ -300,8 +303,10 @@ export function Reply(props: {
     const timer = setTimeout(() => slow.set(true), 500);
     return () => clearTimeout(timer);
   });
+  /** The last reply shows what can be done with it, and one that is read aloud how to stop that. */
+  const revealed = () => props.last || reading() ? "" : REVEALED;
   return (
-    <View class="gap-2 py-2">
+    <View class="group/message gap-2 py-2">
       <View class="min-h-8 justify-center">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
@@ -346,21 +351,23 @@ export function Reply(props: {
       <If when={!streaming() || proof()}>
         <View class="-ml-2 flex-row flex-wrap items-center">
           <If when={!streaming()}>
-            <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
-            <If when={text()}>
-              <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
-                onPress={() => void copyReply(props.message)} />
-            </If>
-            <If when={reading() || (text() && props.aloud.available(props.message))}>
-              <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
-                onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
-            </If>
-            <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
-            <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
+            <View class={`flex-row items-center ${revealed()}`}>
+              <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
+              <If when={text()}>
+                <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
+                  onPress={() => void copyReply(props.message)} />
+              </If>
+              <If when={reading() || (text() && props.aloud.available(props.message))}>
+                <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+                  onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
+              </If>
+              <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
+              <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
+            </View>
           </If>
           <If when={proof()}>
             {(verification) => (
-              <View classList={{ invisible: verification().state === "verifying" && !slow() }}>
+              <View class={verification().state === "verified" ? revealed() : ""} classList={{ invisible: verification().state === "verifying" && !slow() }}>
                 <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />
               </View>
             )}

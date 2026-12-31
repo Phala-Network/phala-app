@@ -204,6 +204,32 @@ test("a reply whose check has failed says so also while it goes on", async ({ pa
   await expect(mark).toBeVisible();
 });
 
+test("what can be done with an older message shows with the pointer or the keyboard at it, and a failed check always", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Reply not verified", { exact: true }).click();
+  const copies = page.getByRole("button", { name: "Copy reply" });
+  await expect(copies).toHaveCount(1, { timeout: 20_000 });
+  const opacity = (locator) => locator.evaluate((element) => { let all = 1; for (let each = element; each; each = each.parentElement) all *= Number(getComputedStyle(each).opacity); return all; });
+  const edit = page.getByRole("button", { name: "Edit message" }).first();
+  await page.mouse.move(5, 5);
+  expect([await opacity(copies), await opacity(edit)]).toEqual([1, 0]);
+  await ask(page);
+  await expect(copies).toHaveCount(2, { timeout: 20_000 });
+  const tops = await copies.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().top));
+  const older = copies.nth(tops.indexOf(Math.min(...tops)));
+  const failed = page.getByRole("button", { name: "Not verified. About this reply's encryption" });
+  await page.mouse.move(5, 5);
+  expect([await opacity(older), await opacity(failed.first()), await opacity(failed.last())]).toEqual([0, 1, 1]);
+  await older.focus();
+  expect(await opacity(older)).toBe(1);
+  await page.getByRole("textbox", { name: "Message" }).focus();
+  expect(await opacity(older)).toBe(0);
+  await older.hover();
+  expect(await opacity(older)).toBe(1);
+});
+
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

@@ -17,14 +17,16 @@ const open = async (page, { app = "home", scene = "home", width = 1052, height =
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const box = (page) => page.getByRole("textbox", { name: "Message" });
 const place = (page) => page.getByRole("button", { name: /^Protection: / });
-const main = (page) => page.getByRole("switch", { name: "Protection", exact: true });
+/** The switch on a page of the app, and the same one in the sidebar. */
+const main = (page) => page.getByRole("region").getByRole("switch", { name: "Protection", exact: true });
+const beside = (page) => page.getByRole("navigation").getByRole("switch", { name: "Protection", exact: true });
 const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test("a new chat has the message box and nothing else to press", async ({ page }) => {
   for (const app of ["home", "chat"]) {
     await open(page, { app });
     await expect(box(page)).toBeFocused();
-    await expect(page.getByRole("switch")).toHaveCount(0);
+    await expect(page.getByRole("region").getByRole("switch")).toHaveCount(0);
     await expect(page.getByRole("group", { name: /Suggestions|Usage|Agents|Plan/ })).toHaveCount(0);
   }
   await expect(place(page)).toHaveCount(0);
@@ -48,9 +50,54 @@ test("Protection governs the agents and the Local API, with all of them and the 
   await place(page).click();
   await button(page, "View all usage").click();
   await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
-  await place(page).click();
   await button(page, "Models").click();
   await expect(page.getByText("Kimi K3.1 Pro")).toBeVisible();
+});
+
+test("the pages of Protection unfold under it, and are put away by the arrow", async ({ page }) => {
+  await open(page);
+  const arrow = button(page, "Pages of Protection");
+  const under = (name) => page.getByRole("button", { name, exact: true });
+  await expect(arrow).toHaveAttribute("aria-expanded", "false");
+  await expect(under("Agents")).toHaveCount(0);
+  // The arrow leaves the chat where it is.
+  await arrow.press("Enter");
+  await expect(under("Models")).toBeVisible();
+  await expect(box(page)).toBeVisible();
+  await arrow.click();
+  await expect(under("Models")).toHaveCount(0);
+  await place(page).click();
+  await expect(arrow).toHaveAttribute("aria-expanded", "true");
+  await button(page, "View all agents").click();
+  await expect(under("Agents")).toHaveAttribute("aria-current", "page");
+  await expect(place(page)).not.toHaveAttribute("aria-current", "page");
+  await arrow.click();
+  await expect(place(page)).toHaveAttribute("aria-current", "page");
+  // The account menu leads to the same usage, and the last choice stays on the device.
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: /^Usage/ }).click();
+  await expect(under("Usage")).toHaveAttribute("aria-current", "page");
+  await button(page, "New chat").first().click();
+  await page.reload();
+  await expect(under("Usage")).toBeVisible();
+  await arrow.click();
+  await page.reload();
+  await expect(box(page)).toBeVisible();
+  await expect(arrow).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the switch in the sidebar turns Protection off and on, and leaves the page and the menu as they are", async ({ page }) => {
+  await open(page);
+  await expect(beside(page)).toBeChecked();
+  await beside(page).press("Space");
+  await expect(beside(page)).not.toBeChecked();
+  await expect(place(page)).toHaveAccessibleName("Protection: Not protected");
+  await expect(box(page)).toBeVisible();
+  await expect(button(page, "Pages of Protection")).toHaveAttribute("aria-expanded", "false");
+  await place(page).click();
+  await expect(main(page)).not.toBeChecked();
+  await beside(page).click();
+  await expect(main(page)).toBeChecked();
 });
 
 test("a message turns the home into a chat, and New chat brings the home back", async ({ page }) => {

@@ -1,6 +1,6 @@
-// The app with Chat: one sidebar, with Protection above the chats, and a new chat as the home.
+// The app with Chat: one sidebar, with Protection and its pages above the chats, and a new chat as the home.
 // All that is particular to this arrangement is in this file.
-import { effect, signal, untracked, View, windowSize, type JSX } from "nsh";
+import { effect, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
 import { type AppPage, Around, type Surround } from "../chat/surround";
@@ -8,18 +8,18 @@ import { Agents } from "../Agents";
 import { Models } from "../Models";
 import { Overview } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
-import { ProtectionStatus } from "../pages/protection";
-import { lastPage, navigate, page, titleOf, type Page } from "../session";
+import { ProtectionStatus, ProtectionSwitch } from "../pages/protection";
+import { lastPage, navigate, page, protectionPages, titleOf, type Page } from "../session";
 import { Settings } from "../Settings";
 import { Link, List, SectionTitle } from "../settings/controls";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { Button, Icon, icons, toneColor } from "../ui";
+import { Icon, icons, PressTarget, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
 import { t } from "../i18n";
-import { needsAttention, protectedNow, protectionWord, usesProxy } from "./state";
+import { failing, needsAttention, protectionWord, usesProxy } from "./state";
 
 /** As wide as the chat page draws it. */
 const SIDEBAR = 256;
@@ -35,14 +35,13 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
 
   /** At the usual size of the window, narrower margins make up for the wider sidebar, so that the cards keep their full layout. */
   const inset = () => windowSize().width - sidebar() < 800 ? Math.min(16, pageInset(sidebar())) : pageInset(sidebar());
-  const appPage = (name: Page, view: () => JSX.Element, trailing = () => <ProtectionStatus />): AppPage => ({
+  const appPage = (name: Page, view: () => JSX.Element): AppPage => ({
     title: () => titleOf(name),
-    trailing: () => <>{trailing()}{props.corner?.()}</>,
+    trailing: () => <>{name === "overview" ? undefined : <ProtectionStatus />}{props.corner?.()}</>,
     // A page may own a sheet, which the tray's commands wait for.
     view: () => <PageSheets.Provider value={props.registerPageSheet}>{view()}</PageSheets.Provider>,
   });
-  const protection = appPage("overview", () => <PageContent status inset={inset()}><Overview /></PageContent>,
-    () => <Button label={titleOf("models")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("models")} />);
+  const protection = appPage("overview", () => <PageContent status inset={inset()}><Overview /></PageContent>);
   const agents = appPage("agents", () => <PageContent inset={inset()}><Agents /></PageContent>);
   const models = appPage("models", () => <PageContent inset={inset()}><Models /></PageContent>);
   const usage = appPage("usage", () => <PageContent inset={inset()}><Usage cache={props.usageCache} /></PageContent>);
@@ -62,14 +61,37 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
   const own = { overview: protection, agents, models, usage, settings };
   const shown = () => { const name = page(); return name === "chat" ? undefined : own[name]; };
 
-  const Protection = () => (
-    <Entry icon={icons.shield} label={titleOf("overview")} accessibilityLabel={t("home.entry", { state: protectionWord() })} selected={["overview", "agents", "models"].includes(page())} onPress={() => props.request("overview")}>
-      <If when={needsAttention()} else={<View class="mx-[3px] size-2 rounded-full" classList={{ "bg-signal": protectedNow(), "border border-muted-foreground": !protectedNow() }} />}>
-        <Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} />
-      </If>
-    </Entry>
-  );
   const openUsage = () => navigate("usage", usageSelection(props.usageCache)?.filters);
+  const under: { name: Page; open: () => void }[] = [
+    { name: "agents", open: () => props.request("agents") }, { name: "usage", open: openUsage }, { name: "models", open: () => props.request("models") },
+  ];
+  const inProtection = () => page() === "overview" || under.some(({ name }) => name === page());
+  const here = () => page() === "overview" || (!unfolded() && inProtection());
+  const unfolded = () => protectionPages.value() === "shown";
+  // Whoever is on one of its pages sees them all. They stay in view until the arrow puts them away.
+  effect(() => { if (inProtection()) untracked(() => protectionPages.set("shown")); });
+  const Protection = () => <>
+    <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-2" classList={{ "bg-accent": here(), "hover:bg-muted": !here() }}>
+      <PressTarget accessibilityLabel={t("home.entry", { state: protectionWord() })} accessibilityState={{ current: here() ? "page" : undefined }}
+        onPress={() => { protectionPages.set("shown"); props.request("overview"); }} class="h-full min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius-nav) pl-3">
+        <Icon source={icons.shield} />
+        <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": here() }}>{titleOf("overview")}</Text>
+      </PressTarget>
+      <PressTarget accessibilityLabel={t("home.pages")} accessibilityState={{ expanded: unfolded() }} onPress={() => protectionPages.set(unfolded() ? "hidden" : "shown")}
+        class="h-full w-7 pointer-coarse:w-(--touch) items-center justify-center rounded-(--radius-nav)">
+        <Icon source={unfolded() ? icons.chevronDown : icons.chevronRight} size={12} muted />
+      </PressTarget>
+      <If when={needsAttention()}>
+        <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionWord()} class="mr-1.5"><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
+      </If>
+      <ProtectionSwitch small failing={failing()} />
+    </View>
+    <If when={unfolded()}>
+      <View class="gap-0.5 pl-6.5">
+        <Each of={under} key={({ name }) => name}>{(item) => <Entry label={titleOf(item().name)} selected={page() === item().name} onPress={item().open} />}</Each>
+      </View>
+    </If>
+  </>;
   const around: Surround = {
     places: Protection, page: shown, attention: needsAttention, onUsage: openUsage,
     foot: () => <View class="px-2"><RestartButton sidebar /></View>,
@@ -94,7 +116,6 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
       <View class="gap-0.5 px-2 pb-2 pt-1">
         <Entry icon={icons.squarePen} label={t("page.home")} selected={page() === "chat"} onPress={() => props.request("chat")} />
         <Protection />
-        <Entry icon={icons.chartNoAxesColumn} label={titleOf("usage")} selected={shown() === usage} onPress={openUsage} />
       </View>
       <View class="mt-auto">{around.foot()}</View>
       <View class="border-t border-border p-2">

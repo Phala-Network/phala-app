@@ -16,8 +16,12 @@ const appPages = ["overview", "agents", "usage", "models", "settings"] as const;
 export type Page = "chat" | typeof appPages[number];
 /** The pages of this build. It opens with the first one, at the address "/". */
 export const pages: readonly Page[] = appPages;
-/** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. The entry restores it. */
+/** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. */
 export const lastPage = deviceChoice("page", ["", "chat", "overview", "agents", "usage", "models", "settings"]);
+/** Whether the sidebar shows the pages of Protection. At first the chats have the room. */
+export const protectionPages = deviceChoice("protection-pages", ["hidden", "shown"]);
+/** Where the user was. The entry calls it before the app is mounted. */
+export const restorePlace = () => Promise.all([lastPage.restore(), protectionPages.restore()]);
 /** Chat is in this build: it opens with a new chat, and the overview is the page of Protection. Called by the entry, before the app is mounted. */
 export function addChat() {
   besideChat = true;

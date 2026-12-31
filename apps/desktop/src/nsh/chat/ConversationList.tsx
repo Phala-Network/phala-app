@@ -162,12 +162,12 @@ function Heading(props: { text: string }) {
   return <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{props.text}</Text>;
 }
 
-/** One of the places at the top of the sidebar. `accessibilityLabel` may say more than the text. */
-export function Entry(props: { label: string; accessibilityLabel?: string; icon: IconSource; selected?: boolean; hint?: string; onPress: () => void; children?: JSX.Element }) {
+/** One of the places at the top of the sidebar, or without an icon a page of the one above. `accessibilityLabel` may say more than the text. */
+export function Entry(props: { label: string; accessibilityLabel?: string; icon?: IconSource; selected?: boolean; hint?: string; onPress: () => void; children?: JSX.Element }) {
   return (
     <PressTarget accessibilityLabel={props.accessibilityLabel} accessibilityState={{ current: props.selected ? "page" : undefined }} onPress={props.onPress}
       class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 active:bg-muted" classList={{ "bg-accent": !!props.selected, "hover:bg-muted": !props.selected }}>
-      <Icon source={props.icon} />
+      <If when={props.icon}>{(icon) => <Icon source={icon()} />}</If>
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": !!props.selected }}>{props.label}</Text>
       {props.children}
       <If when={props.hint}><Text class="text-xs text-muted-foreground">{props.hint}</Text></If>

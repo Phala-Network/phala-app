@@ -50,6 +50,7 @@
   "page.home": "New chat",
   "page.protection": "Protection",
   "home.entry": "Protection: %{state}",
+  "home.pages": "Pages of Protection",
   "home.sample": "Sample data",
   "home.chatSettings": "Chat settings",
   "home.chatSettingsText": "Instructions, memory, text size, archive, export and import",

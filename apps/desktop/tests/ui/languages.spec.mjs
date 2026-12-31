@@ -56,9 +56,9 @@ for (const width of [1052, 390]) {
     await expect(button(/^\[Ñéŵ|^\[Öpéñ šíðéb/)).toBeVisible();
     await looksRight("home");
     await open(/^\[Pŕöţéçţíöñ: /);
-    await expect(button(/^\[Möðéļš/)).toBeVisible();
+    await expect(page.getByRole("region").getByRole("switch").first()).toBeVisible();
     await looksRight("protection");
-    await button(/^\[Möðéļš/).click();
+    await open(/^\[Möðéļš/);
     await looksRight("models");
     await open(/^\[Åççöüñţ: /);
     await page.getByRole("menuitem", { name: /^\[Šéţţíñĝš/ }).click();

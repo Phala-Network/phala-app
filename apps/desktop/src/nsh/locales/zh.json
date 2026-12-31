@@ -50,6 +50,7 @@
   "page.home": "新聊天",
   "page.protection": "保护",
   "home.entry": "保护：%{state}",
+  "home.pages": "保护的页面",
   "home.sample": "示例数据",
   "home.chatSettings": "聊天设置",
   "home.chatSettingsText": "指令、记忆、文字大小、归档、导出和导入",

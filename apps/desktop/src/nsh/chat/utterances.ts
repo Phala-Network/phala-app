@@ -1,8 +1,8 @@
 // What is said of a reply: the words a reader sees, cut by language.
-import { type TextViewBlock, type TextViewInline, TextView } from "nsh/base";
-import { displayMath } from "./engine/markdown";
+import type { TextViewBlock, TextViewInline } from "nsh/base";
 import type { Source } from "./engine/types";
 import { t } from "./i18n";
+import { readMarkdown } from "./markdown-document";
 import type { Utterance } from "./read-aloud";
 
 /** Of Latin and the scripts written with spaces the words count, of the others the characters. */
@@ -73,7 +73,7 @@ export function utterancesOf(markdown: string, sources: readonly Source[], voice
     if (!/[\p{L}\p{N}]/u.test(text)) return;
     said.push({ text: text.trim(), language });
   };
-  const { blocks } = TextView.parse(displayMath(markdown));
+  const { blocks } = readMarkdown(markdown);
   for (const passage of passagesOf(blocks)) {
     if (typeof passage !== "string") {
       note(passage.note);

@@ -1,9 +1,9 @@
 // Finds text in the open chat. A browser's own search cannot: only the messages near the view are on the page.
-import { type TextViewDocument, type TextViewRange, TextView } from "nsh/base";
-import { displayMath } from "./engine/markdown";
+import { type TextViewRange, TextView } from "nsh/base";
 import { passagesOf } from "./engine/quote";
 import { textOf } from "./engine/tree";
 import type { Message, MessagePart } from "./engine/types";
+import { readMarkdown } from "./markdown-document";
 
 export interface Match {
   messageId: string;
@@ -19,17 +19,12 @@ export interface Found {
   current?: number;
 }
 
-/** Words as they were typed, shown by the same view as a reply so that matches can be marked. */
-export const asDocument = (text: string): TextViewDocument => ({ blocks: [{
-  type: "paragraph", content: text.split("\n").flatMap((line, index) => [...(index ? [{ type: "break" as const }] : []), { type: "text" as const, text: line }]),
-}] });
-
 /** Reading Markdown takes time, and a part never changes once it is written. */
 const read = new WeakMap<MessagePart, string>();
 function plainOf(part: MessagePart): string {
   if (part.type !== "text") return "";
   let text = read.get(part);
-  if (text === undefined) read.set(part, text = TextView.plainText(TextView.parse(displayMath(part.text))));
+  if (text === undefined) read.set(part, text = TextView.plainText(readMarkdown(part.text)));
   return text;
 }
 

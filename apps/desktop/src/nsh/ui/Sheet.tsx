@@ -4,6 +4,7 @@ import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { icons } from "./icons";
 import { labels } from "./labels";
+import { Layer } from "./Layer";
 import { Notifications } from "./Notifications";
 import { isMobileApp } from "./platform";
 
@@ -33,6 +34,7 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; onClose: (
     return (
       <SystemSheet open={props.open} presentation="pageSheet" detents={["medium", "large"]} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
         class="flex-1 bg-popover pt-3 pb-[env(safe-area-inset-bottom)]">
+        <Layer />
         {props.children}
       </SystemSheet>
     );
@@ -42,6 +44,7 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; onClose: (
       <BottomSheet open={props.open} closeOnSwipe grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
         grabberClass="mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"
         popupClass="max-h-[92%] rounded-t-(--radius-sheet) bg-popover pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
+        <Layer />
         {props.children}
       </BottomSheet>
     );

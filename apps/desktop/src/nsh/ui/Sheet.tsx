@@ -16,6 +16,8 @@ const Title = context((): string => "");
 interface FrameProps {
   open: boolean;
   title: string;
+  /** What its head says in place of the title: the open part. */
+  heading?: string;
   description?: string;
   mark?: JSX.Element;
   /** For a column beside its content: wider, and as high as it may be whatever it shows. */
@@ -65,7 +67,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
       <View class="gap-1 border-b border-border px-4 py-3 md:px-5">
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
-          <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground">{props.title}</Text>
+          <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground">{props.heading ?? props.title}</Text>
           <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))]"><IconButton ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
         </View>
         <If when={props.description}>
@@ -93,18 +95,12 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place }): J
   );
 }
 
-export function SheetFooter(props: { children?: JSX.Element }): JSX.Element {
-  return (
-    <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
-      {props.children}
-    </View>
-  );
-}
-
 export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; place?: Place }): JSX.Element {
   return <>
     <SheetScroll place={props.place}>{props.children}</SheetScroll>
-    <SheetFooter>{props.footer}</SheetFooter>
+    <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
+      {props.footer}
+    </View>
   </>;
 }
 

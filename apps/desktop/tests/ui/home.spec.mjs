@@ -435,6 +435,9 @@ test("on a phone a page shows without the menu above it before Chat is open", as
   expect((await page.getByRole("region", { name: "Models" }).boundingBox()).y).toBe(0);
   await expect(page.getByRole("navigation")).toHaveCount(0);
   await button(page, "Open sidebar").click();
+  await page.getByRole("navigation").getByRole("button", { name: "Models", exact: true }).click();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await button(page, "Open sidebar").click();
   await page.getByRole("navigation").getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("navigation")).toHaveCount(0);

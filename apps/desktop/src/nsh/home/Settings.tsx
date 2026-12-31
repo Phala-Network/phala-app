@@ -1,7 +1,9 @@
 // All the settings of the app with Chat, in panes: a page on Windows and Linux, and on a Mac a window of its own, as other apps of these systems have it.
 import { cleanup, effect, type JSX, untracked, View, windowSize } from "nsh";
 import { currentWindow, Window } from "nsh/desktop";
-import { CHAT_PANES, type ChatPane, paneTexts } from "../chat/SettingsSheet";
+import { CHAT_PANES, type ChatPane } from "../chat/SettingsSheet";
+import { t as chatText } from "../chat/i18n";
+import { BarTitle } from "../chat/ChatLayout";
 import { t } from "../i18n";
 import { mainWindow } from "../main-window";
 import { PageContent } from "../pages/PageContent";
@@ -10,7 +12,7 @@ import { Connections, FileNotices, WorkspaceDialog } from "../Settings";
 import { SETTINGS_WINDOW } from "../settings-window";
 import { General } from "../settings/General";
 import { About, Advanced } from "../settings/Updates";
-import { Button, icons, Muted, type Pane, Panes, PANES, panesFit } from "../ui";
+import { Button, icons, Muted, type Pane, PaneBack, Panes, PANES, panesFit } from "../ui";
 import { Notifications, NoticeWindow, windowInUse } from "../ui/Notifications";
 
 /** Those of Chat, and between and after them what only the app has. */
@@ -28,6 +30,16 @@ interface SettingsProps {
   openChat: () => void;
 }
 
+/** The head of the page while one part is open without the others beside it. */
+export function SettingsHeading(props: { width: number }) {
+  const part = () => panesFit(props.width) || settingsListed() ? undefined : PARTS.find(({ name }) => name === settingsPane.value());
+  return (
+    <If when={part()} else={<BarTitle text={t("page.settings")} />}>
+      {(open) => <><PaneBack label={chatText("settings.back")} onPress={() => settingsListed.set(true)} /><BarTitle text={open().title()} /></>}
+    </If>
+  );
+}
+
 /** `width`: of the place they are in. `inset`: beside a part, given what the column takes. */
 export function SettingsPanes(props: SettingsProps & { width: number; inset: (column: number) => number }) {
   const column = () => panesFit(props.width);
@@ -42,7 +54,7 @@ export function SettingsPanes(props: SettingsProps & { width: number; inset: (co
     </If>
   );
   return (
-    <Panes {...paneTexts()} panes={PARTS} column={column()} value={settingsListed() && !column() ? undefined : settingsPane.value()}
+    <Panes label={chatText("settings.panes")} panes={PARTS} column={column()} value={settingsListed() && !column() ? undefined : settingsPane.value()}
       onChange={(name) => { if (name) openPane(name); else settingsListed.set(true); }} view={(name) => (
         <PageContent inset={props.inset(column() ? PANES : 0)}>
           <FileNotices />

@@ -73,7 +73,7 @@ export interface AccountService {
   comeBack?(choose: ChoosePayer): Promise<Account | undefined>;
   /** Signs in in the browser. Another person than before is a change of account, also while adding.
       An account comes back exactly when the new sign-in is in use, also after an abort that came too late. */
-  signIn(provider: AccountProvider, signal: AbortSignal, choose: ChoosePayer, adding?: Adding): Promise<Account | undefined>;
+  signIn(provider: AccountProvider, signal: AbortSignal, choose: ChoosePayer, adding?: Adding, showCode?: (code: string) => void): Promise<Account | undefined>;
   /** Calls back when another tab changed the sign-in, with what it is now. Returns how to end it. */
   onChange?(notice: (account: Account | undefined) => void): () => void;
   /** Absent where an account has one way to pay. */
@@ -124,6 +124,8 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   const loading = signal(true);
   /** The provider whose sign-in page is open in the browser. */
   const waiting = signal<AccountProvider | undefined>(undefined);
+  /** What the page in the browser must show too, where the sign-in has a code. */
+  const code = signal<string | undefined>(undefined);
   const error = signal<TextKey | undefined>(undefined);
   /** A sign-in that was given up, until it is known whether it made a key. */
   const givenUp = signal<AbortController | undefined>(undefined);
@@ -184,7 +186,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     waiting.set(undefined);
   };
   return {
-    account, loading, waiting, ending: () => Boolean(givenUp()), error, leaving, cancel, choosing, refresh,
+    account, loading, waiting, code: () => waiting() && code(), ending: () => Boolean(givenUp()), error, leaving, cancel, choosing, refresh,
     clearsAllCopies: device.clearsAllCopies ?? false,
 
     /** Resolves to whether it signed in. The account in use stays until the new one is ready. */
@@ -193,9 +195,10 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       const mine = (attempt = new AbortController());
       const { signal } = mine;
       error.set(undefined);
+      code.set(undefined);
       waiting.set(provider);
       try {
-        const next = await service.signIn(provider, signal, choose, adding);
+        const next = await service.signIn(provider, signal, choose, adding, (next) => { if (!signal.aborted) code.set(next); });
         if (!signal.aborted) waiting.set(undefined);
         if (!next) return false;
         account.set(next);

@@ -74,12 +74,13 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       kept = paying && { account: { ...account, payers, paying: paying.id }, billing };
       return shown();
     },
-    async signIn(provider, signal, choose, adding) {
+    async signIn(provider, signal, choose, adding, showCode) {
       const { label, presetUrl } = SERVICE_PROVIDERS[provider];
       const profile: ConfidentialProfileInput = { id: "chat", name: label, provider, remoteUrl: presetUrl ?? "" };
       // The app has one sign-in at a time, and the one before may still leave a key to end.
       await cancelling;
-      const { id } = await api.beginAccountLogin(profile);
+      const { id, userCode } = await api.beginAccountLogin(profile);
+      if (userCode) showCode?.(userCode);
       let cancelled: Promise<void> | undefined;
       let answerLost = false;
       const isLost = (error: unknown) => error instanceof ServiceError && error.code?.code === "accountAnswerLost";

@@ -28,6 +28,7 @@
   "signIn.choose": "聊天属于你选择的账号，两个账号彼此独立。",
   "signIn.browser": "请在浏览器中继续",
   "signIn.finish": "请在打开的页面中完成 %{provider} 登录。",
+  "signIn.code": "页面上应显示此代码：",
   "signIn.ending": "正在结束上一次登录…",
   "signIn.unread": "无法读取你的账号，请重新登录。",
   "signIn.failed": "登录没有完成，请重试。",

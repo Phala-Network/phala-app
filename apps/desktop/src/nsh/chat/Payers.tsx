@@ -7,6 +7,7 @@ import { notify } from "../ui/Notifications";
 import { type Account, type AccountStore, type Payer, payerOf } from "./account-store";
 import { aboutPayer, fundingLabel } from "./account-usage";
 import { t } from "./i18n";
+import { SignInCode } from "./SignInCode";
 
 function PayerText(props: { workspace: string; about: string }) {
   return (
@@ -63,6 +64,7 @@ export function PayerSheet(props: { store: AccountStore; account: Account; onClo
         <If when={store.waiting()} else={<View class="flex-row px-3 pt-2"><Button label={t("payer.add")} icon={icons.plus} onPress={() => void add()} /></View>}>
           <View role="status" class="flex-row flex-wrap items-center gap-3 px-3 pt-2">
             <Text class="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{t("payer.browser")}</Text>
+            <SignInCode account={store} />
             <Button label={t("common.cancel")} onPress={store.cancel} />
           </View>
         </If>

@@ -163,6 +163,7 @@ test("a sign-in whose answer was lost says that a key is left, and one that expi
 test("giving a sign-in up says that it is ending, and tells of a key only when it is known", async () => {
   let answered = (_: Error) => {};
   const { start } = device({
+    beginAccountLogin: async () => ({ id: "login", url: "", userCode: "WDJB-MJHT" }),
     pollAccountLogin: async () => null,
     cancel: () => new Promise((_, reject) => { answered = reject; }),
   });
@@ -172,7 +173,9 @@ test("giving a sign-in up says that it is ending, and tells of a key only when i
   await pause(5);
   const signingIn = store.signIn("phala");
   await pause(5);
+  expect(store.code()).toBe("WDJB-MJHT");
   store.cancel();
+  expect(store.code()).toBeUndefined();
   // The user can choose again at once.
   expect([store.waiting(), store.ending(), told]).toEqual([undefined, true, 0]);
   await pause(1_100);

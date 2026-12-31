@@ -7,6 +7,7 @@ import { type Account, type AccountProvider, type AccountStore, payerOf } from "
 import { planOrPlace, whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
 import { PayerSheet } from "./Payers";
+import { SignInCode } from "./SignInCode";
 import { StartPage, Step } from "./StartPage";
 import { Around } from "./surround";
 
@@ -43,6 +44,7 @@ function SignInChoices(props: { account: AccountStore; onDone?: () => void }) {
               <Text class="text-sm font-medium text-foreground">{t("signIn.browser")}</Text>
             </View>
             <Text class="text-center text-sm text-muted-foreground">{t("signIn.finish", { provider: labelOf(provider()) })}</Text>
+            <SignInCode account={account} />
             <Button label={t("common.cancel")} onPress={account.cancel} />
           </View>
         )}

@@ -792,6 +792,83 @@ test("imported chats are saved, each once, and open on another device", async ({
   await expect(reply(other, "Imported, not proven")).toBeVisible();
 });
 
+test("the list and a chat show as the device has them while the service is slow, and news from another device move nothing", async ({ page, browser }) => {
+  test.slow();
+  const user = newUser();
+  const code = await setUp(page, user);
+  const COUNT = 60;
+  const day = (at) => new Date(Date.UTC(2026, 0, 1) - at * 86_400_000).toISOString();
+  await openData(page, user);
+  await page.getByRole("button", { name: "Import chats" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Choose file" }).click();
+  await (await chooser).setFiles({ name: "conversations.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(Array.from({ length: COUNT }, (_, at) => ({
+    uuid: randomUUID(), name: `Old chat ${at + 1}`, created_at: day(at), updated_at: day(at),
+    chat_messages: [["human", `Question ${at + 1}`], ["assistant", `Answer ${at + 1}`]].map(([sender, text]) => ({ uuid: randomUUID(), sender, text, content: [{ type: "text", text }], created_at: day(at), attachments: [], files: [] })),
+  })))) });
+  await page.getByRole("button", { name: `Import (${COUNT})` }).click();
+  await expect(page.getByRole("status", { name: `Imported chats: ${COUNT}` })).toBeVisible();
+  await closeSheet(page);
+  await closeSheet(page);
+  await chatRow(page, "Old chat 2").click({ force: true });
+  await expect(page.getByText("Answer 2", { exact: true })).toBeVisible();
+  await page.goto("about:blank");
+
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await startChat(other, "Meanwhile");
+  await chatRow(other, "Old chat 2").click({ force: true });
+  await expect(other.getByText("Answer 2", { exact: true })).toBeVisible();
+  await send(other, "And more");
+  await said(other, "And more");
+  await expect(reply(other, "Encrypted")).toBeVisible();
+
+  let answer;
+  const slow = new Promise((resolve) => { answer = resolve; });
+  await page.context().route(outside, async (route) => { await slow; await route.continue(); });
+  await page.goto("/");
+  await expect(chatRow(page, "Old chat 1")).toBeVisible();
+  await chatRow(page, "Old chat 2").click({ force: true });
+  await expect(page.getByText("Answer 2", { exact: true })).toBeVisible();
+  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
+  const middle = chatRow(page, "Old chat 30");
+  await page.getByRole("navigation").hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, 200);
+    await expect(middle).toBeInViewport({ timeout: 200 });
+  }).toPass();
+  await page.waitForTimeout(500);
+  const place = async () => Math.round((await middle.boundingBox()).y);
+  const before = await place();
+  answer();
+  await said(page, "And more");
+  await page.waitForTimeout(500);
+  expect(Math.abs(await place() - before)).toBeLessThanOrEqual(1);
+  await page.mouse.wheel(0, -10_000);
+  await expect(chatRow(page, "A title from the model")).toBeVisible();
+
+  // At the top a new chat comes above the others, but not while one is pressed.
+  const first = chatRow(page, "Old chat 1");
+  await page.waitForTimeout(500);
+  const { x, y, height } = await first.boundingBox();
+  await page.mouse.move(x + 40, y + height / 2);
+  await page.mouse.down();
+  await other.getByRole("button", { name: "New chat" }).click();
+  await startChat(other, "Once more");
+  await page.waitForTimeout(1500);
+  expect((await first.boundingBox()).y).toBe(y);
+  await page.mouse.up();
+  await expect(page.getByText("Answer 1", { exact: true })).toBeVisible();
+  await expect(chatRow(page, "A title from the model")).toHaveCount(2);
+  // The menu takes the end of the press.
+  await first.click({ button: "right", force: true });
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await rename(other, "Old chat 8", "Found again");
+  await expect(chatRow(page, "Found again")).toBeVisible();
+});
+
 test("a changed export proves nothing, and its instructions count only when the user takes them", async ({ page, browser }) => {
   await setUp(page, newUser());
   await send(page, "Tell me");

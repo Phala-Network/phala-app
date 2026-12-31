@@ -39,11 +39,20 @@ export function ConversationList(props: {
   onChosen?: () => void;
 }) {
   const { store } = props;
-  const listed = computed(() => store.conversations().filter(({ archived }) => !archived));
+  /** While a finger or the pointer is down no row moves from under it: what comes meanwhile shows afterwards. */
+  const held = signal(false);
+  // A frame later the press itself has counted.
+  const letGo = () => void requestAnimationFrame(() => held.set(false));
+  const still = <T,>(now: () => T) => {
+    let last: { value: T } | undefined;
+    return computed(() => (held() && last ? last : last = { value: now() }).value);
+  };
+  const listed = still(() => store.conversations().filter(({ archived }) => !archived));
+  const projects = still(() => store.projects());
   const inProject = ({ id }: Project) => listed().filter(({ project }) => project === id).sort((a, b) => b.updatedAt - a.updatedAt);
   const groups = computed(() => {
-    const projects = new Set(store.projects().map(({ id }) => id));
-    return groupConversations(listed().filter(({ project }) => !project || !projects.has(project)));
+    const known = new Set(projects().map(({ id }) => id));
+    return groupConversations(listed().filter(({ project }) => !project || !known.has(project)));
   });
   /** The projects whose chats show, the one of the open chat at first. */
   const opened = signal<ReadonlySet<string>>(new Set());
@@ -56,7 +65,7 @@ export function ConversationList(props: {
   const chosen = signal<ReadonlySet<string> | undefined>(undefined);
   const chosenChats = () => listed().filter(({ id }) => chosen()?.has(id));
   const toggle = (id: string) => chosen.update((ids) => toggled(ids ?? new Set(), id));
-  const rows = createRows(() => [...store.projects().flatMap((project) => chosen() || opened().has(project.id) ? inProject(project) : []), ...groups().pinned, ...groups().recent].map(({ id }) => id));
+  const rows = createRows(() => [...projects().flatMap((project) => chosen() || opened().has(project.id) ? inProject(project) : []), ...groups().pinned, ...groups().recent].map(({ id }) => id));
   const endChoice = () => {
     const [first] = chosenChats();
     if (first) rows.hold(first.id);
@@ -111,7 +120,7 @@ export function ConversationList(props: {
         {props.places?.()}
       </View>
       </If>
-      <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3">
+      <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3" onTouchStartCapture={() => held.set(true)} onTouchEnd={letGo} onTouchCancel={letGo}>
         <If when={history().state === "loading"}><Skeleton /></If>
         <If when={history().state === "failed"}>
           <View class="items-start gap-2 px-3 py-2">
@@ -130,7 +139,7 @@ export function ConversationList(props: {
                 <Heading text={t("project.title")} />
                 <View class="pt-1"><IconButton ghost size="sm" label={t("project.new")} icon={icons.plus} onPress={() => props.onProject()} /></View>
               </View>
-              <Each of={store.projects()} key={({ id }) => id}>
+              <Each of={projects()} key={({ id }) => id}>
                 {(project) => {
                   const open = () => Boolean(chosen()) || opened().has(project().id);
                   return <>

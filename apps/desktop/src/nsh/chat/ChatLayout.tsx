@@ -1,7 +1,7 @@
 // The list of chats and the open chat: side by side where there is room, else
 // the chat with the list in a side menu, as in other chat apps. iOS and Android
 // draw the header of the page; elsewhere the page brings its own.
-import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untracked, View, type JSX } from "nsh";
+import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
@@ -98,9 +98,12 @@ export function ChatLayout(props: {
   const heading = () => <If when={props.page} else={props.heading()}>{(page) => <>{page().heading?.() ?? <BarTitle text={page().title()} />}</>}</If>;
   const trailing = () => <If when={props.page} else={props.trailing()}>{(page) => <>{page().trailing(() => props.wide && !away())}</>}</If>;
   const content = () => <If when={props.page} else={props.chat()}>{(page) => <>{page().view()}</>}</If>;
-  const toggle = () => (
+  const toggles: { list?: ViewRef; page?: ViewRef } = {};
+  /** One stands in the sidebar, one on the page while that is away. The one that takes the other's place takes its focus. */
+  const toggle = (place: keyof typeof toggles) => (
     <View>
-      <IconButton ghost label={t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft} onPress={props.navigation.toggleSidebar} />
+      <IconButton ghost ref={(button) => { toggles[place] = button; }} label={t(away() && props.attention ? "page.sidebarAttention" : "page.sidebar")} icon={icons.panelLeft}
+        onPress={() => { props.navigation.toggleSidebar(); requestAnimationFrame(() => toggles[away() ? "page" : "list"]?.focus()); }} />
       <If when={away() && props.attention}><AttentionDot class="absolute right-1 top-1" /></If>
     </View>
   );
@@ -138,12 +141,12 @@ export function ChatLayout(props: {
       </>}>
         <View class="min-h-0 flex-1 flex-row">
           <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 border-r border-border" classList={{ hidden: away() }}>
-            <SidebarTop>{toggle()}</SidebarTop>
+            <SidebarTop>{toggle("list")}</SidebarTop>
             {props.list()}
           </View>
           <View role="region" accessibilityLabel={title()} class="min-w-0 flex-1 bg-background">
             <Bar edge={away()}>
-              <If when={away()}>{toggle()}<IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={() => props.onCreate()} /></If>
+              <If when={away()}>{toggle("page")}<IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={() => props.onCreate()} /></If>
               {heading()}{trailing()}
             </Bar>
             {content()}

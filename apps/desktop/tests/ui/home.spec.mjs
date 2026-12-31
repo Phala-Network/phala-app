@@ -20,6 +20,7 @@ const open = async (page, { app = "home", scene = "home", phase = "", width = 10
 };
 const reload = async (page) => { await page.reload(); await started(page); };
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+const search = (page) => page.getByRole("button", { name: /^Search chats/ });
 const box = (page) => page.getByRole("textbox", { name: "Message" });
 /** Its button is for the keyboard; the pointer meets the row around it, so a click is forced through. */
 const place = (page) => page.getByRole("button", { name: /^Protection: / });
@@ -159,6 +160,7 @@ test("the switch in the sidebar turns Protection off and on, and leaves the page
   await expect(beside(page)).toBeChecked();
   await beside(page).press("Space");
   await expect(beside(page)).not.toBeChecked();
+  await expect(beside(page)).toBeFocused();
   await expect(place(page)).toHaveAccessibleName("Protection: Not protected");
   await expect(box(page)).toBeVisible();
   await expect(place(page)).toHaveAttribute("aria-expanded", "false");
@@ -461,10 +463,20 @@ test("the sidebar goes away by key and stays away", async ({ page }) => {
   await open(page);
   await expect(box(page)).toBeFocused();
   await page.keyboard.press("Control+Shift+S");
-  await expect(button(page, "Search chats")).toBeHidden();
+  await expect(search(page)).toBeHidden();
   await reload(page);
   await expect(box(page)).toBeVisible();
-  await expect(button(page, "Search chats")).toBeHidden();
+  await expect(search(page)).toBeHidden();
+});
+
+test("the button of the sidebar keeps the focus on its way to the page and back", async ({ page }) => {
+  await open(page);
+  const toggle = button(page, "Show or hide the sidebar");
+  for (const list of ["toBeHidden", "toBeVisible"]) {
+    await toggle.press("Enter");
+    await expect(search(page))[list]();
+    await expect(toggle).toBeFocused();
+  }
 });
 
 for (const [app, widths] of [["home", [720, 1052, 1920]], ["chat", [360, 768, 1920]]]) {

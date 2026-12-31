@@ -595,6 +595,12 @@ test("the service proves itself once at a start, and again before anything goes 
   await send(page, "One");
   await expect(reply(page, "Encrypted")).toBeVisible();
   expect([asked[0], proofs()]).toEqual(["GET", 1]);
+  // What follows the reply is over once only the long question for changes is open.
+  await expect.poll(async () => {
+    const before = asked.length;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return asked.length - before;
+  }).toBe(0);
 
   const takesKey = await standIn(page, "**/ohttp-gateway", (route) => route.request().method() === "GET" ? route.continue() : route.fulfill({
     status: 400, contentType: "application/problem+json", headers: { "access-control-allow-origin": "*" },
@@ -1028,6 +1034,18 @@ test("an account that the provider does not identify is told that chat is not av
   await signOut(page).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
+});
+
+test("Tab goes through the settings", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  const out = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Sign out" });
+  await expect(out).toBeVisible();
+  // Close, and what scrolls, come first.
+  for (const _ of [1, 2, 3]) if (!await out.evaluate((button) => button.matches(":focus"))) await page.keyboard.press("Tab");
+  await expect(out).toBeFocused();
 });
 
 test("an expired sign-in takes nothing from the device, and the same account goes on", async ({ page }) => {

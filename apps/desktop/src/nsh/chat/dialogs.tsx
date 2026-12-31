@@ -25,9 +25,16 @@ export async function restore(store: ChatStore, id: string) {
   return result === "restored";
 }
 
+/** The last offer to undo what was done with chats. */
+let offer: { ids: readonly string[]; end: () => void } | undefined;
+/** Takes the offer away for a chat that is back already. */
+export const endOffer = (id: string) => { if (offer?.ids.includes(id)) offer.end(); };
+
 /** Says what was done with one chat, or with how many, and offers to undo it. */
-const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archive.movedMany", chats: readonly Conversation[], undo: () => void) =>
-  notify(chats.length === 1 ? t(one, { title: chats[0]!.title }) : t(many, { count: chats.length }), "success", { label: t("common.undo"), onPress: undo });
+const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archive.movedMany", chats: readonly Conversation[], undo: () => void) => {
+  const end = notify(chats.length === 1 ? t(one, { title: chats[0]!.title }) : t(many, { count: chats.length }), "success", { label: t("common.undo"), onPress: undo });
+  offer = { ids: chats.map(({ id }) => id), end };
+};
 
 /** Whether chats are on their way into the bin, until that is asked and begun. Meanwhile no others go. */
 export const binning = signal(false);

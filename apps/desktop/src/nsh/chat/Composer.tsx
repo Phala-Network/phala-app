@@ -191,7 +191,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </View>
         </If>
         <If when={!cramped() && attachments().length + reading().length}>
-          <Scroll horizontal keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
+          <Scroll horizontal fadingEdgeLength={24} keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => { remove(item().id); refocus(); }}
                 onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />}

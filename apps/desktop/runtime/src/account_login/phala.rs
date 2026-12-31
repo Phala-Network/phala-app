@@ -26,10 +26,10 @@ pub(super) async fn phala(
     )
     .await
     .map_err(|_| Error::account(Text::AccountExpired))??;
-    // The key exists by now, and nothing here will use it.
+    // `making` has the key by now, and whoever gives the sign-in up ends it.
     timeout(left(), key_account(&client, key, interval, making, base))
         .await
-        .map_err(|_| Error::account(Text::AccountAnswerLost))?
+        .map_err(|_| Error::account(Text::AccountUnread))?
 }
 
 /// Repeats a request while the service is out of reach or temporarily

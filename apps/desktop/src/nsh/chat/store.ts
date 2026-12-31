@@ -130,16 +130,21 @@ export function createChatStore(options: ChatStoreOptions) {
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
   };
+  /** How many times the models are being read now. */
+  const listings = signal(0);
   /** Proves the channel, then reads the models over it. */
   const connect = async (again = true) => {
     await engine.verify(again);
     if (engine.state().channel.state !== "verified") return;
+    listings.update((count) => count + 1);
     try {
       const [listed] = await Promise.all([options.transport.listModels(lifetime.signal), askFeatures()]);
       batch(() => { models.set(listed); expired.set(false); });
     } catch (error) {
       expired.set(error instanceof ChatError && error.kind === "unauthorized");
       // The picker keeps what it had; checking again reads them again.
+    } finally {
+      listings.update((count) => count - 1);
     }
   };
   const loaded = engine.load().then(() => {
@@ -235,6 +240,8 @@ export function createChatStore(options: ChatStoreOptions) {
     /** The chats in the bin, the last one put there first. */
     bin: computed(() => state().conversations.filter(({ binnedUntil }) => binnedUntil).sort((a, b) => b.binnedUntil! - a.binnedUntil!)),
     channel: () => state().channel,
+    /** Whether the models are being read. */
+    listing: () => listings() > 0,
     settings: () => state().settings,
     history: () => state().history,
     chooseModel(id: string) {

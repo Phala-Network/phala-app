@@ -287,6 +287,7 @@ texts! {
     AccountDeclined "accountDeclined" "Account: Authorization was declined.",
     AccountExpired "accountExpired" "Account: Authorization expired; sign in again.",
     AccountAnswerLost "accountAnswerLost" "Account: Sign-in was approved, but the answer was lost. Sign in again, and delete the newest unused key \"private-ai-proxy\" in the Phala console.",
+    AccountUnread "accountUnread" "Account: Sign-in was approved, but your account could not be read. Sign in again.",
     AccountRejected { status } "accountRejected" "Account: Service rejected the request (HTTP %{status}). Retry or contact support.",
     AccountBusy "accountBusy" "Account: An account operation is in progress. Finish it before signing in again.",
     AccountSignInOpen "accountSignInOpen" "Account: Another sign-in is open. Finish or cancel it in the other window.",

@@ -320,6 +320,134 @@ fn completed_authorization_is_staged_until_explicit_save_and_bound_to_its_provid
     });
 }
 
+/// A Phala that makes `key` for a sign-in once it is let go on.
+#[derive(Clone, Default)]
+struct StandInPhala {
+    key: &'static str,
+    /// Answers that a key is ended, and does not do it.
+    old: bool,
+    asked: Arc<tokio::sync::Notify>,
+    go_on: Arc<tokio::sync::Notify>,
+    /// The keys it was asked to end.
+    ended: Arc<Mutex<Vec<String>>>,
+}
+
+impl StandInPhala {
+    async fn serve(&self) -> (String, tokio_util::task::AbortOnDropHandle<()>) {
+        use axum::{
+            extract::State, http::HeaderMap, http::StatusCode, routing::get, routing::post, Form,
+            Json,
+        };
+        type Token = std::collections::HashMap<String, String>;
+        let app = axum::Router::new()
+            .route(
+                "/api/v1/auth/device/token",
+                post(|State(phala): State<Self>| async move {
+                    phala.asked.notify_one();
+                    phala.go_on.notified().await;
+                    Json(serde_json::json!({ "access_token": phala.key }))
+                }),
+            )
+            .route(
+                "/oauth/revoke",
+                post(
+                    |State(phala): State<Self>, Form(form): Form<Token>| async move {
+                        phala.ended.lock().unwrap().push(form["token"].clone());
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/private_ai/self",
+                get(|State(phala): State<Self>, headers: HeaderMap| async move {
+                    let key = headers["authorization"].to_str().unwrap();
+                    let key = key.trim_start_matches("Bearer ").to_owned();
+                    if !phala.old && phala.ended.lock().unwrap().contains(&key) {
+                        return Err(StatusCode::UNAUTHORIZED);
+                    }
+                    Ok(Json(serde_json::json!({})))
+                }),
+            )
+            .with_state(self.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (base, tokio_util::task::AbortOnDropHandle::new(server))
+    }
+}
+
+/// Every sign-in makes a new key of Phala, and only this app knows it.
+#[test]
+fn cancelling_a_sign_in_ends_its_key_and_no_key_of_a_profile() {
+    use crate::account_login::tests;
+    use desktop_core::contracts::{ProfileAuth, ServiceProvider};
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(&executor, directory.path());
+    runtime
+        .update_config(|settings| {
+            Ok(settings.upsert(
+                "saved".into(),
+                settings_config::Profile {
+                    name: "Saved".into(),
+                    provider: ServiceProvider::Phala,
+                    remote_url: "https://rapid.inference.phala.com".into(),
+                    auth: ProfileAuth::ApiKey,
+                    verified_at: Some(1),
+                },
+            )?)
+        })
+        .unwrap();
+    runtime.set_profile_key("saved", "sk-saved").unwrap();
+    runtime.publish_service_configuration(false).unwrap();
+    let state = || serde_json::to_value(runtime.state()).unwrap();
+    let before = state();
+    let cancel_while_the_key_comes = |key, old| {
+        let phala = StandInPhala {
+            key,
+            old,
+            ..Default::default()
+        };
+        let runtime = &runtime;
+        async move {
+            let (base, _server) = phala.serve().await;
+            *runtime.account_login.lock().await = Some(tests::phala_login(base, tests::valid()));
+            phala.asked.notified().await;
+            let users = Arc::strong_count(runtime);
+            // It does not wait for the answer, which only comes afterwards.
+            runtime.cancel_account_login("login".into()).await.unwrap();
+            assert!(runtime.account_login.lock().await.is_none());
+            assert!(phala.ended.lock().unwrap().is_empty());
+            phala.go_on.notify_one();
+            // The step in the background holds the runtime until it is done.
+            let done = async {
+                while Arc::strong_count(runtime) > users {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            };
+            let done = tokio::time::timeout(std::time::Duration::from_secs(5), done);
+            done.await.unwrap();
+            let ended = phala.ended.lock().unwrap().clone();
+            ended
+        }
+    };
+    executor.block_on(async {
+        assert_eq!(
+            cancel_while_the_key_comes("sk-new", false).await,
+            ["sk-new"]
+        );
+        assert!(cancel_while_the_key_comes("sk-saved", false)
+            .await
+            .is_empty());
+        // An older Phala is asked in vain, and the user sees nothing of it.
+        assert_eq!(cancel_while_the_key_comes("sk-new", true).await, ["sk-new"]);
+    });
+    assert_eq!(state(), before);
+    assert_eq!(
+        runtime.load_profile_key("saved").unwrap().as_deref(),
+        Some("sk-saved")
+    );
+}
+
 #[test]
 fn offline_removal_queues_cleanup_and_uncommitted_retirement_preserves_active_key() {
     use desktop_core::contracts::{ProfileAuth, ServiceProvider};
@@ -379,7 +507,7 @@ fn offline_removal_queues_cleanup_and_uncommitted_retirement_preserves_active_ke
     );
 
     // Nor does the chat end it for the profile.
-    let ended = runtime.end_chat_key(ServiceProvider::Redpill, "old-secret");
+    let ended = runtime.end_key(ServiceProvider::Redpill, "old-secret", "");
     executor.block_on(ended).unwrap();
     let snapshot = runtime.settings.snapshot().unwrap();
     assert!(snapshot.holds_key("old-secret") && !snapshot.holds_key("another"));

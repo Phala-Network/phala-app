@@ -608,7 +608,7 @@ fn workspace_and_balance_responses_are_validated() {
     );
 }
 
-fn valid() -> SystemTime {
+pub(crate) fn valid() -> SystemTime {
     SystemTime::now() + Duration::from_secs(900)
 }
 
@@ -811,9 +811,9 @@ async fn phala_names_a_key_whose_answer_was_lost() {
     }
 }
 
-/// The key arrived but its account never did: the key stays unused at Phala.
+/// Not the text of a lost answer: the app has this key, and ends it itself.
 #[tokio::test]
-async fn phala_names_a_key_whose_account_stays_unknown() {
+async fn phala_says_when_the_account_stays_unknown() {
     let key = || async { axum::Json(json!({"access_token":"sk-test-credential"})) };
     let app = Router::new()
         .route("/api/v1/auth/device/token", axum::routing::post(key))
@@ -838,7 +838,7 @@ async fn phala_names_a_key_whose_account_stays_unknown() {
     .await
     .err()
     .unwrap();
-    assert_eq!(error, crate::Error::account(Text::AccountAnswerLost));
+    assert_eq!(error, crate::Error::account(Text::AccountUnread));
 }
 
 #[tokio::test]
@@ -1154,7 +1154,8 @@ async fn a_key_has_ended_only_when_the_provider_says_so() {
 }
 
 /// A sign-in at a Phala that answers with `app`.
-fn phala_login(base: String, expires: SystemTime) -> PendingLogin {
+pub(crate) fn phala_login(base: String, expires: SystemTime) -> PendingLogin {
+    let api = base.clone();
     let making = Making::default();
     let seen = making.clone();
     let worker = tokio::spawn(async move {
@@ -1182,6 +1183,7 @@ fn phala_login(base: String, expires: SystemTime) -> PendingLogin {
     };
     PendingLogin {
         making,
+        phala: api,
         ..PendingLogin::new(presentation, profile, worker)
     }
 }

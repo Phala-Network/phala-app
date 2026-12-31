@@ -19,8 +19,11 @@ export const noticeAbove = signal(0);
 /** Where the focus goes from a notice that is dismissed. */
 export const noticeField: { focus?: () => void } = {};
 
+/** Returns what takes this notice away, and no later one. */
 export function notify(message: string, tone: NoticeTone = "success", action?: NoticeAction) {
-  notice.set(message ? { message, tone, action } : undefined);
+  const shown = message ? { message, tone, action } : undefined;
+  notice.set(shown);
+  return () => { if (untracked(notice) === shown) notice.set(undefined); };
 }
 
 // Shown once: over the page, or in the open sheet, where a backdrop does not

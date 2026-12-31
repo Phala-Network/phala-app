@@ -89,7 +89,8 @@ export function reportCheck({ build, start, page, limit = TIME_LIMIT }: Options)
     const noticed = () => { slept ||= hidden(); };
     page.addEventListener("visibilitychange", noticed);
     try {
-      return await once(question, nonce);
+      const found = await once(question, nonce);
+      if (!found.hardwareUnchecked || !slept) return found;
     } catch (error) {
       if (!slept) throw error;
     } finally {

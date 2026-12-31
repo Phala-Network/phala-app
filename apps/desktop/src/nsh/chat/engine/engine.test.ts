@@ -75,6 +75,33 @@ test("an unreachable service blocks sending but is not a failed check", async ()
   expect(engine.send({ text: "secret" }, "m")).toBe(false);
 });
 
+test("a reply that could not be checked stays open until it can be, and one refuted does not", async () => {
+  const service = fakeService();
+  let check: ChatTransport["check"] = async () => { throw new ChatError("verification", "No certificates."); };
+  let asked = 0;
+  service.transport.check = (...args) => { asked++; return check(...args); };
+  const { engine, answer, requests, last } = await ready({ service });
+  engine.send({ text: "one" }, "m");
+  await settle();
+  requests[0]!.push({ type: "text", text: "1" }, { type: "finish", truncated: false }, { type: "receipt", receipt: {} });
+  await answer("");
+  await settle();
+  const state = () => [last().verification?.state, asked];
+  expect(state()).toEqual(["unreachable", 1]);
+  engine.rest(true);
+  engine.rest(false);
+  await settle();
+  expect(state()).toEqual(["unreachable", 2]);
+  check = async () => ({ state: "failed" });
+  engine.reconnect();
+  await settle();
+  expect(state()).toEqual(["failed", 3]);
+  check = async () => ({ state: "verified" });
+  engine.reconnect();
+  await settle();
+  expect(state()).toEqual(["failed", 3]);
+});
+
 test("a proof lost during a reply blocks the next message, and the reply goes on once it is back", async () => {
   const { engine, requests, last } = await ready();
   engine.send({ text: "one" }, "m");

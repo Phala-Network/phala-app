@@ -3,7 +3,7 @@
 import { host } from "nsh";
 import { type ChannelCheckId, type ChannelProof, ChatError } from "../engine/types";
 import type { KeyValues } from "../engine/storage";
-import { answerTime, channelError, contentOf, dated, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
+import { answerTime, channelError, contentOf, dated, NotVerified, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
 import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import { reportCheck } from "./report-check";
 import thread from "./web/report.js?url";
@@ -65,6 +65,8 @@ function openChannel(origin: string, releases: Releases, credential: () => Crede
     if (error instanceof ChatError) throw error;
     const { OhttpError } = await verifier();
     if (!(error instanceof OhttpError)) throw channelError({ message: "" });
+    // Not a word about the machine: nobody looked.
+    if (error.transcript?.hardwareUnchecked) throw new NotVerified(error.transcript.hardwareUnchecked);
     const proof = error.transcript && proofOf(error.transcript);
     if (proof) report?.(proof);
     throw channelError(error, proof);
@@ -109,11 +111,15 @@ export const webPlatform = (accepted: AcceptedReleases, credential: (account: st
     const servedAt = Number(receipt.served_at);
     const now = Math.min(Math.floor(Date.now() / 1000), Number.isSafeInteger(servedAt) ? servedAt : Infinity);
     return refuted(accepted, async (acceptedReleases) => {
-      const { lines, verification } = await reports.check(report, nonce, { now, acceptedReleases });
-      const bad = [...LINES.hardware, ...LINES.release].map((id) => lines.find((line) => line.id === id)).find((line) => line?.status !== "pass");
+      const { lines, verification, hardwareUnchecked } = await reports.check(report, nonce, { now, acceptedReleases });
+      const bad = [...LINES.hardware, ...LINES.release].filter((id) => !hardwareUnchecked || id !== "id-1")
+        .map((id) => lines.find((line) => line.id === id)).find((line) => line?.status !== "pass");
       if (bad || !verification.keyset || !verification.workloadKeysetDigest) return bad?.detail ?? "The gateway's report is incomplete.";
       const { ok, checks } = await verifyReceipt(receipt, verification.keyset, verification.workloadKeysetDigest);
-      return ok ? undefined : checks.find((check) => !check.ok)?.detail ?? "The signature is wrong.";
+      if (!ok) return checks.find((check) => !check.ok)?.detail ?? "The signature is wrong.";
+      // What speaks against it counts for good. This does not: the reply stays open.
+      if (hardwareUnchecked) throw new NotVerified(hardwareUnchecked);
+      return undefined;
     });
   },
 });

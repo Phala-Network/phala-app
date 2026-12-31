@@ -192,6 +192,8 @@ export function createChatEngine(options: EngineOptions) {
     prove(id);
   };
 
+  const goOn = () => { reconnect(); proof.proveAll(); };
+
   /** Shows a conversation. Leaving a temporary one, or one never written in, drops it. */
   const show = (conversations: readonly Conversation[], selectedId: string) => {
     for (const { id, temporary } of conversations) if (temporary && id !== selectedId) discard(id);
@@ -262,7 +264,8 @@ export function createChatEngine(options: EngineOptions) {
       }
     },
 
-    reconnect,
+    /** The connection is back: goes on with what waited for it. */
+    reconnect: goOn,
 
     /** While nobody looks, asks for no changes and leaves the replies to the service. What was missed comes at once afterwards. */
     rest(value: boolean) {
@@ -270,7 +273,7 @@ export function createChatEngine(options: EngineOptions) {
       resting = value;
       if (value) return;
       wake();
-      reconnect();
+      goOn();
     },
 
     /** Opens a new chat; the one already open when nothing is written in it. */

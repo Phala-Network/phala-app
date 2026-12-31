@@ -1282,6 +1282,22 @@ test("a withdrawn release stays refused when an older list comes again", async (
   }
 });
 
+test("a reply whose hardware could not be checked is not called encrypted, and is checked again", async ({ page }) => {
+  await setUp(page, newUser());
+  // The maker's certificates, which every check fetches.
+  let asked = 0;
+  const certificates = (answer) => standIn(page, "**/certification/**", (route) => { asked++; return answer(route); });
+  const back = await certificates((route) => route.abort());
+  await send(page, "Without certificates");
+  await expect(reply(page, "Not checked yet")).toBeVisible();
+  await expect(reply(page, "Encrypted")).toHaveCount(0);
+  expect(asked).toBeGreaterThan(0);
+  back();
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
 /** What the list under the lock says of each check. */
 async function listed(page) {
   await page.getByRole("button", { name: /About this conversation's encryption$/ }).click();

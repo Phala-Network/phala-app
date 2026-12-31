@@ -199,7 +199,7 @@ export function ChatPage(props: {
   const signOut = () => void askLeaving(() => savingCode.set(true)).then(leaving.set);
   const askAgain = () => {
     props.show?.();
-    void askLeaving(() => savingCode.set(true)).then((question) => leaving.set(question && { ...question, endLinks: true }));
+    void askLeaving(() => savingCode.set(true)).then((question) => leaving.set(question && { ...question, endLinks: question.links.count > 0 }));
   };
   askingAgain.ask = askAgain;
   cleanup(() => { if (askingAgain.ask === askAgain) askingAgain.ask = undefined; });

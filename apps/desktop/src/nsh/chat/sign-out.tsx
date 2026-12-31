@@ -75,6 +75,15 @@ export async function askSignOut({ accounts, vault, unsent, links, onSaveCode }:
 /** Asks in the page of the chats that are open now, with what is true by then. */
 export const askingAgain: { ask?: () => void } = {};
 
+/** The links of `account` stay on, and so does its sign-in. Trying again is only for that account, and needs its chats open. */
+function tellNotSignedOut(accounts: AccountStore, account: string | undefined, text = t("signOut.linksOn")) {
+  if (accounts.account()?.id !== account) return void notify(t("share.linksOn"), "danger");
+  notify(text, "danger", { label: t("common.tryAgain"), onPress: () => {
+    if (askingAgain.ask && accounts.account()?.id === account) askingAgain.ask();
+    else tellNotSignedOut(accounts, account, t("vault.locked"));
+  } });
+}
+
 /** What else can go with the sign-in. `about` says what that means, or what it means that it stays. */
 function Option(props: { label: string; about: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }): JSX.Element {
   const about = signal<ViewRef | undefined>(undefined);
@@ -113,10 +122,9 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
       failed.set(true);
       ending.set(false);
       if (!gone) return;
-      if (accounts.account()?.id !== asked) notify(t("share.linksOn"), "danger");
-      else if (stopped) tellStillOn(links.end, "share.linksOn");
+      if (stopped && accounts.account()?.id === asked) tellStillOn(links.end, "share.linksOn");
       // Much may have been written since: nobody is signed out with the answers of then.
-      else notify(t("signOut.linksOn"), "danger", { label: t("common.tryAgain"), onPress: () => askingAgain.ask?.() });
+      else tellNotSignedOut(accounts, asked);
       return;
     }
     // Another account may have come meanwhile.

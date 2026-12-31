@@ -1,7 +1,7 @@
 import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { hasMenu } from "../ui/Layer";
-import { noticeAbove, noticeField } from "../ui/Notifications";
+import { noticeAbove, noticeField, Notifications } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
 import { type Account, type AccountStore, payerOf } from "./account-store";
@@ -243,8 +243,12 @@ export function ChatPage(props: {
     if (open) untracked(open);
   });
   const list = (top?: () => JSX.Element) => <>
-    <ConversationList store={store} top={top} toldFailed={unread()} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
-      onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
+    <View class="min-h-0 flex-1">
+      <ConversationList store={store} top={top} toldFailed={unread()} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
+        onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
+      {/* `top` is there in the sheet of a small screen alone. */}
+      <If when={top}><Notifications inSheet over /></If>
+    </View>
     {around?.foot()}
     <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(signOut)}
       onShortcuts={hasKeyboard() ? instead(() => shortcuts.set(true)) : undefined} />

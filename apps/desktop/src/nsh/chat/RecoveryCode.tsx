@@ -112,7 +112,7 @@ export function CodeSettings(props: { vault: VaultStore; onShow: () => void }) {
     // While the service cannot be reached there are no sets, and nothing to change.
     <If when={open(vault)?.vaults.length}>
       <Section title={t("vault.codeLabel")}>
-        <SettingRow wrap last title={missing() ? t("vault.codeMissing") : madeAt() ? t("vault.codeThereOn", { date: formatDay(madeAt()!) }) : t("vault.codeThere")} description={t(missing() ? "vault.codeOffer" : "vault.codeLost")}>
+        <SettingRow last title={missing() ? t("vault.codeMissing") : madeAt() ? t("vault.codeThereOn", { date: formatDay(madeAt()!) }) : t("vault.codeThere")} description={t(missing() ? "vault.codeOffer" : "vault.codeLost")}>
           <Button label={t(missing() ? "vault.code" : "vault.replace")} disabled={vault.busy()} onPress={() => missing() ? props.onShow() : void replace()} />
         </SettingRow>
       </Section>

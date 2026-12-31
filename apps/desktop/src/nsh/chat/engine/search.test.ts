@@ -3,6 +3,7 @@ import { TextView } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
+import { modelName } from "../models";
 import { toMarkdown } from "./history";
 import { citeSources } from "./markdown";
 import { applyEvent, beginRun, proofOf, receiptsToCheck, weakest } from "./reply";
@@ -92,6 +93,29 @@ test("a chat asks for searches only when the user turned them on and the model c
   await send("can");
   expect(turns.at(-1)!.search).toBe(undefined);
   engine.dispose();
+});
+
+test("a chat keeps what its models were called, for when the catalog has them no more", async () => {
+  const storage = memoryStorage();
+  const { transport } = fakeService({ chats: storage, answer: () => ({}) });
+  const start = async (names: Record<string, string>) => {
+    const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, nameOf: (model) => names[model] });
+    await Promise.all([engine.verify(), engine.load()]);
+    return { engine, send: async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); await engine.saved(); } };
+  };
+  const first = await start({ old: "Old One", new: "New One" });
+  await first.send("old");
+  const { selectedId } = first.engine.state();
+  const second = await start({ new: "New One" });
+  second.engine.select(selectedId);
+  await settle();
+  await second.send("new");
+  await second.send("unknown");
+  const kept = decode<Conversation>((await storage.record(selectedId, selectedId))!.data).names;
+  expect(kept).toEqual({ old: "Old One", new: "New One" });
+  expect([modelName([], "old", kept), modelName([], "maker/other", kept)]).toEqual(["Old One", "other"]);
+  first.engine.dispose();
+  second.engine.dispose();
 });
 
 test("each run is asked with the level of thinking that its model has at that moment", async () => {

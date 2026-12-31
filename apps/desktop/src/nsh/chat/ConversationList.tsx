@@ -1,7 +1,7 @@
 import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox, Toolbar } from "nsh/base";
 import { inLanguage } from "../../shared/lib/intl";
-import { ActionArea, ActionMenu, Button, createRows, Hint, Icon, IconButton, icons, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
+import { ActionArea, ActionMenu, Button, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
@@ -15,6 +15,8 @@ const REVEALED = "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expan
 
 /** The list says only what is newer, so the time itself shows under the pointer, and where the keyboard is. */
 const exactly = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }));
+/** From the end of a chat's name to beside the list: the row's menu, 28 and 2, the room at the list's edge, 8, and a gap of 6. */
+const BESIDE_LIST = 44;
 
 function toggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(ids);
@@ -28,6 +30,10 @@ export function ConversationList(props: {
   wide: boolean;
   /** Another page shows in place of the chat, so none of these is where the user is. */
   elsewhere?: boolean;
+  /** Whose app this is, above all. */
+  top?: () => JSX.Element;
+  /** The page beside it says that the chats could not be read. */
+  toldFailed?: boolean;
   /** Other places of the app, under New chat and Search. */
   places?: () => JSX.Element;
   onSearch: () => void;
@@ -39,11 +45,20 @@ export function ConversationList(props: {
   onChosen?: () => void;
 }) {
   const { store } = props;
-  const listed = computed(() => store.conversations().filter(({ archived }) => !archived));
+  /** While a finger or the pointer is down no row moves from under it: what comes meanwhile shows afterwards. */
+  const held = signal(false);
+  // A frame later the press itself has counted.
+  const letGo = () => void requestAnimationFrame(() => held.set(false));
+  const still = <T,>(now: () => T) => {
+    let last: { value: T } | undefined;
+    return computed(() => (held() && last ? last : last = { value: now() }).value);
+  };
+  const listed = still(() => store.conversations().filter(({ archived }) => !archived));
+  const projects = still(() => store.projects());
   const inProject = ({ id }: Project) => listed().filter(({ project }) => project === id).sort((a, b) => b.updatedAt - a.updatedAt);
   const groups = computed(() => {
-    const projects = new Set(store.projects().map(({ id }) => id));
-    return groupConversations(listed().filter(({ project }) => !project || !projects.has(project)));
+    const known = new Set(projects().map(({ id }) => id));
+    return groupConversations(listed().filter(({ project }) => !project || !known.has(project)));
   });
   /** The projects whose chats show, the one of the open chat at first. */
   const opened = signal<ReadonlySet<string>>(new Set());
@@ -56,7 +71,7 @@ export function ConversationList(props: {
   const chosen = signal<ReadonlySet<string> | undefined>(undefined);
   const chosenChats = () => listed().filter(({ id }) => chosen()?.has(id));
   const toggle = (id: string) => chosen.update((ids) => toggled(ids ?? new Set(), id));
-  const rows = createRows(() => [...store.projects().flatMap((project) => chosen() || opened().has(project.id) ? inProject(project) : []), ...groups().pinned, ...groups().recent].map(({ id }) => id));
+  const rows = createRows(() => [...projects().flatMap((project) => chosen() || opened().has(project.id) ? inProject(project) : []), ...groups().pinned, ...groups().recent].map(({ id }) => id));
   const endChoice = () => {
     const [first] = chosenChats();
     if (first) rows.hold(first.id);
@@ -72,6 +87,8 @@ export function ConversationList(props: {
   /** The chat that is open has no message yet, which is what New chat opens. */
   const starting = () => props.wide && !props.elsewhere && !store.project() && !store.selected().temporary && !store.selected().title && !store.messages().length;
   const create = (project?: string) => { store.engine.create({ project }); props.onChosen?.(); };
+  /** Its page is that of a new chat in it. */
+  const openProject = (id: string) => { opened.update((ids) => new Set([...ids, id])); create(id); };
   const entry = (conversation: () => Conversation) => (
     <If when={!chosen()} else={<Choice ref={rows.ref(() => conversation().id)} title={conversation().title} chosen={Boolean(chosen()?.has(conversation().id))} onToggle={() => toggle(conversation().id)} />}>
       <Row ref={rows.ref(() => conversation().id)} store={store} conversation={conversation()} wide={props.wide} elsewhere={props.elsewhere} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onChosen={props.onChosen}
@@ -88,8 +105,18 @@ export function ConversationList(props: {
       <View class="gap-0.5"><Heading text={group.title} />{chats(() => group.chats)}</View>
     </If>
   );
+  const starts = () => (
+    <View class="gap-0.5 pb-2 pt-1">
+      <Entry label={t("page.newChat")} icon={icons.squarePen} selected={starting()} onPress={() => create()} />
+      {/* It is in no list, so the way back to it is here. */}
+      <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
+      <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
+      {props.places?.()}
+    </View>
+  );
   return (
     <View class="min-h-0 flex-1">
+      <If when={!isLow()}>{props.top?.()}</If>
       <If when={!chosen()} else={
         <View role="toolbar" accessibilityLabel={t("select.start")} class="gap-1 px-2 pb-2 pt-3">
           <View class="flex-row items-center gap-1 pl-3">
@@ -103,17 +130,16 @@ export function ConversationList(props: {
           </View>
         </View>
       }>
-      <View class="gap-0.5 px-2 pb-2 pt-1">
-        <Entry label={t("page.newChat")} icon={icons.squarePen} selected={starting()} onPress={() => create()} />
-        {/* It is in no list, so the way back to it is here. */}
-        <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
-        <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
-        {props.places?.()}
-      </View>
+        <If when={!isLow()}><View class="px-2">{starts()}</View></If>
       </If>
-      <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3">
+      <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3" onTouchStartCapture={() => held.set(true)} onTouchEnd={letGo} onTouchCancel={letGo}>
+        {/* Else they would leave room for a chat or two. */}
+        <If when={isLow()}>
+          <View class="-mx-2">{props.top?.()}</View>
+          <If when={!chosen()}>{starts()}</If>
+        </If>
         <If when={history().state === "loading"}><Skeleton /></If>
-        <If when={history().state === "failed"}>
+        <If when={history().state === "failed" && !props.toldFailed}>
           <View class="items-start gap-2 px-3 py-2">
             <Muted text={t("list.failed")} />
             <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.engine.load()} />
@@ -130,12 +156,13 @@ export function ConversationList(props: {
                 <Heading text={t("project.title")} />
                 <View class="pt-1"><IconButton ghost size="sm" label={t("project.new")} icon={icons.plus} onPress={() => props.onProject()} /></View>
               </View>
-              <Each of={store.projects()} key={({ id }) => id}>
+              <Each of={projects()} key={({ id }) => id}>
                 {(project) => {
                   const open = () => Boolean(chosen()) || opened().has(project().id);
                   return <>
                     <ProjectRow store={store} project={project()} open={open()} unread={inProject(project()).some(({ unread }) => unread)} wide={props.wide}
-                      onToggle={() => fold(project().id)} onCreate={() => create(project().id)} onEdit={() => props.onProject(project())} />
+                      current={props.wide && !props.elsewhere && !store.messages().length && !store.selected().body && store.selected().project === project().id}
+                      onToggle={chosen() ? undefined : () => fold(project().id)} onOpen={() => openProject(project().id)} onCreate={() => openProject(project().id)} onEdit={() => props.onProject(project())} />
                     <If when={open()}>
                       <View class="gap-0.5 pl-6.5">
                         {chats(() => inProject(project()))}
@@ -179,20 +206,20 @@ export function Entry(props: { label: string; accessibilityLabel?: string; icon?
 
 // A row is one stop of the keyboard: its `Toolbar` has the arrows go between the row and its menu.
 
-/** Shows or hides the project's chats. */
-function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; unread: boolean; wide: boolean; onToggle: () => void; onCreate: () => void; onEdit: () => void }) {
+/** Opens the project's page. Its arrow shows or hides the chats below it. */
+function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; /** Its page shows. */ current: boolean; unread: boolean; wide: boolean; /** Absent while chats are chosen, as then all are shown. */ onToggle?: () => void; onOpen: () => void; onCreate: () => void; onEdit: () => void }) {
   const actions = () => projectActions(props.store, props.project, props);
   const row = pressRow({
     label: () => props.unread && !props.open ? t("list.unreadChat", { title: props.project.name }) : props.project.name,
-    state: () => ({ expanded: props.open }), current: () => false, onPress: () => props.onToggle(),
+    state: () => ({ current: props.current ? "page" : undefined }), current: () => props.current, disabled: () => !props.onToggle, onPress: () => props.onOpen(),
   });
   return (
     <ActionArea sections={actions()}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) rounded-(--radius-nav)" classList={row.look()}><Toolbar class="h-full flex-row items-center pr-0.5">
       <row.Target />
       <View class="min-w-0 flex-1 flex-row items-center gap-2.5 pl-3">
         <Icon source={icons.folder} />
-        <Text class="min-w-0 shrink truncate text-sm text-foreground">{props.project.name}</Text>
-        <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={12} muted />
+        <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "font-medium": props.current }}>{props.project.name}</Text>
+        <If when={props.onToggle}>{(toggle) => <FoldButton label={t("project.chats", { name: props.project.name })} open={props.open} onToggle={toggle()} />}</If>
         <If when={props.unread && !props.open}><UnreadDot /></If>
       </View>
       <ActionMenu align="end" label={t("list.options", { title: props.project.name })} sections={actions()} class={`${MORE} ${props.wide ? REVEALED : ""}`}>
@@ -212,8 +239,8 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
   });
   return (
     <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) rounded-(--radius-nav)" classList={row.look()}><Toolbar class="h-full flex-row items-center pr-0.5">
-      {/* Around the button, so that the keyboard shows the hint too. */}
-      <View tooltip={<Hint label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
+      {/* Around the button, so that the keyboard shows the hint too, but not the menu, whose arrow key would put it away. It stands outside the list. */}
+      <View tooltip={<Hint beside={BESIDE_LIST} label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
         <row.Target ref={props.ref} />
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>

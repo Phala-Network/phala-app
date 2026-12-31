@@ -114,8 +114,16 @@ once per backend version.
   transparent stays PNG, the rest becomes JPEG, and of a large animation the
   first picture is left. The limits are 50 MB and 200 megapixels (60 on phones)
   before, and 10 MB after. A progressive JPEG takes two to three times the memory,
-  so it may have only a half to a third of these megapixels. One that came another way, such as with an imported or
-  a shared chat, is not shown when it says it has more megapixels than that.
+  so it may have only a half to a third of these megapixels. One that came another
+  way, such as with an imported or a shared chat, is not shown when it says it has
+  more megapixels than that.
+- In a browser a worker finds the colors of code (`code-colors-web.ts`), with the
+  parser of NSH as WebAssembly (`chat-colors`) and NSH's own rules. NSH would do it
+  on the page's thread. Code stays plain if the worker gets no line of it done for
+  8 seconds, and once all code of the page has taken 60, of which 2 come back each
+  minute. Elsewhere NSH does it itself, off the window's thread. A new version of NSH
+  needs `chat-colors` and the names in `code-language.ts` to follow;
+  `chat-web/build.mjs` stops until they do.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the

@@ -1,15 +1,16 @@
-import { computed, Image, Text, View, windowSize } from "nsh";
-import { Hint, Icon, IconButton, icons, LIT_QUIET, PressTarget } from "../ui";
+import { computed, Text, View, windowSize } from "nsh";
+import { Hint, Icon, IconButton, icons, LIT_QUIET, pressRow, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
 import { t } from "./i18n";
 import { canShow } from "./image-metadata";
+import { Picture } from "./Picture";
 import type { Reading } from "./unsent";
 
 const incomplete = ({ extent }: FilePart) => Boolean(extent && extent.read < extent.of);
 
 /** What the model gets of a file: said before it is sent, and above the sent message. */
-function extentOf(file: FilePart): string {
+export function extentOf(file: FilePart): string {
   const { extent, size } = file;
   if (!extent) return formatBytes(size);
   const { unit, read, of } = extent;
@@ -33,15 +34,17 @@ export function ReadingChip(props: { reading: Reading }) {
   );
 }
 
-/** A picture or a file, in the composer (with `onRemove`) or above a sent message. `onInsert` gets the text of a file that is only text. */
-export function AttachmentChip(props: { attachment: Attachment; onRemove?: () => void; onInsert?: (text: string) => void }) {
-  const size = () => props.onRemove ? { width: 64, height: 64, borderRadius: 12 } : { width: 160, height: 120, borderRadius: 16 };
+/** A picture or a file, in the composer (with `onRemove`) or above a sent message. `onInsert` gets the text of a file that is only text. `onOpen` shows it as a whole. */
+export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => void; onRemove?: () => void; onInsert?: (text: string) => void }) {
   const file = () => props.attachment.type === "file" ? props.attachment : undefined;
+  /** Also for a picture that is not opened here, neither small nor whole. */
   const card = computed(() => props.attachment.type === "file" || !canShow(props.attachment.dataUrl) ? props.attachment : undefined);
+  const open = () => file() && props.onOpen;
+  const row = pressRow({ label: () => t("preview.open", { title: props.attachment.name }), disabled: () => !open(), onPress: () => open()?.() });
   return (
     <If when={card()} else={
       <View>
-        <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} role="image" accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
+        <Picture source={props.attachment.type === "image" ? props.attachment.dataUrl : ""} name={props.attachment.name} small={Boolean(props.onRemove)} onOpen={props.onOpen} />
         <If when={props.onRemove}>{(remove) => (
           // Small to the eye, so that the picture is seen, and with room for a finger.
           <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={<Hint label={t("attach.remove", { name: props.attachment.name })} />} onPress={() => remove()()}
@@ -52,7 +55,9 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
       </View>
     }>
       {(item) => (
-        <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3" classList={{ "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove, "min-w-56": Boolean(props.onRemove) && narrow() }}>
+        <View {...(open() ? row.area : {})} class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3"
+          classList={{ ...(open() ? row.look() : {}), "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove, "min-w-56": Boolean(props.onRemove) && narrow() }}>
+          <If when={open()}><row.Target /></If>
           <Icon source={file() ? icons.fileText : icons.image} size={20} muted />
           <View class="min-w-0 shrink grow gap-0.5 py-1.5">
             <Text class="truncate text-sm font-medium text-foreground">{item().name}</Text>

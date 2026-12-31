@@ -103,12 +103,12 @@ test("what is written for a chat goes with it when another device deletes it", a
 const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (letter) => letter.charCodeAt(0));
 
 /** A store with a chat that has one message, and how to put a draft with a file being read into the open chat. */
-async function withFiles(host?: Parameters<typeof createChatStore>[0]["host"]) {
+async function withFiles({ host, answers = true }: { host?: Parameters<typeof createChatStore>[0]["host"]; answers?: boolean } = {}) {
   const turns: Turn[] = [];
   const storage = memoryStorage();
   const store = createChatStore({
     host, account: "account", storage, device: memoryValues(), online: () => true,
-    transport: { ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport, listModels: async () => models.map((model) => ({ ...model, acceptsImages: true })), features: async () => ({}) },
+    transport: { ...fakeService({ chats: storage, answer: answers ? (turn) => { turns.push(turn); return {}; } : undefined }).transport, listModels: async () => models.map((model) => ({ ...model, acceptsImages: true })), features: async () => ({}) },
   });
   await settle();
   store.engine.send({ text: "Hi" }, "m");
@@ -158,9 +158,19 @@ test("a message that waits for its file stays when the file is taken off, the us
   }
 });
 
+test("a message goes nowhere from a chat in the bin whose reply is still written", async () => {
+  const { store, write, first } = await withFiles({ answers: false });
+  const file = write("Sum it up");
+  expect(store.sendDraft()).toBe("waits");
+  await store.engine.bin(first);
+  file.end();
+  await settle();
+  expect([store.unsent.writing(first), store.unsent.waiting(first), store.unsent.draft(first).text]).toEqual([true, false, "Sum it up"]);
+});
+
 test("a message waits for a photo that the camera has yet to give, and stays if there is none", async () => {
   let give = (_photo?: File) => {};
-  const { store, written, first } = await withFiles({ takePhoto: () => new Promise((resolve) => { give = resolve; }) });
+  const { store, written, first } = await withFiles({ host: { takePhoto: () => new Promise((resolve) => { give = resolve; }) } });
   for (const [photo, sent] of [[undefined, ["text"]], [new File([PIXEL], "a.png", { type: "image/png" }), ["text", "image,text"]]] as const) {
     store.unsent.writeDraft((draft) => ({ ...draft, text: "What is this?" }));
     void addPhoto(store);
@@ -197,4 +207,24 @@ test("a message that waits in a new chat goes nowhere once the user leaves that 
   file.end();
   await settle();
   expect([written(first), store.messages().length, store.unsent.draft().text, store.unsent.draft().attachments.length]).toEqual([["text"], 0, "Sum it up", 1]);
+});
+
+test("a new chat asked for while the chats load stays open, and otherwise the chat from before opens", async () => {
+  const saved = memoryStorage();
+  const before = createChatStore({ account: "account", storage: saved, device: memoryValues(), online: () => true, transport: fakeService({ chats: saved, answer: () => ({}) }).transport });
+  await settle();
+  before.engine.send({ text: "Hi" }, "m");
+  await settle();
+  const { id } = before.selected();
+  const storage = { ...saved, heads: () => new Promise<void>((resolve) => { setTimeout(resolve, 20); }).then(() => saved.heads()) };
+  const reopened = async (press?: (store: typeof before) => void) => {
+    const store = createChatStore({ account: "account", storage, device: memoryValues(), online: () => true, transport: idleService({}), selected: id });
+    expect(store.history().state).toBe("loading");
+    press?.(store);
+    await store.loaded;
+    return store.selected();
+  };
+  expect((await reopened()).id).toBe(id);
+  expect((await reopened(({ engine }) => engine.create())).id === id).toBe(false);
+  expect((await reopened(({ engine }) => engine.create({ temporary: true }))).temporary).toBe(true);
 });

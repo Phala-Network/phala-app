@@ -1,4 +1,4 @@
-import { Text, token, View, type ImageAsset, type JSX } from "nsh";
+import { signal, Text, token, View, type ImageAsset, type JSX } from "nsh";
 import { Radio, RadioGroup, Select as BaseSelect } from "nsh/base";
 import { LIT_QUIET } from "./Button";
 import { CONTROL, CONTROL_TEXT } from "./Field";
@@ -27,40 +27,49 @@ interface SelectionProps<T extends string> {
 }
 
 export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnly?: boolean; fullWidth?: boolean; /** Beside its label in a narrow popup. */ dense?: boolean }): JSX.Element {
+  /** More than three go in twos, so that none is left alone in a line of its own where they do not fit. */
+  const pairs = () => props.fullWidth || props.options.length < 4 ? [] : props.options.flatMap((_, at) => at % 2 ? [] : [props.options.slice(at, at + 2)]);
+  /** Two by two, each as wide as the one above it. */
+  const stacked = signal(false);
+  const segment = (option: () => Option<T>) => (
+    <Radio
+      accessibilityLabel={option().label}
+      tooltip={props.iconOnly || option().hint ? <Hint label={option().hint ?? option().label} /> : undefined}
+      checked={props.value === option().value}
+      disabled={props.disabled}
+      onChange={() => {
+        if (props.value !== option().value) props.onChange(option().value);
+      }}
+      class="min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 justify-center rounded-(--radius-segment) checked:bg-segment-on checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      classList={{
+        "min-w-20 flex-1 px-1": !!props.fullWidth,
+        "grow": pairs().length > 0,
+        "basis-0": stacked(),
+        "px-3": !props.fullWidth && !props.dense,
+        "px-2": !!props.dense,
+        "pointer-coarse:min-w-(--touch)": !!props.iconOnly,
+        [LIT_QUIET]: props.value !== option().value,
+      }}
+    >
+      <If when={option().mark}>{(mark) => <BrandMark source={mark()} selected={props.value === option().value} />}</If>
+      <If when={option().icon}>
+        {(source) => <View class={props.iconOnly ? "" : "hidden sm:flex"}>
+          <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "segment-on-foreground" : "muted-foreground")} />
+        </View>}
+      </If>
+      <If when={!props.iconOnly}>
+        <Text class="text-sm text-muted-foreground" classList={{ "text-segment-on-foreground": props.value === option().value }}>{option().label}</Text>
+      </If>
+    </Radio>
+  );
   return (
     <RadioGroup accessibilityLabel={props.label} class="max-w-full flex-row flex-wrap rounded-(--radius-segmented) bg-segment p-0.5"
       classList={{ "w-full": !!props.fullWidth, "self-start": !props.fullWidth }}>
-      <Each of={props.options} key={(option) => option.value}>
-        {(option) => (
-          <Radio
-            accessibilityLabel={option().label}
-            tooltip={props.iconOnly || option().hint ? <Hint label={option().hint ?? option().label} /> : undefined}
-            checked={props.value === option().value}
-            disabled={props.disabled}
-            onChange={() => {
-              if (props.value !== option().value) props.onChange(option().value);
-            }}
-            class="min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 justify-center rounded-(--radius-segment) checked:bg-segment-on checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-            classList={{
-              "min-w-20 flex-1 px-1": !!props.fullWidth,
-              "px-3": !props.fullWidth && !props.dense,
-              "px-2": !!props.dense,
-              "pointer-coarse:min-w-(--touch)": !!props.iconOnly,
-              [LIT_QUIET]: props.value !== option().value,
-            }}
-          >
-            <If when={option().mark}>{(mark) => <BrandMark source={mark()} selected={props.value === option().value} />}</If>
-            <If when={option().icon}>
-              {(source) => <View class={props.iconOnly ? "" : "hidden sm:flex"}>
-                <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "segment-on-foreground" : "muted-foreground")} />
-              </View>}
-            </If>
-            <If when={!props.iconOnly}>
-              <Text class="text-sm text-muted-foreground" classList={{ "text-segment-on-foreground": props.value === option().value }}>{option().label}</Text>
-            </If>
-          </Radio>
-        )}
-      </Each>
+      <If when={pairs().length} else={<Each of={props.options} key={(option) => option.value}>{segment}</Each>}>
+        <Each of={pairs()} key={([first]) => first!.value}>
+          {(pair) => <View class="grow flex-row" onLayout={({ bounds }) => { if (pair()[0]!.value !== props.options[0]!.value) stacked.set(bounds.origin.y >= bounds.size.height); }}><Each of={pair()} key={(option) => option.value}>{segment}</Each></View>}
+        </Each>
+      </If>
     </RadioGroup>
   );
 }

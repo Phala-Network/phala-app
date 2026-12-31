@@ -1,0 +1,123 @@
+diff --git a/src/report.ts b/src/report.ts
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -7,7 +7,7 @@
+  * policy / caller territory.
+  */
+ 
+-import { getCollateralAndVerify } from '@phala/dcap-qvl';
++import { getCollateral, PHALA_PCCS_URL, verify } from '@phala/dcap-qvl';
+ import { computeKeysetDigest, computeReportData } from './digest.js';
+ import { fromHex, sha256Hex, toHex } from './crypto.js';
+ import { findDstackEvent, parseDstackEventLog, replayDstackRtmr3 } from './dstack-event-log.js';
+@@ -166,6 +166,20 @@ export async function verifyComposeMeasurement(
+   };
+ }
+ 
++/**
++ * The first and the last second in which both of the vendor's dated statements
++ * hold. They only explain a failure: a quote never passes because of them.
++ */
++function collateralTimes({ tcb_info, qe_identity }: { tcb_info: string; qe_identity: string }): number[] {
++  try {
++    const statements = [tcb_info, qe_identity].map((text) => JSON.parse(text) as { issueDate: string; nextUpdate: string });
++    const seconds = (name: 'issueDate' | 'nextUpdate') => statements.map((statement) => Math.floor(Date.parse(statement[name]) / 1000));
++    return [Math.max(...seconds('issueDate')), Math.min(...seconds('nextUpdate'))].filter(Number.isFinite);
++  } catch {
++    return [];
++  }
++}
++
+ /**
+  * §9.1 check 1 (id-1): verify the TDX quote to the Intel vendor root with
+  * @phala/dcap-qvl — it fetches collateral from the default Phala PCCS (override
+@@ -174,12 +188,15 @@ export async function verifyComposeMeasurement(
+  * status is reported, never gated on: §9.1(1) does not require it, and §8.3
+  * treats freshness as a claim for policy. A pass here makes the RTMR3 that {@link verifyComposeMeasurement}
+  * replays against authentic, so the two together prove genuine TEE + which code.
+- * Returns a result, never throws for a failed quote (only the fetch/parse can).
++ * Returns a result, never throws for a failed quote. `unchecked` says that the
++ * vendor's collateral could not be had, which proves nothing about the quote,
++ * or with `dated` that the quote verifies, but not at this device's time: its
++ * clock is wrong, or the collateral outdated.
+  */
+ export async function verifyQuote(
+   report: AttestationReport,
+   pccsUrl?: string,
+-): Promise<{ ok: boolean; status?: string; detail?: string }> {
++): Promise<{ ok: boolean; status?: string; detail?: string; unchecked?: boolean; dated?: boolean }> {
+   // §4.2: tee_type selects the evidence format; this verifier implements tdx.
+   if (report.attestation.tee_type !== 'tdx') {
+     return {
+@@ -195,11 +212,35 @@ export async function verifyQuote(
+   if (!/^[0-9a-f]{64}$/.test(reportDataHex)) {
+     return { ok: false, detail: 'report_data is not 32 bytes of lowercase hex' };
+   }
+-  let verified;
++  const raw = fromHex(quote);
++  const pccs = pccsUrl?.trim() || PHALA_PCCS_URL;
++  const failure = (e: unknown) => `quote did not verify: ${e instanceof Error ? e.message : String(e)}`;
+   try {
+-    verified = await getCollateralAndVerify(fromHex(quote), pccsUrl);
++    // Stopped before its first request: what still goes wrong is the quote's own fault.
++    await getCollateral(pccs, raw, { signal: AbortSignal.abort() });
+   } catch (e) {
+-    return { ok: false, detail: `quote did not verify: ${e instanceof Error ? e.message : String(e)}` };
++    if (!(e instanceof DOMException && e.name === 'AbortError')) return { ok: false, detail: failure(e) };
++  }
++  let collateral;
++  try {
++    collateral = await getCollateral(pccs, raw);
++  } catch (e) {
++    return { ok: false, unchecked: true, detail: failure(e) };
++  }
++  let verified: ReturnType<typeof verify> | undefined;
++  let dated: string | undefined;
++  try {
++    verified = verify(raw, collateral, Math.floor(Date.now() / 1000));
++  } catch (e) {
++    dated = failure(e);
++    for (const time of collateralTimes(collateral)) {
++      try {
++        verified ??= verify(raw, collateral, time);
++      } catch {
++        // Then the time is not what is wrong.
++      }
++    }
++    if (!verified) return { ok: false, detail: dated };
+   }
+   // A verified SGX quote must not satisfy a tdx report: bind the verified
+   // report type before reading its report_data.
+@@ -217,6 +258,7 @@ export async function verifyQuote(
+   if (!rd || rd.length !== 64 || !slot.every((b, i) => b === rd[i])) {
+     return { ok: false, status: verified.status, detail: 'quote report_data does not bind the report' };
+   }
++  if (dated !== undefined) return { ok: false, unchecked: true, dated: true, detail: dated };
+   // §9.1(1) is vendor-root plus report_data binding. TCB freshness is the
+   // §8.3 `tcb_up_to_date` claim — reported here for policy to appraise
+   // (§1.3), not gated on, so both in-tree verifiers agree.
+diff --git a/src/transcript.ts b/src/transcript.ts
+--- a/src/transcript.ts
++++ b/src/transcript.ts
+@@ -59,6 +59,13 @@ export interface ReportTranscript {
+   /** What was checked, as it was received, so that anyone can check it again. */
+   report?: AttestationReport;
+   nonce?: string | null;
++  /**
++   * Why id-1 could not be decided: the vendor's collateral could not be had, or
++   * does not hold now. It counts as a failure here, and another try may pass.
++   */
++  hardwareUnchecked?: string;
++  /** The collateral does not hold now. Whatever else is wrong with the quote is a plain failure. */
++  hardwareDated?: boolean;
+   /** RTMR3-bound sha256(app_compose), present only when id-4 measured successfully. */
+   composeHash?: string;
+   /** The channel binding id-6 appraised, when one was supplied. */
+@@ -427,6 +434,7 @@ export async function reportTranscript(
+     verification,
+     report,
+     nonce,
++    ...(quote.unchecked ? { hardwareUnchecked: quote.detail ?? 'no collateral', hardwareDated: quote.dated === true } : {}),
+     ...(composeHash === undefined ? {} : { composeHash }),
+     ...(options.channel === undefined ? {} : { channel: options.channel }),
+   };

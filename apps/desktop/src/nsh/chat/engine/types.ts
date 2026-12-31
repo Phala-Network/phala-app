@@ -146,6 +146,8 @@ export type ChatErrorKind =
   | "contextTooLong"
   /** The channel could not prove the service's identity. Nothing was sent. */
   | "verification"
+  /** The date and time of this device do not fit: the service refuses them, or the certificates of its hardware do not hold then. */
+  | "clock"
   /** The service could not be reached. */
   | "network"
   /** The stream was lost. What it carried may go on at the service. */
@@ -176,6 +178,8 @@ export interface Verification {
   state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "imported";
   /** Why it failed, in words for the user. */
   detail?: string;
+  /** Only the date and time of this device speak against it, so another check may pass. */
+  clock?: boolean;
 }
 
 /** What this device checks before it sends anything, in this order. */
@@ -275,6 +279,8 @@ export interface Conversation {
   search?: boolean;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
+  /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
+  names?: Readonly<Record<string, string>>;
   /** The project it is in. One that is gone counts as none. */
   project?: string;
   /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */
@@ -296,6 +302,8 @@ export interface Conversation {
   compactions?: readonly AssistantMessage[];
   /** Why `messages` is empty: they are read once the chat is opened. */
   body?: "absent" | "failed";
+  /** The messages are those that this device had, while the newer ones are being read. Nothing is sent meanwhile. */
+  behind?: boolean;
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
   chosen: Readonly<Record<string, string>>;
 }
@@ -353,6 +361,8 @@ export interface ChatState {
     state: "loading" | "ready" | "failed";
     /** Saved chats that this version cannot read. They are left as they are. */
     unreadable: number;
+    /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
+    behind?: boolean;
     /** The last change could not be saved. */
     unsaved?: boolean;
   };

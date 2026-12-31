@@ -18,6 +18,8 @@ export interface AskingOptions {
   searches?: (model: string) => boolean;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
   thinking?: (model: string, conversation: Conversation) => string | undefined;
+  /** What a model is called, while the catalog has it. */
+  nameOf?: (model: string) => string | undefined;
   chats: Chats;
   records: Records;
   now: () => number;
@@ -70,7 +72,8 @@ export function createAsking(options: AskingOptions) {
     if (!conversation || !reply || reply.compaction || conversation.temporary || !state().settings.remember || question?.role !== "user" || versionsOf(conversation, reply).length > 1) return;
     const text = ownWords(textOf(question));
     if (!text) return;
-    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(state().settings.memories ?? []), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    const { memories: asked = [] } = state().settings;
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(asked), messages: [{ ...question, parts: [{ type: "text", text }] }] };
     let answer = "";
     try {
       await answered(transport.start(turn, lifetime.signal));
@@ -85,7 +88,7 @@ export function createAsking(options: AskingOptions) {
       return;
     }
     const { remember: on, memories = [] } = state().settings;
-    const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }));
+    const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }), asked);
     if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
   };
 
@@ -147,6 +150,8 @@ export function createAsking(options: AskingOptions) {
     // Kept with the chat, so that it goes on in the same way later and on other devices.
     const level = options.thinking?.(model, find(id)!);
     if (level !== undefined && find(id)!.thinking?.[model] === undefined) change(id, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
+    const name = options.nameOf?.(model);
+    if (name && find(id)!.names?.[model] !== name) change(id, (conversation) => ({ ...conversation, names: { ...conversation.names, [model]: name } }));
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
     if (again) wishes.set(reply.id, again);
     run(id, reply, { again });
@@ -154,7 +159,7 @@ export function createAsking(options: AskingOptions) {
 
   /** Whether a new run may start here. While one is still open, its stream is tried again instead. */
   const free = (id: string) => {
-    if (find(id)?.binnedUntil) return false;
+    if (find(id)?.binnedUntil || find(id)?.behind) return false;
     if (streaming(id)) {
       reconnect();
       return false;

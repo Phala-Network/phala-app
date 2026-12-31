@@ -1,4 +1,4 @@
-import { cleanup, type JSX, keymap, platform, signal, untracked, View, type ViewRef, windowSize } from "nsh";
+import { cleanup, effect, type JSX, keymap, platform, signal, untracked, View, type ViewRef, windowSize } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Segmented, Select, SheetFrame, SheetScroll, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, payerOf } from "./account-store";
@@ -115,6 +115,17 @@ export function ChatSettings(props: ChatSettingsProps) {
     return dates.length ? { date: dayOf(first), count: dates.filter((date) => date === first).length } : undefined;
   };
   const empty = () => !store.conversations().length;
+  /** Whether the links were read since this page opened: another device may have made one. Until then, and when that fails, the way to them stays. */
+  const linksRead = signal(false);
+  effect(() => {
+    if (!shows("data") || !store.links.offer()) return;
+    let left = false;
+    cleanup(() => { left = true; });
+    linksRead.set(false);
+    void untracked(store.links.refresh).then(() => { if (!left) linksRead.set(true); }, () => {});
+  });
+  /** That there are none is known only once they were read. */
+  const none = (key: "archive.none" | "bin.none") => store.history().state === "ready" ? t(key) : store.history().state === "failed" ? t("list.failed") : undefined;
   /** A button that opens a list, and has the focus again when the settings come back from it. */
   const opens = (list: SettingsList) => ({
     ref: (button: ViewRef) => { if (props.list === list) requestAnimationFrame(() => button.focus()); },
@@ -207,7 +218,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           <If when={store.unsent.lasting() === false}>
-            <SettingRow wrap title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
+            <SettingRow title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>
           </If>
@@ -216,14 +227,14 @@ export function ChatSettings(props: ChatSettingsProps) {
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
           <If when={store.links.offer()}>
-            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
-              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} {...opens("links")} />
+            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : linksRead() ? t("share.none") : undefined}>
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} disabled={linksRead() && !store.links.known()?.length} {...opens("links")} />
             </SettingRow>
           </If>
-          <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
+          <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : none("archive.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} {...opens("archive")} />
           </SettingRow>
-          <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
+          <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : none("bin.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} disabled={!store.bin().length} {...opens("bin")} />
           </SettingRow>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>

@@ -39,10 +39,9 @@ export function followAddress(store: ChatStore, asked?: string) {
   let started = false;
   effect(() => {
     const to = going();
-    if (!to || !ready()) return;
+    if (!to || !ready() || (to.id && !find(to.id) && store.history().behind)) return;
     untracked(() => {
-      // What was written before the chats were read stays in view.
-      if (started || !(store.messages().length || store.unsent.written())) go(to.id);
+      if (started || !(store.messages().length || store.begun())) go(to.id);
       // The browser went there, so it is no new step.
       shown = store.selected().id;
       going.set(undefined);

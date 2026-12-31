@@ -1,10 +1,11 @@
 // A shared copy as its readers see it: on the page the link leads to, and in the
 // preview before the link is made. It only shows; a page of a reply stays source code.
-import { Image, List, signal, Text, View, type JSX } from "nsh";
+import { List, signal, Text, View, type JSX } from "nsh";
 import { Icon, icons, LIT_QUIET, PressTarget } from "../../ui";
 import { passagesOf } from "../engine/quote";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
+import { Picture } from "../Picture";
 import { SourceList } from "../SourceList";
 import type { SharedAttachment, SharedMessage } from "./copy";
 
@@ -12,6 +13,8 @@ export function SharedChatView(props: {
   messages: readonly SharedMessage[];
   /** Before the messages. */
   header?: JSX.Element;
+  /** Shows a picture as a whole. */
+  onPicture?: (source: string) => void;
   /** Lies in a page that scrolls it. */
   inPage?: boolean;
 }) {
@@ -35,7 +38,7 @@ export function SharedChatView(props: {
             <If when={message().attachments.length}>
               <View class="max-w-full flex-row flex-wrap items-end gap-2" classList={{ "justify-end": mine() }}>
                 <Each of={message().attachments}>
-                  {(part, place) => <Attached part={part()} open={opened().has(`${index()} ${place()}`)} onToggle={() => toggle(`${index()} ${place()}`)} />}
+                  {(part, place) => <Attached part={part()} open={opened().has(`${index()} ${place()}`)} onToggle={() => toggle(`${index()} ${place()}`)} onPicture={props.onPicture} />}
                 </Each>
               </View>
             </If>
@@ -56,12 +59,12 @@ export function SharedChatView(props: {
 
 function Sent(props: { text: string }) {
   return (
-    <View class="max-w-[85%] gap-2 rounded-2xl bg-muted px-4 py-2.5">
+    <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2.5">
       <Each of={passagesOf(props.text)}>
         {(passage) => (
           <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
             <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : undefined}
-              class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-[15px] leading-6 text-foreground": !passage().quote }}>{passage().text}</Text>
+              class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
           </View>
         )}
       </Each>
@@ -69,17 +72,17 @@ function Sent(props: { text: string }) {
   );
 }
 
-function Attached(props: { part: SharedAttachment; open: boolean; onToggle: () => void }) {
+function Attached(props: { part: SharedAttachment; open: boolean; onToggle: () => void; onPicture?: (source: string) => void }) {
   const picture = () => props.part.type === "image" ? props.part : undefined;
   const file = () => props.part.type === "file" ? props.part : undefined;
   const omitted = () => props.part.type === "omitted" ? props.part : undefined;
   return <>
     <If when={picture()}>
-      {(part) => <Image src={part().dataUrl} role="image" accessibilityLabel={t("message.image")} style={{ width: 288, height: 216, borderRadius: 16, objectFit: "contain" }} class="max-w-full" />}
+      {(part) => <Picture source={part().dataUrl} name={t("message.image")} onOpen={props.onPicture && (() => props.onPicture!(part().dataUrl))} />}
     </If>
     <If when={file()}>
       {(part) => (
-        <View class="max-w-full gap-2 rounded-xl border border-border bg-card px-3 py-1">
+        <View class="max-w-full gap-2 rounded-(--radius-chip) border border-border bg-card px-3 py-1">
           <PressTarget accessibilityLabel={part().name} accessibilityState={{ expanded: props.open }} onPress={props.onToggle} class={`-mx-2 min-h-9 pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
             <Icon source={icons.fileText} size={20} muted />
             <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{part().name}</Text>
@@ -91,7 +94,7 @@ function Attached(props: { part: SharedAttachment; open: boolean; onToggle: () =
     </If>
     <If when={omitted()}>
       {(part) => (
-        <View class="flex-row items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2">
+        <View class="flex-row items-center gap-2 rounded-(--radius-chip) border border-dashed border-border px-3 py-2">
           <Icon source={part().kind === "file" ? icons.fileText : icons.image} muted />
           <Text class="min-w-0 shrink text-sm text-muted-foreground">{t(`share.leftOut.${part().kind}`)}</Text>
         </View>

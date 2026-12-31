@@ -129,8 +129,7 @@ try {
     await phone.press("Allow");
     const { permission, shown } = await step("notified");
     assert.deepEqual([permission, shown], ["granted", true]);
-    phone.notifications();
-    await phone.press(/Your reply is ready/);
+    await phone.openNotification(/Your reply is ready/);
     assert.equal((await step("pressed")).id, "chat:1");
 
     assert.equal((await step("badName")).ok, false);
@@ -141,12 +140,13 @@ try {
     // Apple's file system may give the name with its characters taken apart.
     assert.ok(offered.normalize("NFC").endsWith("/private 计划.md"), offered);
     await phone.closeShare();
-    assert.equal((await step("closed")).ok, true);
+    assert.equal((await step("closed")).certain, false);
     assert.ok(!phone.exports().includes(offered));
 
     await shareSheet("shared");
     await phone.share();
-    assert.equal((await step("shared")).ok, true);
+    // Android does not tell what came of it.
+    assert.equal((await step("shared")).certain, platform === "ios");
     // iPhone waits for the target. On Android the chosen app may not have read it yet.
     assert.equal(phone.exports().length, platform === "ios" ? 0 : 1);
   });
@@ -155,7 +155,8 @@ try {
     launch();
     await step("saved");
     await until(() => phone.exports().length === 0, "an export is left", 10);
-    assert.deepEqual(phone.logged(/private (words|计划)/), []);
+    assert.deepEqual(phone.logged(/private words/), []);
+    assert.deepEqual(phone.logged(/private 计划/, true), []);
   });
 
   if (platform === "android") {
@@ -185,6 +186,8 @@ try {
   console.log(phone.crash());
   throw error;
 } finally {
+  // Whatever it asks would stay in front of the next app.
+  phone.kill();
   log?.kill();
   server.kill();
 }

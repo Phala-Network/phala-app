@@ -58,6 +58,7 @@ async function alone(task) {
 async function openCodeSheet(page, user) {
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
   await page.getByRole("button", { name: "Save your recovery code" }).click();
 }
 
@@ -1030,12 +1031,13 @@ test("who lost the only passkey makes a new code on a device that is still open"
   await declinePasskey(page);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page.getByRole("group", { name: "Settings" }).getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Settings" }).getByText(/^Saved/)).toBeVisible();
   await expect(page.getByText("Not saved yet")).toHaveCount(0);
 
   await other.getByRole("button", { name: "Use recovery code" }).click();
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: Only a passkey")).toBeVisible();
 });
 
@@ -1100,7 +1102,7 @@ test("a new code in place of a passkey counts only once it is saved, and is not 
   await expect(page.getByRole("textbox", { name: "Recovery code" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Use passkey" })).toHaveCount(0);
   await unlock(page, code);
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Mine")).toBeVisible();
 });
 

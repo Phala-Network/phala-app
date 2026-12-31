@@ -17,6 +17,7 @@ import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
+import type { ThinkingLevel } from "./thinking";
 import { WebSearch } from "./WebSearch";
 
 export interface MessageActions {
@@ -30,6 +31,9 @@ export interface MessageActions {
   unreadable: (message: UserMessage) => boolean;
   /** Asks for another version, with what should be different if anything. */
   retry: (message: AssistantMessage, wish?: string) => void;
+  /** Other levels of thinking for another version. */
+  thinking: () => readonly ThinkingLevel[];
+  rethink: (message: AssistantMessage, level: string) => void;
   chooseModel: (message: AssistantMessage) => void;
   sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
@@ -358,6 +362,7 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
         { label: t("again.model"), icon: icons.bot, symbol: "cpu", onSelect: () => actions.chooseModel(message) },
         ...written ? [{ label: t("again.say"), icon: icons.pencil, symbol: "pencil", onSelect: () => actions.sayWish(message) }] : [],
       ] },
+      ...actions.thinking().length ? [{ title: t("thinking.title"), actions: actions.thinking().map(({ value, name }) => ({ label: t(name), onSelect: () => actions.rethink(message, value) })) }] : [],
     ];
   };
   return (

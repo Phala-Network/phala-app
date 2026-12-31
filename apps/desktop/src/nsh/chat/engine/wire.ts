@@ -90,10 +90,24 @@ function chatModel(value: unknown): ChatModel[] {
     price: priceOf(value.pricing),
     acceptsImages: inputs.includes("image"),
     takesTools: Array.isArray(value.supported_features) && value.supported_features.includes("tools"),
+    thinking: thinkingOf(value.reasoning),
     contextLength: positive(value.context_length),
     maxOutput: positive(value.max_output_length),
   }];
 }
+
+function thinkingOf(reasoning: unknown): ChatModel["thinking"] {
+  if (!isRecord(reasoning)) return undefined;
+  const { mandatory, supported_efforts: efforts, default_effort: effort, default_enabled: enabled } = reasoning;
+  if (!Array.isArray(efforts)) {
+    return mandatory === false ? { levels: ["off", "on"], usual: typeof enabled === "boolean" ? enabled ? "on" : "off" : undefined } : undefined;
+  }
+  const levels = efforts.filter((each) => typeof each === "string" && !(mandatory && each === "none"));
+  return { levels, usual: levels.find((each) => each === (enabled === false ? "none" : effort)) };
+}
+
+/** A level of `ChatModel.thinking`, as the gateway takes it. */
+export const reasoningOf = (level: string) => level === "on" || level === "off" ? { enabled: level === "on" } : { effort: level };
 
 /** The catalog has it for one token, as text. */
 function priceOf(pricing: unknown): ChatModel["price"] {

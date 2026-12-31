@@ -85,3 +85,21 @@ test("a chat asks for searches only when the user turned them on and the model c
   expect(turns.at(-1)!.search).toBe(undefined);
   engine.dispose();
 });
+
+test("each run is asked with the level of thinking that its model has at that moment", async () => {
+  const turns: Turn[] = [];
+  const transport = idleService({
+    start: async (turn) => { turns.push(turn); return { startedAt: 0, created: true }; },
+    follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
+  });
+  let level: string | undefined;
+  const engine = createChatEngine({ transport, storage: memoryStorage(), account: "account", device: memoryValues(), onChange: () => {}, thinking: (model) => model === "deep" ? level : undefined });
+  await Promise.all([engine.verify(), engine.load()]);
+  const send = async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); };
+  await send("deep");
+  level = "max";
+  await send("deep");
+  await send("other");
+  expect(turns.map(({ thinking }) => thinking)).toEqual([undefined, "max", undefined]);
+  engine.dispose();
+});

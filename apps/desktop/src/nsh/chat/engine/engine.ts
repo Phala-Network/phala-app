@@ -37,6 +37,8 @@ interface EngineOptions {
   retryDelay?: (attempts: number) => number;
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
+  /** How long the user wants this model to think, if not as usual. */
+  thinking?: (model: string) => string | undefined;
   /** How long the service may say nothing at all before its stream counts as lost. */
   silence?: number;
   now?: () => number;
@@ -633,6 +635,7 @@ export function createChatEngine(options: EngineOptions) {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
       search: (conversation.search && options.searches?.(before.model)) || undefined,
+      thinking: options.thinking?.(before.model),
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
   };

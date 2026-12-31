@@ -1,7 +1,7 @@
 // The engine's transport, over the chat service.
 import { sseData } from "../engine/sse";
 import { ChatError, type ChatTransport, type Receipt, type RunEvent } from "../engine/types";
-import { chatModels, contextOf } from "../engine/wire";
+import { chatModels, contextOf, reasoningOf } from "../engine/wire";
 import { fromUtf8, readAll } from "./bytes";
 import type { GatewayReport, SealedReply, ServicePlatform } from "./channel";
 import type { VaultChats } from "./chats";
@@ -63,6 +63,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
         method: "PUT", signal,
         body: {
           kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
+          reasoning: turn.thinking && reasoningOf(turn.thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });

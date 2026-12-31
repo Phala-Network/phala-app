@@ -1,6 +1,6 @@
-import { cleanup, computed, signal, Text, View, type ViewRef, windowSize } from "nsh";
+import { cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, Popover } from "nsh/base";
-import { Icon, IconButton, icons, isPhone, ModelMark, SheetFrame } from "../ui";
+import { Icon, IconButton, icons, isPhone, ModelMark, Segmented, SheetFrame } from "../ui";
 import { t } from "./i18n";
 import { type ListedModel, listModels, modelName } from "./models";
 import type { ChatStore } from "./store";
@@ -14,18 +14,26 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
   /** The height above the message box. */
   const room = signal<number | undefined>(undefined);
   const label = () => store.models().length ? modelName(store.models(), store.model()) : t(store.channel().state === "verifying" ? "models.loading" : "models.none");
+  /** Said only when it is not the usual one. */
+  const thinking = () => {
+    const level = store.thinking()?.levels.find(({ value }) => value === store.thinking()?.chosen);
+    return level && t(level.name === "thinking.off" ? "thinking.none" : level.name === "thinking.on" ? "thinking.title" : level.name);
+  };
   const narrow = () => windowSize().width < 480;
   const show = (next: boolean) => open.set(next && store.models().length > 0);
   const button = (onPress?: () => void) => (
-    <View role="button" focusable accessibilityLabel={t("models.label", { name: label() })} onPress={onPress}
-      class="h-(--height-input) pointer-coarse:h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+    <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
+      class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
       {/* A narrow composer has room for the name alone, on two lines: its end tells an uncensored model from the other. */}
       <If when={narrow() ? undefined : store.model()}>{(id) => <ModelMark id={id()} />}</If>
-      <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: narrow() ? 2 : 1 }}>{label()}</Text>
+      <View class="min-w-0 shrink" classList={{ "flex-row items-center gap-1.5": !narrow() }}>
+        <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: narrow() ? 2 : 1 }}>{label()}</Text>
+        <If when={thinking()}>{(level) => <Text class={`shrink-0 text-muted-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`}>{level()}</Text>}</If>
+      </View>
       <Icon source={icons.chevronDown} size={14} muted />
     </View>
   );
-  const list = (beside: boolean) => <ModelList store={store} beside={beside} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
+  const list = (beside: boolean) => <ModelList store={store} beside={beside} foot={<Thinking store={store} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
   if (isPhone) return <>
     {button(() => show(true))}
     <If when={open()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>
@@ -45,6 +53,29 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
   );
 }
 
+/** How long the chosen model thinks. */
+function Thinking(props: { store: ChatStore }) {
+  const { store } = props;
+  return (
+    <If when={store.thinking()}>
+      {(thinking) => {
+        const usual = () => thinking().levels.find(({ value }) => value && value === thinking().usual);
+        return (
+          <View class="shrink-0 gap-2 border-t border-border px-4 py-3">
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="text-sm text-foreground">{t("thinking.title")}</Text>
+              <If when={usual()}>{(level) => <Text class="text-xs text-muted-foreground">{t("thinking.default", { level: t(level().name) })}</Text>}</If>
+            </View>
+            <Segmented label={t("thinking.title")} value={thinking().chosen ?? thinking().usual} onChange={store.chooseThinking}
+              options={thinking().levels.map(({ value, name }) => ({ value, label: t(name) }))} />
+            <Text class="text-xs leading-4 text-muted-foreground">{t("thinking.cost")}</Text>
+          </View>
+        );
+      }}
+    </If>
+  );
+}
+
 /** The models to choose from, with a search. What is to know of one shows when asked for. */
 export function ModelList(props: {
   store: ChatStore;
@@ -54,6 +85,8 @@ export function ModelList(props: {
   images?: boolean;
   /** Shows the details beside the list, of the model the pointer or the keys rest on. Without it, each row has a button for them, and the search one for the keyboard. */
   beside?: boolean;
+  /** Below the list. */
+  foot?: JSX.Element;
   onCancel: () => void;
   onSelect: (id: string) => void;
 }) {
@@ -75,9 +108,10 @@ export function ModelList(props: {
   return (
     // Details on the left: the popup is held at its right edge, so the list stays under the pointer.
     <View class="min-h-0 shrink flex-row-reverse">
+      <View class={`min-h-0 ${props.beside ? "w-88" : "w-90 max-w-full flex-1"}`}>
       <Command
         ref={(list) => { if (byId(current())) list.highlight(current()); }}
-        class={`min-h-0 ${props.beside ? "w-88" : "w-90 max-w-full flex-1"}`}
+        class="min-h-0 shrink"
         autoFocus={!isPhone}
         items={listed().map(({ model, group, note }) => ({
           id: model.id, label: [model.name, note && t(note)].filter(Boolean).join(", "),
@@ -122,6 +156,8 @@ export function ModelList(props: {
         }}
         empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">{t("models.noMatch")}</Text>}
       />
+      {props.foot}
+      </View>
       <If when={props.beside ? byId(about()) : undefined}>
         {(shown) => (
           <View accessibilityLiveRegion="polite" class="w-72 gap-3 border-r border-border p-4">

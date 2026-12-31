@@ -94,6 +94,8 @@ export interface ChatModel {
   acceptsImages: boolean;
   /** It can ask for tools, such as a web search. */
   takesTools: boolean;
+  /** How long it can be told to think, when that can be chosen: the catalog's efforts, or `on` and `off`. `usual` is what it does untold, if known. */
+  thinking?: { levels: readonly string[]; usual?: string };
   /** Tokens that a chat and its reply may have together, when the catalog says so. */
   contextLength?: number;
   /** Tokens one reply may have, when the catalog says so. */
@@ -136,6 +138,8 @@ export type ChatErrorKind =
   | "timeout"
   /** The service does not offer this model, or not any more. */
   | "modelUnavailable"
+  /** The model does not think in the way that was asked for, or not any more. */
+  | "reasoningUnsupported"
   /** The chat has more tokens than the model reads. */
   | "contextTooLong"
   /** The channel could not prove the service's identity. Nothing was sent. */
@@ -387,6 +391,8 @@ export interface Turn {
   wish?: string;
   /** The model may search the web. */
   search?: boolean;
+  /** One of the model's `thinking.levels`. Absent, the model does as usual. */
+  thinking?: string;
   /** Also give the conversation a short title. */
   title?: boolean;
   /** Absent for a temporary chat, of which the service stores nothing. */
@@ -443,6 +449,8 @@ export interface Features {
   /** `provider`: who gets the queries, by the name to show. */
   search?: { provider: string; perDay: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
+  /** A run may say how long the model thinks. */
+  reasoning?: object;
 }
 
 /**

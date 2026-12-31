@@ -180,6 +180,8 @@ export function ChatPage(props: {
               sendEdited: (message, text) => { store.engine.edit(message.id, text, store.model()); backToMessage(); },
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); },
+              thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],
+              rethink: (reply, level) => { endEditing(); store.chooseThinking(level); store.engine.retry(reply.id, store.model()); backToMessage(); },
               chooseModel: choosing.set,
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
               resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },

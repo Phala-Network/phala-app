@@ -233,6 +233,48 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
+test("how long a model thinks is chosen below the models, and remembered for that model only", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash", exact: true }).click();
+  const level = (name) => page.getByRole("radio", { name, exact: true });
+  await expect(page.getByText("Default: Standard")).toBeVisible();
+  await expect(level("Standard")).toBeChecked();
+  await expectAccessible(page, "the levels of thinking");
+  // From the search field by the keyboard, past the list, which scrolls.
+  await page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" })).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(level("Standard")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(level("Longest")).toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  const chosen = page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, thinking: Longest", exact: true });
+  await chosen.click();
+  await page.getByRole("option", { name: /^Kimi K3\.1 Pro, Best/ }).click();
+  // Its default is not known, and it always thinks.
+  await page.getByRole("button", { name: "Model: Kimi K3.1 Pro", exact: true }).click();
+  await expect(page.getByRole("radio")).toHaveCount(4);
+  await expect(level("Automatic")).toBeChecked();
+  await expect(level("Off")).toHaveCount(0);
+  await page.getByRole("option", { name: /^Qwen2\.5 7B/ }).click();
+  await page.getByRole("button", { name: "Model: Qwen2.5 7B Instruct", exact: true }).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+});
+
+test("a reply is asked for again with another level of thinking", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click();
+  await page.getByRole("button", { name: "Regenerate" }).last().click();
+  await page.getByRole("menuitem", { name: "Quick" }).click();
+  // It shows once the reply is written.
+  await expect(page.getByText("2/2")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: /^Model: .*, thinking: Quick$/ })).toBeVisible();
+});
+
 test("on a computer one's own message is edited in its place, and the draft below stays", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

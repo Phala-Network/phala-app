@@ -9,7 +9,7 @@ const TIME_LIMIT = 60_000;
 
 const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
   "quota", "rateLimit", "unauthorized", "forbidden", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
-  "modelUnavailable", "contextTooLong", "verification", "notFound", "service",
+  "modelUnavailable", "reasoningUnsupported", "contextTooLong", "verification", "notFound", "service",
 ]);
 
 /** The service refused. */

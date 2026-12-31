@@ -9,7 +9,7 @@ import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } fro
 import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
-import { computerSample, sampleFor, samples, searchSample } from "./samples";
+import { computerSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 
 interface SampleServiceOptions {
@@ -48,8 +48,6 @@ const RUN = "demo.run.";
 /** Kept apart from the run, so a stop from another tab, or before the start, always counts. */
 const STOP = "demo.stop.";
 const KEEP = 24 * 60 * 60 * 1000;
-/** How long "Connection lost" lasts. */
-const OUTAGE = 4000;
 
 /** Shaped like a real one. Nothing in it can be mistaken for a measurement. */
 const SAMPLE_PROOF = {
@@ -70,8 +68,6 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   const temporary = memoryValues();
   const memoryRuns = new Set<string>();
   const place = (id: string) => memoryRuns.has(id) ? temporary : storage;
-  /** When the stream of a run was cut, for "Connection lost". */
-  const outages = new Map<string, number>();
   void expire(storage, now());
 
   const load = async (id: string) => {
@@ -108,7 +104,6 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
         report({ at: now(), checks: [...checks], ...SAMPLE_PROOF });
       };
       await wait(pace * 10, signal);
-      while (state() === "checking") await wait(200, signal);
       if (state() === "unreachable") throw new ChatError("network", "The service did not answer.");
       made("hardware", "Sample: Intel TDX quote, signature chain to the Intel root");
       await wait(pace * 10, signal);
@@ -140,7 +135,6 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
       await wait(pace * 10, signal);
       if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
-      if (state() === "tooLong" && !turn.compaction && !turn.summary) throw new ChatError("contextTooLong", "This chat is too long for the model. Start a new chat, or choose a model that reads more.");
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = now();
       await storeStart({ ...chats, write }, turn, startedAt);
@@ -157,7 +151,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
           if (!stopped) throw new ChatError("notFound", "This reply is not kept any more.");
           return yield { cursor: after + 1, at: Number(stopped), event: { type: "end", state: "stopped" } };
         }
-        if (state() === "offline" || now() < (outages.get(id) ?? 0) + OUTAGE) throw new ChatError("network", "The service did not answer.");
+        if (state() === "offline") throw new ChatError("network", "The service did not answer.");
         const first = cursor === after ? snapshot(run, events, now(), after) : undefined;
         for (const item of first ? [first] : events) {
           if (item.cursor <= cursor) continue;
@@ -165,10 +159,6 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
           if (item.event.type === "end") await finish(id);
           yield item;
           cursor = item.cursor;
-          if (state() === "lost" && !outages.has(id) && cursor > 60) {
-            outages.set(id, now());
-            throw new ChatError("interrupted", "The connection was lost.");
-          }
         }
         if (cursor >= events.at(-1)!.cursor) return;
         if (!first) await wait(pace, signal);
@@ -191,13 +181,6 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 const given = (run: string) => `file-${run}`;
 
 function record(turn: Turn, state: DemoState, pace: number, startedAt: number): SampleRun {
-  if (turn.compaction) {
-    return {
-      id: turn.id, model: turn.model,
-      reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: [], startedAt, pace, truncated: false, verified: true,
-      usage: { inputTokens: 3000, outputTokens: 80 }, reasoning: "", text: samples.summary.text,
-    };
-  }
   if (!turn.store && isMemoryAsk(turn.instructions)) {
     return {
       id: turn.id, model: turn.model, before: [], startedAt, pace, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
@@ -211,7 +194,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
     id: turn.id, model: turn.model,
     reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: turn.resume ? turn.messages.at(-1)!.parts : [],
     startedAt, pace, truncated, verified: state !== "unverified",
-    usage: { inputTokens: state === "summarised" ? 250_000 : 400, outputTokens: 200 },
+    usage: { inputTokens: 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
     search: turn.search && !turn.resume ? searchSample.search : undefined,
     computer: Boolean(turn.computer && !turn.resume),

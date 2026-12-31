@@ -1,7 +1,7 @@
 import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox } from "nsh/base";
 import { inLanguage } from "../../shared/lib/intl";
-import { ActionArea, ActionMenu, Button, createRows, Icon, IconButton, icons, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
+import { ActionArea, ActionMenu, Button, createRows, Hint, Icon, IconButton, icons, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
@@ -13,7 +13,7 @@ import type { ChatStore } from "./store";
 /** A row's menu, where the pointer shows it. */
 const REVEALED = "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100";
 
-/** The list says only what is newer, so the time itself shows under the pointer. */
+/** The list says only what is newer, so the time itself shows under the pointer, and where the keyboard is. */
 const exactly = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }));
 
 function toggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
@@ -210,8 +210,9 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
   });
   return (
     <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={row.look()}>
-      <row.Target ref={props.ref} />
-      <View tooltip={<Text class="text-xs">{exactly().format(props.conversation.updatedAt)}</Text>} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
+      {/* Around the button, so that the keyboard shows the hint too. */}
+      <View tooltip={<Hint label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
+        <row.Target ref={props.ref} />
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>
       </View>

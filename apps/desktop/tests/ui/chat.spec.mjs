@@ -155,8 +155,8 @@ test("a finger that rests on a chat opens its menu, and the row is not lit any m
   await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
   const row = page.getByRole("button", { name: "Tip calculator", exact: true });
   await expect(row).toBeVisible();
-  // The row around its button is what lights up.
-  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement).backgroundColor);
+  // The row around its button, and around what has the hint, is what lights up.
+  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement.parentElement).backgroundColor);
   const before = await lit();
   const { x, y } = await row.boundingBox();
   const touch = await context.newCDPSession(page);
@@ -965,4 +965,21 @@ test("the icons of the message box say what they do, and the microphone what bec
     await page.mouse.move(0, 0);
     await expect(shown).toHaveCount(0);
   }
+});
+
+test("a chat in the list shows when it last changed, under the pointer and where the keyboard is", async ({ page }) => {
+  await open(page);
+  const chat = (name) => page.getByRole("button", { name, exact: true });
+  const shown = page.getByText(/^\w+ \d+, \d{4} at \d/).filter({ visible: true });
+  // The row takes the pointer for its button.
+  await chat("Flat sourdough").hover({ force: true });
+  await expect(shown).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expect(shown).toHaveCount(0);
+  await chat("Flat sourdough").focus();
+  await page.keyboard.press("Tab");
+  await expect(shown).toHaveCount(0);
+  await page.keyboard.press("Shift+Tab");
+  await expect(chat("Flat sourdough")).toBeFocused();
+  await expect(shown).toHaveCount(1);
 });

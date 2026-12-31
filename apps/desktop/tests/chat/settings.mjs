@@ -15,7 +15,7 @@ const { service, hardware } = JSON.parse(await readFile(path.join(folder, "setti
 const write = (name, value) => writeFile(path.join(folder, name), JSON.stringify(value));
 await write("hardware.json", hardware);
 await write("service.json", service);
-await write("share.json", { services: [service.address], report: "reports@example.com" });
+await write("share.json", { services: service.addresses, report: "reports@example.com" });
 
 const { files, root, publish } = signedList();
 const entries = (prefix, releases) => Object.fromEntries(releases.map((release) => [`${prefix}-${release.release}.json`, release]));

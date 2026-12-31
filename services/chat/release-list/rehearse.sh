@@ -137,45 +137,67 @@ author_pushes() {
 # passes <yes or no> <what it is> <entry>: whether the check lets app_compose.json through.
 passes() {
     local answer=no
-    jq -n --arg hash "$(sha256sum <"$work/app_compose.json" | cut -d' ' -f1)" '{app: {compose_hash: $hash}}' >"$work/$3.json"
+    jq -n --arg hash "$(sha256sum <"$work/app_compose.json" | cut -d' ' -f1)" --arg commit "$commit" \
+        '{app: {compose_hash: $hash, repo_url: "https://example.com/gateway.git", repo_commit: $commit}}' >"$work/$3.json"
     if "$here/check-compose.sh" "$work/$3.json" "$work/app_compose.json" >>"$work/log" 2>&1; then answer=yes; fi
     [ "$answer" = "$1" ] || fail "$2 passes: $answer"
     echo "ok   $2 passes: $1"
 }
 
-# compose_is <yes or no> <what it is> [sed command]: whether the check lets a compose
-# through, after the change that the command makes to a good one.
+commit=$(printf %040d 0)
+settings='{
+    manifest_version: "3", runner: "docker-compose", secure_time: true,
+    local_key_provider_enabled: false, public_logs: false, init_script: []
+}'
+
+# compose_is <yes or no> <what it is> [sed command] [jq command]: whether the check lets
+# a gateway's compose through, after the changes that the commands make to a good one.
 compose_is() {
-    sed "${3:-}" <<'END' | jq -Rs '{docker_compose_file: .}' >"$work/app_compose.json"
+    sed "${3:-}" <<END | jq -Rs "$settings + {docker_compose_file: ., allowed_envs: [\"CERTBOT_EMAIL\"]} | ${4:-.}" >"$work/app_compose.json"
 services:
   gateway:
-    image: gateway
+    image: gateway@sha256:0000000000000000000000000000000000000000000000000000000000000000
     environment:
       - PRIVATE_AI_GATEWAY_CONFIG_PATH=/etc/gateway.json
-      - TOKEN=${TOKEN}
+      - PRIVATE_AI_GATEWAY_REPO_URL=https://example.com/gateway.git
+      - PRIVATE_AI_GATEWAY_REPO_COMMIT=$commit
+      - TOKEN=\${TOKEN}
     configs:
       - source: gateway
         target: /etc/gateway.json
+    volumes:
+      - data:/data
 configs:
   gateway:
     content: |
       {
-        "price": "$$1",
+        "price": "\$\$1",
         "accepted_releases": {
           "url": "https://example.com/list.json",
           "signer_identity": "https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main"
         }
       }
+volumes:
+  data:
 END
     passes "$1" "$2" gateway-entry
 }
 
-# chat_compose_is <yes or no> <what it is> [jq command]: the same for the chat service.
+# chat_compose_is <yes or no> <what it is> [jq command for the settings] [for the compose]
 chat_compose_is() {
-    jq -n '{
-        manifest_version: "3",
+    jq -n "$settings"' + {
         requirements: {ephemeral_data_disk: true},
-        docker_compose_file: "services: {chat: {image: chat}}\nconfigs: {settings: {content: text}}"
+        allowed_envs: ["DATABASE_URL"],
+        docker_compose_file: ({
+            services: {chat: {
+                image: "chat@sha256:\("0" * 64)",
+                command: ["/settings.json"],
+                environment: {DATABASE_URL: "${DATABASE_URL}"},
+                configs: [{source: "settings", target: "/settings.json"}],
+                volumes: ["/var/run/dstack.sock:/var/run/dstack.sock"]
+            }},
+            configs: {settings: {content: "{}"}}
+        } | '"${4:-.}"' | tojson)
     } | '"${3:-.}" >"$work/app_compose.json"
     passes "$1" "$2" chat-entry
 }
@@ -184,14 +206,41 @@ step "What a script can tell of a gateway's compose"
 compose_is yes "one that keeps the rules"
 compose_is no "another list of models" 's/confidential-models/other/'
 compose_is no "no list of models" 's/accepted_releases/other/'
+compose_is no "another commit than the entry names" 's/REPO_COMMIT=0/REPO_COMMIT=1/'
 compose_is no "a value of the operator in a config" 's/"price": .*/"price": "${TOKEN}",/'
-compose_is no "a value of the operator in an image name" 's/image: .*/image: ${TOKEN}/'
+compose_is no "a value of the operator in an image name" 's/image: .*/image: ${TOKEN}@sha256:'"$(printf %064d 0)/"
+compose_is no "a variable that the operator names" 's/- TOKEN=.*/- ${CERTBOT_EMAIL}/'
+compose_is no "a variable whose name the operator completes" 's/- TOKEN=.*/- TOKEN_${CERTBOT_EMAIL}=1/'
+compose_is no "the same in the other form" '/- PRIVATE\|- TOKEN/{s/- //;s/=\(.*\)/: "\1"/};s/TOKEN: .*/${CERTBOT_EMAIL}: 1/'
+compose_is yes "the other form" '/- PRIVATE\|- TOKEN/{s/- //;s/=\(.*\)/: "\1"/}'
+compose_is no "an image by its name alone" 's/@sha256:.*/:v1/'
+compose_is no "one more container without a digest" 's/^services:/&\n  other: {image: other}/'
+compose_is no "an image as a volume" 's/- data:.*/- {type: image, source: other, target: \/data}/'
+compose_is no "an image that runs before the start" 's/^    configs:/    pre_start: [{image: other}]\n&/'
+compose_is no "a file of variables that may be missing" 's/^    configs:/    env_file: [{path: other, required: false}]\n&/'
+compose_is no "a compose from elsewhere" 's/^services:/include: [oci:\/\/example.com\/other]\n&/'
+compose_is no "a service from elsewhere" 's/^    configs:/    extends: {file: "https:\/\/example.com\/other.git", service: other}\n&/'
+compose_is no "a variable that Compose itself reads" "" '.allowed_envs += ["COMPOSE_FILE"]'
+compose_is no "a pre-launch script" "" '.pre_launch_script = "true"'
 
 step "What it can tell of the chat service's"
-chat_compose_is yes "one that starts with an empty disk"
+chat_compose_is yes "one that keeps the rules"
 chat_compose_is no "one that keeps the disk" 'del(.requirements)'
 chat_compose_is no "one that says so" '.requirements.ephemeral_data_disk = false'
 chat_compose_is no "an older manifest version" '.manifest_version = 2'
+chat_compose_is no "a pre-launch script" '.pre_launch_script = ""'
+chat_compose_is no "an init script" '.init_script = ["true"]'
+chat_compose_is no "another runner" '.runner = "bash" | .bash_script = "true"'
+chat_compose_is no "a variable that Docker reads" '.allowed_envs += ["DOCKER_HOST"]'
+chat_compose_is no "a compose that is not JSON" '.docker_compose_file = "services: {}"'
+chat_compose_is no "an image by its name alone" . '.services.chat.image = "chat:v1"'
+chat_compose_is no "an image that is built there" . '.services.chat.build = "."'
+chat_compose_is no "one more container" . '.services.other = .services.chat'
+chat_compose_is no "more rights" . '.services.chat.privileged = true'
+chat_compose_is no "a disk of the machine" . '.services.chat.volumes += ["/:/host"]'
+chat_compose_is no "a compose from elsewhere" . '.include = ["oci://example.com/other"]'
+chat_compose_is no "a secret under another name" . '.services.chat.environment.DATABASE_URL = "${SEARCH_KEY}"'
+chat_compose_is no "a value of the operator in the settings" . '.configs.settings.content = "${DATABASE_URL}"'
 
 step "Three holders, two of whom must sign"
 git init -q --bare --initial-branch=main "$work/origin"

@@ -307,6 +307,40 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
+test("a file that is added to a full row comes into view, also when it is read later", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.
+  await page.route(/pdf-thread/, () => {});
+  await open(page);
+  const card = (name) => page.getByRole("button", { name: `Remove ${name}` });
+  const add = async (item, name, mimeType, buffer = Buffer.from("Some text")) => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: item }).click();
+    await (await chooser).setFiles({ name, mimeType, buffer });
+    await expect(card(name)).toBeInViewport({ ratio: 0.95 });
+  };
+  await add("Add images", "Photo.png", "image/png", await page.screenshot());
+  await add("Add files", "slow.pdf", "application/pdf");
+  for (const name of ["first.txt", "last.txt"]) await add("Add files", name, "text/plain");
+  await expect(page.getByText("Reading…")).toHaveCount(3);
+  // The others are out of sight, and still there for a screen reader.
+  await expect(card("Photo.png")).not.toBeInViewport();
+  await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(4);
+  await card("slow.pdf").scrollIntoViewIfNeeded();
+  await expect(card("last.txt")).not.toBeInViewport();
+  await card("slow.pdf").click();
+  await expect(page.getByText("Reading…")).toHaveCount(0);
+  await expect(card("last.txt")).toBeInViewport({ ratio: 0.95 });
+  // Taking one away does not move the row to its end.
+  await card("Photo.png").scrollIntoViewIfNeeded();
+  await card("Photo.png").click();
+  await expect(card("Photo.png")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(card("first.txt")).toBeInViewport({ ratio: 0.95 });
+  await expect(card("last.txt")).not.toBeInViewport();
+});
+
 test("a sent picture rests in view above its reply, and an empty rest of the page is nothing to go to", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
@@ -333,6 +367,47 @@ test("a sent picture rests in view above its reply, and an empty rest of the pag
   // It would come with the next frames.
   await page.waitForTimeout(300);
   await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(0);
+});
+
+test("the details beside the models are all of the model that the pointer or the keys rest on", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const picker = page.getByRole("button", { name: /^Model: / });
+  const models = page.getByRole("option");
+  const facts = async (name) => {
+    // Its name is above the facts.
+    const details = page.locator('[aria-live="polite"]').filter({ has: page.getByText("Maker", { exact: true }) });
+    await expect(details.getByText(name, { exact: true }).first()).toBeVisible();
+    return details.innerText();
+  };
+  await picker.click();
+  await expect(models.first()).toBeVisible();
+  const names = (await models.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label").split(",")[0]))).slice(1, 4);
+  await page.keyboard.press("Escape");
+  const row = (name) => page.getByRole("option", { name: new RegExp(`^${name.replace(/[.]/g, "\\.")}(,|$)`) });
+
+  // Right in any case: each is the first one looked at.
+  const right = [];
+  for (const name of names) {
+    await page.mouse.move(0, 0);
+    await picker.click();
+    await row(name).hover();
+    right.push(await facts(name));
+    await page.keyboard.press("Escape");
+    await expect(models).toHaveCount(0);
+  }
+  expect(new Set(right.map((text, at) => text.replace(names[at], ""))).size).toBe(names.length);
+
+  await page.mouse.move(0, 0);
+  await picker.click();
+  for (const [at, name] of names.entries()) {
+    await row(name).hover();
+    expect(await facts(name)).toBe(right[at]);
+  }
+  for (const at of [1, 0]) {
+    await page.keyboard.press("ArrowUp");
+    expect(await facts(names[at])).toBe(right[at]);
+  }
 });
 
 test("how long a model thinks is chosen below the models, and remembered for that model only", async ({ page }) => {

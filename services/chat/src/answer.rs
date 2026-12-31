@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use crate::App;
 use crate::allowances::{Allowance, Rooms};
 use crate::error::{Error, ErrorKind, Result};
+use crate::sizes;
 
 /// What the answers of an instance may hold.
 pub const ANSWER_BYTES: usize = 1024 * 1024 * 1024;
@@ -25,7 +26,7 @@ pub const ANSWER_BYTES: usize = 1024 * 1024 * 1024;
 const SMALL: usize = 64 * 1024;
 /// It is sealed and sent in pieces of this size, so that only one is held twice.
 const PIECE: usize = 64 * 1024;
-const EVENTS: HeaderValue = HeaderValue::from_static("text/event-stream");
+pub const EVENTS: HeaderValue = HeaderValue::from_static("text/event-stream");
 const SEND_TIME: Duration = Duration::from_secs(5 * 60);
 
 /// Filled in by whoever finds out who asks, and how much.
@@ -73,6 +74,7 @@ pub async fn count(State(app): State<App>, mut request: Request, next: Next) -> 
     if response.headers().get(header::CONTENT_TYPE) == Some(&EVENTS) {
         return response;
     }
+    let response = sizes::fill_content(response).await;
     let size = response.body().size_hint().exact().unwrap_or(u64::MAX);
     if size <= SMALL as u64 {
         return response;

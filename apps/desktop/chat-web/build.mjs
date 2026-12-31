@@ -4,6 +4,7 @@
 // The verifier's `acceptedReleases` is not on npm yet, so it is built from a fixed
 // commit with `verifier.patch`, which is proposed there. `verifier-transcript.patch`
 // adds what was checked to a result and to a refusal, for the protection view.
+// `verifier-padding.patch` hides how long a request is.
 // The TUF client that reads the signed list of releases comes from npm.
 // Without a lockfile there, the date fixes what npm installs.
 //
@@ -17,7 +18,7 @@ import { parseArgs } from "node:util";
 
 const REPOSITORY = "https://github.com/Dstack-TEE/private-ai-gateway";
 const COMMIT = "6a2e0fee6456c8134b7fb2bd7abe64722d97e4e7";
-const PATCHES = ["verifier.patch", "verifier-transcript.patch"].map((name) => path.join(import.meta.dirname, name));
+const PATCHES = ["verifier.patch", "verifier-transcript.patch", "verifier-padding.patch"].map((name) => path.join(import.meta.dirname, name));
 const TUF = "@freedomofpress/tuf-browser@0.3.0";
 const INSTALLED_BEFORE = "2026-12-29";
 

@@ -37,6 +37,9 @@ export type StoredProject = Omit<Project, "id"> & { kind: "project" };
 
 export const isProject = (stored: Head | StoredProject): stored is StoredProject => "kind" in stored && stored.kind === "project";
 
+/** Only a chat has no `kind`. An entry of one that this version does not know is left alone: it is nothing that the user sees or deletes here. */
+export const isChat = (stored: Head | StoredProject): stored is Head => !("kind" in stored);
+
 /** The changes made here since `base`, on top of what another device wrote: its files too, one by one. */
 export function mergeProject(base: StoredProject, theirs: StoredProject, ours: StoredProject): StoredProject {
   return { ...changes(base, theirs, ours), files: mergeItems(base.files, theirs.files, ours.files) };

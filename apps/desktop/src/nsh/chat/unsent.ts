@@ -34,7 +34,7 @@ const NEW = "new";
 type ByPlace<T> = Readonly<Record<string, T>>;
 
 interface UnsentOptions {
-  engine: Pick<ChatEngine, "send" | "stop" | "state">;
+  engine: Pick<ChatEngine, "send" | "stop" | "state" | "reconnect">;
   state: () => ChatState;
   /** Whether messages can leave this device now. */
   open: () => boolean;
@@ -166,6 +166,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       // What was typed before this was read comes after it.
       changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed) }));
     }));
+    // Nobody may be looking, and then only now it is known which replies are waited for.
+    engine.reconnect();
     await loaded;
     const { conversations, history } = engine.state();
     if (history.state === "ready" && !history.unreadable) forget([...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key)));
@@ -189,6 +191,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     /** Whether anything here has not reached a chat yet. */
     any: () => Object.values(sending).some(({ length }) => length) || Object.values(queues()).some(({ length }) => length)
       || Object.values(drafts()).some(({ text, attachments }) => text.trim() || attachments.length),
+    /** Whether a message waits for the reply of a chat. */
+    waiting: (chat: string) => Boolean(queues()[chat]?.length),
     /** Whether something was written since the app opened. */
     written: () => written,
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */

@@ -2,6 +2,7 @@
 import { signal, Storage, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { notify } from "../ui/Notifications";
+import { followAddress } from "./address";
 import { type Account, type AccountProvider, type AccountService, createAccountStore, type AccountStore } from "./account-store";
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
@@ -12,7 +13,7 @@ import { CODE_OFFERED } from "./RecoveryCode";
 import type { AppearanceSetting } from "./SettingsSheet";
 import type { ServicePlatform } from "./service/channel";
 import { type ChatHost, createChatStore } from "./store";
-import { forgetSelected, lastSelected, rememberSelected } from "./tab";
+import { askedChat, forgetSelected, lastSelected, rememberSelected } from "./tab";
 import { type ChatSession, createVaultStore, type Passkeys, type VaultDevice, type VaultStore } from "./vault-store";
 import { askLoss, VaultPage } from "./VaultPage";
 
@@ -26,7 +27,7 @@ async function forgetNotes() {
 
 /** What one platform brings, and where the service is. */
 interface ChatSetup {
-  address: string;
+  addresses: readonly string[];
   accounts: AccountService;
   platform: ServicePlatform;
   device: VaultDevice;
@@ -43,19 +44,21 @@ interface Shown {
 
 function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vaultStore: VaultStore; session: ChatSession; model: string }) {
   const { vault, transport, storage, shares } = props.session;
+  const asked = askedChat();
   const store = createChatStore({
     account: vault, transport, storage, shares, device: Storage, selected: lastSelected(),
     host: { ...props.setup.host, openDevice: (vault) => props.setup.device.openDrafts(props.account.id, vault) },
     model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
   });
   rememberSelected(store);
+  if (!props.active) followAddress(store, asked);
   return <ChatPage store={store} accounts={props.accounts} account={props.account} vault={props.vaultStore} appearance={props.appearance} active={props.active} show={props.show} />;
 }
 
 function Unlocked(props: Shown & { accounts: AccountStore; account: Account; model: string }) {
   const { setup, account, accounts } = props;
   const vault = createVaultStore({
-    account: account.id, name: account.email ?? account.name, address: setup.address, platform: setup.platform, device: setup.device, passkeys: setup.passkeys, askLoss,
+    account: account.id, name: account.email ?? account.name, addresses: setup.addresses, platform: setup.platform, device: setup.device, passkeys: setup.passkeys, askLoss,
   });
   const session = () => {
     const state = vault.state();

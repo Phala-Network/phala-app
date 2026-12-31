@@ -39,7 +39,7 @@ async function setup(options: { key: boolean; refusal?: { status: number; kind: 
   } as Partial<VaultDevice> as VaultDevice;
   const real = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ instances: [{ url: ADDRESS, accepting: true }] }))) as typeof fetch;
-  const store = createVaultStore({ account: "one", name: "One", address: ADDRESS, platform, device, askLoss: async () => undefined });
+  const store = createVaultStore({ account: "one", name: "One", addresses: [ADDRESS], platform, device, askLoss: async () => undefined });
   const settled = async () => {
     for (let tries = 0; store.state().state === "checking" && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
     return store.state().state;
@@ -133,7 +133,7 @@ async function byHand() {
   globalThis.fetch = (async () => new Response(JSON.stringify({ instances: [{ url: ADDRESS, accepting: true }] }))) as typeof fetch;
   let store!: VaultStore;
   const leave = mount(() => {
-    store = createVaultStore({ account: "one", name: "One", address: ADDRESS, platform, device, askLoss: async () => { questions.push(vaultNow()); return answers.shift(); } });
+    store = createVaultStore({ account: "one", name: "One", addresses: [ADDRESS], platform, device, askLoss: async () => { questions.push(vaultNow()); return answers.shift(); } });
     return null;
   });
   const until = async (done: () => unknown) => {

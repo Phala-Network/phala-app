@@ -94,6 +94,11 @@ export interface MessageField {
   quote: (passage: string) => void;
 }
 
+/** A card comes into view as it appears, though the row before it is full. A file's mark may be gone before it was ever laid out. */
+const showLatest = (view: ViewRef) => void view.measure().then((place) => {
+  if (place) view.reveal({ vertical: "nearest", animated: false });
+});
+
 /** Writes a new message, or changes `editing`. */
 export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
@@ -193,10 +198,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <If when={!cramped() && attachments().length + reading().length}>
           <Scroll horizontal fadingEdgeLength={24} keyboardShouldPersistTaps="handled" class="shrink-0" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
-              {(item) => <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => { remove(item().id); refocus(); }}
-                onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />}
+              {(item) => (
+                <View ref={showLatest}>
+                  <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => { remove(item().id); refocus(); }}
+                    onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />
+                </View>
+              )}
             </Each>
-            <Each of={reading()} key={({ id }) => id}>{(item) => <ReadingChip reading={item()} />}</Each>
+            <Each of={reading()} key={({ id }) => id}>{(item) => <View ref={showLatest}><ReadingChip reading={item()} /></View>}</Each>
           </Scroll>
         </If>
         <View class="flex-row items-center gap-1">

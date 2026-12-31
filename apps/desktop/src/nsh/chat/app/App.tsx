@@ -12,17 +12,18 @@ import { speech } from "../speech-web";
 import { start } from "./start";
 
 interface ServiceConfig {
-  address: string;
+  /** Of the service's instances, asked in this order for one that answers. */
+  addresses: readonly string[];
   /** The signed list, or for a test the releases themselves. */
   releases: Releases | ReleaseList;
   signIn: SignInConfig;
 }
 
-export async function startWeb({ address, releases, signIn }: ServiceConfig) {
+export async function startWeb({ addresses, releases, signIn }: ServiceConfig) {
   const page = new URL(String(await host.call("page.address")));
   const accounts = webSignIn(signIn, page, openDevice("sign-in"));
   const setup = {
-    address, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, speech, voices },
+    addresses, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, speech, voices },
     passkeys: passkeysOf(page.hostname),
   };
   await start((appearance) => <Chat setup={setup} appearance={appearance} />);

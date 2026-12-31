@@ -13,7 +13,7 @@ export const createHost = (player) => {
       // In a task of its own: WebKit runs timers inside `window.open`, and NSH breaks when one enters it during a call.
       if (name === "page.open" && typeof value === "string" && /^https?:/i.test(value)) return void setTimeout(() => window.open(value, "_blank", "noopener"));
       // Takes a sign-in's code out of the address and the history.
-      if (name === "page.dropQuery") return history.replaceState(null, "", location.pathname);
+      if (name === "page.dropQuery") return history.replaceState(null, "", location.pathname + location.hash);
       if (name === "preview.canRun" && typeof value === "string") return canRun(value);
       if (name === "microphone.start") return microphone.start();
       if (name === "microphone.stop") return microphone.stop();

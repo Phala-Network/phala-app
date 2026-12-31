@@ -14,7 +14,7 @@ async function device() {
   const secret = await key();
   const stored = new Set<string>();
   /** The app, started once more on the same device. */
-  const start = () => createDrafts({ storage: sealedStorage(plainStorage(values), secret), isStored: async (_chat, id) => stored.has(id), pause: 1 });
+  const start = () => createDrafts({ storage: sealedStorage(plainStorage(values), secret), isStored: async (_chat, id) => stored.has(id), isThere: async (_chat, id) => stored.has(id), pause: 1 });
   return { values, stored, start };
 }
 
@@ -25,7 +25,7 @@ test("a draft with its pictures survives closing the app, and nothing of it is r
   await drafts.flush();
   const raw = await all(values);
   for (const word of ["secret", "one.png", "base64"]) expect(raw.includes(word)).toBe(false);
-  expect([...await start().load()]).toEqual([["chat", { text: "secret plan", attachments: [image("one"), image("two")], queue: [] }]]);
+  expect([...await start().load()]).toEqual([["chat", { text: "secret plan", attachments: [image("one"), image("two")], queue: [], edits: [], joined: [] }]]);
 });
 
 test("a picture that was taken off, and a draft that was emptied, leave nothing behind", async () => {
@@ -48,11 +48,25 @@ test("a sent message comes back unless its chat has stored it", async () => {
   drafts.keep("new", kept("third", { sending }));
   await drafts.flush();
   stored.add("m1");
-  expect([...await start().load()]).toEqual([["new", { text: "second\n\nthird", attachments: [image("one")], queue: [] }]]);
+  expect([...await start().load()]).toEqual([["new", { text: "second\n\nthird", attachments: [image("one")], queue: [], edits: [], joined: [sending[1]] }]]);
   stored.add("m2");
   drafts.keep("new", kept("", { sending }));
   await drafts.flush();
   expect([...await start().load()]).toEqual([]);
+});
+
+test("an edit that never arrived comes back as one, and as a draft when its message is gone", async () => {
+  const { stored, start } = await device();
+  const edit = { id: "e1", chat: "chat", text: "other words", attachments: [image("one")], edits: "m1" };
+  const drafts = start();
+  drafts.keep("chat", kept("draft", { sending: [edit] }));
+  await drafts.flush();
+  stored.add("m1");
+  expect([...await start().load()]).toEqual([["chat", { text: "draft", attachments: [], queue: [], edits: [edit], joined: [] }]]);
+  stored.delete("m1");
+  expect([...await start().load()]).toEqual([["chat", { text: "other words\n\ndraft", attachments: [image("one")], queue: [], edits: [], joined: [edit] }]]);
+  stored.add("e1");
+  expect([...await start().load()]).toEqual([["chat", { text: "draft", attachments: [], queue: [], edits: [], joined: [] }]]);
 });
 
 test("queued messages keep their order, model and pictures", async () => {
@@ -61,7 +75,7 @@ test("queued messages keep their order, model and pictures", async () => {
   const drafts = start();
   drafts.keep("chat", kept("", { queue }));
   await drafts.flush();
-  expect((await start().load()).get("chat")).toEqual({ text: "", attachments: [], queue });
+  expect((await start().load()).get("chat")).toEqual({ text: "", attachments: [], queue, edits: [], joined: [] });
 });
 
 test("two tabs that write one draft end with the last one written", async () => {

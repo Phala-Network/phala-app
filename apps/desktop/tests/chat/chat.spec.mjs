@@ -46,6 +46,27 @@ async function standIn(page, address, answer) {
 
 /** What the server says to a file that an update took away. */
 const gone = (route) => route.fulfill({ status: 404, headers: { "cache-control": "no-store" }, body: "Gone" });
+async function attachNotes(page) {
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
+  await expect(page.getByRole("button", { name: "Remove notes.txt" })).toBeVisible();
+}
+/** The message has its reply. */
+async function answered(page, text) {
+  await expect(page.getByRole("heading", { name: `You: ${text}`, exact: true })).toBeVisible();
+  await expect(reply(page, "Encrypted")).toHaveCount(1);
+}
+/** Sends another wording of the first message. */
+async function editMessage(page, from, to) {
+  await page.getByRole("heading", { name: `You: ${from}`, exact: true }).hover();
+  await page.getByRole("button", { name: "Edit message" }).first().click();
+  const field = page.getByRole("textbox", { name: "Edit message" });
+  await expect(field).toHaveValue(from);
+  await field.fill(to);
+  await field.press("Enter");
+}
 const partMissing = (page) => page.getByRole("alert").getByText("A part of the app did not load. Try again. If that does not help, reload the page.");
 
 /** For what needs an instance that takes new replies, or closes one to all tests: one at a time, in every browser. */
@@ -679,6 +700,96 @@ test("a part of the app that stays away is named with the reload that helps, whi
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Bread");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await said(page, "Bread");
+});
+
+test("the new wording of a message that never arrived comes back after a reload, and not the first one", async ({ page }) => {
+  const back = await standIn(page, /\/records\.\w+\.js/, gone);
+  await setUp(page, newUser());
+  await attachNotes(page);
+  await send(page, "Bread");
+  await expect(partMissing(page)).toBeVisible();
+  await editMessage(page, "Bread", "Rolls");
+  await expect(partMissing(page)).toBeVisible();
+  back();
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  await expect(composer(page)).toHaveValue("Rolls");
+  await expect(page.getByRole("button", { name: "Remove notes.txt" })).toBeVisible();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await answered(page, "Rolls");
+});
+
+test("an edit in the middle of a chat that never arrived comes back in its place, and goes only when it is sent again", async ({ page }) => {
+  await setUp(page, newUser());
+  await attachNotes(page);
+  await send(page, "Bread");
+  await answered(page, "Bread");
+  // So long that the edit is far out of view at the end.
+  await send(page, "Butter\n".repeat(80));
+  await said(page, "Butter");
+  const connect = await cutOff(page);
+  await page.getByText("You said: Butter").hover();
+  await page.mouse.wheel(0, -50_000);
+  await editMessage(page, "Bread", "Rolls");
+  await expect(page.getByRole("heading", { name: "You: Rolls", exact: true })).toBeVisible();
+  const edited = page.getByRole("textbox", { name: "Edit message" });
+  // Also after a second time, while nothing was done about it.
+  for (let times = 0; times < 2; times++) {
+    await page.reload();
+    await expect(edited).toHaveValue("Rolls");
+    await expect(edited).toBeInViewport();
+    await expect(composer(page)).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Open notes.txt" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^You: Butter/ })).toBeVisible();
+  }
+  connect();
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  await expect(edited).toHaveValue("Rolls");
+  await expect(page.getByRole("heading", { name: "You: Rolls" })).toHaveCount(0);
+  await edited.press("Enter");
+  await answered(page, "Rolls");
+  await expect(page.getByRole("heading", { name: /^You: Butter/ })).toHaveCount(0);
+  await page.reload();
+  await answered(page, "Rolls");
+  await expect(page.getByRole("button", { name: "Open notes.txt" })).toBeVisible();
+  await expect(edited).toHaveCount(0);
+});
+
+test("what never arrived and is deleted without a connection is gone, also after a reload and in another tab", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await said(page, "Bread");
+  const other = await page.context().newPage();
+  const openThere = async () => {
+    await other.goto("/");
+    await chatRow(other, "A title from the model").click({ force: true });
+    await expect(other.getByText("You said: Bread")).toBeVisible();
+  };
+  const edited = other.getByRole("textbox", { name: "Edit message" });
+  const rolls = page.getByRole("heading", { name: "You: Rolls", exact: true });
+
+  // Refused, so that there is nothing left to stop before it can be deleted.
+  await page.context().route("**/ohttp-gateway", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 413, headers: { "access-control-allow-origin": "*" } }) : route.continue());
+  await editMessage(page, "Bread", "Rolls");
+  await expect(rolls).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await cutOff(page);
+  await openThere();
+  await expect(edited).toHaveValue("Rolls");
+  await rolls.hover();
+  await page.getByRole("button", { name: "More actions" }).first().click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await page.getByRole("button", { name: /^Delete this and everything after/ }).click();
+  await expect(rolls).toHaveCount(0);
+  await expect(edited).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByText("You said: Bread")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
+  await openThere();
+  await expect(edited).toHaveCount(0);
 });
 
 test("an open page sends its first message although an update took the old files away", async ({ page }) => {

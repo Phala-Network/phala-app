@@ -3,10 +3,12 @@ import { readSource, sourceOfUri } from "./attachments";
 import { addPhoto, receive } from "./Composer";
 import { expect, test } from "nsh/test";
 import { fakeService, idleService } from "./engine/fake-service";
-import { type HeadChange, type HeadNews, memoryStorage, memoryValues } from "./engine/storage";
+import { type ChatStorage, type HeadChange, type HeadNews, memoryStorage, memoryValues } from "./engine/storage";
+import { activePath, textOf } from "./engine/tree";
 import { ChatError, type Features, type Turn } from "./engine/types";
 import { chatModels } from "./engine/wire";
 import { createChatStore } from "./store";
+import type { ErasedNews } from "./unsent";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const models = chatModels({ data: [{ id: "m", reasoning: { mandatory: false, supported_efforts: ["high", "none"], default_effort: "high" } }] });
@@ -227,4 +229,118 @@ test("a new chat asked for while the chats load stays open, and otherwise the ch
   expect((await reopened()).id).toBe(id);
   expect((await reopened(({ engine }) => engine.create())).id === id).toBe(false);
   expect((await reopened(({ engine }) => engine.create({ temporary: true }))).temporary).toBe(true);
+});
+
+/** A store on a device whose connection the test cuts. Another with the same `kept` is the app opened again, or a second tab. */
+async function cuttable({ kept, chats, tabs }: { kept: ChatStorage; chats: ChatStorage; tabs?: ErasedNews }) {
+  const cut = signal(false);
+  const connected = <T extends unknown[], R>(call: (...given: T) => Promise<R>) => async (...given: T) => {
+    if (cut()) throw new ChatError("network", "Cut off.");
+    return call(...given);
+  };
+  const { transport } = fakeService({ chats, answer: () => ({}) });
+  const store = createChatStore({
+    account: "account", device: memoryValues(), online: () => true, storage: { ...chats, write: connected(chats.write) },
+    transport: { ...transport, start: connected(transport.start), listModels: async () => models }, host: { openDevice: async () => kept, tabs },
+  });
+  await settle();
+  const send = async (text: string) => {
+    store.unsent.writeDraft((draft) => ({ ...draft, text }));
+    store.sendDraft();
+    await settle();
+  };
+  const messages = () => activePath(store.selected());
+  const question = (text: string) => messages().find((message) => message.role === "user" && textOf(message) === text)!.id;
+  const unsent = () => [Object.values(store.unsent.returned()).map(({ text }) => text), store.unsent.draft().text];
+  /** Sends another wording without a connection, and stops. */
+  const editInVain = async (from: string, to: string) => {
+    cut.set(true);
+    await store.unsent.edit(question(from), to, "m");
+    await settle();
+    store.engine.stop();
+    await settle();
+  };
+  return { store, cut, send, question, unsent, editInVain, texts: () => messages().map((message) => textOf(message)) };
+}
+const onDevice = async (kept: ChatStorage) => (await kept.heads()).map(({ data }) => data).join();
+
+test("a message that never arrived and was deleted does not come back", async () => {
+  const [kept, chats] = [memoryStorage(), memoryStorage()];
+  const { store, cut, send, question } = await cuttable({ kept, chats });
+  await send("Bread");
+  cut.set(true);
+  await send("Butter");
+  store.engine.stop();
+  await store.unsent.flush();
+  expect(await onDevice(kept)).toContain("Butter");
+  await store.engine.erase(question("Butter"), true);
+  expect(await onDevice(kept)).not.toContain("Butter");
+  expect((await cuttable({ kept, chats })).unsent()).toEqual([[], ""]);
+});
+
+test("an edit that never arrived does not come back once it, or what it changes, was deleted", async () => {
+  const [kept, chats] = [memoryStorage(), memoryStorage()];
+  const first = await cuttable({ kept, chats });
+  await first.send("Bread");
+  await first.editInVain("Bread", "Rolls");
+  expect(await onDevice(kept)).toContain("Rolls");
+  await first.store.engine.erase(first.question("Rolls"), true);
+  expect(await onDevice(kept)).not.toContain("Rolls");
+  const second = await cuttable({ kept, chats });
+  expect(second.unsent()).toEqual([[], ""]);
+  second.store.engine.select(second.store.engine.state().conversations.find(({ messages, body }) => messages.length || body)!.id);
+  await settle();
+  await second.editInVain("Bread", "Buns");
+  // Opened again, the edit stands in the place of its message, and goes with it.
+  const third = await cuttable({ kept, chats });
+  expect(third.unsent()).toEqual([["Buns"], ""]);
+  third.store.engine.select(first.store.selected().id);
+  await settle();
+  await third.store.engine.erase(third.question("Bread"), true);
+  expect(third.unsent()).toEqual([[], ""]);
+  expect(await onDevice(kept)).not.toContain("Buns");
+});
+
+test("a message is not called deleted while this device still has it", async () => {
+  const [kept, chats] = [memoryStorage(), memoryStorage()];
+  let full = false;
+  const disk: ChatStorage = {
+    ...kept, write: async (record) => { if (full) throw new Error("No room."); return kept.write(record); }, remove: async (chat) => { if (full) throw new Error("No room."); return kept.remove(chat); },
+  };
+  const { store, send, editInVain, question, texts } = await cuttable({ kept: disk, chats });
+  await send("Bread");
+  await editInVain("Bread", "Rolls");
+  full = true;
+  const said = await store.engine.erase(question("Rolls"), true).then(() => "deleted", () => "failed");
+  expect([said, texts()[0]]).toEqual(["failed", "Rolls"]);
+  full = false;
+  await store.engine.erase(question("Rolls"), true);
+  expect(await onDevice(kept)).not.toContain("Rolls");
+});
+
+test("what is deleted in one tab goes from the edits and drafts of another", async () => {
+  const [kept, chats] = [memoryStorage(), memoryStorage()];
+  const notices: ((ids: readonly string[]) => void)[] = [];
+  const tab = (): ErasedNews => {
+    let own: (ids: readonly string[]) => void;
+    return { tell: (ids) => notices.forEach((notice) => { if (notice !== own) notice(ids); }), hear: (notice) => { own = notice; notices.push(notice); } };
+  };
+  const first = await cuttable({ kept, chats, tabs: tab() });
+  await first.send("Bread");
+  await first.editInVain("Bread", "Rolls");
+  await first.send("Butter");
+  first.store.engine.stop();
+  await first.store.unsent.flush();
+  const other = await cuttable({ kept, chats, tabs: tab() });
+  other.store.engine.select(first.store.selected().id);
+  await settle();
+  // The later message has no place there, as the edit before it is not in the chat.
+  other.store.unsent.writeDraft((draft) => ({ ...draft, text: `${draft.text}\n\nMine` }));
+  expect(other.unsent()).toEqual([["Rolls"], "Butter\n\nMine"]);
+  await first.store.engine.erase(first.question("Rolls"), true);
+  await settle();
+  expect(other.unsent()).toEqual([[], "Mine"]);
+  await other.store.unsent.flush();
+  expect(await onDevice(kept)).not.toContain("Rolls");
+  expect(await onDevice(kept)).not.toContain("Butter");
 });

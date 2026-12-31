@@ -26,6 +26,8 @@ interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaite
   onStored?: (messageId: string) => void;
   /** Called once chats were deleted for good, here or on another device. */
   onGone?: (chats: readonly string[]) => void;
+  /** Called when the user deletes messages for good. They stay when it rejects. */
+  onErase?: (messages: readonly string[]) => Promise<void>;
   /** The pause before a lost stream is opened again, after this many attempts in a row. */
   retryDelay?: (attempts: number) => number;
   /** How long the service may say nothing at all before its stream counts as lost. */
@@ -592,16 +594,16 @@ export function createChatEngine(options: EngineOptions) {
       run(id, reply, { resume: true });
     },
 
-    /** Sends another version of a message. Its attachments stay. */
-    edit(messageId: string, text: string, model: string) {
-      const id = state().selectedId;
+    /** Sends another version of a message, in the selected chat unless another is named. Its attachments stay. Returns whether it was accepted. */
+    edit(messageId: string, { id: newVersion = newId(), text }: Pick<Draft, "id" | "text">, model: string, id = state().selectedId): boolean {
       const original = messageOf(id, messageId);
-      if (original?.role !== "user") return;
+      if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
-      if (!parts.length || !free(id)) return;
-      const message: UserMessage = { ...original, id: newId(), createdAt: now(), parts };
+      if (!parts.length || !free(id)) return false;
+      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), parts };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
+      return true;
     },
 
     /**
@@ -616,6 +618,7 @@ export function createChatEngine(options: EngineOptions) {
       const local = following ? withFollowing(conversation.messages, messageId).map((message) => message.id) : [messageId];
       const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following);
       const gone = new Set([...local, ...stored.ids]);
+      if (!conversation.temporary) await options.onErase?.([...gone]);
       // They hold what earlier messages said.
       for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);
       if (!stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id))) {

@@ -137,9 +137,9 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
 
 export type Edits = ReturnType<typeof createEdits>;
 
-/** The messages being edited in their place, by id, in all chats: they stay while another one is open. */
-export function createEdits() {
-  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void }>>>({});
+/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is sent or given up. */
+export function createEdits(onEnd: (id: string) => void) {
+  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: boolean }>>>({});
   const entered = signal<string | undefined>(undefined);
   return {
     text: (id: string) => edits()[id]?.text,
@@ -148,11 +148,20 @@ export function createEdits() {
       edits.update((all) => ({ ...all, [id]: { ...(all[id] ?? { before: text, text }), back } }));
       entered.set(id);
     },
+    /** The edits that were sent and never arrived, by message. None takes the focus, and one that is not among them any more is closed. */
+    bringBack: (returned: Readonly<Record<string, { text: string }>>) => edits.update((all) => ({
+      ...Object.fromEntries(Object.entries(returned).map(([id, { text }]) => [id, { before: "", text, returned: true }])),
+      ...Object.fromEntries(Object.entries(all).filter(([id, edit]) => !edit.returned || returned[id])),
+    })),
+    returned: (id: string) => Boolean(edits()[id]?.returned),
     back: (id: string) => edits()[id]?.back,
     /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
     entered,
     write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
-    end: (id: string) => edits.update(({ [id]: _, ...others }) => others),
+    end: (id: string) => {
+      edits.update(({ [id]: _, ...others }) => others);
+      onEnd(id);
+    },
     /** Whether something is written that was not sent. */
     any: () => Object.values(edits()).some(({ before, text }) => text !== before),
   };

@@ -1,6 +1,6 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
 import { SERVICE_PROVIDERS, type AccountBalance, type AppState, type ConfidentialProfile, type VerificationCheck } from "../shared/contracts";
-import { api, backendUnavailable, capabilities, navigate, report, setPanel, state } from "./session";
+import { api, backendUnavailable, capabilities, navigate, protectionPending, report, setPanel, state, toggleProtection } from "./session";
 import { Button, providerMark, CardHeader, Divider, Empty, Hint, Icon, IconButton, icons, LeadText, LIT, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
@@ -14,7 +14,7 @@ import { ProtectionStatus, SessionTime } from "./pages/protection";
 import { ServiceDownButton, ServiceDownReason } from "./pages/service-down";
 import { formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { receiptSheet, UsageList } from "./pages/receipt";
-import { isKey, t } from "./i18n";
+import { isKey, serviceReason, t } from "./i18n";
 
 function activeProfile(current: AppState): ConfidentialProfile | undefined {
   return current.profiles.find((profile) => profile.id === current.activeProfileId);
@@ -144,6 +144,22 @@ function StatusCard(): JSX.Element {
       <If when={protection().phase === "apiKeyRequired" ? profile() : undefined}>
         {(current) => <ProfileProblem text={t(SERVICE_PROVIDERS[current().provider].accountLogin ? "overview.keyMissingSignIn" : "overview.keyMissing", { profile: current().name })} />}
       </If>
+      <If when={protection().phase === "interrupted" ? state().error : undefined}>
+        {(error) => (
+          <Problem text={serviceReason(error(), state().errorCode)}>
+            <If when={protection().action.operation === "start" && protection().action.enabled}>
+              <Button label={t("common.retry")} loading={protectionPending()} onPress={() => void toggleProtection()} />
+            </If>
+          </Problem>
+        )}
+      </If>
+      <If when={protection().phase === "localApiUnavailable" && !backendUnavailable() ? state().endpointError : undefined}>
+        {(error) => (
+          <Problem text={serviceReason(error(), state().endpointErrorCode)}>
+            <Button label={t("settings.localApi")} onPress={() => setPanel("local-api")} />
+          </Problem>
+        )}
+      </If>
       <If when={backendUnavailable()}><ServiceDownReason /></If>
       <View class="mt-auto flex-row flex-wrap items-center justify-between gap-2">
         <If when={backendDown()} else={
@@ -238,6 +254,16 @@ function ProfileProblem(props: { text: string; onBilling?: () => void }): JSX.El
     <View role="status" class="w-full flex-row flex-wrap items-center justify-between gap-2">
       <Text class="min-w-48 flex-1 text-xs text-warning">{props.text}</Text>
       <Button label={props.onBilling ? t("profile.billing") : t("overview.openProfile")} onPress={() => props.onBilling ? props.onBilling() : setPanel("profile-setup")} />
+    </View>
+  );
+}
+
+/** What the service says is wrong, beside the way out if there is one. */
+function Problem(props: { text: string; children?: JSX.Element }): JSX.Element {
+  return (
+    <View role="status" class="w-full flex-row flex-wrap items-center justify-between gap-2">
+      <Text class="min-w-48 flex-1 select-text text-xs text-muted-foreground">{props.text}</Text>
+      {props.children}
     </View>
   );
 }

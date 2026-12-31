@@ -19,6 +19,8 @@ interface SampleServiceOptions {
   storage: KeyValues;
   /** Where the replies are stored. */
   chats: ChatStorage;
+  /** False: the service has no computers. */
+  computer?: boolean;
 }
 
 /** A recorded reply and when it began. What the user wrote is not part of it. */
@@ -115,7 +117,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, computer: { maxFileBytes: 10 * 1024 * 1024 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { computer: { maxFileBytes: 10 * 1024 * 1024 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");

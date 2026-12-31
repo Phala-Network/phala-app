@@ -16,7 +16,8 @@ import { countText, t } from "./i18n";
 
 const monthFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short" }));
 const monthName = (month: number) => monthFormat().format(new Date(2000, month - 1, 1));
-const twoMonths = () => windowSize().width >= 768;
+/** Beside the sidebar there is room for two only in a wide window. */
+const twoMonths = () => windowSize().width >= 1024;
 
 function calendarItem(item: CalendarEntry) {
   switch (item.kind) {
@@ -25,7 +26,7 @@ function calendarItem(item: CalendarEntry) {
     case "weekday": return <Text class="text-xs text-muted-foreground">{t("usage.weekdays").split(" ")[item.value]}</Text>;
     case "month": return <Text>{monthName(item.value)}</Text>;
     case "monthToggle": return <Text class="font-medium">{twoMonths() ? t("usage.monthYear", { month: monthName(item.month), year: item.year }) : monthName(item.month)}</Text>;
-    default: return <Text class={item.today ? "font-bold" : ""}>{String(item.value)}</Text>;
+    default: return <Text class={item.today && !item.outside ? "font-bold" : ""}>{String(item.value)}</Text>;
   }
 }
 
@@ -173,14 +174,14 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
             options={[{ value: "", label: t("usage.allModels") }, ...modelOptions().map((entry) => ({ value: entry, label: modelNames(state().catalog?.models)(entry) }))]} />
         </View>
         <View class="@max-[480px]/usage:w-full">
-          <Popover open={calendarOpen()} align="end" offset={6}
+          <Popover open={calendarOpen()} align="start" offset={6} margin={12}
             onOpenChange={({ open }) => {
               if (open) draft.set(customRange());
               calendarOpen.set(open);
             }}
             onPosition={({ available }) => calendarHeight.set(available.height)}
             popupStyle={{ maxHeight: calendarHeight() }}
-            {...popup("w-[312px] rounded-(--radius-group) border border-border bg-popover p-3 shadow-lg md:w-[560px]")}
+            {...popup("w-[312px] rounded-(--radius-group) border border-border bg-popover p-3 shadow-lg lg:w-[560px]")}
             trigger={<View class={PICKER} accessibilityLabel={t("usage.dateRange", { range: usageDateLabel(range()) })}>
               <Icon source={icons.calendarRange} />
               <Text class="min-w-0 shrink truncate text-sm pointer-coarse:text-base text-foreground">{usageDateLabel(range())}</Text>
@@ -198,7 +199,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
                   value={draft()} onChangeStart={({ value }) => draft.set(value)} onChange={({ value }) => draft.set(value)}
                   previousAccessibilityLabel={t("usage.previousMonth")} nextAccessibilityLabel={t("usage.nextMonth")}
                   class="gap-1" headerClass="flex-row items-center justify-between" bodyClass="gap-3"
-                  itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring selected:bg-brand selected:text-brand-foreground data-range-middle:rounded-none data-range-middle:bg-muted data-range-middle:text-foreground data-range-preview-middle:bg-muted data-outside:text-muted-foreground data-range-start:data-outside:text-brand-foreground data-range-end:data-outside:text-brand-foreground disabled:opacity-40"
+                  itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring selected:bg-brand selected:text-brand-foreground data-range-middle:rounded-none data-range-middle:bg-muted data-range-middle:text-foreground data-range-preview-middle:bg-muted data-outside:text-muted-foreground selected:data-outside:bg-transparent selected:data-outside:text-muted-foreground data-range-middle:data-outside:bg-transparent data-range-middle:data-outside:text-muted-foreground disabled:opacity-40"
                   renderItem={calendarItem}
                   disabledMatcher={{ before: "1970-01-01", after: dayKey(new Date()) }} />
               </View>

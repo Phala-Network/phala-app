@@ -148,6 +148,9 @@ export async function openWebsite(agent: AgentStatus): Promise<void> {
   }
 }
 
+/** A saved agent keeps pointing at the Local API, which refuses it until protection is verified. */
+export const working = (agent: AgentStatus) => agent.connected && state().protection.phase === "protected";
+
 /** The state a row shows, from the change under way to the agent's own. */
 export function presence(agent: AgentStatus, detectionLabel: string | undefined): { label: string; tone: "success" | "warning" | "danger" | "neutral" } {
   const change = pending()[agent.id];
@@ -156,8 +159,8 @@ export function presence(agent: AgentStatus, detectionLabel: string | undefined)
   if (!agent.installed) return { label: t("agents.missing"), tone: "neutral" };
   if (agent.attention) return { label: t("agents.attention"), tone: "warning" };
   if (agent.error) return { label: t("agents.error"), tone: "danger" };
-  if (agent.connected) return { label: t("agents.connected"), tone: "success" };
-  // Saved, its own configuration restored until protection resumes.
+  if (working(agent)) return { label: t("agents.connected"), tone: "success" };
+  // Saved, and waiting until protection resumes.
   if (agent.recorded) return { label: t("agents.inactive"), tone: "neutral" };
   return { label: t("agents.notConnected"), tone: "neutral" };
 }

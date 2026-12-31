@@ -26,9 +26,10 @@ const MATH_MARKS = /\$|\\[()[\]]|```|~~~/g;
 const MOST_MATH_MARKS = 300;
 
 /**
- * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
- * lines and more on a slow device, which a moving page shows as a jerk. So a block
- * that comes into view meanwhile is plain, and gets its colors once the page rests.
+ * NSH colors blocks that come into view for up to 4 ms of each frame, and draws the
+ * others again when their colors are there. A page that moves on a slow device shows
+ * that as a jerk. So a block that comes into view meanwhile is plain, and gets its
+ * colors once the page rests.
  */
 const uncolored = new Set<() => void>();
 let coloring = 0;

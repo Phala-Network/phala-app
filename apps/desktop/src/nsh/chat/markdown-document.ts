@@ -35,7 +35,7 @@ const count = (text: string, what: RegExp) => text.match(what)?.length ?? 0;
 const most = (numbers: readonly number[]) => numbers.reduce((so, next) => Math.max(so, next), 0);
 
 /**
- * Whether this Markdown is better shown as it was written, because NSH 0.10 would
+ * Whether this Markdown is better shown as it was written, because NSH 0.12 would
  * take long to read or draw it. Real documents of up to 100 KB are below all limits.
  * It judges by what the text becomes: how a text is written says too little.
  */

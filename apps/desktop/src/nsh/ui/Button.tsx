@@ -1,6 +1,7 @@
 // NSH handles input, focus and accessibility. The theme supplies the visuals.
 import { inputModality, signal, Text, token, View, type ImageAsset, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps } from "nsh/base";
+import { Hint } from "./Hint";
 import { BrandMark } from "./Marks";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
@@ -137,7 +138,7 @@ export function IconButton(props: { label: string; about?: string; icon: IconSou
       ref={props.ref}
       accessibilityLabel={props.label}
       accessibilityDescription={props.about}
-      tooltip={props.about ? `${props.label}\n${props.about}` : props.label}
+      tooltip={<Hint label={props.label} about={props.about} />}
       disabled={props.disabled}
       onPress={() => props.onPress()}
       class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : VARIANT.outline}`}`}

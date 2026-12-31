@@ -1,11 +1,11 @@
-import { type App, expect, open, test } from "nsh/test";
+import { type App, expect, open, type OpenOptions, test } from "nsh/test";
 
 const SAID = "This is sample text. The demo does not listen to your recording.";
 const FIELD = "id:composer";
 const STOP = "label:Stop and turn into text";
 
-async function start(platform: "macos" | "linux" = "macos", params = {}) {
-  const app = await open("../AskPreview.tsx", { platform, host: { params }, width: 1280, height: 800 });
+async function start(platform: "macos" | "linux" = "macos", more: Partial<OpenOptions> = {}) {
+  const app = await open("../AskPreview.tsx", { platform, ...more, width: 1280, height: 800 });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   return app;
 }
@@ -74,7 +74,7 @@ test("what cannot be sent stays in the field, and the reason is told", async () 
 }, 150_000);
 
 test("where nothing was heard, nothing is sent, not even what was typed", async () => {
-  const app = await start("macos", { silent: true });
+  const app = await start("macos", { host: { params: { silent: true } } });
   await app.type(FIELD, "Note:");
   await record(app);
   await app.press("label:Send");
@@ -101,6 +101,18 @@ test("with a used-up plan nothing is sent, from the page or the small window", a
   await app.press("label:Send >> nth=1");
   await app.waitFor("text:Not sent. The main window says why.", { timeout: 20_000 });
 }, 120_000);
+
+test("the last seconds before the longest recording count down, and then nothing is sent by itself", async () => {
+  const app = await start("macos", { clock: {} });
+  await record(app);
+  await app.clock!.runFor(265_000);
+  await app.waitFor("text:/^4:2\\d$/");
+  await app.clock!.runFor(10_000);
+  await app.waitFor("text:/^0:2\\d left$/");
+  await app.clock!.runFor(30_000);
+  await holds(app, SAID);
+  await app.waitFor("text:/^Five minutes is the longest recording\\./");
+}, 90_000);
 
 test("another chat does not get what was said: it is sent, or stays, where it was recorded", async () => {
   const app = await start();

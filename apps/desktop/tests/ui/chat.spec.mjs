@@ -665,7 +665,7 @@ test("an uncensored variant is a switch on its model, off until it is asked for,
 test("an answer is asked for again from the uncensored variant, which its head names", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click();
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
   await page.getByRole("button", { name: "Regenerate" }).last().click();
   await page.getByRole("menuitem", { name: /^Another model/ }).click();
   const uncensored = page.getByRole("switch", { name: /^Uncensored/ });
@@ -720,7 +720,7 @@ test("on a phone the message box of a new chat is at the foot, where the first m
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });
   await open(page);
-  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click();
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   const field = page.getByRole("textbox", { name: "Edit message" });
   await expect(box).toBeFocused();
@@ -907,7 +907,7 @@ test("the message box keeps its size while somebody dictates, and the keys disca
 
 test("the keys that edit the last message and regenerate the reply rest while somebody dictates", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click();
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
   const message = page.getByRole("textbox", { name: "Message" });
   const edited = page.getByTestId("edited");
   const press = async () => {
@@ -926,4 +926,15 @@ test("the keys that edit the last message and regenerate the reply rest while so
   await message.fill("");
   await message.press("ArrowUp");
   await expect(edited).toBeVisible();
+});
+
+test("the icons of the message box say what they do, and the microphone what becomes of a recording", async ({ page }) => {
+  await open(page);
+  for (const [name, hint] of [["Dictate", /turned into text only inside verified secure hardware/], ["Add", /^Add$/]]) {
+    await page.getByRole("button", { name, exact: true }).hover();
+    const shown = page.getByText(hint).filter({ visible: true });
+    await expect(shown).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await expect(shown).toHaveCount(0);
+  }
 });

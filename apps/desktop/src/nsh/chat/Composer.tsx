@@ -1,7 +1,7 @@
 import { announce, cleanup, createMotion, effect, keyboardFrame, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -198,7 +198,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     return !store.expired() && !props.usedUp && !tooLong(store, store.unsent.draft(id).attachments, chat);
   };
   /** Another chat may be open by now. */
-  const land = ({ text: spoken, proven, send: wanted }: Dictated) => {
+  const land = ({ text: spoken, proven, send: wanted, full }: Dictated) => {
     if (!spoken) return notify(t("dictation.empty"), "neutral");
     if (typeof field === "symbol") setText(withSpoken(text(), spoken));
     else {
@@ -209,6 +209,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     }
     announce(t("dictation.added"));
     if (!proven) notify(t("dictation.unproven"), "neutral");
+    else if (full) notify(t("dictation.full"), "neutral");
     else if (wanted) notify(t("dictation.unsent"), "neutral");
   };
   const canSearch = () => store.searches(store.model());
@@ -286,7 +287,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <If when={!cramped()}>
         <View class="cursor-default flex-row items-center gap-1" style={dictated ? createMotion({ enter: SWAP }).style : undefined}>
           <If when={!props.editing}>
-            <ActionMenu placement="top" label={t("composer.attach")} class={`size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
+            <ActionMenu placement="top" label={t("composer.attach")} tooltip={<Hint label={t("composer.attach")} />} class={`size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
               sections={[{ actions: [
                 ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addAttachments(store, () => takeOne(store.takePhoto!)) }] : []),
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
@@ -298,7 +299,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             </ActionMenu>
           </If>
           <If when={searches() && !props.editing}>
-            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }}
+            <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={<Hint label={t("webSearch.turnOff")} />} onPress={() => { store.engine.setSearch(false); refocus(); }}
               class="h-(--height-composer) min-w-(--height-composer) pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) bg-success/10 px-2.5 hover:bg-success/20 active:bg-success/30">
               <Icon source={icons.globe} color={toneColor("success")} />
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>

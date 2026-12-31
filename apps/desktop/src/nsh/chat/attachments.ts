@@ -43,7 +43,8 @@ export const sourceOf = (file: File): Source => ({
 export async function sourceOfUri(uri: string): Promise<Source> {
   const path = decodeURIComponent(new URL(uri).pathname).replace(/^\/([A-Za-z]:)/, "$1");
   const name = path.split("/").at(-1) ?? path;
-  const { size } = await stat(path);
+  // One that is gone says so when it is read, and takes no other with it.
+  const size = await stat(path).then((file) => file.size, () => 0);
   return { name, type: "", size, read: () => readFile(path) };
 }
 

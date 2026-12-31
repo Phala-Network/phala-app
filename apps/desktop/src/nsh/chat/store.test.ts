@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { readSource, sourceOfUri } from "./attachments";
 import { addPhoto, receive } from "./Composer";
 import { expect, test } from "nsh/test";
 import { fakeService, idleService } from "./engine/fake-service";
@@ -178,6 +179,12 @@ test("a message waits for a file dropped by its path, and stays if it cannot be 
   expect(store.sendDraft()).toBe("waits");
   await settle();
   expect([written(first), store.unsent.draft().text, store.unsent.draft().reading.length]).toEqual([["text"], "Sum it up", 0]);
+});
+
+test("a dropped file that is gone is named, and takes no other with it", async () => {
+  // It would, if its source could not be had: all of a drop are asked for together.
+  const gone = await sourceOfUri("file:///is/not/there%20100%25%20%23b.png");
+  expect(await readSource(gone, { signal: new AbortController().signal, room: 1e6 })).toMatch(/^there 100% #b\.png could not/);
 });
 
 test("a message that waits in a new chat goes nowhere once the user leaves that chat", async () => {

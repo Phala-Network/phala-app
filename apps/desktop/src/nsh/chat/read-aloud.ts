@@ -1,9 +1,9 @@
 // Reads a reply aloud: one at a time, for the whole app.
-import { cleanup, effect, signal, untracked } from "nsh";
+import { cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import { sourcesOf, textOf } from "./engine/tree";
 import type { AssistantMessage } from "./engine/types";
 import { t } from "./i18n";
-import { readingSpeed } from "./preferences";
+import { lockAfter, readingSpeed } from "./preferences";
 import { mainLanguage, utterancesOf } from "./utterances";
 
 /** What is said with one voice. */
@@ -48,7 +48,7 @@ const primary = (tag: string) => tag.toLowerCase().split(/[-_]/)[0]!;
 
 export type ReadAloud = ReturnType<typeof createReadAloud>;
 
-export function createReadAloud(voices: Voices | undefined, failed: () => void) {
+export function createReadAloud(voices: Voices | undefined, failed: () => void, away = () => lifecycle() === "background") {
   const languages = signal<ReadonlySet<string>>(new Set());
   /** The reply being read, and whether it is still in front of the user. */
   const current = signal<{ id: string; shown: (id: string) => boolean } | undefined>(undefined);
@@ -62,7 +62,9 @@ export function createReadAloud(voices: Voices | undefined, failed: () => void) 
   cleanup(stop);
   effect(() => {
     const now = current();
-    if (now && !now.shown(now.id)) untracked(stop);
+    // Without the app's lock it goes on with the screen off. Who turned that on wants nobody to hear their chats.
+    const locked = lockAfter.value() !== "off" && away();
+    if (now && (locked || !now.shown(now.id))) untracked(stop);
   });
 
   return {

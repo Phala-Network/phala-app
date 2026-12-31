@@ -1,6 +1,7 @@
 import { resolve, sep } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
 
 /** What NSH 0.10.0 gets wrong itself: the rule, and the elements it is about. */
 const KNOWN = [
@@ -357,23 +358,6 @@ test("a theme chosen in the settings colours the page at once", async ({ page })
   await page.getByRole("radio", { name: "Dark" }).click();
   await expect.poll(color).not.toBe(before);
 });
-
-/** Voices of a browser, in place of those of the machine. `window.said` lists what each one said; nothing ends by itself. */
-const fakeVoices = (voices) => {
-  window.said = [];
-  let current;
-  const synthesis = {
-    getVoices: () => voices,
-    speak(utterance) { current = utterance; window.said.push(`${utterance.voice?.name}: ${utterance.text}`); window.rate = utterance.rate; },
-    cancel() { if (current) window.said.push("stopped"); current = undefined; },
-  };
-  window.endUtterance = () => { const ended = current; current = undefined; ended.onend({}); };
-  window.setVoices = (next) => { voices = next; synthesis.onvoiceschanged(); };
-  Object.defineProperty(window, "speechSynthesis", { value: synthesis });
-  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-};
-const LOCAL = { name: "Samantha", lang: "en-US", localService: true, default: false };
-const REMOTE = { name: "Online", lang: "en-US", localService: false, default: true };
 
 test("a reply is read by a voice on the device, and never by a remote one", async ({ page }) => {
   await page.addInitScript(fakeVoices, [REMOTE]);

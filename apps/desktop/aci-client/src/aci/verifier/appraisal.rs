@@ -37,6 +37,10 @@ pub enum FailureCause {
     Binding(#[from] AciReportValidationError),
     #[error(transparent)]
     Quote(#[from] QuoteStepError),
+    /// The quote verifies, but not at this device's time: its clock is wrong, or
+    /// the collateral it was given is outdated.
+    #[error("DCAP quote verification failed: {0}. It passes at the time of its collateral")]
+    Dated(String),
     #[error("keyset expired: now {now} >= not_after {not_after}")]
     Expired { now: u64, not_after: u64 },
     #[error("{0}")]
@@ -359,7 +363,7 @@ async fn appraise_quote(
                 ),
             )
             .with_warning(verified.tcb_warning),
-            Err(e) => failed(CheckId::Quote, e.into()),
+            Err(e) => failed(CheckId::Quote, e),
         },
         Err(reason) => unevaluable(
             CheckId::Quote,

@@ -69,6 +69,11 @@ impl Default for Vendor {
 
 impl Vendor {
     pub fn new() -> Self {
+        Self::dated("2026-01-01T00:00:00Z", "2099-01-01T00:00:00Z")
+    }
+
+    /// Its statements about machines hold between these times.
+    pub fn dated(issued: &str, until: &str) -> Self {
         let recorded: Value = serde_json::from_str(COLLATERAL).expect("the recorded collateral");
         let text = |name: &str| recorded[name].as_str().expect("a recorded text").to_owned();
 
@@ -97,8 +102,8 @@ impl Vendor {
         let signer_key = signing(&signer_key);
         let publish = |name: &str, member: &str| {
             let mut published: Value = serde_json::from_str(&text(name)).expect("recorded JSON");
-            published["issueDate"] = "2026-01-01T00:00:00Z".into();
-            published["nextUpdate"] = "2099-01-01T00:00:00Z".into();
+            published["issueDate"] = issued.into();
+            published["nextUpdate"] = until.into();
             let published = published.to_string();
             let signature = hex::encode(sign(&signer_key, published.as_bytes()));
             format!(r#"{{"{member}":{published},"signature":"{signature}"}}"#)

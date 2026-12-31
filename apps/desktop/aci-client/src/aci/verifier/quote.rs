@@ -18,8 +18,10 @@ use dcap_qvl::configs::{DefaultConfig, RustCryptoConfig};
 use dcap_qvl::http::{HttpClient, HttpResponse};
 use dcap_qvl::quote::Quote;
 use dcap_qvl::verify::QuoteVerifier;
+use dcap_qvl::QuoteCollateralV3;
 use serde_json::Value;
 
+use super::appraisal::FailureCause;
 use crate::aci::tls::{error_chain_message, webpki_client};
 
 // Fetch collateral only from the configured PCCS, per #437.
@@ -51,7 +53,7 @@ pub(super) async fn verify_quote_to_root(
     pccs_url: &str,
     now_secs: u64,
     claimed_tee_type: &str,
-) -> Result<VerifiedQuote, QuoteStepError> {
+) -> Result<VerifiedQuote, FailureCause> {
     let asked = Arc::new(AtomicBool::new(false));
     let http = webpki_client(COLLATERAL_CONNECT_TIMEOUT, COLLATERAL_REQUEST_TIMEOUT)
         .map(|client| CollateralHttp(client, asked.clone()))
@@ -71,9 +73,18 @@ pub(super) async fn verify_quote_to_root(
             let url = pccs_url.to_string();
             QuoteStepError::Collateral { url, reason }
         })?;
-    let verified = root
-        .verify(raw_quote, &collateral, now_secs)
-        .map_err(|e| QuoteStepError::Verification(e.to_string()))?;
+    let verify = |time| root.verify(raw_quote, &collateral, time);
+    let (verified, dated) = match verify(now_secs) {
+        Ok(verified) => (verified, None),
+        Err(error) => {
+            let reason = error.to_string();
+            let mut times = collateral_times(&collateral).into_iter();
+            match times.find_map(|time| verify(time).ok()) {
+                Some(verified) => (verified, Some(reason)),
+                None => return Err(QuoteStepError::Verification(reason).into()),
+            }
+        }
+    };
     let tee_type = if verified.report.is_sgx() {
         "sgx"
     } else {
@@ -83,13 +94,34 @@ pub(super) async fn verify_quote_to_root(
         return Err(QuoteStepError::TeeTypeMismatch {
             reported: claimed_tee_type.to_string(),
             verified: tee_type,
-        });
+        }
+        .into());
+    }
+    if let Some(reason) = dated {
+        return Err(FailureCause::Dated(reason));
     }
     Ok(VerifiedQuote {
         tcb_detail: tcb_detail(&verified.status, &verified.advisory_ids),
         tcb_warning: tcb_warning(&verified.status, &verified.advisory_ids),
         tee_type,
     })
+}
+
+/// The first and the last second in which both of the vendor's dated statements
+/// hold. They only explain a failure: a quote never passes because of them.
+fn collateral_times(collateral: &QuoteCollateralV3) -> Vec<u64> {
+    let read = |text: &str| {
+        let statement: Value = serde_json::from_str(text).ok()?;
+        let time = |name: &str| {
+            let time: jiff::Timestamp = statement[name].as_str()?.parse().ok()?;
+            u64::try_from(time.as_second()).ok()
+        };
+        Some((time("issueDate")?, time("nextUpdate")?))
+    };
+    match (read(&collateral.tcb_info), read(&collateral.qe_identity)) {
+        (Some(tcb), Some(qe)) => vec![tcb.0.max(qe.0), tcb.1.min(qe.1)],
+        _ => Vec::new(),
+    }
 }
 
 fn tcb_detail(status: &str, advisory_ids: &[String]) -> String {

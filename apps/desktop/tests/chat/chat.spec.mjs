@@ -2008,6 +2008,8 @@ test("a message sent while the hardware is checked waits on the device, also ove
 
 test("a message sent while the hardware is checked stays with the user when the check fails", async ({ page }) => {
   await setUp(page, newUser());
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
   await page.goto("about:blank");
   let answer = () => {};
   const failed = new Promise((resolve) => { answer = resolve; });

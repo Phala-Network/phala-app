@@ -133,6 +133,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, sto
   /** The chat that the messages waiting at `NEW` were sent to. Leaving it ends it. */
   let fresh: string | undefined;
   const chatAt = (key: string) => key !== NEW ? key : fresh && conversationOf(fresh) && place(fresh) === NEW ? fresh : undefined;
+  /** When a message was last sent before the proof, by `performance.now()`. */
+  let asked = 0;
   const failed = () => state().channel.state === "failed";
   /** A message without a model was sent before the models were known, and goes to the one shown by then. */
   const readable = (chat: string, { model, attachments }: Queued) => Boolean(model) || takes(chat, attachments);
@@ -168,14 +170,18 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, sto
         if (!send(key, chat, next!, model)) return;
         setDue(key, false);
         running.add(chat);
-        if (key === chat) return changeQueue(key, (queue) => queue.slice(1));
-        // What else was written on the page of the new chat goes on in it.
-        const { [key]: queue = [], ...queued } = queues();
-        const { [key]: draft = NO_DRAFT, ...written } = drafts();
-        queues.set({ ...queued, [chat]: queue.slice(1) });
-        drafts.set({ ...written, [chat]: draft });
-        keep(chat);
-        keep(key);
+        if (key === chat) changeQueue(key, (queue) => queue.slice(1));
+        else {
+          // What else was written on the page of the new chat goes on in it.
+          const { [key]: queue = [], ...queued } = queues();
+          const { [key]: draft = NO_DRAFT, ...written } = drafts();
+          queues.set({ ...queued, [chat]: queue.slice(1) });
+          drafts.set({ ...written, [chat]: draft });
+          keep(chat);
+          keep(key);
+        }
+        // At once: after a reload it would be in the queue again, and go twice.
+        void kept.then((records) => records?.flush());
       }));
     }
   });
@@ -312,9 +318,12 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, sto
       changeQueue(key, (all) => due().has(key) ? [...all, message] : [message, ...all]);
       changeDraft(key, () => NO_DRAFT);
       if (key === NEW) fresh = chat;
+      asked = performance.now();
       setDue(key, true);
       return true;
     }),
+    /** For how many milliseconds the message sent last has waited for the proof. */
+    waited: () => performance.now() - asked,
     changeQueued: (id: string, text: string) => changeQueue(place(), (all) => all.map((item) => item.id === id ? { ...item, text } : item)),
     removeQueued: (id: string) => changeQueue(place(), (all) => all.filter((item) => item.id !== id)),
     moveQueued: (id: string, step: number) => changeQueue(place(), (all) => {

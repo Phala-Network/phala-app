@@ -65,6 +65,16 @@ test("a message sent during the proof waits here with its picture, and goes once
   expect(turns.map(({ model, search, messages }) => [model, search, messages[0]!.parts.map(({ type }) => type)])).toEqual([["second", true, ["image", "text"]]]);
 });
 
+test("a message that has gone is not in the queue again when the app closes right after", async () => {
+  const before = await setup();
+  before.send("Once");
+  await before.store.unsent.flush();
+  await before.pass();
+  expect(before.turns.length).toBe(1);
+  const { waiting } = await setup({ kept: before.kept, chats: before.chats });
+  expect(waiting()).toEqual([]);
+});
+
 test("messages sent during the proof go in their order, one after the reply to the other", async () => {
   const { turns, shown, send, pass } = await setup();
   send("One");

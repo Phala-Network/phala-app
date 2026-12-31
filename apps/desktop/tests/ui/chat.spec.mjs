@@ -511,11 +511,12 @@ test("the search keeps its place while a reply is written, and typing starts at 
   expect(await place()).toBe(before);
   await expect(stop).toHaveCount(1);
   await page.mouse.move(1, 1);
-  await page.keyboard.type("a");
+  await page.keyboard.type("heat pump");
+  await expect(list.getByRole("option")).toHaveCount(2);
   await page.waitForTimeout(500);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Launch announcement", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Questions for the week", level: 1 })).toBeVisible();
 });
 
 test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {

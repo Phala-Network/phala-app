@@ -884,6 +884,25 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
 });
 
+test("whoever has not moved in the search is on the first chat found, also when another tab puts a new one there", async ({ page, context }) => {
+  const other = await context.newPage();
+  await route(other);
+  await open(page);
+  await open(other);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("heat pump");
+  const found = page.getByRole("dialog").getByRole("option");
+  await expect(found).toHaveCount(2);
+  await other.getByRole("textbox", { name: "Message", exact: true }).fill("Is a heat pump loud?");
+  await other.keyboard.press("Enter");
+  await expect(found).toHaveCount(3);
+  await expect(found.first()).toHaveAccessibleName(/loud/);
+  await expect(found.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("Is a heat pump loud?", { exact: true }).last()).toBeVisible();
+});
+
 test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

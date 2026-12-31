@@ -266,9 +266,9 @@ export function Transcript(props: {
     const text = selection() || marked()?.text;
     selection.set("");
     marked.set(undefined);
-    if (text) props.actions.quote(text);
+    if (text) props.actions.quote?.(text);
   };
-  effect(() => { if (selection()) keymap.bind(QUOTE_KEYS, quote, { when: "always" }); });
+  effect(() => { if (selection() && props.actions.quote) keymap.bind(QUOTE_KEYS, quote, { when: "always" }); });
 
   const version = (message: Message): Version => {
     const versions = versionsOf(props.conversation, message);
@@ -282,7 +282,7 @@ export function Transcript(props: {
           onStep={(step) => { const { length } = matches(); if (length) goTo((at() + step + length) % length); }}
           onField={(field) => { findField = field; }} onClose={() => { finding.set(false); query.set(""); props.onFindEnd(); }} />
       </If>
-      <View selectable class="min-h-0 flex-1" contextMenu={isMobileApp ? undefined : [{ role: "copy" }, { role: "selectAll" }, { label: t("message.quote"), onSelect: quote }]} onSelectionChange={(event) => {
+      <View selectable class="min-h-0 flex-1" contextMenu={isMobileApp ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
         const text = event.text.trim();
         selection.set(text);
         if (text) marked.set(!event.dragging && event.pageBounds ? { text, bounds: event.pageBounds } : undefined);
@@ -363,7 +363,7 @@ export function Transcript(props: {
           }}
         </List>
       </View>
-      <If when={isMobileApp ? undefined : marked()}>
+      <If when={isMobileApp || !props.actions.quote ? undefined : marked()}>
         {(passage) => (
           <Overlay anchor={passage().bounds} placement={platform.desktop ? "top" : "bottom"} offset={6} margin={8} onPressOutside={() => marked.set(undefined)} onCancel={() => marked.set(undefined)}>
             <Button size="sm" label={t("message.quote")} icon={icons.textQuote} onPress={quote} />

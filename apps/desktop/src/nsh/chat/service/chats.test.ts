@@ -839,7 +839,7 @@ test("a computer deleted without a connection waits for the service, also after 
   second.dispose();
 
   // With a connection it is done when the answer says so.
-  await tab().write({ chat: id(50), id: id(50), revision: 1, data: encode({ kind: "computer" }) });
+  await tab().write({ chat: id(50), id: id(50), revision: 1, data: encode({ kind: "computer", pending: [id(51)] }) });
   const third = await open();
   for (let tries = 0; tries < 100 && !third.state().computer; tries++) await pause();
   expect([await third.removeComputer(), about(third), rows.get(id(50))!.deleted]).toEqual([undefined, [false, undefined], true]);

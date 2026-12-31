@@ -137,6 +137,8 @@ export function ChatPage(props: {
   effect(() => { if (around?.page()) navigation.menu.set(false); });
   cleanup(store.incoming?.(({ text, files }) => {
     endEditing();
+    // A chat in the bin has no message box.
+    if (selected().binnedUntil) store.engine.create();
     navigation.openChat();
     if (text) store.unsent.writeDraft((draft) => ({ ...draft, text: draft.text ? `${draft.text}\n\n${text}` : text }));
     void receive(store, { files: [...files], uris: [] });
@@ -293,8 +295,8 @@ export function ChatPage(props: {
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
-      onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
-      onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
+      onFileDragEnter={() => dropping.set(!selected().binnedUntil)} onFileDragLeave={() => dropping.set(false)}
+      onFileDrop={({ files, uris }) => { dropping.set(false); if (!change() && !selected().binnedUntil) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
           <If when={written()} else={
@@ -320,7 +322,7 @@ export function ChatPage(props: {
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
               resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
-              quote: (passage) => field?.quote(passage),
+              quote: selected().binnedUntil ? undefined : (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
               openMemory: () => part.set("memory"),
               preview: opened.set,

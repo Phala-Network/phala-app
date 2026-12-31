@@ -21,7 +21,7 @@ export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /
     const cancel = t("common.cancel");
     if (current) {
       if (await confirmed({ title: t("vault.deleteTitle"), description: sentences(t("vault.deleteAbout"), t("delete.how")), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll(async () => props.onDelete?.());
-    } else if (await confirmed({ title: t("vault.askTitle"), description: sentences(t("vault.askAbout"), t("delete.how")), confirm: t("common.delete"), cancel })) void vault.askDeletion(id);
+    } else if (await confirmed({ title: t("vault.askTitle"), description: t("vault.askAbout"), confirm: t("common.delete"), cancel })) void vault.askDeletion(id);
   };
   return (
     <Section title={t("vault.saved")}>

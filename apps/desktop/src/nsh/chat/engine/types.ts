@@ -390,6 +390,8 @@ export type RemovalWaits = "kept" | "page";
 export interface SavedComputer {
   /** Bytes of the last save, and when that was. Absent before the first. */
   files?: { size: number; savedAt: number };
+  /** There are files that the user attached and no save has yet. */
+  attached: boolean;
 }
 
 export interface ChatState {

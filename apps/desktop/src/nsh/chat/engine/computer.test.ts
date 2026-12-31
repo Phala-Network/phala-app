@@ -73,7 +73,7 @@ test("every device uses the same computer, and what the service wrote about it s
   await first.send("Two", [document("b", "b", "b")]);
   const { uploads, ...others } = decode<StoredComputer>((await storage.record(computer!, computer!))!.data);
   expect([others, uploads?.map(({ name }) => name)]).toEqual([{ kind: "computer", files: saved.files, pending: [] }, ["b"]]);
-  expect(first.engine.state().computer).toEqual({ files: { size: 7, savedAt: 9 } });
+  expect(first.engine.state().computer).toEqual({ files: { size: 7, savedAt: 9 }, attached: true });
 
   // Two devices may each have made one. The one with files is used.
   second.engine.setComputer(true);

@@ -84,6 +84,24 @@ export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Hea
   return { ...changes(base ?? theirs, theirs, ours), thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
 }
 
+/** What was changed here in a head, for a note of it: only what the user does to a chat in the list. The rest goes with the messages. */
+export function noteOf(base: Head, ours: Head): string | undefined {
+  const head = { ...ours, chosen: base.chosen, unfinished: base.unfinished };
+  return JSON.stringify(head) === JSON.stringify(base) ? undefined : encode({ base, head });
+}
+
+/** What is stored, with the changes that were noted here. */
+export function withNote(theirs: Head, note: string): Head {
+  try {
+    const { base, head } = decode<{ base: Head; head: Head }>(note);
+    // Of what was taken away, as a pin, the note has nothing.
+    return mergeHead(base, theirs, { ...head, ...headOf(head) });
+  } catch {
+    // A newer version noted it.
+    return theirs;
+  }
+}
+
 function changes<T extends object>(base: T, theirs: T, ours: T): T {
   const merged = { ...theirs };
   for (const key in ours) if (ours[key] !== base[key]) merged[key] = ours[key];

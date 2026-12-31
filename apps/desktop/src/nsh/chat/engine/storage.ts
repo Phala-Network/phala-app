@@ -81,6 +81,14 @@ export interface ChatStorage {
    * the one before it, and `ChatError` with `busy` for a reply the service still writes.
    */
   write(record: ChatRecord): Promise<void>;
+  /**
+   * Notes on this device what the record that describes a chat is to become, or with nothing that it
+   * has, so that `noted` still has it if the app ends before `write` is done. The last one counts.
+   * Tells whether it stays when the app ends. Storage that only this app writes does not have it.
+   */
+  note?(chat: string, data: string | undefined): Promise<boolean>;
+  /** What is noted, by chat. */
+  noted?(): Promise<ReadonlyMap<string, string>>;
   /** An image or the text of a project's file, kept apart from what names it and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;

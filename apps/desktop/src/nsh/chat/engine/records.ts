@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isChat, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject } from "./stored";
+import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isChat, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, noteOf, recordsOf, type StoredProject, withNote } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
@@ -84,6 +84,22 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const unsaved = new Set<string>();
   const enqueue = (id: string, task: () => Promise<void>) => {
     writes = writes.then(task).then(() => unsaved.delete(id), () => unsaved.add(id)).then(() => onUnsaved(unsaved.size > 0));
+  };
+
+  /** The chats with a change in the list that storage may not have yet, and whether this device keeps it when the app ends. */
+  const noted = new Map<string, boolean>();
+  let notes: Promise<unknown> = Promise.resolve();
+  /** Notes what of the chat's head is not stored, or that all is. */
+  const note = (id: string) => {
+    const [base, conversation] = [heads.get(id), find(id)];
+    const head = base && conversation && nextHead(conversation);
+    const data = head && noteOf(base, head);
+    notes = notes.then(async () => {
+      if (!storage.note || (!data && !noted.has(id))) return;
+      const stays = await storage.note(id, data).catch(() => false);
+      if (data) noted.set(id, stays);
+      else noted.delete(id);
+    });
   };
 
   /** Repeats the task until it is done, so that what was deleted does not come back. It counts as unsaved until then. */
@@ -183,7 +199,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   /** Messages first, so a chat in the list always has them. */
-  const writeChat = async (id: string) => {
+  const writeAll = async (id: string) => {
     const conversation = find(id);
     if (!conversation) return;
     for (const message of changed(conversation)) await writeMessage(id, message);
@@ -195,6 +211,23 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     const stored = await put(id, id, head, encode, (theirs, ours) => mergeHead(base, theirs, ours));
     heads.set(id, stored);
     if (stored !== head) update(id, (current) => adopt(current, mergeHead(head, stored, headOf(current))));
+  };
+
+  const writeChat = async (id: string) => {
+    await writeAll(id);
+    note(id);
+  };
+  const save = (id: string) => {
+    const conversation = find(id);
+    if (!conversation || conversation.temporary || conversation.binnedUntil || !(conversation.body || conversation.messages.length)) return;
+    // Not after the writes before it: the app may end until then.
+    note(id);
+    enqueue(id, () => writeChat(id).catch((error) => noteBinned(id, error)).catch(async (error) => {
+      await notes;
+      const now = find(id);
+      // What waits here for a connection is not lost.
+      if (!(error instanceof ChatError && error.kind === "network" && noted.get(id)) || (now && changed(now).length)) throw error;
+    }));
   };
 
   const putSettings = async (changes: readonly SettingsChange[]) => {
@@ -364,6 +397,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       const here = await storage.heads(true);
       // One that does not open may need what the service has: after a change of the account key every chat does.
       const behind = here.length > 0 && here.every(({ data }) => data);
+      const waits = await storage.noted?.().catch(() => undefined);
       for (const record of behind ? here : await storage.heads()) {
         try {
           known(record);
@@ -379,7 +413,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           }
           if (!isChat(head)) continue;
           heads.set(record.chat, head);
-          conversations.push(listed(record, head));
+          const own = waits?.get(record.chat);
+          if (own) noted.set(record.chat, true);
+          conversations.push(listed(record, own ? withNote(head, own) : head));
           if (head.unfinished) unfinished.push(record.chat);
         } catch {
           if (!record.binnedUntil) unreadable += 1;
@@ -461,11 +497,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }),
 
     /** The only way a chat reaches storage: a temporary or empty one never does. */
-    save(id: string) {
-      const conversation = find(id);
-      if (!conversation || conversation.temporary || conversation.binnedUntil || !(conversation.body || conversation.messages.length)) return;
-      enqueue(id, () => writeChat(id).catch((error) => noteBinned(id, error)));
-    },
+    save,
+
+    /** Tries again what waits here for a connection, or was left when the app ended. */
+    saveNoted() { for (const id of noted.keys()) save(id); },
 
     /** Stores a chat that is not here yet, beside other writes. What was written of one that fails is removed. */
     async add(conversation: Conversation) {
@@ -613,6 +648,6 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     },
 
     /** Resolves when everything changed so far is saved. */
-    saved: () => writes,
+    saved: () => writes.then(() => notes).then(() => {}),
   };
 }

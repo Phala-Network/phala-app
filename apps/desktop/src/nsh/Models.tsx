@@ -1,7 +1,7 @@
 import { computed, effect, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import type { ModelKind, ModelSummary } from "../shared/contracts";
-import { state } from "./session";
+import { backendUnavailable, state } from "./session";
 import { Button, Card, CardHeader, CONTROL, CONTROL_TEXT, Detail, Empty, Icon, IconButton, icons, ModelMark, Segmented, Sheet, Value, TEE } from "./ui";
 import { ModelTable } from "./pages/ModelTable";
 import { useCopy } from "./pages/use-copy";
@@ -46,7 +46,7 @@ export function Models(): JSX.Element {
     ? `${countText("models.count", models().length)} · ${state().status === "verified" ? t("models.verifiedService") : t("models.lastCatalog")}`
     : t("common.unavailable");
   return (
-    <View class="@container/models gap-4">
+    <View class="@container/models gap-4" classList={{ hidden: backendUnavailable() }}>
       <Card>
         <CardHeader title={t("models.catalog")} description={description()} />
         <If when={models().length > 0}>

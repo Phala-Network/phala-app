@@ -116,9 +116,7 @@ test("service recovery actions appear on failure and stay hidden during startup"
   await page.goto("https://pap.test/settings");
   await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect(page.getByText(LOADING_STATE.protection.title, { exact: true })).toBeVisible();
-  const reconnect = page.getByRole("button", { name: "Reconnect", exact: true });
   const start = page.getByRole("button", { name: "Start Background Service" });
-  await expect(reconnect).toHaveCount(0);
   await expect(start).toHaveCount(0);
   await expect(page.getByText("Detecting agents…", { exact: true })).toBeVisible();
 
@@ -129,15 +127,21 @@ test("service recovery actions appear on failure and stay hidden during startup"
     return route.fallback();
   });
   await page.goto("https://pap.test/settings");
-  await expect(reconnect).toBeVisible();
+  await expect(page.getByText("Background service stopped", { exact: true }).last()).toBeVisible();
+  await expect(start).toBeVisible();
   expect(updateChecks).toBe(0);
   await page.getByRole("button", { name: "Local API", exact: true }).click();
   await expect(page.getByRole("button", { name: "Rotate" })).toBeDisabled();
   await expect(page.getByText(/Rotate it to restore access/)).toHaveCount(0);
   await page.keyboard.press("Escape");
+  // The pages that have nothing to show without the service say only that, and once.
+  for (const [name, second] of [["Models", /No verified catalog/], ["Usage", /Could not load usage|Retry|All agents/], ["Agents", /Detection unavailable/]]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(start).toHaveCount(1);
+    await expect(page.getByText(second).filter({ visible: true })).toHaveCount(0);
+  }
   await page.getByRole("button", { name: "Overview", exact: true }).click();
-  await expect(start).toBeVisible();
-  await expect(reconnect).toHaveCount(0);
+  await expect(start).toHaveCount(1);
   const service = Promise.withResolvers();
   await page.route("**/api/rpc/start_backend_service", async (route) => {
     await service.promise;
@@ -145,12 +149,12 @@ test("service recovery actions appear on failure and stay hidden during startup"
   });
   await start.click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(reconnect).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Starting…" })).toBeDisabled();
   const launch = page.getByRole("switch", { name: "Protect on launch" });
   await expect(page.getByText("Protect on launch", { exact: true })).toBeVisible();
   await expect(launch).toHaveCount(0);
   service.resolve();
-  await expect(reconnect).toHaveCount(0);
+  await expect(start).toHaveCount(0);
   await expect(launch).toBeEnabled();
   await expect(launch).not.toBeChecked();
   await expect(page.getByRole("radio", { name: "System" })).toBeChecked();

@@ -1,7 +1,7 @@
 import { cleanup, computed, linkedSignal, resource, Scroll, signal, Text, UrlScheme, View, windowSize, type JSX } from "nsh";
 import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/base";
 import type { UsagePage, UsageQuery } from "../shared/contracts";
-import { api, desktopUsageFilters, isWeb, state, webAddress } from "./session";
+import { api, backendUnavailable, desktopUsageFilters, isWeb, state, webAddress } from "./session";
 import { PICKER, AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, popup, SECTION_TITLE, Segmented, Select, Stat, SURFACE } from "./ui";
 import { protectedShare, type UsageMetric } from "../shared/lib/format";
 import { formatCount, inLanguage } from "../shared/lib/intl";
@@ -141,7 +141,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
     return start && end ? [dayKey(start), dayKey(end)] : null;
   };
   return (
-    <View class="@container/usage gap-4">
+    <View class="@container/usage gap-4" classList={{ hidden: backendUnavailable() }}>
       <View role="group" accessibilityLabel={t("usage.filters")} class="flex-row flex-wrap items-center gap-2">
         <View class="max-w-56 @max-[480px]/usage:max-w-none @max-[480px]/usage:basis-[40%] @max-[480px]/usage:grow">
           <Select inline label={t("common.agent")} renderMark={(id) => <AgentMark compact id={id()} name={agentName(id())} />} value={agentFilter()} onChange={(value) => update({ agent: value })} searchable={agentOptions().length >= 8}

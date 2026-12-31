@@ -1,5 +1,5 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
-import { effect, Storage, Text, View } from "nsh";
+import { effect, type Signal, signal, Storage, Text, View } from "nsh";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
@@ -15,11 +15,17 @@ const WEEK = 7 * 86_400_000;
 /** The chats it was offered for last, and when. */
 export const CODE_OFFERED = "chat.codeOffered";
 
-export function CodeBox(props: { code: string } & Pick<ChatHost, "saveFile" | "copySecret">) {
-  const copy = async () => { if (await copySecret(props.code, props.copySecret)) notify(t("common.copied")); };
+/** `kept`: the code was copied or saved as a file. Until then copying it is the main thing to do. */
+export function CodeBox(props: { code: string; kept: Signal<boolean> } & Pick<ChatHost, "saveFile" | "copySecret">) {
+  const copy = async () => {
+    if (!await copySecret(props.code, props.copySecret)) return;
+    props.kept.set(true);
+    notify(t("common.copied"));
+  };
   const save = async (saveFile: SaveFile) => {
     try {
       await saveFile("phala-recovery-code.txt", `${props.code}\n`);
+      props.kept.set(true);
     } catch {
       notify(t("export.failed"), "danger");
     }
@@ -30,12 +36,15 @@ export function CodeBox(props: { code: string } & Pick<ChatHost, "saveFile" | "c
         <Text accessibilityLabel={t("common.pair", { name: t("vault.codeLabel"), value: props.code })} class="select-text text-center font-mono text-base leading-6 text-foreground">{props.code}</Text>
       </View>
       <View class="flex-row justify-center gap-2">
-        <Button size="md" label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />
+        <Button size="md" variant={props.kept() ? "outline" : "primary"} label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />
         <If when={props.saveFile}>{(saveFile) => <Button size="md" label={t("vault.saveFile")} icon={icons.download} onPress={() => void save(saveFile())} />}</If>
       </View>
     </View>
   );
 }
+
+/** Ends the step of the code. Who has only paper says so, and that is not the main way. */
+export const codeDone = (kept: boolean) => t(kept ? "vault.codeSaved" : "vault.codeWritten");
 
 const open = (vault: VaultStore) => {
   const state = vault.state();
@@ -45,6 +54,7 @@ const open = (vault: VaultStore) => {
 export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; onClose: () => void }) {
   const { vault } = props;
   const code = () => open(vault)?.code;
+  const kept = signal(false);
   const later = () => { vault.back(); props.onClose(); };
   /** The code shown takes the place of another. */
   const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;
@@ -52,11 +62,11 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
       <Button size="md" variant="ghost" label={t(replaces() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
-      <Button size="md" variant="primary" label={t(code() ? "vault.codeSaved" : "vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
+      <Button size="md" variant={code() && !kept() ? "outline" : "primary"} label={code() ? codeDone(kept()) : t("vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
         <Text class="text-sm leading-5 text-muted-foreground">{t(replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
-        <If when={code()}>{(shown) => <CodeBox code={shown()} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
+        <If when={code()}>{(shown) => <CodeBox code={shown()} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
         <VaultError vault={vault} />
       </View>
     </Sheet>

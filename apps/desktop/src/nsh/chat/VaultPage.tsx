@@ -9,7 +9,7 @@ import { askSignOut } from "./sign-out";
 import { StartPage } from "./StartPage";
 import { downloadFile } from "./save-file";
 import type { ChatHost } from "./store";
-import { CodeBox } from "./RecoveryCode";
+import { CodeBox, codeDone } from "./RecoveryCode";
 import type { VaultState, VaultStore } from "./vault-store";
 import { codeError, VaultError } from "./VaultError";
 import { ChatSets, lastDay, madeOn } from "./VaultSettings";
@@ -111,10 +111,11 @@ function Create(props: { vault: VaultStore; withCode: () => void }) {
 
 function SaveCode(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; code: string }) {
   const { vault } = props;
+  const kept = signal(false);
   return (
     <Step icon={icons.lock} title={t("vault.code")} text={t("vault.codeText")}>
-      <CodeBox code={props.code} saveFile={props.saveFile} copySecret={props.copySecret} />
-      <Button wide size="md" variant="primary" label={t("vault.codeSaved")} loading={vault.busy()} onPress={() => void vault.codeSaved()} />
+      <CodeBox code={props.code} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />
+      <Button wide size="md" variant={kept() ? "primary" : "outline"} label={codeDone(kept())} loading={vault.busy()} onPress={() => void vault.codeSaved()} />
       <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={vault.back} />
       <VaultError vault={vault} />
     </Step>

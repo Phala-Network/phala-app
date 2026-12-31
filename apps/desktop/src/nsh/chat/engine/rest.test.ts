@@ -11,7 +11,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 async function opened(awaited?: () => boolean) {
   const storage = memoryStorage();
   const service = fakeService({ chats: storage });
-  const asked = { changes: 0, from: [] as number[] };
+  const asked = { changes: 0, delivered: 0, from: [] as number[] };
   /** Ends the question for changes that is open. */
   let tell = (_changes: HeadChange[]) => {};
   let published = 0;
@@ -24,6 +24,7 @@ async function opened(awaited?: () => boolean) {
       ...storage,
       write: (record) => { written++; return storage.write(record); },
       changes: () => { asked.changes++; return new Promise((resolve) => { tell = resolve; }); },
+      deliver: async () => { asked.delivered++; },
     },
     transport: {
       ...service.transport,
@@ -60,6 +61,14 @@ test("nothing is asked for while nobody looks, and at once when somebody does", 
   engine.rest(false);
   await settle();
   expect(asked.changes).toBe(2);
+  engine.dispose();
+});
+
+test("what waits for the service is sent once it is proven, and when the connection comes back", async () => {
+  const { engine, asked } = await opened();
+  expect(asked.delivered).toBe(1);
+  engine.reconnect();
+  expect(asked.delivered).toBe(2);
   engine.dispose();
 });
 

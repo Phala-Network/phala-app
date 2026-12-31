@@ -391,6 +391,23 @@ test("what is deleted without a connection is gone here at once and after a rest
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
 });
 
+test("what was deleted without a connection is sent while a question for changes still waits", async () => {
+  const { tab, asked, connection } = await devices([10]);
+  const here = tab(sharedCopy(memoryValues(), async () => {}));
+  await here.heads();
+  connection.answer = (method) => method === "GET" ? new Promise(() => {}) : undefined;
+  void here.changes!();
+  await pause();
+  connection.up = false;
+  await here.remove(id(10));
+  await pause();
+  asked.length = 0;
+  connection.up = true;
+  await here.deliver!();
+  await pause();
+  expect(asked).toEqual([`DELETE /v1/chats/${id(10)}`]);
+});
+
 test("the last thing a person did to a chat here is done, whether the answer to the one before came, is late or is lost", async () => {
   const presses = ["bin", "restore", "remove"] as const;
   const wrong: unknown[] = [];

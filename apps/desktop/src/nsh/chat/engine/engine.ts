@@ -76,7 +76,9 @@ export function createChatEngine(options: EngineOptions) {
     },
   });
   const { save } = records;
-  const proof = createProof({ transport, chats, records, answered, reconnect: () => runs.reconnect() });
+  /** The service can be asked again. What is not delivered now goes with the next look for changes. */
+  const back = () => { runs.reconnect(); void storage.deliver?.().catch(() => {}); };
+  const proof = createProof({ transport, chats, records, answered, reconnect: back });
   const { verify, prove } = proof;
   const runs = createRuns({
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
@@ -193,7 +195,7 @@ export function createChatEngine(options: EngineOptions) {
     prove(id);
   };
 
-  const goOn = () => { reconnect(); proof.proveAll(); };
+  const goOn = () => { back(); proof.proveAll(); };
 
   /** Shows a conversation. Leaving a temporary one, or one never written in, drops it. */
   const show = (conversations: readonly Conversation[], selectedId: string) => {

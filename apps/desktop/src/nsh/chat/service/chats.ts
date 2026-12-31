@@ -483,6 +483,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await sync();
       return news();
     },
+    deliver: deliverAll,
     async records(chats, known = () => 0) {
       // Not with a request for each.
       const asked = chats.length === 1 ? chats[0] : ALL;

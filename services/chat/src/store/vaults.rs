@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use subtle::ConstantTimeEq;
+use time::OffsetDateTime;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
@@ -63,7 +64,16 @@ pub struct ListedVault {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deletes_on: Option<String>,
     #[sqlx(skip)]
-    pub wraps: Vec<KeyWrap>,
+    pub wraps: Vec<ListedWrap>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct ListedWrap {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub wrap: KeyWrap,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -169,7 +179,8 @@ pub async fn vaults(
     vaults.truncate(VAULTS_PAGE);
     for vault in &mut vaults {
         vault.wraps = sqlx::query_as(
-            "select id, kind, wrapped, removal_verifier from key_wraps where vault_id = $1 order by created_at, id",
+            "select id, kind, wrapped, removal_verifier, created_at
+             from key_wraps where vault_id = $1 order by created_at, id",
         )
         .bind(vault.id)
         .fetch_all(&mut *tx)

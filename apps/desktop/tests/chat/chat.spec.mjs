@@ -681,6 +681,13 @@ test("a part of the app that stays away is named with the reload that helps, whi
   await said(page, "Bread");
 });
 
+test("an open page sends its first message although an update took the old files away", async ({ page }) => {
+  await setUp(page, newUser());
+  await expect(encrypted(page)).toBeVisible();
+  await page.route(/\.js$|\.wasm$/, gone);
+  await startChat(page, "Bread");
+});
+
 test("a browser keeps only what is named after its content, and never the answer for what is missing", async ({ request }) => {
   const kept = async (address) => /immutable/.test((await request.get(address)).headers()["cache-control"]);
   for (const [folder, site] of [[".nsh/run/web/Phala", "http://localhost:8123"], [".nsh/run/share/site", SHARE_PAGE]]) {

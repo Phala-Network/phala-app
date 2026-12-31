@@ -62,7 +62,9 @@ async function inTime(address: RequestInfo | URL, init: RequestInit = {}): Promi
 }
 
 function openChannel(origin: string, releases: Releases, credential: () => Credential): SealedChannel {
+  // Ahead of their use, as an update may take them off the server.
   reports.ready();
+  void records().catch(() => {});
   const client = part(async () => (await verifier()).createOhttpFetch({ gateway: origin, acceptedReleases: releases.service, fetch: inTime, reportTranscript: reports.check }));
   const proven = dated(async () => (await (await client()).confirm()).transcript);
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {

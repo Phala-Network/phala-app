@@ -53,9 +53,11 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
   let highlighted: string | undefined;
   /** The chats whose rows are drawn, in and near the view. */
   const drawn = new Set<string>();
+  /** Changes with the rows, and not with every word of a reply being written. */
+  const found = computed(() => results().map(rowId).join("\n"));
   // `Command` shows new items only after a key or once a row is highlighted. That brings the row into view, so it is one that is there.
   effect(() => {
-    conversations();
+    found();
     requestAnimationFrame(() => untracked(() => {
       const there = results().filter(({ conversation }) => drawn.has(conversation.id));
       const row = there.find(({ conversation }) => conversation.id === highlighted) ?? there[Math.floor(there.length / 2)] ?? results()[0];

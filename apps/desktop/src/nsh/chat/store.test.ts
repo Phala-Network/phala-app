@@ -191,3 +191,23 @@ test("a message that waits in a new chat goes nowhere once the user leaves that 
   await settle();
   expect([written(first), store.messages().length, store.unsent.draft().text, store.unsent.draft().attachments.length]).toEqual([["text"], 0, "Sum it up", 1]);
 });
+
+test("a new chat asked for while the chats load stays open, and otherwise the chat from before opens", async () => {
+  const saved = memoryStorage();
+  const before = createChatStore({ account: "account", storage: saved, device: memoryValues(), online: () => true, transport: fakeService({ chats: saved, answer: () => ({}) }).transport });
+  await settle();
+  before.engine.send({ text: "Hi" }, "m");
+  await settle();
+  const { id } = before.selected();
+  const storage = { ...saved, heads: () => new Promise<void>((resolve) => { setTimeout(resolve, 20); }).then(() => saved.heads()) };
+  const reopened = async (press?: (store: typeof before) => void) => {
+    const store = createChatStore({ account: "account", storage, device: memoryValues(), online: () => true, transport: idleService({}), selected: id });
+    expect(store.history().state).toBe("loading");
+    press?.(store);
+    await store.loaded;
+    return store.selected();
+  };
+  expect((await reopened()).id).toBe(id);
+  expect((await reopened(({ engine }) => engine.create())).id === id).toBe(false);
+  expect((await reopened(({ engine }) => engine.create({ temporary: true }))).temporary).toBe(true);
+});

@@ -99,11 +99,11 @@ export function createChatEngine(options: EngineOptions) {
     const stops = await options.device.keys().catch(() => []);
     for (const key of stops) if (key.startsWith(stopKey)) void cancel(key.slice(stopKey.length));
     try {
-      const { conversations, projects, unfinished, settings, unreadable } = await records.load();
+      const { conversations, projects, unfinished, settings, unreadable, behind } = await records.load();
       // A chat started meanwhile stays.
       const known = new Set(state().conversations.map(({ id }) => id));
       publish({
-        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable },
+        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable, behind: (behind && Boolean(storage.changes)) || undefined },
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       renewDates();
@@ -119,6 +119,8 @@ export function createChatEngine(options: EngineOptions) {
   let resting = false;
   /** Ends the rest of `watch`. */
   let wake = () => {};
+  /** The service was heard, or cannot be: the list is as good as it gets for now. */
+  const listed = () => { if (state().history.behind) publish({ ...state(), history: { ...state().history, behind: undefined } }); };
   /** Shows what other devices change, as long as this engine lives. */
   const watch = async () => {
     if (watching || !storage.changes) return;
@@ -134,10 +136,12 @@ export function createChatEngine(options: EngineOptions) {
         const changes = await storage.changes();
         attempts = 0;
         if (changes.length && !lifetime.signal.aborted) await take(changes);
+        listed();
         // Now the list is the service's.
         if (!renewed) renewDates();
         renewed = true;
       } catch {
+        if (state().channel.state !== "verifying") listed();
         await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts++)));
       }
     }

@@ -143,7 +143,8 @@ test("our own export comes back in another account: versions, images, project an
   await again.readAll();
   const { projects, conversations } = again.state();
   const shown = conversations.find(({ imported }) => imported)!;
-  expect([shown.pinned, shown.project === projects[0]!.id, projects.length]).toEqual([true, true, 1]);
+  // To this account the project is new.
+  expect([shown.pinned, shown.project === projects[0]!.id, projects.length, projects[0]!.createdAt > 1]).toEqual([true, true, 1, true]);
   expect(activePath(shown).map(textOf)).toEqual(activePath(chat).map(textOf));
   expect(versionsOf(shown, activePath(shown)[1]!).length).toBe(2);
   expect(shown.messages.flatMap(({ parts }) => parts).find((part) => part.type === "image")).toMatchObject({ name: "a.png", dataUrl: image.dataUrl });

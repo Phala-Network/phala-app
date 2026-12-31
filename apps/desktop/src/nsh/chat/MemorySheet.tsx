@@ -14,7 +14,7 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
   const lines = () => [...new Set(text().split("\n").map((line) => line.trim()).filter(Boolean))];
   const tooMuch = () => lines().length > MAX_MEMORIES || lines().some(({ length }) => length > MAX_MEMORY);
   const save = () => {
-    store.engine.setMemory({ memories: lines().map((line): Memory => memories.find((memory) => memory.text === line) ?? { id: crypto.randomUUID(), text: line, createdAt: Date.now() }) });
+    store.engine.setMemory({ memories: lines().map((line): Memory => memories.find((memory) => memory.text === line) ?? { id: crypto.randomUUID(), text: line, createdAt: Date.now() }) }, memories);
     props.onClose();
   };
   return (

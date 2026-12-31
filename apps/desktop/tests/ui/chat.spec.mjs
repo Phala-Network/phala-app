@@ -550,3 +550,31 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole("button", { name: "Model: GLM 5.3" })).toBeVisible();
   });
 }
+
+test("a memory that a reply adds while the list is being edited is still there after saving", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const openSettings = async () => {
+    await page.getByRole("button", { name: /^Account: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+  };
+  const openList = () => page.getByRole("button", { name: "Open: What is remembered" }).click();
+  const list = page.getByRole("textbox", { name: "What is remembered" });
+  await openSettings();
+  await page.getByRole("switch", { name: "Remember things across chats" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
+  await page.keyboard.press("Enter");
+  await openSettings();
+  await openList();
+  await expect(list).toHaveValue("");
+  await list.fill("Has a dog.");
+  // Below the reply, behind the sheet.
+  await expect(page.getByText("Remembered: Lives in Lisbon.")).toBeAttached({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // The sheet that closes is there for a moment more, with what was written in it.
+  await expect(list).toHaveCount(0);
+  await openList();
+  await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
+});

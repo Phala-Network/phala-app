@@ -39,7 +39,7 @@ wrong=$(jq -r --argjson compose "$compose" --slurpfile entry "$1" --arg kind "$k
     def only($where; $names): (keys - $names)[] | "\($where) \(.)";
     def must($rule; holds): if holds then empty else $rule end;
     # "$$" is a plain dollar sign.
-    def literal: [.. | strings | gsub("\\$\\$"; "")] | all(contains("$") | not);
+    def literal: [.. | strings, (objects | keys[]) | gsub("\\$\\$"; "")] | all(contains("$") | not);
 
     only("setting"; ["allowed_envs", "docker_compose_file", "features", "gateway_enabled",
         "init_script", "key_provider", "key_provider_id", "kms_enabled",
@@ -104,14 +104,16 @@ wrong=$(jq -r --argjson compose "$compose" --slurpfile entry "$1" --arg kind "$k
                         == "https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main"),
                   must("the entry does not name the commit that the launcher builds";
                     ($entry[0].app.repo_commit // "" | test("^[0-9a-f]{40}$"))
-                    and [$gateways[].variables[] | select(test("^PRIVATE_AI_GATEWAY_REPO_(URL|COMMIT)="))]
-                        == ["PRIVATE_AI_GATEWAY_REPO_URL=\($entry[0].app.repo_url)",
-                            "PRIVATE_AI_GATEWAY_REPO_COMMIT=\($entry[0].app.repo_commit)"])))
+                    and ([$gateways[].variables[] | select(test("^PRIVATE_AI_GATEWAY_REPO_(URL|COMMIT)="))] | sort)
+                        == ["PRIVATE_AI_GATEWAY_REPO_COMMIT=\($entry[0].app.repo_commit)",
+                            "PRIVATE_AI_GATEWAY_REPO_URL=\($entry[0].app.repo_url)"])))
     end,
 
     ($compose
         | must("a value of the operator outside environment";
-            (.services[] |= del(.environment)) | literal),
+            # The operator sets values and no names: one could take the place of another variable.
+            (.services[].environment |= (. // {}
+                | if type == "array" then map(split("=")[0]) else keys end)) | literal),
         # A name can lead to another program tomorrow, under the same compose hash.
         (.services | to_entries[]
             | must("service \(.key) has an image without its digest";

@@ -23,13 +23,13 @@ export function decode<T>(data: string): T {
 }
 
 /** What the list needs to know of a chat, so its messages and images can stay unread. */
-export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
+export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "thinking" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
   /** A reply is still being written. */
   unfinished?: boolean;
 };
 
-export function headOf({ title, renamed, pinned, archived, project, search, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
-  return { title, renamed, pinned, archived, project, search, imported, unread, createdAt, updatedAt, chosen };
+export function headOf({ title, renamed, pinned, archived, project, search, thinking, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
+  return { title, renamed, pinned, archived, project, search, thinking, imported, unread, createdAt, updatedAt, chosen };
 }
 
 /** A project takes the place of a chat, so that it has a key of its own and goes with all its files in one step. */
@@ -78,7 +78,7 @@ export const recordsOf = (conversation: Conversation): ChatRecord[] => [
 
 /** The changes made here since `base`, on top of what another device wrote. */
 export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Head {
-  return { ...changes(base ?? theirs, theirs, ours), chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
+  return { ...changes(base ?? theirs, theirs, ours), thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
 }
 
 function changes<T extends object>(base: T, theirs: T, ours: T): T {

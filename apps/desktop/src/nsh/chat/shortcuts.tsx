@@ -86,7 +86,7 @@ export function ShortcutsSheet(props: { settings: boolean; onClose: () => void }
   ];
   return (
     <Sheet open title={t("keys.title")} onClose={props.onClose}>
-      <View class="overflow-hidden border-y border-border">
+      <View>
         <Each of={rows()} key={({ keys }) => keys}>
           {(row, index) => (
             <View class="min-h-11 flex-row items-center gap-3 py-2" classList={{ "border-b border-border": index() < rows().length - 1 }}>

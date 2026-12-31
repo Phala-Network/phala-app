@@ -2,7 +2,7 @@ import { signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import type { ModelKind, ModelSummary } from "../shared/contracts";
 import { state } from "./session";
-import { Button, Card, CardHeader, Detail, Empty, Icon, IconButton, icons, ModelMark, Segmented, Sheet, Value } from "./ui";
+import { Button, Card, CardHeader, CONTROL, CONTROL_TEXT, Detail, Empty, Icon, IconButton, icons, ModelMark, Segmented, Sheet, Value } from "./ui";
 import { ModelTable } from "./pages/ModelTable";
 import { useCopy } from "./pages/use-copy";
 import { formatCalendarDate, formatCount } from "./pages/format";
@@ -43,7 +43,7 @@ export function Models(): JSX.Element {
                 onChange={(value) => selected.set(value)}
               />
             </If>
-            <View class="h-(--height-input) w-60 grow flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-muted px-3 @max-[640px]/models:w-full">
+            <View class={`${CONTROL} w-60 grow flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-card px-3 @max-[640px]/models:w-full`}>
               <Icon source={icons.search} muted />
               <Input
                 value={search()}
@@ -52,7 +52,7 @@ export function Models(): JSX.Element {
                 autoCorrect={false}
                 autoCapitalize="none"
                 onChange={({ value }) => search.set(value)}
-                class="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                class={`h-full min-w-0 flex-1 bg-transparent ${CONTROL_TEXT} text-foreground focus-visible:ring-2 focus-visible:ring-ring`}
               />
             </View>
           </View>

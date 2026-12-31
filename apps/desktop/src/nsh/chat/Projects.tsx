@@ -7,7 +7,7 @@ import { pickFiles, readSource, roomFor } from "./attachments";
 import { sizeOf } from "./documents/document";
 import type { ProjectDraft } from "./engine/engine";
 import { type Conversation, MAX_INSTRUCTIONS, type Project } from "./engine/types";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import type { ChatStore } from "./store";
 import type { Reading } from "./unsent";
 
@@ -26,7 +26,7 @@ export const projectActions = (store: ChatStore, project: Project, { onCreate, o
 ];
 
 async function removeProject(store: ChatStore, { id, name }: Project) {
-  if (await confirmed({ title: t("project.deleteTitle", { name }), description: `${t("project.deleteAbout")} ${t("delete.how")}`, confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id);
+  if (await confirmed({ title: t("project.deleteTitle", { name }), description: sentences(t("project.deleteAbout"), t("delete.how")), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id);
 }
 
 /** Makes a project, or changes one. Nothing is stored before the user saves. */
@@ -121,8 +121,7 @@ export function MoveSheet(props: { store: ChatStore; conversation: Conversation;
         <Each of={places()} key={({ id }) => id ?? ""}>
           {(place) => (
             <PressTarget role="radio" accessibilityLabel={place().name} accessibilityState={{ checked: place().id === current() }} onPress={() => move(place().id, place().name)}
-              class="min-h-(--height-row) flex-row items-center gap-2.5 rounded-(--radius-item) px-2.5 hover:bg-accent">
-              <View class="size-4">{place().id ? <Icon source={icons.folder} muted /> : undefined}</View>
+              class="min-h-(--height-row) flex-row items-center gap-2.5 -mx-3 rounded-(--radius-item) px-3 hover:bg-accent">
               <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{place().name}</Text>
               <If when={place().id === current()}><Icon source={icons.check} /></If>
             </PressTarget>

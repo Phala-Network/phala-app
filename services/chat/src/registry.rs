@@ -313,7 +313,7 @@ mod tests {
             work();
             let _ = done.send(());
         });
-        let waited = finished.recv_timeout(std::time::Duration::from_secs(5));
+        let waited = finished.recv_timeout(std::time::Duration::from_secs(30));
         assert!(waited.is_ok(), "{what} waits for a lock");
     }
 

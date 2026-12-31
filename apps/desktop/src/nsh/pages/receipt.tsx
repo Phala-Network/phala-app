@@ -176,9 +176,9 @@ function Evidence(props: { activity: RequestActivity }): JSX.Element {
       <View class={`gap-1 rounded-xl border p-3 ${result().tone === "success" ? "border-success/30 bg-success/10" : result().tone === "danger" ? "border-destructive/30 bg-destructive/10" : "border-border bg-muted/40"}`}>
         <View class="flex-row items-center gap-2">
           <Icon source={result().icon} color={toneColor(result().tone)} />
-          <Text class={`min-w-0 flex-1 text-sm font-semibold ${TONE_TEXT[result().tone]}`}>{result().title}</Text>
+          <Text class={`min-w-0 flex-1 text-sm font-medium ${TONE_TEXT[result().tone]}`}>{result().title}</Text>
         </View>
-        <Text class="select-text text-xs text-muted-foreground">{result().detail}</Text>
+        <Text class="select-text text-sm text-muted-foreground">{result().detail}</Text>
       </View>
       <View class="gap-3">
         <Detail term={t("common.agent")}>
@@ -235,8 +235,8 @@ function Evidence(props: { activity: RequestActivity }): JSX.Element {
 function Note(props: { title: string; text: string }): JSX.Element {
   return (
     <View class="gap-1.5 border-t border-border pt-3">
-      <Text role="header" class="text-xs font-semibold text-foreground">{props.title}</Text>
-      <Text class="select-text text-xs text-muted-foreground">{props.text}</Text>
+      <Text role="header" class="text-sm font-medium text-foreground">{props.title}</Text>
+      <Text class="select-text text-sm text-muted-foreground">{props.text}</Text>
     </View>
   );
 }
@@ -272,8 +272,8 @@ function SignedReceipt(props: { recordId: string }): JSX.Element {
             <View class="gap-2">
               <View class="flex-row items-start justify-between gap-3">
                 <View class="min-w-0 flex-1 gap-0.5">
-                  <Text role="header" class="text-xs font-semibold text-foreground">{t("receipt.signed")}</Text>
-                  <Text class="text-xs text-muted-foreground">{t("receipt.signedText")}</Text>
+                  <Text role="header" class="text-sm font-medium text-foreground">{t("receipt.signed")}</Text>
+                  <Text class="text-sm text-muted-foreground">{t("receipt.signedText")}</Text>
                 </View>
                 <IconButton size="sm" label={t("receipt.copy")} icon={isCopied(document()) ? icons.check : icons.copy} onPress={() => void copy(document())} />
               </View>

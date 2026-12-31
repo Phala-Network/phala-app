@@ -11,17 +11,22 @@ async function start(platform: "ios" | "android" | "windows"): Promise<App> {
 }
 
 for (const platform of ["ios", "android"] as const) {
-  test(`${platform}: the list is one step back from the chat`, async () => {
+  test(`${platform}: the list is a menu beside the chat`, async () => {
     const app = await start(platform);
     expect(app.shows("id:composer")).toBe(true);
     await app.type("id:composer", "half a thought");
-    await app.back();
+    await app.press("role:button[Open sidebar]");
     await app.waitFor(`text:${TITLE}`);
+    if (platform === "android") {
+      await app.back();
+      expect(app.shows(`text:${TITLE}`)).toBe(false);
+      await app.press("role:button[Open sidebar]");
+    }
     await app.press(`text:${TITLE}`);
     await app.waitFor("id:transcript");
     expect(app.value("id:composer")).toBe("");
-    await app.back();
-    await app.press("role:button[New chat]");
+    await app.press("role:button[Open sidebar]");
+    await app.press("role:dialog >> role:button[New chat]");
     await app.waitFor("id:composer");
     expect(app.value("id:composer")).toBe("half a thought");
   }, 60_000);

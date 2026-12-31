@@ -3,7 +3,8 @@ import { context, type JSX } from "nsh";
 
 export interface AppPage {
   title: () => string;
-  trailing: () => JSX.Element;
+  /** `beside`: the sidebar is in view. */
+  trailing: (beside: () => boolean) => JSX.Element;
   view: () => JSX.Element;
 }
 
@@ -23,7 +24,7 @@ export interface Surround {
   /** Chat shows its sign-in page. Returns how to say that it is gone. */
   signIn: () => () => void;
   /** The chat page is there, and brings the sidebar. Returns how to say that it is gone. */
-  opened: (chat: { settings: () => void; /** Starts a new chat. */ create: () => void }) => () => void;
+  opened: (chat: { settings: () => void }) => () => void;
 }
 
 /** Absent on the web and on phones, where Chat is the whole app. */

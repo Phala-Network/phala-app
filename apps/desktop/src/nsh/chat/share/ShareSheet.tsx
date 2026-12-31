@@ -7,7 +7,7 @@ import { dayOf } from "../dialogs";
 import { activePath } from "../engine/tree";
 import { ChatError, type Conversation, type Message } from "../engine/types";
 import { errorText, t } from "../i18n";
-import { modelName } from "../Messages";
+import { modelName } from "../models";
 import { SettingRow } from "../SettingRow";
 import type { ChatStore } from "../store";
 import { pack, sharedMessages } from "./copy";

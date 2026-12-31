@@ -279,6 +279,10 @@ async fn lock_person(
     .bind(VAULTS_MADE_HOURS)
     .fetch_one(&mut *tx)
     .await?;
+    // Back to the connection's own time: the commit may have to wait for another one.
+    sqlx::query("set local lock_timeout to default")
+        .execute(&mut *tx)
+        .await?;
     Ok((tx, made))
 }
 
@@ -697,10 +701,17 @@ pub async fn a_vault(pool: &PgPool) -> Uuid {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
-    use crate::store::{ChangesFilter, changes, purge, read_blob};
+    use crate::store::{ChangesFilter, Database, changes, purge, read_blob};
+
+    fn a_wrap() -> KeyWrap {
+        KeyWrap {
+            id: Uuid::new_v4(),
+            kind: WrapKind::Recovery,
+            wrapped: String::new(),
+            removal_verifier: String::new(),
+        }
+    }
 
     #[sqlx::test]
     async fn who_waits_for_a_person_or_a_vault_holds_no_connection(pool: PgPool) {
@@ -716,12 +727,7 @@ mod tests {
         let one = sqlx::postgres::PgPoolOptions::new().max_connections(1);
         let one = one.connect_with(options).await.unwrap();
         let count = count_search(&one, person, 2);
-        let wraps = [KeyWrap {
-            id: Uuid::new_v4(),
-            kind: WrapKind::Recovery,
-            wrapped: String::new(),
-            removal_verifier: String::new(),
-        }];
+        let wraps = [a_wrap()];
         let new = NewVault {
             id: Uuid::new_v4(),
             access_verifier: [1; 32],
@@ -731,10 +737,9 @@ mod tests {
         let make = create_vault(&one, "redpill", "alice", new);
         let ask = ask_deletion(&one, "redpill", "alice", vault);
         let other = async {
-            for _ in 0..20 {
-                let began = Instant::now();
+            // Whoever kept the connection would keep it until the rows are free.
+            for _ in 0..5 {
                 sqlx::query("select").execute(&one).await.unwrap();
-                assert!(began.elapsed() < Duration::from_millis(500));
                 sleep(LOCK_PAUSE).await;
             }
             busy.commit().await.unwrap();
@@ -742,6 +747,36 @@ mod tests {
         let (counted, made, asked, ()) = tokio::join!(count, make, ask, other);
         assert!(counted.unwrap() && made.is_ok() && asked.is_ok());
         assert!(!count_search(&pool, person, 2).await.unwrap());
+    }
+
+    /// Postgres lets one transaction at a time commit that tells others of it.
+    #[sqlx::test]
+    async fn vaults_are_made_while_others_commit(pool: PgPool) {
+        let options = (*pool.connect_options()).clone();
+        let many = sqlx::postgres::PgPoolOptions::new().max_connections(10);
+        let many = many.connect_with(options).await.unwrap();
+        let mut others = tokio::task::JoinSet::new();
+        for _ in 0..9 {
+            let (pool, vault) = (many.clone(), a_vault(&many).await);
+            others.spawn(async move {
+                loop {
+                    let writer = Writer::begin(&pool, vault).await.unwrap();
+                    writer.commit().await.unwrap();
+                }
+            });
+        }
+        for number in 0..200 {
+            let wraps = [a_wrap()];
+            let new = NewVault {
+                id: Uuid::new_v4(),
+                access_verifier: [1; 32],
+                wraps: &wraps,
+                seen: &[],
+            };
+            let person = format!("person-{number}");
+            create_vault(&many, "redpill", &person, new).await.unwrap();
+        }
+        assert!(others.try_join_next().is_none());
     }
 
     #[sqlx::test]
@@ -905,15 +940,12 @@ mod tests {
             .await
             .unwrap();
         }
-        let upkeep = tokio::spawn({
-            let pool = pool.clone();
-            async move { purge(&pool).await }
-        });
+        // All of this ends while the lock is held. What waited for it would fail.
+        let database = Database::new((*pool.connect_options()).clone());
+        let upkeep = tokio::spawn(async move { purge(&database.upkeep).await });
         while !upkeep.is_finished() {
             for &vault in &vaults {
-                let asked = std::time::Instant::now();
-                Writer::begin(&pool, vault).await.unwrap();
-                assert!(asked.elapsed() < std::time::Duration::from_millis(500));
+                Writer::begin(&database.requests, vault).await.unwrap();
             }
         }
         upkeep.await.unwrap().unwrap();

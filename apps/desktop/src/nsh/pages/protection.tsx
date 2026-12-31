@@ -22,6 +22,20 @@ export function SessionTime(props: { since: number; prominent?: boolean }) {
   );
 }
 
+/** Without a profile there is nothing to switch yet: the action adds one. */
+const setup = () => state().protection.action.operation === "setUpProfile" && state().protection.action.enabled;
+
+/** The one switch of Protection, wherever it stands. `failing`: it is on, but nothing gets through. */
+export function ProtectionSwitch(props: { small?: boolean; failing?: boolean }) {
+  const action = () => state().protection.action;
+  return (
+    <If when={!setup()}>
+      <Switch label={t("protection.switch")} checked={action().operation === "stop"} small={props.small} failing={props.failing}
+        disabled={!action().enabled || protectionPending()} busy={protectionPending()} onToggle={toggle} />
+    </If>
+  );
+}
+
 export function ProtectionStatus(props: { card?: boolean }) {
   const protection = () => state().protection;
   const active = () => protection().phase === "protected";
@@ -30,7 +44,6 @@ export function ProtectionStatus(props: { card?: boolean }) {
     : protection().phase === "reconnecting" ? icons.refreshCw
     : verifying() || protection().phase === "starting" ? icons.loaderCircle
     : icons.shieldX;
-  const setup = () => protection().action.operation === "setUpProfile" && protection().action.enabled;
   return (
     <View class={props.card ? "flex-row items-center justify-between gap-3" : "max-w-full flex-row items-center gap-2"}>
       <View class={props.card ? "min-w-0 flex-1 gap-3" : "min-w-0 shrink items-end"}>
@@ -39,7 +52,7 @@ export function ProtectionStatus(props: { card?: boolean }) {
           <If when={props.card} else={
             <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
           }>
-            <Text class="text-base font-medium text-foreground">{t("common.status")}</Text>
+            <Text class="text-base font-semibold text-foreground">{t("common.status")}</Text>
           </If>
         </View>
         <If when={props.card}>
@@ -56,8 +69,7 @@ export function ProtectionStatus(props: { card?: boolean }) {
       </If>
       <If when={!setup() && (!props.card || state().backendConnected !== false)}>
         <View class="min-h-8 justify-center" classList={{ "self-start": !!props.card }}>
-          <Switch label={t("protection.switch")} checked={protection().action.operation === "stop"}
-            disabled={!protection().action.enabled || protectionPending()} busy={protectionPending()} onToggle={toggle} />
+          <ProtectionSwitch />
         </View>
       </If>
     </View>

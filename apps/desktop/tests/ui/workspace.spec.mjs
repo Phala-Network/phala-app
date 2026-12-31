@@ -443,8 +443,8 @@ test("the example model mark follows the selected model and generated code", asy
   for (const model of [models[1], models[0]]) {
     await picker.click();
     const option = page.getByRole("option", { name: model.name });
-    await expect(option.locator("img")).toBeVisible();
-    const mark = await option.locator("img").getAttribute("src");
+    await expect(option.locator("img").first()).toBeVisible();
+    const mark = await option.locator("img").first().getAttribute("src");
     await option.click();
     await expect(picker).toHaveText(model.name);
     await expect(picker.locator("img").first()).toHaveAttribute("src", mark);
@@ -587,7 +587,7 @@ test("usage separates agent and model and keeps media, tokens and cost visible o
   await expect(known.getByText("Qwen Coder")).toBeVisible();
   const row = page.getByRole("button", { name: /View receipt/ }).first();
   await expect(row).toHaveAccessibleName(/^Codex, .*deepseek\/mixed/);
-  await expect(row.locator('img[src*="codex-color"]')).toBeVisible();
+  await expect(row.locator('img[src*="codex"]')).toBeVisible();
   await expect(row.locator('img[src*="deepseek-color"]')).toBeVisible();
   const agent = row.getByText("Codex", { exact: true });
   const model = row.getByText(item.model, { exact: true });
@@ -874,7 +874,7 @@ test("a delayed profile switch cannot close the next sheet", async ({ page }) =>
   await button("Local API").click();
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Local API settings");
   activation.resolve();
-  await expect(page.getByText("Using Home", { exact: true })).toBeAttached();
+  await expect(page.getByText("Using Home", { exact: true }).first()).toBeAttached(); // The message, or what screen readers are told.
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Local API settings");
 });
 

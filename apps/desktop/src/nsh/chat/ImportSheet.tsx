@@ -1,5 +1,6 @@
 // Takes over the chats of another app: what the file holds is shown before anything is saved.
 import { batch, type JSX, Picker, platform, signal, Text, View } from "nsh";
+import { formatDay } from "../../shared/lib/intl";
 import { Button, Muted, Section, Sheet, Switch } from "../ui";
 import { notify } from "../ui/Notifications";
 import { type ImportedChats, originOf } from "./engine/import";
@@ -166,7 +167,7 @@ function Preview(props: { found: Found; days?: number; children?: JSX.Element })
             {(chat) => (
               <View class="flex-row items-center gap-3 border-b border-border py-2">
                 <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{chat().title}</Text>
-                <Text class="shrink-0 text-xs text-muted-foreground">{new Date(chat().updatedAt).toLocaleDateString(t("language.tag"), { dateStyle: "medium" })}</Text>
+                <Text class="shrink-0 text-xs text-muted-foreground">{formatDay(chat().updatedAt)}</Text>
               </View>
             )}
           </Each>

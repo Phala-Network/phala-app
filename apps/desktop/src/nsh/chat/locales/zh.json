@@ -132,6 +132,7 @@
   "thinking.label": "思考：%{level}",
   "thinking.default": "默认：%{level}",
   "thinking.cost": "思考越久，回答越慢，也会用掉更多套餐额度。",
+  "thinking.unset": "这次回复使用模型默认的思考程度。你的选择目前不可用，或无法确认。",
   "thinking.auto": "自动",
   "thinking.off": "不思考",
   "thinking.none": "不思考",

@@ -1,6 +1,9 @@
+import { signal } from "nsh";
 import { expect, test } from "nsh/test";
+import { memoryValues } from "./engine/storage";
+import type { AssistantMessage, ChatModel, Conversation } from "./engine/types";
 import { chatModels, reasoningOf } from "./engine/wire";
-import { thinkingLevels } from "./thinking";
+import { createThinking, thinkingLevels } from "./thinking";
 
 const model = (reasoning?: unknown) => chatModels({ data: [{ id: "m", reasoning }] })[0]!;
 const names = (reasoning?: unknown) => thinkingLevels(model(reasoning)).map(({ value, name }) => `${value}=${name.replace("thinking.", "")}`);
@@ -23,4 +26,39 @@ test("without a list there is on and off if thinking is optional, else nothing t
 
 test("a level goes out as the gateway takes it", () => {
   expect(["none", "max", "on", "off"].map(reasoningOf)).toEqual([{ effort: "none" }, { effort: "max" }, { enabled: true }, { enabled: false }]);
+});
+
+const optional = { mandatory: false, supported_efforts: ["high", "low", "none"], default_effort: "high" };
+const chat = (more: Partial<Conversation> = {}): Conversation => ({ id: "c", title: "", createdAt: 0, updatedAt: 0, messages: [], chosen: {}, ...more });
+const answered = chat({ messages: [{ role: "assistant", model: "m" } as AssistantMessage] });
+
+test("a new chat takes the last choice, a chat the model answered in keeps its own or the default", async () => {
+  const device = memoryValues();
+  const options = { models: () => [model(optional)], offered: () => true, ask: async () => {}, device };
+  createThinking(options).note("m", "none");
+  const thinking = createThinking(options);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(thinking.of(chat(), "m")?.chosen).toBe("none");
+  expect([thinking.of(answered, "m")?.chosen, thinking.wanted(answered, "m")]).toEqual([undefined, ""]);
+  expect(thinking.wanted({ ...answered, thinking: { m: "low" } }, "m")).toBe("low");
+});
+
+test("a choice that cannot be checked is asked about again, and one the catalog lacks for a while stays wanted", async () => {
+  const models = signal<readonly ChatModel[]>([model(optional)]);
+  const offered = signal<boolean | undefined>(undefined);
+  let answer: boolean | undefined;
+  let asked = 0;
+  const thinking = createThinking({ models, offered, ask: async () => { asked++; offered.set(answer); }, device: memoryValues() });
+  const off = chat({ thinking: { m: "none" } });
+  expect([thinking.of(off, "m"), thinking.wanted(off, "m")]).toEqual([undefined, "none"]);
+  expect(await thinking.canHave("m", "none")).toBe(false);
+  answer = true;
+  expect(await thinking.canHave("m", "none")).toBe(true);
+  expect(await thinking.canHave("m", "none")).toBe(true);
+  expect([asked, thinking.of(off, "m")?.chosen]).toEqual([2, "none"]);
+
+  models.set([model()]);
+  expect([await thinking.canHave("m", "none"), thinking.wanted(off, "m")]).toEqual([false, "none"]);
+  offered.set(false);
+  expect(thinking.wanted(off, "m")).toBe(undefined);
 });

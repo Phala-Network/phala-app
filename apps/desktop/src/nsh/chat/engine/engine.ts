@@ -680,7 +680,7 @@ export function createChatEngine(options: EngineOptions) {
     };
     // Kept with the chat, so that it goes on in the same way later and on other devices.
     const level = options.thinking?.(model, find(id)!);
-    if (level !== undefined && find(id)!.thinking?.[model] !== level) change(id, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
+    if (level !== undefined && find(id)!.thinking?.[model] === undefined) change(id, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
     if (again) wishes.set(reply.id, again);
     run(id, reply, { again });

@@ -132,6 +132,7 @@
   "thinking.label": "thinking: %{level}",
   "thinking.default": "Default: %{level}",
   "thinking.cost": "Longer thinking is slower and uses more of your plan.",
+  "thinking.unset": "This reply uses the model's default thinking. Your choice is not available now or could not be checked.",
   "thinking.auto": "Automatic",
   "thinking.off": "Off",
   "thinking.none": "No thinking",

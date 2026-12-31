@@ -15,7 +15,7 @@ import type { AssistantMessage, Conversation, Project, UserMessage } from "./eng
 import { t } from "./i18n";
 import { MemorySheet } from "./MemorySheet";
 import { ModelList } from "./ModelPicker";
-import { copyReply } from "./Messages";
+import { copyReply, createEdits } from "./Messages";
 import { MoveSheet, projectAbout, ProjectSheet } from "./Projects";
 import { ProtectionSheet } from "./Protection";
 import { followNotices } from "./reply-notice";
@@ -56,6 +56,7 @@ export function ChatPage(props: {
   const wide = () => !isPhone && windowSize().width >= WIDE;
   const navigation = createChatNavigation();
   const places: Places = new Map();
+  const edits = createEdits();
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
   /** The reply to write again with another model, or with a change the user describes. */
@@ -118,7 +119,7 @@ export function ChatPage(props: {
   }, () => props.active?.() !== false);
 
   const savingCode = signal(false);
-  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: store.unsent.any(), onSaveCode: () => savingCode.set(true) });
+  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || store.unsent.any(), onSaveCode: () => savingCode.set(true) });
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
   if (props.vault) {
@@ -173,11 +174,11 @@ export function ChatPage(props: {
         {() => (
           <If when={written()} else={<Welcome store={store} onProject={(current) => project.set({ project: current })} onAsk={(text) => { store.engine.send({ text }, store.model()); backToMessage(); }} suggestions={props.suggestions ?? []} sample={props.sample} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              sendEdited: (message, text) => { store.engine.edit(message.id, text, store.model()); backToMessage(); },
+              sendEdited: (message, text) => { endEditing(); store.engine.edit(message.id, text, store.model()); backToMessage(); },
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); },
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],

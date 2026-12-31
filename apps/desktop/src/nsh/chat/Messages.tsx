@@ -127,15 +127,18 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
   );
 }
 
-type Edits = ReturnType<typeof createEdits>;
+export type Edits = ReturnType<typeof createEdits>;
 
-/** The messages being edited in their place, by id. List cells are reused, so their texts are kept outside of them. */
+/** The messages being edited in their place, by id, in all chats: they stay while another one is open. */
 export function createEdits() {
-  const texts = signal<Readonly<Record<string, string>>>({});
+  const edits = signal<Readonly<Record<string, { before: string; text: string }>>>({});
   return {
-    text: (id: string) => texts()[id],
-    write: (id: string, text: string) => texts.update((all) => ({ ...all, [id]: text })),
-    end: (id: string) => texts.update(({ [id]: _, ...others }) => others),
+    text: (id: string) => edits()[id]?.text,
+    begin: (id: string, text: string) => edits.update((all) => ({ ...all, [id]: { before: text, text } })),
+    write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
+    end: (id: string) => edits.update(({ [id]: _, ...others }) => others),
+    /** Whether something is written that was not sent. */
+    any: () => Object.values(edits()).some(({ before, text }) => text !== before),
   };
 }
 
@@ -146,7 +149,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   let pencil: ViewRef | undefined;
   const edit = () => {
     if (isPhone) return props.actions.edit(props.message);
-    props.edits.write(props.message.id, text());
+    props.edits.begin(props.message.id, text());
     // Not by `autoFocus`: scrolled back into view, the field would take the focus again.
     requestAnimationFrame(() => { field?.focus(); field?.setSelection(text().length); });
   };

@@ -310,6 +310,30 @@ test("on a computer one's own message is edited in its place, and the draft belo
   await expect(draft).toBeFocused();
 });
 
+test("an edit in its place stays while another chat is open, and sending it ends a wish for a reply", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const chat = (name) => page.getByRole("button", { name, exact: true }).click();
+  await chat("Flat sourdough");
+  await page.getByRole("button", { name: "Edit message" }).first().click();
+  const field = page.getByRole("textbox", { name: "Edit message" });
+  await field.fill("Why is it still flat?");
+  await chat("Questions for the week");
+  await expect(field).toBeHidden();
+  await chat("Flat sourdough");
+  await expect(field).toHaveValue("Why is it still flat?");
+
+  await page.getByRole("button", { name: "Regenerate" }).last().click();
+  await page.getByRole("menuitem", { name: "Say what to change…" }).click();
+  const wish = page.getByText("Say what the new answer should do differently.", { exact: false });
+  await expect(wish).toBeVisible();
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("In one sentence");
+  await field.press("Enter");
+  await expect(page.getByText("Why is it still flat?", { exact: true }).last()).toBeVisible();
+  await expect(wish).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("");
+});
+
 for (const width of [360, 1280]) {
   test(`the models show whole names at ${width} px, a normal one first, and one is found and chosen by the keyboard`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

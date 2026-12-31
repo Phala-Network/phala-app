@@ -1381,8 +1381,10 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   const level = (name) => page.getByRole("radio", { name, exact: true });
   await expect(level("Standard")).toBeChecked();
   await expectAccessible(page, "the levels of thinking", POPUP);
-  // From the search field by the keyboard: in a window this high, the list and what is below it scroll as one.
+  // From the search field by the keyboard: a list that scrolls is a stop of its own.
   await page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" })).focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("listbox", { name: "Models" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("switch", { name: /^Uncensored/ })).toBeFocused();
   await page.keyboard.press("Tab");

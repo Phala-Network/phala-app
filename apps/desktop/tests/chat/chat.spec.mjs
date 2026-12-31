@@ -15,7 +15,8 @@ const outside = (url) => url.hostname === "127.0.0.1";
 const { service: { addresses }, operator, impostors } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 const watch = (context) => {
-  context.on("weberror", (event) => errors.push(event.error().message));
+  // WebKit reports it when a size changes while it is being told. It tells the rest a frame later.
+  context.on("weberror", (event) => { if (event.error().message !== "ResizeObserver loop completed with undelivered notifications.") errors.push(event.error().message); });
   // What the headers of the build forbid.
   context.on("console", (message) => { if (/Content.Security.Policy/i.test(message.text())) errors.push(message.text()); });
 };

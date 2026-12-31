@@ -32,6 +32,8 @@ export function ConversationList(props: {
   elsewhere?: boolean;
   /** Whose app this is, above all. */
   top?: () => JSX.Element;
+  /** The page beside it says that the chats could not be read. */
+  toldFailed?: boolean;
   /** Other places of the app, under New chat and Search. */
   places?: () => JSX.Element;
   onSearch: () => void;
@@ -128,7 +130,7 @@ export function ConversationList(props: {
           <If when={!chosen()}>{starts()}</If>
         </If>
         <If when={history().state === "loading"}><Skeleton /></If>
-        <If when={history().state === "failed"}>
+        <If when={history().state === "failed" && !props.toldFailed}>
           <View class="items-start gap-2 px-3 py-2">
             <Muted text={t("list.failed")} />
             <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.engine.load()} />

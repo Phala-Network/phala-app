@@ -205,10 +205,12 @@ export function ChatPage(props: {
   cleanup(store.aloud.stop);
   announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
+  /** Said on the page of a new chat, and in the list only where that page or its message box is not in view. */
+  const unread = () => store.history().state === "failed" && !written() && !around?.page() && (wide() || !navigation.menu());
   /** Two sheets on top of each other are one too many: the side menu goes first. */
   const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => { navigation.menu.set(false); open(...chosen); };
   const list = (top?: () => JSX.Element) => <>
-    <ConversationList store={store} top={top} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
+    <ConversationList store={store} top={top} toldFailed={unread()} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
       onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
     {around?.foot()}
     <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(() => signOut())}
@@ -249,7 +251,7 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} unread={unread()} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
     </Each>
   );
   /** On a phone the message box of a new chat is where it stays: the first message does not move it. */
@@ -316,7 +318,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().state === "failed" ? t("list.failed") : store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />

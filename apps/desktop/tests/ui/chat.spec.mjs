@@ -790,7 +790,22 @@ test("chats that cannot be read are not said to be none", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Demo" }).click();
   await page.getByText("Chats cannot be read", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "Open sidebar. Your saved chats could not be read." })).toBeVisible();
+  // Once: above the message box, or in the list while that is over it.
+  const told = page.getByText("Your saved chats could not be read.", { exact: true }).filter({ visible: true });
+  const above = async () => (await told.boundingBox()).y < (await page.getByRole("textbox", { name: "Message", exact: true }).boundingBox()).y;
+  await expect(told).toHaveCount(1);
+  expect(await above()).toBe(true);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  await expect(list.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(told).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByRole("button", { name: "New chat", exact: true })).toBeVisible();
+  await expect(told).toHaveCount(1);
+  expect(await above()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("Control+k");
   await expect(page.getByRole("dialog").getByText("Your saved chats could not be read.")).toBeVisible();
   await page.keyboard.press("Escape");

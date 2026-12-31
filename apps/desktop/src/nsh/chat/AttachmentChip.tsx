@@ -2,7 +2,7 @@ import { computed, Text, View, windowSize } from "nsh";
 import { Hint, Icon, IconButton, icons, LIT_QUIET, pressRow, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import { canShow } from "./image-metadata";
 import { Picture } from "./Picture";
 import type { Reading } from "./unsent";
@@ -14,7 +14,7 @@ export function extentOf(file: FilePart): string {
   const { extent, size } = file;
   if (!extent) return formatBytes(size);
   const { unit, read, of } = extent;
-  return incomplete(file) ? t(`extent.${unit}.first`, { read, of }) : unit === "percent" ? formatBytes(size) : t(`extent.${unit}`, { count: of });
+  return incomplete(file) ? t(`extent.${unit}.first`, { read, of }) : unit === "percent" ? formatBytes(size) : countText(`extent.${unit}`, of);
 }
 
 /** Files are wide in the composer of a narrow window, so that the next one is always cut: the row scrolls. */

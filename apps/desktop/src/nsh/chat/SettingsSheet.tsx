@@ -9,7 +9,7 @@ import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
-import { sentences, t } from "./i18n";
+import { countText, sentences, t } from "./i18n";
 import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
@@ -17,6 +17,7 @@ import { CodeSettings } from "./RecoveryCode";
 import { SettingRow } from "./SettingRow";
 import { hasKeyboard, SEND_KEYS } from "./shortcuts";
 import type { ChatStore } from "./store";
+import { Trouble } from "./Trouble";
 import type { VaultStore } from "./vault-store";
 import { VaultSettings } from "./VaultSettings";
 
@@ -97,10 +98,9 @@ export function SettingsState(props: { store: ChatStore }) {
   const state = () => props.store.settingsState();
   return (
     <If when={state() !== "ready"}>
-      <View role="status" class="items-start gap-2">
-        <Muted text={t(state() === "loading" ? "settings.loading" : state() === "failed" ? "settings.failed" : "settings.unreadable")} />
-        <If when={state() === "failed"}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void props.store.engine.load()} /></If>
-      </View>
+      <If when={state() === "failed"} else={<View role="status"><Muted text={t(state() === "loading" ? "settings.loading" : "settings.unreadable")} /></View>}>
+        <Trouble text={t("settings.failed")} onAgain={() => void props.store.engine.load()} />
+      </If>
     </If>
   );
 }
@@ -200,7 +200,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           <SettingRow title={t("memory.use")} description={t("memory.about")}>
             <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} disabled={unknown()} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
           </SettingRow>
-          <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : unknown() ? undefined : t("memory.none")} last>
+          <SettingRow title={t("memory.list")} description={memories() ? countText("memory.count", memories()) : unknown() ? undefined : t("memory.none")} last>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} disabled={unknown()} {...opens("memory")} />
           </SettingRow>
         </Section>
@@ -254,20 +254,20 @@ export function ChatSettings(props: ChatSettingsProps) {
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>
           </If>
-          <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && t("auto.next", next()!))}>
+          <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && countText("auto.next", next()!.count, { date: next()!.date }))}>
             <Select compact disabled={unknown()} label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>
           <If when={store.links.offer()}>
-            <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : linksRead() ? t("share.none") : undefined}>
-              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} disabled={linksRead() && !store.links.known()?.length} {...opens("links")} />
+            <SettingRow title={t("share.links")} description={store.links.active().length ? countText("share.count", store.links.active().length) : linksRead() ? t("share.none") : undefined}>
+              <If when={!linksRead() || store.links.known()?.length}><Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} {...opens("links")} /></If>
             </SettingRow>
           </If>
-          <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : none("archive.none")}>
-            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} {...opens("archive")} />
+          <SettingRow title={t("archive.title")} description={store.archived().length ? countText("archive.count", store.archived().length) : none("archive.none")}>
+            <If when={store.archived().length}><Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} {...opens("archive")} /></If>
           </SettingRow>
-          <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : none("bin.none")}>
-            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} disabled={!store.bin().length} {...opens("bin")} />
+          <SettingRow title={t("bin.title")} description={store.bin().length ? countText("bin.count", store.bin().length) : none("bin.none")}>
+            <If when={store.bin().length}><Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} {...opens("bin")} /></If>
           </SettingRow>
           <If when={store.features().computer}><ComputerSetting store={store} /></If>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>

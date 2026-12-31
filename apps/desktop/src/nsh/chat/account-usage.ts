@@ -18,16 +18,26 @@ export const planOrPlace = ({ funding, plan, workspace }: Payer) => (funding ===
 /** What pays there, before the provider has said more. Empty where that is not known. */
 export const fundingLabel = ({ funding }: PayerPlace) => funding ? t(funding === "subscription" ? "payer.planNameless" : "payer.balance") : "";
 
-/** What pays and what is left of it. What is not known is left out. */
-export function aboutPayer(payer: Payer): string {
+const planOrBalance = (payer: Payer) => payer.funding === "subscription" && payer.plan?.name ? t("payer.plan", { name: payer.plan.name }) : fundingLabel(payer);
+
+/** Tells it from the others: a workspace can have a plan and a balance. */
+export const payerName = (payer: Payer) => [payer.workspace, planOrBalance(payer)].filter(Boolean).join(" · ");
+
+/** What is left of it, or was used. Empty where that is not known. */
+export function payerState(payer: Payer): string {
   const { funding, plan } = payer;
-  const amount = money(payer);
-  if (funding !== "subscription") return funding && amount ? t("payer.balanceOf", { amount }) : fundingLabel(payer);
+  if (funding !== "subscription") return funding && money(payer) || "";
   return [
-    plan?.name ? t("payer.plan", { name: plan.name }) : fundingLabel(payer),
     ...plan?.usedPercent === undefined ? [] : [t("payer.used", { percent: plan.usedPercent })],
     ...plan?.resetsAt ? [t("payer.resets", { day: formatNearDay(plan.resetsAt.getTime()) })] : [],
   ].join(" · ");
+}
+
+/** What pays and what is left of it. What is not known is left out. */
+export function aboutPayer(payer: Payer): string {
+  const amount = money(payer);
+  if (payer.funding !== "subscription") return payer.funding && amount ? t("payer.balanceOf", { amount }) : fundingLabel(payer);
+  return [planOrBalance(payer), payerState(payer)].filter(Boolean).join(" · ");
 }
 
 /** The plan pays, and nothing is left of it. */

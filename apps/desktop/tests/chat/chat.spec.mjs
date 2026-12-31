@@ -860,7 +860,7 @@ test("the model searches the web once it is allowed to, and the reply names its 
   await page.getByText("Search the web").click();
   await page.getByRole("button", { name: "Turn on" }).click();
   await send(page, "tides today");
-  const found = page.getByRole("button", { name: "Searched for “tides today” · Sources: 1" });
+  const found = page.getByRole("button", { name: "Searched for “tides today” · 1 source" });
   await expect(found).toBeVisible();
   await expect(page.getByText(/High at noon/)).toBeVisible();
   // Both calls of the model have a receipt.
@@ -902,7 +902,7 @@ test("imported chats are saved, each once, and open on another device", async ({
   await page.getByRole("button", { name: "Choose file" }).click();
   await (await chooser).setFiles({ name: "conversations.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(chats)) });
   await page.getByRole("button", { name: "Import (12)" }).click();
-  await expect(page.getByRole("status", { name: "Imported chats: 12" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "12 chats imported. They are in your list by date." })).toBeVisible();
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
@@ -1225,7 +1225,7 @@ test("what is deleted without a connection stays away and is deleted later, what
     for (const title of ["Binned", "Gone", "Changed elsewhere"]) await expect(chatRow(each, title)).toHaveCount(0, { timeout: 60_000 });
     await expect(chatRow(each, "Back")).toBeVisible();
   }
-  await expect((await openData(other, user)).getByText("Chats that can be restored: 1")).toBeVisible();
+  await expect((await openData(other, user)).getByText("1 chat can be restored.")).toBeVisible();
   await expect.poll(() => keptOf(page, ids.Gone)).toEqual([]);
   await askToSignOut(page, user);
   await expect(page.getByText(/not reached your account yet/)).toHaveCount(0);
@@ -1951,7 +1951,7 @@ async function addBalance(page, user) {
 /** Two clicks from the account's menu. */
 async function switchToPlan(page, user) {
   await paidBy(page, user, "Default");
-  await expect(page.getByRole("radio", { name: "Default, Balance $12.40" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Default · Balance, $12.40" })).toBeChecked();
   await page.getByRole("radio", { name: /^Studio, / }).click();
   await expect(page.getByRole("radio", { name: /^Studio, / })).toBeChecked();
   await closeSheet(page);
@@ -1992,7 +1992,7 @@ test("RedPill: leaving the provider's page changes nothing, and signing out also
   await expect(reply(page, "Encrypted")).toBeVisible();
 
   await paidBy(page, user, "Studio");
-  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
+  await expect(page.getByRole("radio", { name: /^Studio · Pro plan, 62% used · resets / })).toBeChecked();
   await page.getByRole("button", { name: "Add another…" }).click();
   await expect(page.getByLabel("User", { exact: true })).toBeVisible();
   await page.goto("/");
@@ -2015,7 +2015,7 @@ test("Phala: a way to pay is chosen on its page, and signing out ends every key"
   const user = newUser("team");
   await setUp(page, user, "Phala", { workspace: "studio", funding: "subscription" });
   await paidBy(page, user, "Studio");
-  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
+  await expect(page.getByRole("radio", { name: /^Studio · Pro plan, 62% used · resets / })).toBeChecked();
   await page.getByRole("button", { name: "Add another…" }).click();
   await agree(page, user, { workspace: "workspace", funding: "credits" });
   await expect(encrypted(page)).toBeVisible();
@@ -2397,7 +2397,7 @@ test("a chat that goes takes its links with it, and signing out offers to end th
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Options for A title from the model" }).last().click();
   await page.getByText("Move to the bin", { exact: true }).click();
-  await expect(page.getByText("Shared links that stop working for good: 1.")).toBeVisible();
+  await expect(page.getByText("1 shared link stops working for good.")).toBeVisible();
   await page.getByRole("button", { name: "Move to the bin", exact: true }).click();
   await expect(page.getByRole("status", { name: /is in the bin/ })).toBeVisible();
   await ended(first);

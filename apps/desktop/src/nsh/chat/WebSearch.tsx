@@ -3,7 +3,7 @@ import { Storage, Text, View } from "nsh";
 import { Icon, icons, LIT_QUIET, PressTarget } from "../ui";
 import { choose } from "../ui/alert";
 import type { SearchPart } from "./engine/types";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import { SourceList } from "./SourceList";
 import type { ChatStore } from "./store";
 
@@ -26,7 +26,7 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
     const { query, sources, error } = props.part;
     if (error) return t(`webSearch.${error}`, { query });
     if (!sources) return t(props.active ? "webSearch.running" : "webSearch.unfinished", { query });
-    return t("webSearch.done", { query, count: sources.length });
+    return countText("webSearch.done", sources.length, { query });
   };
   const sent = () => props.part.error !== "limit" && props.part.error !== "empty";
   return (

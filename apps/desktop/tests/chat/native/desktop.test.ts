@@ -21,14 +21,14 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   // Another way to pay, and back to the first without the browser.
   await app.press("label:/^Account: /");
   await app.press("text:Paid by");
-  await app.waitFor("label:Test, Balance $12.40", long);
+  await app.waitFor("label:Test · Balance, $12.40", long);
   await app.press("role:button[Add another…]");
   // The list closes with it, and the menu's foot tells what pays.
   await app.waitFor("text:· Studio", long);
   await app.press("label:/^Account: /");
   await app.press("text:Paid by");
-  await app.waitFor("label:Studio, Balance $12.40", long);
-  await app.press("label:Test, Balance $12.40");
+  await app.waitFor("label:Studio · Balance, $12.40", long);
+  await app.press("label:Test · Balance, $12.40");
   await app.press("label:Close");
   await app.type("id:composer", "Paid by the first");
   await app.press("role:button[Send]");

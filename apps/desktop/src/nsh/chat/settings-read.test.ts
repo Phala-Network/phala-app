@@ -90,7 +90,7 @@ test("an import leaves settings of a newer version alone, and does not say that 
   await app.waitFor("text:/saved by another version of this app/");
   expect(["Custom instructions", "Memory"].map((name) => app.enabled(`role:switch[${name}]`))).toEqual([false, false]);
   await app.press("label:Import (1)");
-  await app.waitFor("text:/Imported chats: 1/");
+  await app.waitFor("text:/1 chat imported/");
   expect(app.texts().filter((text) => text.includes("settings from the file"))).toEqual([]);
   expect(Object.values(app.storage()).filter((value) => value.includes("From the file.") || value.includes("Lives in Lisbon."))).toEqual([]);
 }, 60_000);

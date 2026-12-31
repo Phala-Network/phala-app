@@ -13,15 +13,16 @@ const translations: Record<"en" | "zh", Record<TextKey, string>> = { en, zh };
 addTranslations(translations);
 
 type Values = Readonly<Record<string, string | number>>;
+const written = (values: Values) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, typeof value === "number" ? formatCount(value) : value]));
 
 /** The text in the language the app shows, with its numbers as that language writes them. Call it where the text is shown, so that it follows a change. */
 export const t = (key: TextKey, values?: Values): string =>
-  translate(key, values && Object.fromEntries(Object.entries(values).map(([name, value]) => [name, typeof value === "number" ? formatCount(value) : value])));
+  translate(key, values && written(values));
 
 type CountKey = TextKey extends infer Key ? Key extends `${infer Name}.other` ? Name : never : never;
 
 /** A text whose words change with the count in it: "1 chat", "2,048 chats". */
-export const countText = (key: CountKey, count: number): string => countedText(translate, key, count);
+export const countText = (key: CountKey, count: number, values?: Values): string => countedText(translate, key, count, values && written(values));
 
 /** Whole sentences after one another, without those there are none of. Chinese has no space between them. */
 export const sentences = (...texts: readonly (string | false | undefined)[]): string =>

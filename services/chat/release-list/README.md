@@ -102,14 +102,14 @@ If the hash differs, something else changed too: compare the two files with `jq 
 - it accepts a machine only if KMS, app id and compose hash are together those of one release on that list. A compose hash alone does not say who else can get the machine's keys;
 - a value that the operator sets stands only in `environment`, as `${…}`. In the text of a config, in a command or in an image name it could change what they do;
 - every image has a digest, and `gh attestation verify oci://<image> --repo <its repository>` shows that the expected workflow built it. For an image without such a record the holder builds it or does not sign;
-- the commit that the launcher builds is on `main` of the gateway's repository, and the holder has read what changed since the listed release;
+- the launcher builds the commit that the entry names as `app.repo_commit`. No digest covers that program, so the commit takes its place: it is on `main` of the gateway's repository, and the holder has read what changed since the listed release;
 - no service got new rights: `privileged`, `cap_add`, devices, volumes of the host, or ports;
 - `allowed_envs` names only secrets, and nothing that decides where text goes or what is logged. Their values are **not** measured: the operator can set them to anything;
-- `pre_launch_script` and `init_script` are empty or the same as before, nothing gives a shell, and `local_key_provider_enabled` is false.
+- there is no `pre_launch_script` and no `init_script`, nothing gives a shell, and `local_key_provider_enabled` is false. Phala Cloud adds scripts of its own unless it is asked not to (`phala deploy --no-pre-launch-script`; `init_scripts: []` in a request to its API).
 
-`check-compose.sh targets/gateway-<name>.json composes/gateway-<name>.json` tests the hash, the first rule and the third. The others need a reader.
+`check-compose.sh targets/gateway-<name>.json composes/gateway-<name>.json` tests the hash, the first rule, the third, that every image has a digest and none is built by Compose, that there is no script, and that the entry names the commit, which it prints. It also knows every setting, every key of a container and every name in `allowed_envs` that our releases use, and refuses any other by its name. A release that needs a new one adds it to the script first, in a pull request of its own. The values, and the other rules, need a reader.
 
-The first two rules are for the gateway alone, and the script knows an entry of the chat service by its name. For that one, what its compose must hold to is in SPEC §6.
+The first two rules are for the gateway alone, and the script knows an entry of the chat service by its name. For that one, what its compose must hold to is in SPEC §6. Its Docker compose is written as JSON, which Compose reads too, so that the script judges exactly what is measured, before anything is included or filled in. It has one container, whose only volume is the socket of the guest agent.
 
 **An update of the chat service must not inherit anything from an earlier one.** The disk of a machine outlives an update, and the hash covers only what the compose says now. So a holder signs a release of this service only if its `app_compose.json` has `requirements.ephemeral_data_disk` set to `true` and `manifest_version` `"3"`, without which an older dstack would ignore the first. The same script refuses a `chat-<name>.json` that lacks either.
 

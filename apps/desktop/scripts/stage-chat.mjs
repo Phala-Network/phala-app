@@ -4,8 +4,8 @@
 //
 // Alone it is the demo. With --service <file>, the settings of a service, it is the
 // real app: without the demo's folder, so nothing of it can be in the build, and
-// with what chat-web/build.mjs made. `instances` in the settings, such as ["*.example.com"],
-// names the hosts of the service's instances besides `address`: the page reaches no others.
+// with what chat-web/build.mjs made. `addresses` in the settings are those of the service's
+// instances, asked in this order for one that answers: the page reaches no others.
 // It also writes `_headers`, what the web server must send with the build (web-headers.mjs).
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -59,19 +59,14 @@ const chat = path.join(app, "src/nsh/chat");
 if (service) {
   const settings = JSON.parse(await readFile(service, "utf8"));
   // The page may reach nothing else: the service, the list of releases, the sign-ins, and the certificates that the verifier checks the hardware with.
-  const { instances = [], ...real } = settings;
-  const address = instances.find((host) => !/^(\*\.)?[a-z0-9.-]+$/i.test(host));
-  if (address !== undefined) throw new Error(`\`instances\` names hosts, without https:// or a port: ${address}`);
-  const { releases } = real;
-  const reached = [real.address, ...(releases.url ? [releases.url] : []), ...Object.values(real.signIn).flatMap(({ token, account, key, balance, revoke }) => [token, account, key, balance, revoke].filter(Boolean))];
+  const { addresses, releases, signIn } = settings;
+  if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service.");
+  const reached = [...addresses, ...(releases.url ? [releases.url] : []), ...Object.values(signIn).flatMap(({ token, account, key, balance, revoke }) => [token, account, key, balance, revoke].filter(Boolean))];
   const manifest = path.join(app, "nsh.json");
   const declared = JSON.parse(await readFile(manifest, "utf8"));
   declared.capabilities.network = {
-    http: [
-      ...[...new Set([...reached.map((address) => new URL(address).origin), "https://pccs.phala.network"])]
-        .map((origin) => new URL(origin)).map(({ protocol, hostname }) => ({ host: hostname, schemes: [protocol.slice(0, -1)] })),
-      ...instances.map((host) => ({ host, schemes: ["https"] })),
-    ],
+    http: [...new Set([...reached.map((address) => new URL(address).origin), "https://pccs.phala.network"])]
+      .map((origin) => new URL(origin)).map(({ protocol, hostname }) => ({ host: hostname, schemes: [protocol.slice(0, -1)] })),
   };
   await writeFile(manifest, JSON.stringify(declared));
   await writeFile(path.join(app, "_headers"), webHeaders({
@@ -86,6 +81,6 @@ if (service) {
   // Its tests use the demo's samples.
   await rm(path.join(chat, "demo"), { recursive: true });
   for (const file of await readdir(chat, { recursive: true })) if (/\.test\.tsx?$/.test(file)) await rm(path.join(chat, file));
-  await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nvoid startWeb(${JSON.stringify(real)});\n`);
+  await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nvoid startWeb(${JSON.stringify({ addresses, releases, signIn })});\n`);
 } else await writeFile(path.join(app, "App.tsx"), 'import "./src/nsh/chat/demo/App";\n');
 console.log(app);

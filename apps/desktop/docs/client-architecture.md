@@ -140,6 +140,11 @@ once per backend version.
   never ended, no key ends while one is made, and the chat is an installation of its
   own beside the profiles. A cancelled sign-in changes nothing, and a key that still
   comes for it ends. Browser tabs tell each other of every change (`BroadcastChannel`).
+- The settings of the chat service name all its instances in `addresses`. The first that
+  answers says which instances there are; the app then uses any that answers, and passes
+  over one that did not for a minute (`service/service.ts`). Whichever it is proves itself
+  before anything is sent to it. The web app can reach no others, so publish it with a new
+  instance's address before that instance is used.
 - `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers`
   beside their app: what its server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - What a reply made (a page, a drawing, a Mermaid diagram or a document) opens beside

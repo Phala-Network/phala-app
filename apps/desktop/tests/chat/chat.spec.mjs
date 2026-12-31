@@ -1,14 +1,16 @@
 // The web app as it is, against the chat service as it is. Every browser context is
 // a device of its own.
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
 const outside = (url) => url.hostname === "127.0.0.1";
-const { service: { address }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
+const { service: { addresses }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 const watch = (context) => {
   context.on("weberror", (event) => errors.push(event.error().message));
@@ -38,6 +40,17 @@ async function standIn(page, address, answer) {
   let on = true;
   await page.route(address, (route) => on ? answer(route) : route.continue());
   return () => { on = false; };
+}
+
+/** For what needs an instance that takes new replies, or closes one to all tests: one at a time, in every browser. */
+async function alone(task) {
+  const lock = path.join(tmpdir(), "chat-instances");
+  while (!await mkdir(lock).then(() => true, () => false)) await new Promise((resolve) => setTimeout(resolve, 100));
+  try {
+    await task();
+  } finally {
+    await rmdir(lock);
+  }
 }
 
 /** Another device of the same user, with nothing on it yet. */
@@ -77,9 +90,191 @@ test("a chat is there again after a reload, and on a second device with the reco
   await second.close();
 });
 
+const said = (page, text) => expect(page.getByText(`You said: ${text}`)).toBeVisible();
+const NOT_HERE = "This chat is not in this account.";
+
+async function startChat(page, text) {
+  await send(page, text);
+  await said(page, text);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await expect.poll(() => page.url()).toMatch(/^http:\/\/localhost:8123\/#[0-9a-f-]{36}$/);
+  return page.url();
+}
+
+/** The chats all have the title that the stand-in gives. The newest is on top. */
+async function row(page, name, place) {
+  const rows = page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name });
+  await expect(rows).toHaveCount(2);
+  const tops = await rows.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  return rows.nth(tops.indexOf([...tops].sort((a, b) => a - b)[place]));
+}
+
+test("back and forward go between the chats, and the address names a chat by its id alone", async ({ page }) => {
+  await setUp(page, newUser());
+  const steps = await page.evaluate(() => history.length);
+  const first = await startChat(page, "First");
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page).toHaveURL("/");
+  const second = await startChat(page, "Second");
+  await expect(page.getByRole("heading", { name: "A title from the model" })).toBeVisible();
+  expect(await page.title()).toBe("Phala");
+
+  await page.goBack();
+  await said(page, "First");
+  await expect(page).toHaveURL(first);
+  await page.goForward();
+  await said(page, "Second");
+  await expect(page).toHaveURL(second);
+
+  // Undo takes back the step too.
+  const open = page.getByRole("region").getByRole("button", { name: /^Options for/ });
+  await open.click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await expect(page).toHaveURL("/");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page).toHaveURL(second);
+  await page.goBack();
+  await said(page, "First");
+  await page.goForward();
+  await said(page, "Second");
+
+  // A sheet goes first.
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+  await expect(page).toHaveURL(second);
+
+  await page.reload();
+  await said(page, "Second");
+  await expect(page).toHaveURL(second);
+  // To a step from before the reload.
+  await page.goBack();
+  await said(page, "First");
+
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: "Start a temporary chat" }).click();
+  await send(page, "Not kept");
+  await said(page, "Not kept");
+  await expect(page).toHaveURL("/");
+  await page.goBack();
+  await said(page, "First");
+  await page.goForward();
+  await expect(composer(page)).toBeVisible();
+  await expect(page.getByText("You said:")).toHaveCount(0);
+});
+
+test("back to a chat that is gone gives a new one, and forward still goes on", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "First");
+  await page.getByRole("button", { name: "New chat" }).click();
+  const second = await startChat(page, "Second");
+  const rows = page.getByRole("navigation").getByRole("button", { name: /^Options for/ });
+  await expect(rows).toHaveCount(2);
+  const tops = await rows.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  await rows.nth(tops.indexOf(Math.max(...tops))).click();
+  await page.getByRole("menuitem", { name: "Move to the bin" }).click();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Open", exact: true }).last().click();
+  await page.getByRole("button", { name: /^Delete .* for good$/ }).click();
+  await page.getByRole("button", { name: "Delete now" }).click();
+  await expect(page.getByRole("button", { name: /^Delete .* for good$/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Settings" }).last()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(second);
+
+  await page.goBack();
+  await expect(page.getByText(NOT_HERE).last()).toBeVisible();
+  await expect(page).toHaveURL("/");
+  await page.goForward();
+  await said(page, "Second");
+  await expect(page).toHaveURL(second);
+});
+
+test("on a phone a chat chosen or put away in the side menu changes the address too", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setUp(page, newUser());
+  const first = await startChat(page, "First");
+  await page.getByRole("button", { name: "New chat" }).click();
+  const second = await startChat(page, "Second");
+  const openMenu = () => page.getByRole("button", { name: /^Open sidebar/ }).click();
+
+  await openMenu();
+  await (await row(page, /^A title from the model/, 1)).click();
+  await said(page, "First");
+  await expect(page).toHaveURL(first);
+  await page.goBack();
+  await said(page, "Second");
+  await expect(page).toHaveURL(second);
+
+  await openMenu();
+  await (await row(page, /^Options for/, 0)).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "Chats" })).toHaveCount(0);
+  await expect(page).toHaveURL("/");
+  await expect(page.getByText("You said:")).toHaveCount(0);
+  await expect(page.getByText(NOT_HERE)).toHaveCount(0);
+});
+
+test("an address opens its chat after signing in, and in another account none", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const address = await startChat(page, "First");
+  const signInAt = async (other, who) => {
+    await other.goto(address);
+    await other.getByRole("button", { name: "Continue with RedPill" }).click();
+    await agree(other, who);
+  };
+
+  const device = await newDevice(browser);
+  await signInAt(device, user);
+  await unlock(device, code);
+  await said(device, "First");
+  await expect(device).toHaveURL(address);
+  // The answer of the sign-in and a chat in one address, which alone names it now.
+  await device.getByRole("button", { name: "New chat" }).click();
+  await expect(device).toHaveURL("/");
+  await device.getByRole("button", { name: `Account: ${user}` }).click();
+  await device.getByText("Switch account").click();
+  await device.getByRole("button", { name: "Continue with RedPill" }).click();
+  await device.getByLabel("User", { exact: true }).fill(user);
+  await device.locator("form").evaluate((form, chat) => { form.action += `#${chat}`; }, new URL(address).hash.slice(1));
+  const back = device.waitForRequest((request) => request.isNavigationRequest() && request.url().startsWith("http://localhost:8123/?"));
+  await device.getByRole("button", { name: "Agree" }).click();
+  expect(new URL((await back).url()).searchParams.has("code")).toBe(true);
+  await said(device, "First");
+  await expect(device).toHaveURL(address);
+  // Another account did not ask for the chat that was open.
+  await device.getByRole("button", { name: `Account: ${user}` }).click();
+  await device.getByText("Switch account").click();
+  await device.getByRole("button", { name: "Continue with RedPill" }).click();
+  await agree(device, newUser());
+  await firstChats(device);
+  await expect(device).toHaveURL("/");
+  // It would come once the chats are read.
+  await device.waitForTimeout(1_500);
+  await expect(device.getByText(NOT_HERE)).toHaveCount(0);
+  await device.context().close();
+
+  const stranger = await newDevice(browser);
+  await signInAt(stranger, newUser());
+  await firstChats(stranger);
+  await expect(stranger.getByText(NOT_HERE).last()).toBeVisible();
+  await expect(stranger).toHaveURL("/");
+  await stranger.context().close();
+});
+
 test("the network sees neither the message nor the sign-in key", async ({ page }) => {
   const seen = [];
-  page.on("request", (request) => { if (request.url().startsWith(address.replace(/:\d+$/, ""))) seen.push(request); });
+  page.on("request", (request) => { if (request.url().startsWith(addresses[0].replace(/:\d+$/, ""))) seen.push(request); });
   const user = newUser();
   await setUp(page, user);
   await send(page, "A very private sentence");
@@ -142,15 +337,42 @@ test("a new question goes to the other instance while one is drained for an upda
   await send(page, "Hello");
   await expect(reply(page, "Encrypted")).toBeVisible();
   const { origin } = new URL((await sealed).url());
-  expect((await request.put(operator, { data: origin })).ok()).toBe(true);
-  try {
-    await expect.poll(async () => (await (await request.get(`${origin}/v1/instances`)).json()).instances.find(({ url }) => url === origin).accepting, { timeout: 20_000 }).toBe(false);
-    await send(page, "Again");
-    await expect(reply(page, "Encrypted")).toHaveCount(2);
-  } finally {
-    await request.delete(operator, { data: origin });
-  }
+  const accepts = (value) => expect.poll(async () => (await (await request.get(`${origin}/v1/instances`)).json()).instances.find(({ url }) => url === origin).accepting, { timeout: 20_000 }).toBe(value);
+  await alone(async () => {
+    expect((await request.put(operator, { data: origin })).ok()).toBe(true);
+    try {
+      await accepts(false);
+      await send(page, "Again");
+      await expect(reply(page, "Encrypted")).toHaveCount(2);
+    } finally {
+      await request.delete(operator, { data: origin });
+      await accepts(true);
+    }
+  });
 });
+
+for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
+  test(`a fresh page opens and works while the connection to instance ${which} ${how}`, async ({ page, browser }) => {
+    const user = newUser();
+    const code = await setUp(page, user);
+    await send(page, "Before");
+    await expect(reply(page, "Encrypted")).toBeVisible();
+    // What a restart looks like from outside.
+    const other = await newDevice(browser);
+    await other.route(`${addresses[which]}/**`, (route) => which ? route.abort("connectionrefused") : undefined);
+    await signIn(other, user);
+    await unlock(other, code);
+    await expect(encrypted(other)).toBeVisible();
+    await other.getByRole("button", { name: "A title from the model" }).first().click();
+    await alone(async () => {
+      await send(other, "Meanwhile");
+      await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    });
+    await other.reload();
+    await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    await expect(encrypted(other)).toBeVisible();
+  });
+}
 
 test("a request whose connection hangs goes out once more", async ({ page }) => {
   await setUp(page, newUser());
@@ -724,6 +946,7 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   for (const each of [page, tab]) {
     await expect(each.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
     await expect(each.getByText("You said: Before")).toHaveCount(0);
+    await expect(each).toHaveURL("/");
   }
   expect(await accounts()).toEqual([]);
   await tab.close();

@@ -6,6 +6,7 @@ import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
 import { IconButton, icons, isMobileApp } from "../ui";
+import { HistoryStep } from "../ui/HistoryStep";
 import { Notifications } from "../ui/Notifications";
 import { windowMaterial } from "../ui/platform";
 import { UnreadDot } from "./ConversationList";
@@ -115,6 +116,7 @@ export function ChatLayout(props: {
         <Sheet open={menu()} side="left" accessibilityLabel={t("list.chats")} onOpenChange={({ open }) => menu.set(open)}
           popupClass="w-80 max-w-[85%] bg-background" backdropClass="bg-neutral-950/40">
           <View class="min-h-0 flex-1" style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}>
+            <HistoryStep />
             <Notifications inSheet />
             <SidebarTop />
             {props.list()}

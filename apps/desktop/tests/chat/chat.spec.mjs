@@ -494,8 +494,8 @@ test("code has its colors as soon as it is whole, and the first in TypeScript af
   await expect(stop).toBeVisible();
 });
 
-for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {
-  test(`${key} leaves a reply that is followed${focused ? "" : ", after a click into the text"}`, async ({ browser }) => {
+for (const [key, before] of [["PageUp", "the focus on the text"], ["Home", "the focus on the text"], ["Shift+Space", "the focus on the text"], ["PageUp", "a click into the text"], ["PageUp", "nothing but the button that follows it"]]) {
+  test(`${key} leaves a reply that is followed, after ${before}`, async ({ browser }) => {
     const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });
     watch(context);
     const page = await context.newPage();
@@ -508,8 +508,8 @@ for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", 
     await latest.click();
     // Far enough down that a page back is away from the end.
     await expect.poll(() => transcript.evaluate((list) => list.scrollTop)).toBeGreaterThan(500);
-    if (focused) await transcript.focus();
-    else await page.mouse.click(700, 200);
+    if (before === "the focus on the text") await transcript.focus();
+    if (before === "a click into the text") await page.mouse.click(700, 200);
     await page.keyboard.press(key);
     await expect(latest).toBeVisible();
     await page.waitForTimeout(500);

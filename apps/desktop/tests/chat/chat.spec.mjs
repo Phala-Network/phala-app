@@ -888,6 +888,27 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
   await expect(page.getByText(/\bn60\b/)).toHaveCount(1);
 });
 
+test("a stop without a connection is said to wait for it, also after a reload, and what is written after it goes once the reply has stopped", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Slow");
+  await send(page, "Count");
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  const connect = await cutOff(page);
+  await page.getByRole("button", { name: "Stop the reply" }).click();
+  const waits = page.getByText("This reply stops once the connection is back. It may go on until then.");
+  const stopped = page.getByTestId("transcript").getByText("You stopped this reply.");
+  await expect(waits).toBeVisible();
+  await page.reload();
+  await expect(waits).toBeVisible();
+  await expect(stopped).toHaveCount(0);
+  await send(page, "Afterwards");
+  await expect(page.getByRole("group", { name: "Queued messages" }).getByText("Afterwards")).toBeVisible();
+  connect();
+  await expect(stopped).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "You: Afterwards" })).toBeVisible();
+  await expect(waits).toHaveCount(0);
+});
+
 test("a receipt with a wrong signature is told, and so are a missing one and missing credit", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Forged receipt");

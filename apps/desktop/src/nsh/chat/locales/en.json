@@ -628,6 +628,7 @@
   "message.filtered": "The model's filter ended this reply.",
   "message.stopped": "You stopped this reply.",
   "message.stopping": "Stopping this reply.",
+  "message.stopsLater": "This reply stops once the connection is back. It may go on until then.",
   "message.reconnecting": "Reconnecting. The reply continues in the meantime.",
   "message.thinking": "Thinking…",
   "message.thought": "Thought for %{seconds} s",

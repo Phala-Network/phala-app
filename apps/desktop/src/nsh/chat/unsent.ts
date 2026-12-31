@@ -171,7 +171,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const due = signal<ReadonlyMap<string, string>>(new Map());
   /** The messages that are being noted as on their way. */
   const leaving = signal<ReadonlySet<string>>(new Set());
-  /** Chats whose reply is stopped to make way for the next message. */
+  /** Chats whose reply is stopped to make way for the next message, or whose next message was written after Stop. */
   const hurried = new Set<string>();
   /** The queued message being changed. It is not sent meanwhile. */
   const editing = signal<string | undefined>(undefined);
@@ -434,6 +434,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const to = place(chat);
       const { text, attachments } = drafts()[to] ?? NO_DRAFT;
       if (!text.trim() && !attachments.length) return false;
+      // Written after Stop, it does not wait for the user again.
+      if (!queues()[to]?.length) lastReply(to)?.run.state === "cancelling" ? hurried.add(to) : hurried.delete(to);
       changeQueue(to, (all) => [...all, { id: crypto.randomUUID(), text, attachments, model }]);
       changeDraft(to, () => NO_DRAFT);
       return true;

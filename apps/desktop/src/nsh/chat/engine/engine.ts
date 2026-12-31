@@ -229,7 +229,12 @@ export function createChatEngine(options: EngineOptions) {
   /** Follows the runs that a chat's messages still wait for, and checks the replies that are whole. */
   const goOnWith = (id: string) => {
     const { messages = [], compactions = [] } = find(id) ?? {};
-    for (const message of [...messages, ...compactions]) if (message.role === "assistant" && message.run.state === "open") void follow(id, message.id);
+    for (const message of [...messages, ...compactions]) {
+      if (message.role !== "assistant") continue;
+      if (message.run.state === "open") void follow(id, message.id);
+      // Tried again now, as only now it is known which reply waits for it.
+      else if (message.run.state === "cancelling") cancelling.get(message.run.id)?.();
+    }
     prove(id);
   };
 

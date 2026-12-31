@@ -628,6 +628,7 @@
   "message.filtered": "模型的过滤机制中止了这条回复。",
   "message.stopped": "你停止了这条回复。",
   "message.stopping": "正在停止这条回复。",
+  "message.stopsLater": "恢复连接后会停止这条回复，在此之前它可能仍在继续生成。",
   "message.reconnecting": "正在重新连接，回复仍在继续生成。",
   "message.thinking": "思考中…",
   "message.thought": "思考了 %{seconds} 秒",

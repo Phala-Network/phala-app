@@ -336,6 +336,7 @@ export function createRuns(options: RunsOptions) {
           const place = placeOf(runId);
           const stored = place && await answered(recall(place.id, place.replyId));
           cancelling.delete(runId);
+          if (place) setReconnecting(place.replyId, false);
           await noted;
           void options.device.removeItem(stopKey + runId).catch(() => {});
           if (place && replyOf(place.id, place.replyId)?.run.id === runId) {
@@ -346,6 +347,8 @@ export function createRuns(options: RunsOptions) {
           // Asked again below.
         }
       }
+      const unstopped = placeOf(runId);
+      if (unstopped) setReconnecting(unstopped.replyId, true);
       await new Promise<void>((resolve) => {
         const timer = open() ? setTimeout(resolve, retryDelay(attempts++)) : undefined;
         wake = () => { clearTimeout(timer); resolve(); };

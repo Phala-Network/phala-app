@@ -67,6 +67,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     if (first && message.role === "user") onStored?.(message.id);
   };
   let settings: ChatSettings = { instructions: "" };
+  /** Memories added here that no write has taken along yet. */
+  const unstored = new Set<string>();
   const known = ({ chat, id, revision }: ChatRecord) => revisions.set(place(chat, id), revision);
 
   // One write after another, so an older state never lands on a newer one.
@@ -426,12 +428,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** `before` is the list of memories that `change` was made to. `stored` gets what the service has then. */
     saveSettings(change: Partial<ChatSettings>, before: readonly Memory[] = [], stored?: (settings: ChatSettings) => void) {
-      const has = (list: readonly Memory[] = [], id: string) => list.some((memory) => memory.id === id);
-      // One that is in the change and was never stored is not gone: it is still to be saved.
-      const { memories } = settings;
-      const base = before.filter(({ id }) => has(memories, id) || !has(change.memories, id));
+      const ids = new Set(change.memories?.map(({ id }) => id));
+      // One that was never stored is not gone: it is still to be saved.
+      const base = before.filter(({ id }) => !(unstored.has(id) && ids.has(id)));
+      for (const id of ids) if (!before.some((memory) => memory.id === id)) unstored.add(id);
       enqueue(account, async () => {
         const now = await putSettings(change, base);
+        for (const id of ids) unstored.delete(id);
         stored?.(now);
       });
     },

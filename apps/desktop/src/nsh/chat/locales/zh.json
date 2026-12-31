@@ -658,6 +658,8 @@
   "demo.state.loading": "聊天读取中",
   "demo.state.empty": "还没有聊天",
   "demo.state.long": "2,000 个聊天",
+  "demo.state.unread": "聊天无法读取",
+  "demo.state.unsaved": "什么都无法保存",
   "protect.title": "你的聊天如何受到保护",
   "protect.at": "本设备于 %{time} 完成检查",
   "protect.blocked": "发送已被阻止",

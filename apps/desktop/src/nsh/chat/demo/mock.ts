@@ -15,7 +15,7 @@ import { type Sample, samples } from "./samples";
 export type DemoState =
   | "normal" | "checking" | "checkFailed" | "unreachable" | "offline"
   | "outOfCredit" | "summarised" | "tooLong" | "modelGone" | "unverified" | "cutOff" | "lost"
-  | "loading" | "empty" | "long";
+  | "loading" | "empty" | "long" | "unread" | "unsaved";
 
 const GLM = "z-ai/glm-5.3";
 const KIMI = "moonshotai/kimi-k3.1-pro";
@@ -73,6 +73,12 @@ const DAY = 24 * HOUR;
 const CHATS = "demo.chats6.";
 const SEEDED = "demo.seeded.";
 
+/** What a sample does that is to fail. */
+export async function failing(): Promise<never> {
+  await wait(400, new AbortController().signal);
+  throw new Error("This sample fails.");
+}
+
 /**
  * One account's chats, kept in the browser as they are: this is a demo, and its
  * page says so. An account starts with sample chats or none. The three demo
@@ -81,6 +87,7 @@ const SEEDED = "demo.seeded.";
 export function sampleStorage(account: Account, state: DemoState, values: KeyValues, now: number): ChatStorage {
   if (state === "loading") return { ...memoryStorage(), heads: () => new Promise(() => {}) };
   if (state === "empty") return memoryStorage();
+  if (state === "unread") return { ...memoryStorage(), heads: failing };
   if (state === "long") return seeded(memoryValues(), "", now, () => [longChat(now - 60 * 1000), ...sampleChats(now), ...manyChats(now - 30 * DAY)]);
   return seeded(values, `${CHATS}${account.id}.`, now, () => account.provider === "redpill" ? sampleChats(now) : []);
 }
@@ -186,11 +193,12 @@ function versions(id: string, at: number): Conversation {
 }
 
 /** Links in memory, which lead nowhere. */
-export function sampleShares(): Shares {
+export function sampleShares(state: () => DemoState): Shares {
   let links: SharedLink[] = [];
   return {
-    list: async () => links,
+    list: async () => state() === "unread" ? failing() : links,
     async create(chat, _copy, expiresAt) {
+      if (state() === "unsaved") return failing();
       const secret = newSecret();
       links = [{ id: await shareId(secret), chat, secret, createdAt: Date.now(), expiresAt, removed: false }, ...links];
       return secret;

@@ -22,6 +22,7 @@ use crate::tools::{Tools, Wish};
 use crate::workspace::Workspace;
 use crate::{App, now_ms};
 
+const RUN_TIME: Duration = Duration::from_secs(30 * 60);
 const TITLE_TIME: Duration = Duration::from_secs(60);
 const SAVE_TRIES: u32 = 6;
 
@@ -145,7 +146,7 @@ pub enum Outcome {
 impl Job {
     /// `held` is what the run holds once its request is sent.
     pub async fn run(mut self, held: usize) {
-        let deadline = Instant::now() + self.app.timing.run_limit;
+        let deadline = Instant::now() + RUN_TIME;
         let mut workspace = self.workspace.take();
         let outcome = self.generate(&mut workspace, deadline, held).await;
         let (state, error) = match outcome {

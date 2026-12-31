@@ -2,7 +2,7 @@
 //! their chats as ciphertext. `SPEC.md` has the design, `openapi.yaml` the API.
 //!
 //! An instance starts only on hardware that can prove itself, and sends nothing
-//! to a gateway that did not. `examples/local.rs` runs it against stand-ins.
+//! to a gateway that did not.
 
 #[cfg(all(feature = "stand-ins", not(debug_assertions)))]
 compile_error!("`stand-ins` skips a check of the hardware: it is for tests only");
@@ -108,7 +108,6 @@ pub struct Timing {
     pub save_every: Duration,
     /// How long a run waits for a blank computer.
     pub computer_within: Duration,
-    pub run_limit: Duration,
     /// How long a run's events stay after its end.
     pub log_kept: Duration,
     /// How long an instance that is asked to end lets its runs go on.
@@ -122,7 +121,6 @@ impl Default for Timing {
             renew_every: Duration::from_secs(8),
             save_every: Duration::from_secs(5),
             computer_within: Duration::from_secs(10),
-            run_limit: Duration::from_secs(30 * 60),
             log_kept: Duration::from_secs(10 * 60),
             // dstack's machine gives all containers together 90 s.
             stop_within: Duration::from_secs(75),

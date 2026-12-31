@@ -86,7 +86,7 @@ export function ConversationList(props: {
   effect(() => { if (chosen()) keymap.bind("escape", endChoice, { when: "always" }); });
   const history = () => store.history();
   /** The chat that is open has no message yet, which is what New chat opens. */
-  const starting = () => props.wide && !props.elsewhere && !store.project() && !store.selected().temporary && !store.selected().title && !store.messages().length;
+  const starting = () => props.wide && !props.elsewhere && !store.opening() && !store.project() && !store.selected().temporary && !store.selected().title && !store.messages().length;
   const create = (project?: string) => { store.engine.create({ project }); props.onChosen?.(); };
   /** Its page is that of a new chat in it. */
   const openProject = (id: string) => { opened.update((ids) => new Set([...ids, id])); create(id); };

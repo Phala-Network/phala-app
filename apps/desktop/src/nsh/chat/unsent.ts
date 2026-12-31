@@ -73,7 +73,7 @@ interface UnsentOptions {
 
 export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onHeld, storage, device, loaded, tabs, signal: lifetime, onForget }: UnsentOptions) {
   const drafts = signal<ByPlace<ComposerDraft>>({});
-  let written = false;
+  const written = signal(false);
   const queues = signal<ByPlace<readonly Queued[]>>({});
   /** Sent or about to be, and not known to be stored in the chat, by the place they were written in. */
   let sending: ByPlace<readonly Sending[]> = {};
@@ -333,7 +333,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     // For the open chat unless another is named, here and below.
     draft: (chat?: string) => drafts()[place(chat)] ?? NO_DRAFT,
     writeDraft(update: (draft: ComposerDraft) => ComposerDraft, chat?: string) {
-      written = true;
+      written.set(true);
       changeDraft(place(chat), (draft) => {
         const next = update(draft);
         const isSame = next.text === draft.text && next.attachments === draft.attachments && next.reading === draft.reading;
@@ -354,7 +354,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     /** Whether a message waits for the reply of a chat. */
     waiting: (chat: string) => Boolean(queues()[chat]?.length),
     /** Whether something was written since the app opened. */
-    written: () => written,
+    written,
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. Returns whether it is still there. */
     writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft): boolean {
       const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));

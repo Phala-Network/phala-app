@@ -24,7 +24,7 @@ export const forgetSelected = () => void tab.removeItem(SELECTED);
 
 export const rememberSelected = (store: ChatStore) => effect(() => {
   const id = savedChat(store);
-  if (store.history().state !== "ready") return;
+  if (store.history().state !== "ready" || store.opening()) return;
   if (id) tab.setItem(SELECTED, id);
   else tab.removeItem(SELECTED);
 });

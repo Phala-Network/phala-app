@@ -402,6 +402,8 @@ export interface ChatState {
   /** One was deleted here, and the service has not confirmed it. */
   computerWaits?: RemovalWaits;
   selectedId: string;
+  /** A new chat was asked for since the app opened. */
+  created?: true;
   /** The channel every message of this session is encrypted to. */
   channel: Channel;
   settings: ChatSettings;

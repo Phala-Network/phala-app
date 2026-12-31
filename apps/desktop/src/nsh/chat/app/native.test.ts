@@ -53,6 +53,16 @@ test("on its side with the keyboard up, a phone shows the field and not the file
   await app.waitFor("label:/^Model/");
 }, 60_000);
 
+test("a long message in a new chat keeps Send above the keyboard", async () => {
+  const app = await open(ENTRY, { platform: "ios", width: 393, height: 852 });
+  await app.waitFor("id:composer", { timeout: 20_000 });
+  await app.setKeyboardHeight(336);
+  await app.type("id:composer", Array(9).fill("A line.").join("\n"));
+  const send = app.layout("role:button[Send]");
+  if (!send) throw new Error("not on screen");
+  expect(send.y + send.height).toBeLessThanOrEqual(852 - 336);
+}, 60_000);
+
 test("a right click on a desktop opens the system's menu, and Undo brings a chat back", async () => {
   const app = await start("windows");
   await app.rightClick(`text:${TITLE}`);

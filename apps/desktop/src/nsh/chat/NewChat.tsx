@@ -1,12 +1,12 @@
 // A chat before its first message: a greeting and the message box. It is also the home of the app.
-import { keyboardFrame, safeAreaInsets, Scroll, Text, View, windowSize, type JSX } from "nsh";
+import { keyboardFrame, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Button, icons, Rise, StartMark } from "../ui";
 import type { Project } from "./engine/types";
 import { t } from "./i18n";
 import { projectAbout } from "./Projects";
 import type { ChatStore } from "./store";
 
-/** The bar above, and about how high the greeting and the box are. */
+/** The bar above, and about how high the greeting and an empty box are. */
 const BAR = 48;
 const HEIGHT = 176;
 
@@ -19,17 +19,21 @@ export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; 
   const free = () => windowSize().height - insets().top - BAR - HEIGHT;
   /** A phone on its side with the keyboard up: there is room for the message box alone. */
   const low = () => keyboardFrame().height > 0 && free() < keyboardFrame().height;
+  /** How high they are now: the box grows with what is written. */
+  const height = signal(HEIGHT);
+  /** What the keyboard, or the foot of the screen, leaves above them. */
+  const spare = () => free() + HEIGHT - height() - Math.max(keyboardFrame().height, insets().bottom);
   // A little above the middle, as the eye wants it. On a phone it is high enough that the
-  // keyboard finds it in its place; where the screen is too short for that, it makes way.
+  // keyboard finds it in its place; where there is too little room for that, it makes way.
   const top = () => {
     if (low()) return 8;
-    const { width, height } = windowSize();
-    if (!plain()) return keyboardFrame().height ? 8 : Math.round(height * 0.22);
-    return Math.round(Math.max(8, Math.min(free() * (width < 720 ? 0.36 : 0.42), free() - keyboardFrame().height)));
+    const screen = windowSize();
+    const place = plain() ? free() * (screen.width < 720 ? 0.36 : 0.42) : screen.height * 0.22;
+    return Math.round(Math.max(8, Math.min(place, spare())));
   };
   return (
     <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled" contentClass="pb-6" style={{ paddingTop: 0 }}>
-      <View style={{ paddingTop: top() }}>
+      <View style={{ marginTop: top() }} onLayout={({ bounds }) => height.set(bounds.size.height)}>
         <If when={!low()}><If when={plain()} else={
           <View class="items-center gap-2 px-4 pb-5">
             <Text role="header" class="text-center text-2xl font-semibold text-foreground">{temporary() ? t("page.temporary") : project()?.name}</Text>

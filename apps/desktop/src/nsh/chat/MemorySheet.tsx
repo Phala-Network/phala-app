@@ -59,7 +59,7 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
     untracked(() => {
       editing.set(undefined);
       if (!added()) added.set(edited());
-      notify(t("memory.gone"), "neutral");
+      notify(t("memory.gone", { text: inOneLine(edited()) }), "neutral");
     });
   });
   /** Keeps what is written but not added or saved yet, too. */

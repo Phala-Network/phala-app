@@ -356,7 +356,7 @@
   "memory.edit": "Edit: %{text}",
   "memory.delete": "Delete: %{text}",
   "memory.deleted": "No longer remembered: %{text}",
-  "memory.gone": "This entry was changed or deleted elsewhere. What you wrote is in the field above the list.",
+  "memory.gone": "This entry was changed or deleted elsewhere. You had written: %{text}",
   "memory.twice": "This is already in the list.",
   "memory.full": "The list is full. It holds at most %{count} entries.",
   "settings.general": "General",

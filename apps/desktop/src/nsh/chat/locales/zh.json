@@ -356,7 +356,7 @@
   "memory.edit": "编辑：%{text}",
   "memory.delete": "删除：%{text}",
   "memory.deleted": "不再记住：%{text}",
-  "memory.gone": "这一条已在别处修改或删除。你写的内容在列表上方的输入框中。",
+  "memory.gone": "这一条已在别处修改或删除。你刚才写的是：%{text}",
   "memory.twice": "列表中已有这一条。",
   "memory.full": "列表已满，最多 %{count} 条。",
   "settings.general": "通用",

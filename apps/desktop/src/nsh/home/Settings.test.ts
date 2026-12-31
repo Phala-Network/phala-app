@@ -64,15 +64,46 @@ test("a dialog of the settings shows in their window once, and goes with it", as
   await app.waitFor("text:Listener and client access");
 }, 90_000);
 
-test("a sheet opens from the settings of Chat, and stays", async () => {
+/** The sheets of Chat's settings: the part, the button, and the sheet's own title. */
+const SHEETS = [
+  ["Account", "role:button[Change]", "Paid by"],
+  ["Account", "role:button[Replace]", "Save your recovery code"],
+  ["Chat", "label:Open: What is remembered", "What is remembered"],
+  ["Data", "label:Import chats", "Import chats"],
+  ["Data", "label:Open: Shared links", "Shared links"],
+  ["Data", "label:Open: Archived chats", "Archived chats"],
+  ["Data", "label:Open: Bin", "Bin"],
+] as const;
+
+test("every sheet opens from the settings of Chat, in their window, and stays until it is closed", async () => {
   for (const platform of ["macos", "windows"] as const) {
     const app = await start(platform);
+    const system = platform === "macos";
+    const choose = (item: string) => system ? app.chooseMenuItem(item) : app.press(`text:${item}`);
+    app.onDialog(() => "Make a new code");
+    // The lists open only with something in them.
+    await app.press("text:The quadratic formula");
+    await app.press("role:button[Share…]");
+    await app.press("role:button[Create link]");
+    await app.waitFor("text:The link is ready.");
+    await app.keyboard.press("Escape");
+    for (const [title, item] of [["Flat sourdough", "Archive"], ["Tip calculator", "Move to the bin"]] as const) {
+      await app.press(`label:Options for ${title}`);
+      await choose(item);
+      await app.waitUntil(() => !app.shows(`label:Options for ${title}`));
+    }
     await app.keyboard.press("mod+,");
-    await app.press("text:Account");
-    await app.press("role:button[Change]");
-    await app.waitFor("role:dialog");
-    await app.press("label:Close");
-    await app.waitUntil(() => app.count("role:dialog") === 0);
+    if (system) await inSettings(app);
+    for (const [part, button, title] of SHEETS) {
+      await app.press(`role:tab[${part}]`);
+      await app.press(button);
+      if (!system && button.endsWith("[Replace]")) await app.press("role:button[Make a new code]");
+      await app.waitFor(`role:dialog[${title}]`);
+      expect([title, app.count("role:dialog")]).toEqual([title, 1]);
+      await app.keyboard.press("Escape");
+      await app.waitUntil(() => app.count("role:dialog") === 0);
+    }
+    if (system) await app.window("settings").pressClose();
   }
 }, 90_000);
 

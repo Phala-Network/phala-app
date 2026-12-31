@@ -59,3 +59,59 @@ for dark in false true; do
   sleep 10
   screencapture -x -o -l "$id" "$shots/desktop-$([ $dark = true ] && echo dark || echo light).png"
 done
+
+# The windows and menus of the system. A Mac may refuse the keys and clicks of a
+# script, which costs only these pictures.
+optional() { "$@" || echo "not pictured: $*"; }
+events() { osascript -e "tell application \"System Events\" to $1" > /dev/null; }
+whole() { sleep 3; screencapture -x "$shots/$1.png"; }
+# The app's other window.
+second() {
+  swift - "$id" <<'SWIFT'
+import CoreGraphics
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
+let first = Int(CommandLine.arguments[1])!
+let owner = windows.first { $0["kCGWindowNumber"] as? Int == first }?["kCGWindowOwnerPID"] as? Int
+for window in windows where window["kCGWindowLayer"] as? Int == 0 && window["kCGWindowOwnerPID"] as? Int == owner {
+  if let number = window["kCGWindowNumber"] as? Int, number != first { print(number); break }
+}
+SWIFT
+}
+# Clicks the account button, at the lower left of the first window.
+account() {
+  swift - "$id" <<'SWIFT'
+import CoreGraphics
+import Foundation
+let windows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(CommandLine.arguments[1])!) as! [[String: Any]]
+let frame = CGRect(dictionaryRepresentation: windows[0]["kCGWindowBounds"] as! CFDictionary)!
+let place = CGPoint(x: frame.minX + 200, y: frame.maxY - 33)
+for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+  CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: place, mouseButton: .left)!.post(tap: .cghidEventTap)
+  Thread.sleep(forTimeInterval: 0.2)
+}
+SWIFT
+}
+settings() {
+  local other
+  other=$(second)
+  [ -n "$other" ] && screencapture -x -o -l "$other" "$shots/settings-$1.png"
+}
+process='(first process whose unix id is '$(swift - "$id" <<'SWIFT'
+import CoreGraphics
+let windows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(CommandLine.arguments[1])!) as! [[String: Any]]
+print(windows[0]["kCGWindowOwnerPID"]!)
+SWIFT
+)')'
+optional events "set frontmost of $process to true"
+optional account
+whole menu-account
+optional events "key code 53" # Escape
+optional events "tell $process to click menu bar item \"Edit\" of menu bar 1"
+whole menu-edit
+optional events "key code 53"
+optional events 'keystroke "," using command down'
+whole settings-and-chat
+optional settings dark
+optional events "tell appearance preferences to set dark mode to false"
+sleep 5
+optional settings light

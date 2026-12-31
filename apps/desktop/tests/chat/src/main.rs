@@ -6,6 +6,7 @@
 
 mod gateway;
 mod guest;
+mod impostor;
 mod operator;
 mod sign_in;
 mod web_search;
@@ -48,6 +49,11 @@ async fn main() {
 
     let machine = Machine::running(&vendor, "chat");
     let service_release = machine.measurements(None);
+    let elsewhere = Machine::running(&Vendor::new(), "chat");
+    let impostors = json!({
+        "hardware": impostor::serve(elsewhere, true).await,
+        "key": impostor::serve(machine.clone(), false).await,
+    });
     let socket = std::env::temp_dir().join(format!("guest-{}.sock", std::process::id()));
     guest::serve(machine, UnixListener::bind(&socket).unwrap());
 
@@ -105,6 +111,7 @@ async fn main() {
             },
         },
         "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },
+        "impostors": impostors,
         "operator": format!("http://{operator}/draining"),
     });
     std::fs::write(settings, written.to_string()).unwrap();

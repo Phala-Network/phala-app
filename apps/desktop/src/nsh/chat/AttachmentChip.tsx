@@ -1,8 +1,9 @@
-import { Image, Text, View, windowSize } from "nsh";
+import { Text, View, windowSize } from "nsh";
 import { Hint, Icon, IconButton, icons, LIT_QUIET, pressRow, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
 import { t } from "./i18n";
+import { Picture } from "./Picture";
 import type { Reading } from "./unsent";
 
 const incomplete = ({ extent }: FilePart) => Boolean(extent && extent.read < extent.of);
@@ -34,17 +35,12 @@ export function ReadingChip(props: { reading: Reading }) {
 
 /** A picture or a file, in the composer (with `onRemove`) or above a sent message. `onInsert` gets the text of a file that is only text. `onOpen` shows it as a whole. */
 export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => void; onRemove?: () => void; onInsert?: (text: string) => void }) {
-  const size = () => props.onRemove ? { width: 64, height: 64, borderRadius: 12 } : { width: 160, height: 120, borderRadius: 16 };
   const file = () => props.attachment.type === "file" ? props.attachment : undefined;
-  const label = () => t("preview.open", { title: props.attachment.name });
-  const row = pressRow({ label, disabled: () => !props.onOpen, onPress: () => props.onOpen?.() });
+  const row = pressRow({ label: () => t("preview.open", { title: props.attachment.name }), disabled: () => !props.onOpen, onPress: () => props.onOpen?.() });
   return (
     <If when={file()} else={
       <View>
-        <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} role="image" accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
-        <If when={props.onOpen}>
-          <PressTarget accessibilityLabel={label()} onPress={() => props.onOpen?.()} class="absolute inset-0 hover:bg-neutral-950/10 active:bg-neutral-950/20" style={{ borderRadius: size().borderRadius }} />
-        </If>
+        <Picture source={props.attachment.type === "image" ? props.attachment.dataUrl : ""} name={props.attachment.name} small={Boolean(props.onRemove)} onOpen={props.onOpen} />
         <If when={props.onRemove}>{(remove) => (
           // Small to the eye, so that the picture is seen, and with room for a finger.
           <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={<Hint label={t("attach.remove", { name: props.attachment.name })} />} onPress={() => remove()()}

@@ -1925,10 +1925,10 @@ test("whoever has the link reads the copy without an account, until it is turned
   await other.getByRole("button", { name: "Turn off", exact: true }).click();
   await expect(other.getByText("No links are active.")).toBeVisible();
   await reader.reload();
-  await expect(reader.getByText("This link does not work. It may have expired or been turned off.")).toBeVisible();
+  await expect(reader.getByRole("heading", { name: "This link does not work" })).toBeVisible();
   // The same tab takes another link.
   await reader.goto(link.slice(0, -1));
-  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+  await expect(reader.getByRole("heading", { name: "This link is not complete" })).toBeVisible();
 });
 
 /** A chat with one message, its link, and what the service opened from the moment of sharing on. The device was recorded from its start. */
@@ -1971,7 +1971,7 @@ test("the page that opens a link sends the id alone", async ({ page, context, br
   await expect(reader.getByText("You said: About a pelican")).toBeVisible();
   // Half a link is told from a whole one without a question.
   await reader.goto(link.slice(0, -1));
-  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+  await expect(reader.getByRole("heading", { name: "This link is not complete" })).toBeVisible();
 
   const toNetwork = asked.filter((one) => /^https?:/.test(one.url()));
   const parts = toNetwork.map((one) => ({ method: one.method(), address: one.url().split("#")[0], body: one.postData() }));
@@ -1994,7 +1994,7 @@ test("a chat that goes takes its links with it, and signing out offers to end th
   const ended = async (link) => {
     await reader.goto("about:blank");
     await reader.goto(link);
-    await expect(reader.getByText("This link does not work. It may have expired or been turned off.")).toBeVisible();
+    await expect(reader.getByRole("heading", { name: "This link does not work" })).toBeVisible();
   };
   const first = await shareChat(page);
   await page.getByRole("button", { name: "Close", exact: true }).click();

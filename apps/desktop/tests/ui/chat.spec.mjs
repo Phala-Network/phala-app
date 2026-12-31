@@ -207,6 +207,29 @@ test("a screen reader finds the question as a heading, and hears the formulas in
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("The quadratic formula solves $ax^2 + bx + c = 0$:");
 });
 
+test("a notice stays while the keyboard or the pointer is on it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.install();
+  await open(page);
+  // The page answers a key or the pointer in its next frame.
+  const wait = async (time) => { await page.clock.runFor(100); await page.clock.runFor(time); };
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Move to the bin" }).click();
+  const undo = page.getByRole("button", { name: "Undo" });
+  // The list first gives the focus to the chat after the one that left.
+  await expect(page.getByRole("button", { name: "Water cycle diagram", exact: true })).toBeFocused();
+  await undo.focus();
+  await wait(30_000);
+  await expect(undo).toBeFocused();
+  await undo.hover();
+  await undo.evaluate((button) => button.blur());
+  await wait(30_000);
+  await expect(undo).toBeVisible();
+  await page.mouse.move(700, 300);
+  await wait(11_000);
+  await expect(undo).toHaveCount(0);
+});
+
 test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

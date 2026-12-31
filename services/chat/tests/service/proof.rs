@@ -9,7 +9,7 @@ use aci_client::aci::types::AttestationReport;
 use aci_client::aci::verifier::{
     AppraisalInputs, ChannelEvidence, CheckId, CustodyEvidence, QuoteSource, appraise_report,
 };
-use chat_service::{GatewayRelease, QuoteCheck, ReleaseSource};
+use chat_service::{GatewayRelease, QuoteCheck, ReleaseSource, StartError};
 use list_host::{Edition, Host};
 
 use crate::*;
@@ -73,6 +73,15 @@ async fn an_instance_proves_the_key_it_opens_requests_with(pool: PgPool) {
     let instances = http.get(format!("http://{address}/v1/instances"));
     let instances: Value = instances.send().await.unwrap().json().await.unwrap();
     assert_eq!(instances["instances"][0]["accepting"], true);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_machine_that_cannot_prove_itself_serves_nobody(pool: PgPool) {
+    let upstream = upstream().await;
+    let mut config = config(upstream.address, &upstream, quick_timing());
+    config.guest = "/nowhere.sock".into();
+    let refused = chat_service::start(config, database(&pool)).await;
+    assert!(matches!(refused, Err(StartError::Guest(_))));
 }
 
 /// What a new instance with these releases answers when asked for its models.

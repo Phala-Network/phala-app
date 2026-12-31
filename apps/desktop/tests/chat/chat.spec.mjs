@@ -117,6 +117,8 @@ test("a reply goes on while the page is closed, and another device follows it on
     await other.reload();
     await other.getByRole("button", { name: "A title from the model" }).first().click();
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+    // Leaving while a proof is read would make the verifier try another address.
+    await expect(encrypted(other)).toBeVisible();
   }
   await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(other, "Encrypted")).toHaveCount(2);

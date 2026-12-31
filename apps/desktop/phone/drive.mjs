@@ -383,6 +383,16 @@ if (platform === "ios") {
   });
 }
 
+// Text typed by a test hides the iPhone's keyboard.
+if (platform === "android") await test("a long message in a new chat leaves Send above the keyboard", async () => {
+  await press("Message");
+  phone.type("A long message that goes on and on, ".repeat(8));
+  const top = await until(() => phone.keyboardTop(), "no keyboard");
+  await shot("long-message-keyboard");
+  const send = await see("Send");
+  assert.ok(send.y + send.height <= top, JSON.stringify({ send, top }));
+});
+
 await test("large text", async () => {
   phone.largeText(true);
   await see("Message");

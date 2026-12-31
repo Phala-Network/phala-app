@@ -31,6 +31,8 @@ test("pages, documents and long diagrams have their card in place of the code, s
   expect([instead("mermaid", diagram(3)), instead("mermaid", diagram(60)), instead("md", `# Plan\n${"- step\n".repeat(9)}`), instead("js", "1")]).toEqual([undefined, "diagram", "document", undefined]);
   const inList = reply("a", "1. First\n   ```html\n   <html>\n     <p>a</p>\n   </html>\n   ```");
   expect(itemInPlaceOf(inList, "<html>\n  <p>a</p>\n</html>")?.kind).toBe("page");
+  // This closes no block, so the page goes on.
+  expect(itemsOf(reply("a", "```html\n<html>\n- ```\n</html>\n```"))[0]!.source).toBe("<html>\n- ```\n</html>");
   const long = `## A\n${"word ".repeat(300)}\n## B\n${"word ".repeat(300)}\n## C\nend`;
   expect(itemInPlaceOf(reply("a", long), long)).toBe(undefined);
 });

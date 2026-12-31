@@ -1,5 +1,7 @@
 // What of a reply can be opened beside the chat. It is read from the messages each
 // time, so nothing about it is stored or sent.
+import { type TextViewBlock, type TextViewCodeBlock, TextView } from "nsh/base";
+import { displayMath } from "../engine/markdown";
 import { textOf } from "../engine/tree";
 import type { Message } from "../engine/types";
 
@@ -34,43 +36,13 @@ function skipSpace(text: string, at: number): number {
   return at;
 }
 
-/** A line that opens or closes a code block, which may be in lists. */
-function fenceOf(line: string): { indent: number; fence: string; info: string } | undefined {
-  if (!line.includes("```") && !line.includes("~~~")) return undefined;
-  let at = skipSpace(line, 0);
-  for (;;) {
-    let end = at;
-    if ("-*+".includes(line[at] ?? " ")) end++;
-    else {
-      while (line[end]! >= "0" && line[end]! <= "9") end++;
-      if (end === at || !".)".includes(line[end] ?? " ")) break;
-      end++;
-    }
-    const next = skipSpace(line, end);
-    if (next === end) break;
-    at = next;
-  }
-  const mark = line[at];
-  if (mark !== "`" && mark !== "~") return undefined;
-  let end = at;
-  while (line[end] === mark) end++;
-  return end - at < 3 ? undefined : { indent: at, fence: line.slice(at, end), info: line.slice(end).trim() };
-}
-
-/** The closed code blocks, with the first word after their fence. A reply that was cut off ends with an open one. */
-function blocksOf(markdown: string): { language: string; code: string }[] {
-  const blocks: { language: string; code: string }[] = [];
-  let open: { fence: string; indent: number; language: string; lines: string[] } | undefined;
-  for (const line of markdown.split("\n")) {
-    const found = fenceOf(line);
-    if (!open) {
-      if (found && !(found.fence.startsWith("`") && found.info.includes("`"))) open = { ...found, language: found.info.split(/\s/, 1)[0]!.toLowerCase(), lines: [] };
-    } else if (found?.fence.startsWith(open.fence) && !found.info) {
-      blocks.push({ language: open.language, code: open.lines.join("\n") });
-      open = undefined;
-    } else open.lines.push(line.slice(Math.min(open.indent, skipSpace(line, 0))));
-  }
-  return blocks;
+/** The code blocks, wherever they are, as the reply shows them: it is read by the same reader. */
+function codeIn(blocks: readonly TextViewBlock[]): TextViewCodeBlock[] {
+  return blocks.flatMap((block) => {
+    if (block.type === "codeBlock") return block;
+    if (block.type === "list") return block.items.flatMap(({ children }) => codeIn(children));
+    return block.type === "blockquote" || block.type === "details" ? codeIn(block.children) : [];
+  });
 }
 
 /** Where a page or a drawing begins, after the comments and declarations before it. */
@@ -118,31 +90,41 @@ function writtenTitle(kind: PreviewKind, source: string): string | undefined {
 /** In one line, and without marks that turn the direction of the text around it. */
 const titleOf = (kind: PreviewKind, source: string) => writtenTitle(kind, source)?.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim() || undefined;
 
-/** A message never changes once it is written. */
-const read = new WeakMap<Message, readonly PreviewItem[]>();
+/** The marks that open a code block. Most replies have none, and need not be read. */
+const FENCE = /^[ \t>*+\-\d.)]*(?:```|~~~)/m;
 
-export function itemsOf(message: Message): readonly PreviewItem[] {
-  if (message.role !== "assistant" || message.erased || message.status === "streaming") return [];
-  let items = read.get(message);
-  if (!items) {
-    const text = textOf(message);
-    const found = blocksOf(text).flatMap(({ language, code }): Pick<PreviewItem, "kind" | "source" | "whole">[] => {
-      const kind = kindOf(language, code);
+interface Found {
+  items: readonly PreviewItem[];
+  /** Those with a card in place of their code, by that code. */
+  inPlace: ReadonlyMap<string, PreviewItem>;
+}
+const NONE: Found = { items: [], inPlace: new Map() };
+/** A message never changes once it is written. */
+const read = new WeakMap<Message, Found>();
+
+function foundIn(message: Message): Found {
+  if (message.role !== "assistant" || message.erased || message.status === "streaming") return NONE;
+  let found = read.get(message);
+  if (!found) {
+    const kinds = message.parts.flatMap((part) => part.type === "text" && FENCE.test(part.text) ? codeIn(TextView.parse(displayMath(part.text)).blocks) : []).flatMap(({ language, code }): Pick<PreviewItem, "kind" | "source" | "whole">[] => {
+      const kind = kindOf(language?.trim().split(/\s/, 1)[0]!.toLowerCase() ?? "", code);
       return kind ? [{ kind, source: code }] : [];
     });
-    if (!found.length && text.length >= LONG_REPLY && (text.match(/^#{1,3}\s/gm)?.length ?? 0) >= LONG_REPLY_HEADINGS) found.push({ kind: "document", source: text, whole: true });
-    read.set(message, items = found.map((item, place) => ({ ...item, messageId: message.id, place, title: titleOf(item.kind, item.source) })));
+    const text = textOf(message);
+    if (!kinds.length && text.length >= LONG_REPLY && (text.match(/^#{1,3}\s/gm)?.length ?? 0) >= LONG_REPLY_HEADINGS) kinds.push({ kind: "document", source: text, whole: true });
+    const items = kinds.map((item, place) => ({ ...item, messageId: message.id, place, title: titleOf(item.kind, item.source) }));
+    read.set(message, found = { items, inPlace: new Map(items.filter(replacesCode).map((item) => [item.source, item])) });
   }
-  return items;
+  return found;
 }
+
+export const itemsOf = (message: Message) => foundIn(message).items;
+
+/** What takes the place of a code block. */
+export const itemInPlaceOf = (message: Message, code: string) => foundIn(message).inPlace.get(code);
 
 /** Whether its card takes the place of its code in the finished reply. Its code is then in the preview. */
 export const replacesCode = ({ kind, source, whole }: PreviewItem) => !whole && (kind === "page" || kind === "document" || source.split("\n").length > SHORT_LINES);
-
-/** NSH reads the reply by itself, and may take the indent of a block in a list differently. */
-const words = (code: string) => code.replace(/\s+/g, " ").trim();
-/** What takes the place of a code block. */
-export const itemInPlaceOf = (message: Message, code: string) => itemsOf(message).find((item) => replacesCode(item) && (item.source === code || words(item.source) === words(code)));
 
 export const sameItem = (a: PreviewItem, b: PreviewItem) => a.messageId === b.messageId && a.place === b.place;
 

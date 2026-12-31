@@ -901,6 +901,11 @@ test("a stop without a connection is said to wait for it, also after a reload, a
   await page.reload();
   await expect(waits).toBeVisible();
   await expect(stopped).toHaveCount(0);
+  // The service may have the message, so it can be deleted only once the reply has stopped.
+  await page.getByRole("heading", { name: "You: Count" }).hover();
+  await page.getByRole("button", { name: "More actions" }).first().click();
+  await expect(page.getByRole("menuitem", { name: "Delete…" })).toBeDisabled();
+  await page.keyboard.press("Escape");
   await send(page, "Afterwards");
   await expect(page.getByRole("group", { name: "Queued messages" }).getByText("Afterwards")).toBeVisible();
   connect();

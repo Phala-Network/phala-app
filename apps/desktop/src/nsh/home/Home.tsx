@@ -75,39 +75,41 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
   const unfolded = () => protectionPages.value() === "shown";
   // Whoever goes to one of its pages sees them all. They stay in view until the arrow puts them away.
   effect(() => { if (inProtection()) untracked(() => protectionPages.set("shown")); });
-  const open = () => { protectionPages.set("shown"); props.request("overview"); };
-  const row = pressRow({ label: () => t("home.entry", { state: protectionWord() }), state: () => ({ current: here() ? "page" : undefined }), current: here, onPress: open });
   /** Beside a page in a narrow window what shows without Chat is a menu, as the list of chats is. */
   const menu = signal(false);
   effect(() => { page(); menu.set(false); });
-  const Protection = () => <>
-    <View {...row.area} class="rounded-(--radius-nav)" classList={row.look()}>
-      <row.Target />
-      <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 pl-3 pr-2">
-        <Icon source={icons.shield} />
-        <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "font-medium": here() }}>{titleOf("overview")}</Text>
-        <FoldButton label={t("home.pages")} open={unfolded()} onToggle={() => protectionPages.set(unfolded() ? "hidden" : "shown")} />
-        <View class="ml-auto flex-row items-center gap-1.5">
-          <If when={needsAttention()}>
-            <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionState() ? undefined : <Hint label={protectionWord()} />}><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
-          </If>
-          <RowControl><ProtectionSwitch small /></RowControl>
+  const Protection = (place: { /** Closes the menu it is in, also when the page chosen is the open one. */ onChosen: () => void }) => {
+    const open = () => { place.onChosen(); protectionPages.set("shown"); props.request("overview"); };
+    const row = pressRow({ label: () => t("home.entry", { state: protectionWord() }), state: () => ({ current: here() ? "page" : undefined }), current: here, onPress: open });
+    return <>
+      <View {...row.area} class="rounded-(--radius-nav)" classList={row.look()}>
+        <row.Target />
+        <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 pl-3 pr-2">
+          <Icon source={icons.shield} />
+          <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "font-medium": here() }}>{titleOf("overview")}</Text>
+          <FoldButton label={t("home.pages")} open={unfolded()} onToggle={() => protectionPages.set(unfolded() ? "hidden" : "shown")} />
+          <View class="ml-auto flex-row items-center gap-1.5">
+            <If when={needsAttention()}>
+              <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionState() ? undefined : <Hint label={protectionWord()} />}><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
+            </If>
+            <RowControl><ProtectionSwitch small /></RowControl>
+          </View>
         </View>
+        {/* The name of the row says it, too. */}
+        <If when={protectionState()}>
+          {(words) => <View accessibilityElementsHidden class="pb-2 pl-9.5 pr-2"><Text class={`text-xs ${TONE_TEXT[protectionTone()]}`}>{words()}</Text></View>}
+        </If>
       </View>
-      {/* The name of the row says it, too. */}
-      <If when={protectionState()}>
-        {(words) => <View accessibilityElementsHidden class="pb-2 pl-9.5 pr-2"><Text class={`text-xs ${TONE_TEXT[protectionTone()]}`}>{words()}</Text></View>}
+      <If when={unfolded()}>
+        <View class="gap-0.5 pl-6.5">
+          <Each of={under} key={({ name }) => name}>{(item) => <Entry label={titleOf(item().name)} selected={page() === item().name} onPress={() => { place.onChosen(); item().open(); }} />}</Each>
+        </View>
       </If>
-    </View>
-    <If when={unfolded()}>
-      <View class="gap-0.5 pl-6.5">
-        <Each of={under} key={({ name }) => name}>{(item) => <Entry label={titleOf(item().name)} selected={page() === item().name} onPress={() => { menu.set(false); item().open(); }} />}</Each>
-      </View>
-    </If>
-    <If when={page() === "chat" && !!props.corner}><View class="flex-row pb-1 pl-9">{props.corner?.()}</View></If>
-  </>;
+      <If when={page() === "chat" && !!props.corner}><View class="flex-row pb-1 pl-9">{props.corner?.()}</View></If>
+    </>;
+  };
   const around: Surround = {
-    places: Protection, page: shown, attention: needsAttention, onUsage: openUsage,
+    places: (onChosen) => <Protection onChosen={onChosen} />, page: shown, attention: needsAttention, onUsage: openUsage,
     foot: () => <View class="px-2"><RestartButton sidebar /></View>,
     onChat: () => props.request("chat"),
     onSettings: () => navigate("settings"),
@@ -129,7 +131,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
       <If when={sidebar() || shown()}><SidebarTop /></If>
       <View class="gap-0.5 px-2 pb-2 pt-1">
         <Entry icon={icons.squarePen} label={t("page.home")} selected={page() === "chat"} onPress={() => props.request("chat")} />
-        <Protection />
+        <Protection onChosen={() => menu.set(false)} />
       </View>
       <View class="mt-auto">{around.foot()}</View>
       <View class="border-t border-border px-2 py-1">

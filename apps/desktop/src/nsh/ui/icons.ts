@@ -47,10 +47,12 @@ import listMinus from "./icons/list-minus.svg";
 import listPlus from "./icons/list-plus.svg";
 import messageCircle from "./icons/message-circle.svg";
 import messageCircleDashed from "./icons/message-circle-dashed.svg";
+import menu from "./icons/menu.svg";
 import mic from "./icons/mic.svg";
 import monitor from "./icons/monitor.svg";
 import moon from "./icons/moon.svg";
 import network from "./icons/network.svg";
+import panelLeft from "./icons/panel-left.svg";
 import paperclip from "./icons/paperclip.svg";
 import pencil from "./icons/pencil.svg";
 import pinOff from "./icons/pin-off.svg";
@@ -124,10 +126,12 @@ export const icons = {
   logOut,
   messageCircle,
   messageCircleDashed,
+  menu,
   mic,
   monitor,
   moon,
   network,
+  panelLeft,
   paperclip,
   pencil,
   pin,

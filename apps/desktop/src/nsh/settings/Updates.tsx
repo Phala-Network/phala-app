@@ -6,6 +6,7 @@ import { agentsView } from "../pages/agents";
 import { Button, Icon, IconButton, icons, Segmented, PressTarget } from "../ui";
 import type { AboutLink, CliRegistration } from "../../shared/contracts";
 import { parentDirectory } from "../../shared/lib/format";
+import { formatList } from "../../shared/lib/intl";
 import { afterReset, changeChannel, checkForUpdates, checks, ready, restartable, restartToUpdate, statusLabel, updates } from "./update-state";
 import { Code, confirm, failure, Link, List, Notice, operation, Row, SectionTitle } from "./controls";
 import { t } from "../i18n";
@@ -120,11 +121,7 @@ export function Advanced(): JSX.Element {
     ];
     const confirmed = await confirm({
       title: t("reset.title"),
-      message: [
-        t("reset.text"),
-        ...capabilities.webUi ? [t("reset.webUi")] : [],
-        t("reset.kept", { items: kept.slice(0, -1).join(t("reset.separator")), last: kept.at(-1) ?? "" }),
-      ].join(t("language.sentenceSpace")),
+      message: t(capabilities.webUi ? "reset.textWebUi" : "reset.text", { kept: formatList(kept) }),
       confirmLabel: t("reset.confirm"),
       destructive: true,
     });
@@ -149,7 +146,7 @@ export function Advanced(): JSX.Element {
       </List>
     }>
       <PressTarget expanded={open()} onPress={() => open.set(!open())}
-        class="mb-2 h-9 flex-row items-center gap-1.5 self-start rounded-4xl px-2.5 hover:bg-muted">
+        class="mb-2 h-9 flex-row items-center gap-1.5 self-start rounded-(--radius-update) px-2.5 hover:bg-muted">
         <View class={open() ? "rotate-90" : ""}><Icon source={icons.chevronRight} size={15} /></View>
         <Text class="text-sm font-medium text-foreground">{t("updates.advanced")}</Text>
       </PressTarget>

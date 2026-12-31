@@ -1,9 +1,10 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
-import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
+import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, LeadText, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
-import { formatCount, maskClientKey } from "../shared/lib/format";
+import { maskClientKey } from "../shared/lib/format";
+import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
 import { followBalance, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
@@ -14,11 +15,11 @@ import { formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { receiptSheet, UsageList } from "./pages/receipt";
 import { isKey, serviceText, t } from "./i18n";
 
-function activeProfile(current: AppState): ConfidentialProfile | undefined {
+export function activeProfile(current: AppState): ConfidentialProfile | undefined {
   return current.profiles.find((profile) => profile.id === current.activeProfileId);
 }
 
-function checkSubject(check: VerificationCheck): string {
+export function checkSubject(check: VerificationCheck): string {
   const key = `overview.check.${check.id}`;
   return isKey(key) ? t(key) : serviceText(check.title);
 }
@@ -29,12 +30,7 @@ const SUMMARY_CARD = `${SURFACE} min-h-[200px]`;
 /** Protection, the current session, the Local API, agents and the latest requests at a glance. */
 export function Overview(): JSX.Element {
   const receipt = receiptSheet();
-  const client = clientKeyView();
-  const examplesOpen = signal(false);
-  const protectedNow = () => state().protection.phase === "protected";
   const backendDown = () => state().backendConnected === false;
-  const available = () => protectedNow() && Boolean(state().proxyUrl);
-  const sessionShown = () => protectedNow() || state().sessionActive || state().reconnecting;
   const recent = () => sessionShown() ? state().activity.slice(0, 10) : [];
   const previewAgents = () => agentsView.agents().filter((agent) => agent.installed).slice(0, 3);
   const recentEmpty = () => backendDown()
@@ -44,21 +40,10 @@ export function Overview(): JSX.Element {
     <View class="@container/overview gap-4">
       <View class="grid grid-cols-2 gap-4 @max-[600px]/overview:grid-cols-1">
         <StatusCard />
-        <If when={state().profiles.length === 0 && !backendDown()} else={<SessionSummary active={sessionShown()} />}>
+        <If when={state().profiles.length === 0 && !backendDown()} else={<SessionSummary />}>
           <GettingStarted />
         </If>
-        <View class={`@container/local ${SURFACE}`}>
-          <CardHeader
-            title={t("common.localApi")}
-            adornment={
-              <View class="min-w-24">
-                <StateLabel tone={available() ? "success" : "neutral"} text={available() ? t("overview.available") : t("common.unavailable")} />
-              </View>
-            }
-            action={<IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} />}
-          />
-          <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
-        </View>
+        <LocalApiCard />
         <View class={`@container/agents ${SURFACE}`}>
           <CardHeader title={t("common.agents")} action={
             <Button label={t("common.viewAll")} accessibilityLabel={t("overview.allAgents")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} />
@@ -97,9 +82,6 @@ export function Overview(): JSX.Element {
         </Scroll>
       </View>
       {receipt.view()}
-      <If when={examplesOpen()}>
-        <LocalApiExamples token={client.key() || undefined} visible={client.visible()} onClose={() => examplesOpen.set(false)} />
-      </If>
     </View>
   );
 }
@@ -240,6 +222,30 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   );
 }
 
+/** The address and token for other apps, with examples of a request. */
+function LocalApiCard(): JSX.Element {
+  const client = clientKeyView();
+  const examplesOpen = signal(false);
+  const available = () => state().protection.phase === "protected" && Boolean(state().proxyUrl);
+  return (
+    <View class={`@container/local ${SURFACE}`}>
+      <CardHeader
+        title={t("common.localApi")}
+        adornment={
+          <View class="min-w-24">
+            <StateLabel tone={available() ? "success" : "neutral"} text={available() ? t("overview.available") : t("common.unavailable")} />
+          </View>
+        }
+        action={<IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} />}
+      />
+      <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
+      <If when={examplesOpen()}>
+        <LocalApiExamples token={client.key() || undefined} visible={client.visible()} onClose={() => examplesOpen.set(false)} />
+      </If>
+    </View>
+  );
+}
+
 const LOCAL_ROW = "-mx-2 my-1 min-h-11 flex-row items-center rounded-lg px-2 hover:bg-accent/60 active:bg-accent";
 const LOCAL_FIELDS = "min-w-0 flex-1 flex-row items-center gap-2 @max-[340px]/local:flex-col @max-[340px]/local:items-stretch @max-[340px]/local:gap-1";
 const LOCAL_LABEL = "w-20 text-sm text-muted-foreground @max-[340px]/local:text-xs";
@@ -310,9 +316,9 @@ function CopyRow(props: { title: string; value?: string; masked?: boolean; copie
  */
 function GettingStarted(): JSX.Element {
   const steps = () => [
-    [t("overview.step.profile"), t("overview.step.profileText")],
-    [t("overview.step.start"), t("overview.step.startText")],
-    [t("overview.step.connect"), t("overview.step.connectText")],
+    { step: t("overview.step.profile"), text: t("overview.step.profileText") },
+    { step: t("overview.step.start"), text: t("overview.step.startText") },
+    { step: t("overview.step.connect"), text: t("overview.step.connectText") },
   ];
   return (
     <View class={`${SUMMARY_CARD} gap-2`}>
@@ -322,10 +328,7 @@ function GettingStarted(): JSX.Element {
           {(step, index) => (
             <View class="flex-row gap-1.5">
               <Text class="w-5 text-sm font-semibold text-muted-foreground">{`${index() + 1}.`}</Text>
-              <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
-                <Text class="font-medium text-foreground">{`${t("overview.step.title", { step: step()[0] })}${t("language.sentenceSpace")}`}</Text>
-                {step()[1]}
-              </Text>
+              <LeadText class="text-sm" text={t("overview.step", step())} />
             </View>
           )}
         </Each>
@@ -334,9 +337,12 @@ function GettingStarted(): JSX.Element {
   );
 }
 
-function SessionSummary(props: { active: boolean }): JSX.Element {
+const sessionShown = () => state().protection.phase === "protected" || Boolean(state().sessionActive || state().reconnecting);
+
+/** The time, requests, tokens and cost of the current session. */
+export function SessionSummary(): JSX.Element {
   const summary = () => state().sessionUsage;
-  const media = () => props.active ? formatMediaUsage(summary()) : "";
+  const media = () => sessionShown() ? formatMediaUsage(summary()) : "";
   return (
     <View class={`@container/session ${SUMMARY_CARD}`}>
       <View class="gap-3 @max-[340px]/session:flex-row @max-[340px]/session:items-center @max-[340px]/session:justify-between">
@@ -351,11 +357,11 @@ function SessionSummary(props: { active: boolean }): JSX.Element {
       <View role="group" accessibilityLabel={t("overview.sessionUsage")} class="mt-auto gap-2">
         <If when={media()}>{(text) => <Text class="text-xs text-muted-foreground">{text()}</Text>}</If>
         <View class="grid grid-cols-[1fr_1px_1fr_1px_1.65fr] gap-2 @max-[340px]/session:grid-cols-1 @max-[340px]/session:gap-1">
-          <SessionFigure label={t("common.requests")} value={props.active ? formatCount(summary().requests) : "—"} />
+          <SessionFigure label={t("common.requests")} value={sessionShown() ? formatCount(summary().requests) : "—"} />
           <View class="w-px bg-border @max-[340px]/session:hidden" />
-          <SessionFigure label={t("common.tokens")} value={props.active ? formatTokens(summary().inputTokens + summary().outputTokens) : "—"} />
+          <SessionFigure label={t("common.tokens")} value={sessionShown() ? formatTokens(summary().inputTokens + summary().outputTokens) : "—"} />
           <View class="w-px bg-border @max-[340px]/session:hidden" />
-          <SessionFigure label={t("common.cost")} value={props.active ? formatMoney(summary().costUsd) : "—"} />
+          <SessionFigure label={t("common.cost")} value={sessionShown() ? formatMoney(summary().costUsd) : "—"} />
         </View>
       </View>
     </View>

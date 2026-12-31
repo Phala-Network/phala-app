@@ -181,7 +181,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} onDone={refocus} />
         <Queue store={store} />
       </If>
-      <View class="gap-1 rounded-3xl border border-input bg-card shadow-xs" classList={{ "p-1": cramped(), "p-1.5": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
+      <View class="gap-1 rounded-(--radius-composer) border border-input bg-card shadow-xs shadow-shadow-composer" classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
@@ -227,7 +227,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <If when={!cramped()}>
         <View class="flex-row items-center gap-1">
           <If when={!props.editing}>
-            <ActionMenu placement="top" label={t("composer.attach")} class="size-9 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+            <ActionMenu placement="top" label={t("composer.attach")} class="size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
               sections={[{ actions: [
                 ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addAttachments(store, () => takeOne(store.takePhoto!)) }] : []),
                 { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
@@ -240,7 +240,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </If>
           <If when={searches() && !props.editing}>
             <PressTarget accessibilityLabel={t("webSearch.turnOff")} tooltip={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }}
-              class="h-9 min-w-9 pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-full bg-success/10 px-2.5 hover:bg-success/20">
+              class="h-(--height-composer) min-w-(--height-composer) pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) bg-success/10 px-2.5 hover:bg-success/20">
               <Icon source={icons.globe} color={toneColor("success")} />
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
             </PressTarget>

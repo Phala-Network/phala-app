@@ -1,10 +1,10 @@
 import { signal, Text, View, windowSize, type JSX } from "nsh";
-import { AgentMark, Button, Icon, IconButton, icons, Sheet, StateLabel, Switch, PressTarget } from "../ui";
+import { AgentMark, Button, Icon, IconButton, icons, LeadText, Sheet, StateLabel, Switch, PressTarget } from "../ui";
 import type { AgentStatus } from "../../shared/contracts";
 import { agentsView, openWebsite, presence, requestAccess, setConnection } from "./agents";
 import { serviceText, t } from "../i18n";
 
-function AgentAttention(props: { agent: AgentStatus; message: string; disabled: boolean }) {
+export function AgentAttention(props: { agent: AgentStatus; message: string; disabled: boolean }) {
   const open = signal(false);
   const close = () => open.set(false);
   const repair = () => props.disabled ? undefined : props.agent.repairAction;
@@ -17,7 +17,7 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
   const title = () => t("agentRow.title", { agent: props.agent.name, state: label() });
   return (
     <View class="max-w-full">
-      <PressTarget accessibilityLabel={title()} class="min-h-6 max-w-full flex-row items-center gap-1.5 rounded-full border border-border px-2 hover:bg-accent" onPress={() => open.set(true)}>
+      <PressTarget accessibilityLabel={title()} class="min-h-6 max-w-full flex-row items-center gap-1.5 rounded-(--radius-tag) border border-border px-2 hover:bg-accent" onPress={() => open.set(true)}>
         <View class="size-1.5 rounded-full bg-warning" />
         <Text class="shrink text-xs text-foreground">{label()}</Text>
       </PressTarget>
@@ -94,12 +94,9 @@ export function AccessNotice(): JSX.Element {
   const again = () => agentsView.access() === "reauthorizationRequired";
   return (
     <If when={agentsView.access() !== "authorized"}>
-      <View role="status" class="flex-row flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 px-3.5 py-2.5">
+      <View role="status" class="flex-row flex-wrap items-center justify-between gap-3 rounded-(--radius-notice) border border-border bg-muted/35 px-3.5 py-2.5">
         <Icon source={icons.folderLock} muted />
-        <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-          <Text class="font-medium text-foreground">{t("agentRow.accessTitle")}{t("language.sentenceSpace")}</Text>
-          {t("agentRow.accessText")}
-        </Text>
+        <LeadText class="text-xs" text={t("agentRow.access", { text: t("agentRow.accessText") })} />
         <Button
           loading={agentsView.authorizing()}
           label={agentsView.authorizing() ? t("common.waiting") : again() ? t("common.reenable") : t("common.enable")}

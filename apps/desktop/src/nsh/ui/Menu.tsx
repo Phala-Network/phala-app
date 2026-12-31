@@ -19,7 +19,7 @@ export function Menu(props: {
       align={props.align}
       offset={4}
       margin={8}
-      popupClass="max-h-[80%] min-w-52 max-w-full gap-0.5 rounded-(--radius-group) border border-border bg-popover p-1 shadow-lg"
+      popupClass="max-h-[80%] min-w-52 max-w-full gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg"
       backdropClass="bg-neutral-950/40"
     >
       {props.children}
@@ -29,11 +29,13 @@ export function Menu(props: {
   );
 }
 
-const ITEM = "group min-h-9 pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-xl px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10";
+const ITEM = "group min-h-(--height-item) pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-item) px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10";
 
 /** `checked` makes it one choice of a group, with a check at its end. */
 export function MenuItem(props: {
   label: string;
+  /** A short fact at its end. */
+  value?: string;
   icon?: IconSource;
   mark?: JSX.Element;
   checked?: boolean;
@@ -44,7 +46,7 @@ export function MenuItem(props: {
   return (
     <BaseItem
       class={ITEM}
-      accessibilityLabel={props.label}
+      accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")}
       role={props.checked === undefined ? undefined : "menuitemradio"}
       checked={props.checked}
       destructive={props.destructive}
@@ -54,6 +56,7 @@ export function MenuItem(props: {
       {props.mark}
       <If when={props.icon}>{(icon) => <Icon source={icon()} color={props.destructive ? toneColor("danger") : undefined} />}</If>
       <Text class={`min-w-0 flex-1 truncate text-sm ${props.destructive ? "text-destructive" : "text-popover-foreground"}`}>{props.label}</Text>
+      <If when={props.value}><Text class="text-sm text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</Text></If>
       <If when={props.checked}><Icon source={icons.check} /></If>
     </BaseItem>
   );

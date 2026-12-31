@@ -1,5 +1,5 @@
-import { announce, cleanup, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
-import { Button, Icon, IconButton, icons, isMobileApp, isPhone, PressTarget, SheetFrame } from "../ui";
+import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, View, windowSize, type JSX } from "nsh";
+import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
@@ -16,8 +16,8 @@ import { t } from "./i18n";
 import { MemorySheet } from "./MemorySheet";
 import { ModelList } from "./ModelPicker";
 import { copyReply } from "./Messages";
-import { MoveSheet, projectAbout, ProjectSheet } from "./Projects";
-import { ProtectionSheet } from "./Protection";
+import { NewChat } from "./NewChat";
+import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
 import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
@@ -27,12 +27,15 @@ import { ArchiveSheet, BinSheet } from "./ShelfSheet";
 import { askSignOut } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
+import { Around } from "./surround";
 import { type Places, Transcript } from "./Transcript";
 import type { VaultStore } from "./vault-store";
 import { tellDeletionStopped } from "./VaultSettings";
 
 /** From this width the conversations stay beside the chat. A phone turned on its side is too low for that. */
 const WIDE = 768;
+/** An app around the chat has no narrower sidebar, and its window is at least 720 wide. */
+const WIDE_IN_APP = 720;
 
 export function ChatPage(props: {
   store: ChatStore;
@@ -44,7 +47,6 @@ export function ChatPage(props: {
   /** Says that everything shown is sample data, beside each encryption state. */
   sample?: string;
   /** Prompts a new chat offers. */
-  suggestions?: readonly string[];
   /** Shown at the top right. */
   corner?: JSX.Element;
   /** Whether the page is the one shown, where there are others. */
@@ -53,8 +55,9 @@ export function ChatPage(props: {
   show?: () => void;
 }) {
   const { store } = props;
-  const wide = () => !isPhone && windowSize().width >= WIDE;
-  const navigation = createChatNavigation();
+  const around = Around();
+  const wide = () => !isPhone && windowSize().width >= (around ? WIDE_IN_APP : WIDE);
+  const navigation = createChatNavigation(around?.onChat);
   const places: Places = new Map();
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
@@ -96,6 +99,9 @@ export function ChatPage(props: {
   cleanup(() => { noticeAbove.set(0); noticeField.focus = undefined; });
   let find: (() => void) | undefined;
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
+  // One of the other places was chosen, maybe in the menu.
+  effect(() => { if (around?.page()) navigation.menu.set(false); });
+  if (around) cleanup(around.opened({ settings: () => settings.set(true), create }));
   cleanup(store.incoming?.(({ text, files }) => {
     endEditing();
     navigation.openChat();
@@ -113,6 +119,7 @@ export function ChatPage(props: {
       if (reply?.role === "assistant" && reply.status !== "streaming") void copyReply(reply);
     },
     shortcuts: () => shortcuts.set(true),
+    sidebar: () => { if (wide()) navigation.toggleSidebar(); },
     // Beside other pages, the app's own settings have this key.
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
@@ -134,11 +141,14 @@ export function ChatPage(props: {
   cleanup(store.aloud.stop);
   announceReply(() => selected().id, () => store.messages().at(-1));
 
+  /** Two sheets on top of each other are one too many: the side menu goes first. */
+  const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => { navigation.menu.set(false); open(...chosen); };
   const list = () => <>
-    <ConversationList store={store} wide={wide()} onRename={rename} onMove={moving.set} onProject={(chosen) => project.set({ project: chosen })}
-      onSearch={() => searching.set(true)} onChosen={() => { endEditing(); navigation.openChat(); }} />
-    <AccountMenu store={props.accounts} account={props.account} onSettings={() => settings.set(true)} onSignOut={signOut}
-      onShortcuts={hasKeyboard() ? () => shortcuts.set(true) : undefined} />
+    <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around?.places} onRename={rename} onMove={instead(moving.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
+      onSearch={instead(() => searching.set(true))} onChosen={() => { endEditing(); navigation.openChat(); }} />
+    {around?.foot()}
+    <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(signOut)}
+      onShortcuts={hasKeyboard() ? instead(() => shortcuts.set(true)) : undefined} />
   </>;
 
   const heading = () => (
@@ -160,6 +170,7 @@ export function ChatPage(props: {
   const trailing = () => <>
     {props.corner}
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
+    <If when={!wide() && written()}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
     {isMobileApp && !wide() ? options() : undefined}
     <If when={selected().temporary} else={
       <If when={!written()}>
@@ -169,13 +180,21 @@ export function ChatPage(props: {
       <IconButton ghost label={t("page.leaveTemporary")} icon={icons.x} onPress={() => { endEditing(); store.engine.create(); }} />
     </If>
   </>;
+  /** A draft belongs to its conversation, or to the message being edited. */
+  const composer = () => (
+    <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
+    </Each>
+  );
+  // Notices stand over a message box at the foot.
+  effect(() => { if (!written()) noticeAbove.set(0); });
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<Welcome store={store} onProject={(current) => project.set({ project: current })} onAsk={(text) => { store.engine.send({ text }, store.model()); backToMessage(); }} suggestions={props.suggestions ?? []} sample={props.sample} />}>
+          <If when={written()} else={<NewChat store={store} composer={composer} onProject={(current) => project.set({ project: current })} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
@@ -203,12 +222,9 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
-      {/* A draft belongs to its conversation, or to the message being edited. */}
-      <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-        {() => <View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}><Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
-      </Each>
+      <If when={written()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
-        <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
+        <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
           <Icon source={icons.paperclip} size={24} />
           <Text class="text-sm font-medium text-foreground">{t("page.drop")}</Text>
         </View>
@@ -218,7 +234,7 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <ChatLayout wide={wide()} navigation={navigation} title={title()} unread={store.unread()} list={list} chat={chat} heading={heading} trailing={trailing} />
+      <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} chat={chat} heading={heading} trailing={trailing} />
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
       </If>
@@ -261,39 +277,5 @@ function Unread(props: { failed: boolean; onRetry: () => void }) {
         <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>
-  );
-}
-
-function Welcome(props: { store: ChatStore; onProject: (project: Project) => void; onAsk: (text: string) => void; suggestions: readonly string[]; sample?: string }) {
-  const explaining = signal(false);
-  const temporary = () => Boolean(props.store.selected().temporary);
-  const project = () => props.store.project();
-  return (
-    <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center">
-      <View class="w-full items-center gap-5 px-4 py-6">
-        <View class="items-center gap-2">
-          <Text role="header" class="text-center text-xl font-semibold text-foreground">{temporary() ? t("page.temporary") : project()?.name ?? t("page.welcome")}</Text>
-          <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary()
-            ? t("page.temporaryAbout")
-            : project() ? projectAbout(project()!) : t("page.welcomeAbout")}</Text>
-          <If when={project()} else={<Button variant="link" label={t("protect.link")} onPress={() => explaining.set(true)} />}>
-            {(current) => <Button label={t("project.edit")} icon={icons.pencil} onPress={() => props.onProject(current())} />}
-          </If>
-          <If when={explaining()}><ProtectionSheet store={props.store} sample={props.sample} onClose={() => explaining.set(false)} /></If>
-        </View>
-        <If when={!temporary() && !project() && props.suggestions.length}>
-          <View class="w-full max-w-xl flex-row flex-wrap justify-center gap-2">
-            <Each of={props.suggestions}>
-              {(suggestion) => (
-                <PressTarget disabled={!props.store.ready()} onPress={() => props.onAsk(suggestion())}
-                  class="min-h-(--height-button) pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-2xl border border-border bg-card px-3 py-1.5 shadow-xs hover:bg-accent disabled:opacity-50">
-                  <Text class="text-sm font-medium text-foreground">{suggestion()}</Text>
-                </PressTarget>
-              )}
-            </Each>
-          </View>
-        </If>
-      </View>
-    </Scroll>
   );
 }

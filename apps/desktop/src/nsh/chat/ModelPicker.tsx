@@ -17,7 +17,7 @@ export function ModelPicker(props: { store: ChatStore }) {
       open={open()}
       onOpenChange={({ open: next }) => open.set(next && store.models().length > 0)}
       placement="top" align="start" offset={6} margin={8}
-      popupClass="w-90 max-w-full overflow-hidden rounded-(--radius-group) border border-border bg-popover shadow-lg"
+      popupClass="w-90 max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg"
       trigger={
         <View role="button" focusable accessibilityLabel={t("models.label", { name: label() })}
           class="h-(--height-input) pointer-coarse:h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
@@ -50,7 +50,7 @@ export function ModelList(props: { store: ChatStore; /** The one marked, if not 
       searchBarClass="flex-row items-center gap-2.5 border-b border-border px-4"
       searchClass="h-11 min-w-0 flex-1 text-sm text-foreground placeholder:text-muted-foreground"
       listClass="max-h-80 p-1.5"
-      itemClass="group min-h-14 flex-row items-center rounded-xl px-2.5 py-2 hover:bg-accent focus:bg-accent"
+      itemClass="group min-h-14 flex-row items-center rounded-(--radius-item) px-2.5 py-2 hover:bg-accent focus:bg-accent"
       renderItem={(entry) => {
         const model = byId(entry.id);
         return (

@@ -1,6 +1,6 @@
 import { Text, View, type JSX } from "nsh";
 
-export const SURFACE = "gap-(--gap-card) rounded-(--radius-card) bg-card p-(--gap-card) shadow-sm ring-1 ring-border";
+export const SURFACE = "gap-(--gap-card) rounded-(--radius-card) bg-card p-(--gap-card) shadow-sm shadow-shadow-card ring-1 ring-card-border";
 
 export function Card(props: { title?: string; children?: JSX.Element }) {
   return (
@@ -37,7 +37,7 @@ export function Section(props: { title: string; detail?: string; plain?: boolean
         <Text role="header" class="text-sm font-semibold text-foreground">{props.title}</Text>
         <If when={props.detail}><Text class="text-xs text-muted-foreground">{props.detail}</Text></If>
       </View>
-      <View class={props.plain ? "" : "overflow-hidden rounded-(--radius-group) border border-border bg-card"}>{props.children}</View>
+      <View class={props.plain ? "" : "overflow-hidden rounded-(--radius-group) border border-card-border bg-card shadow-xs shadow-shadow-group"}>{props.children}</View>
     </View>
   );
 }

@@ -32,7 +32,7 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
   return (
     <View class="gap-2">
       <PressTarget disabled={!sent()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-full">
+        class="min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
         <Icon source={icons.globe} size={14} muted />
         <Text class="min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>

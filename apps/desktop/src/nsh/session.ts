@@ -8,18 +8,25 @@ import { unavailableState } from "../shared/lib/protection";
 import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
 import { errorText, serviceText, t } from "./i18n";
+import { deviceChoice } from "./device-choice";
 
 export { notify };
 export const isWeb = platform.os === "web";
 const appPages = ["overview", "agents", "usage", "models", "settings"] as const;
 export type Page = "chat" | typeof appPages[number];
 /** The pages of this build. It opens with the first one, at the address "/". */
-export let pages: readonly Page[] = appPages;
-/** Puts Chat before the other pages. Called by the entry, before the app is mounted. */
+export const pages: readonly Page[] = appPages;
+/** The page to open with beside Chat. Who uses only the proxy is not sent to a new chat each time. The entry restores it. */
+export const lastPage = deviceChoice("page", ["chat", "agents", "usage", "models", "settings"]);
+/** Chat is in this build: a new chat is its home, and the page of the agents is that of Protection. Called by the entry, before the app is mounted. */
 export function addChat() {
-  pages = ["chat", ...appPages];
-  currentPage.set({ name: "chat" });
+  besideChat = true;
+  currentPage.set({ name: lastPage.value() });
 }
+let besideChat = false;
+const asked = signal(0);
+/** Counts how often the home was asked for: it is a new chat, which the chat page starts. */
+export const homeAsked = () => asked();
 export type Destination = Exclude<NavigationTarget, "confirm-stop-all" | "confirm-codex-service-stop">;
 export type Panel = "profiles" | "profile-setup" | "local-api" | "web-ui" | "notifications" | "privacy";
 const currentPage = signal<{ name: Page; usageFilters?: UsageFilters }>({ name: "overview" });
@@ -35,7 +42,7 @@ export const state = () => appState();
 export const backendConnected = computed(() => state().backendConnected !== false);
 export const backendUnavailable = () => !backendConnected() && state().protection.phase !== "starting";
 export const status = () => connectionStatus();
-export const titleOf = (page: Page) => t(`page.${page}`);
+export const titleOf = (page: Page) => t(besideChat && page === "overview" ? "page.home" : besideChat && page === "agents" ? "page.protection" : `page.${page}`);
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;
@@ -79,7 +86,10 @@ export function setPanel(panel: Panel | "") {
   currentSection.set(panel);
 }
 
-export function navigate(next: Page, usageFilters?: UsageFilters) {
+export function navigate(target: Page, usageFilters?: UsageFilters) {
+  const home = besideChat && target === "overview";
+  if (home) asked.update((count) => count + 1);
+  const next = home ? "chat" : target;
   if (next === page()) {
     setPanel("");
     return;
@@ -90,6 +100,7 @@ export function navigate(next: Page, usageFilters?: UsageFilters) {
     const search = next === "usage" && usageFilters ? formatUsageSearch(usageFilters) : "";
     UrlScheme.setUrl(path + search, { history: "push" });
   }
+  if (besideChat) lastPage.set(next);
   batch(() => {
     currentSection.set("");
     currentPage.set({ name: next, usageFilters: isWeb ? undefined : usageFilters });
@@ -258,12 +269,11 @@ export function initialize() {
   let disposed = false;
   let removeHistory: (() => void) | undefined;
   async function load() {
-    const backend = isWeb ? await import("./web") : await import("./native");
-    if (disposed) return;
     if (isWeb) {
       readLocation();
       removeHistory = UrlScheme.on("change", readLocation);
     }
+    const backend = isWeb ? await import("./web") : await import("./native");
     const instance = await backend.createBackend();
     if (disposed) {
       instance.dispose?.();

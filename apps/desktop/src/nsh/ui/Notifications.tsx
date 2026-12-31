@@ -1,4 +1,4 @@
-import { cleanup, effect, Overlay, safeArea, Scroll, signal, Text, untracked } from "nsh";
+import { cleanup, effect, Overlay, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { toneColor } from "./Display";
@@ -23,8 +23,8 @@ export function notify(message: string, tone: NoticeTone = "success", action?: N
   notice.set(message ? { message, tone, action } : undefined);
 }
 
-// NSH overlays belong to their window or dialog. Keep one interactive toast
-// in the active root so a modal backdrop never covers its dismiss button.
+// Shown once: over the page, or in the open sheet, where a backdrop does not
+// cover it. There it is a row like any other, so that it covers nothing itself.
 export function Notifications(props: { inSheet?: boolean; /** The page shown has no message field. */ noField?: boolean }) {
   if (props.inSheet) {
     effect(() => untracked(() => sheetOpen.set(true)));
@@ -42,24 +42,28 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
     const timer = setTimeout(dismiss, shown.action ? 10_000 : 4000);
     return () => clearTimeout(timer);
   });
+  const stack = () => (
+    <ToastStack class={props.inSheet ? "w-full" : "w-80 max-w-full"} placement="bottomRight" closeOnEscape={false} onExpandedChange={({ expanded: open }) => expanded.set(open)}>
+      <If when={current()}>
+        {(item) => (
+          <Toast transitionStatus="present" role={item().tone === "danger" ? "alert" : "status"}
+            accessibilityLabel={item().message} onDismissRequest={dismiss}
+            class="flex-row items-center gap-2 rounded-(--radius-toast) border border-border bg-popover py-2 pl-4 pr-2 shadow-lg">
+            <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
+            <Scroll class="min-w-0 flex-1 max-h-40">
+              <Text class="text-sm text-foreground">{item().message}</Text>
+            </Scroll>
+            <If when={item().action}>{(action) => <Button size="sm" label={action().label} onPress={() => { close(); action().onPress(); }} />}</If>
+            <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={close} />
+          </Toast>
+        )}
+      </If>
+    </ToastStack>
+  );
+  if (props.inSheet) return <If when={current()}><View class="px-4 pt-3 md:px-5">{stack()}</View></If>;
   return (
-    <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.inSheet || props.noField ? 0 : noticeAbove()) }}>
-      <ToastStack class="w-80 max-w-full" placement="bottomRight" closeOnEscape={false} onExpandedChange={({ expanded: open }) => expanded.set(open)}>
-        <If when={current()}>
-          {(item) => (
-            <Toast transitionStatus="present" role={item().tone === "danger" ? "alert" : "status"}
-              accessibilityLabel={item().message} onDismissRequest={dismiss}
-              class="flex-row items-center gap-2 rounded-xl border border-border bg-popover py-2 pl-4 pr-2 shadow-lg">
-              <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
-              <Scroll class="min-w-0 flex-1 max-h-40">
-                <Text class="text-sm text-foreground">{item().message}</Text>
-              </Scroll>
-              <If when={item().action}>{(action) => <Button size="sm" label={action().label} onPress={() => { close(); action().onPress(); }} />}</If>
-              <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={close} />
-            </Toast>
-          )}
-        </If>
-      </ToastStack>
+    <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.noField ? 0 : noticeAbove()) }}>
+      {stack()}
     </Overlay>
   );
 }

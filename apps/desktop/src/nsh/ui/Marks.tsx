@@ -42,7 +42,7 @@ const agentIcons = new Map<string, ImageAsset>([
 /** History can include the Local API and clients absent from the current installation. */
 export function AgentMark(props: { id?: string; name: string; compact?: boolean }) {
   const source = () => agentIcons.get(props.id ?? "");
-  return <View class="shrink-0 items-center justify-center overflow-hidden rounded-full border border-border"
+  return <View class="shrink-0 items-center justify-center overflow-hidden rounded-(--radius-mark) border border-border"
     classList={{ "size-6": !!props.compact, "size-8": !props.compact, "bg-neutral-950": props.id === "oh-my-pi", "bg-white": !!source() && props.id !== "oh-my-pi" }}>
     <If when={source()} else={
       <If when={props.id && props.id !== "local-tools"} else={<Icon source={props.id ? icons.monitor : icons.bot} muted />}>
@@ -87,7 +87,7 @@ export function BrandMark(props: { source: ImageAsset; large?: boolean; selected
   return <If when={props.source === icons.network} else={
     <Image src={props.source} accessibilityElementsHidden class={props.large ? "size-6 shrink-0" : "size-4 shrink-0"} style={{ objectFit: "contain" }} />
   }>
-    <Icon source={icons.network} muted color={props.selected ? token("primary-foreground") : undefined} />
+    <Icon source={icons.network} muted color={props.selected ? token("brand-foreground") : undefined} />
   </If>;
 }
 
@@ -96,7 +96,7 @@ export function ModelMark(props: { id: string }) {
     const slash = props.id.indexOf("/");
     return slash > 0 ? publishers.get(props.id.slice(0, slash).toLowerCase()) : undefined;
   };
-  return <View class="size-6 shrink-0 items-center justify-center overflow-hidden rounded-full" classList={{ "bg-white": Boolean(source()) }}>
+  return <View class="size-6 shrink-0 items-center justify-center overflow-hidden rounded-(--radius-mark)" classList={{ "bg-white": Boolean(source()) }}>
     <If when={source()} else={<Icon source={icons.boxes} muted />}>
       {(logo) => <Image src={logo()} accessibilityElementsHidden class="size-4" style={{ objectFit: "contain" }} />}
     </If>

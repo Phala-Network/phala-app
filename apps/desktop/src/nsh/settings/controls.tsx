@@ -7,7 +7,7 @@ export { ask as confirm } from "../confirm";
 
 /** What a failure says to the user, after what could not be done. */
 export function failure(summary: string, error: unknown): string {
-  return `${summary}${t("language.sentenceSpace")}${errorText(error)}`;
+  return t("common.failure", { summary, reason: errorText(error) });
 }
 
 /**
@@ -49,7 +49,7 @@ export function SectionTitle(props: { title: string; detail?: string }): JSX.Ele
 const InList = context(false);
 
 export function List(props: { children?: JSX.Element }): JSX.Element {
-  return <View class="w-full overflow-hidden rounded-(--radius-group) border border-border bg-card">
+  return <View class="w-full overflow-hidden rounded-(--radius-group) border border-card-border bg-card shadow-xs shadow-shadow-group">
     <InList.Provider value={true}>{props.children}</InList.Provider>
   </View>;
 }

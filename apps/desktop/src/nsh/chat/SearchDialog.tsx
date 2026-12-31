@@ -61,7 +61,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         // The field and the room around the dialog stay.
         listStyle={{ maxHeight: Math.min(384, windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
-        itemClass="min-h-10 justify-center rounded-xl px-3 py-2 hover:bg-accent focus:bg-accent"
+        itemClass="min-h-10 justify-center rounded-(--radius-item) px-3 py-2 hover:bg-accent focus:bg-accent"
         renderItem={(entry) => {
           const result = results().find((current) => rowId(current) === entry.id);
           return (

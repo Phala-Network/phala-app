@@ -6,7 +6,7 @@ import { agentName, currency, formatAudioDuration, formatDay, formatMoney, forma
 import { AgentMark, Detail, Icon, IconButton, icons, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
 import { dayKey } from "./usage-data";
 import { displayName } from "./models";
-import { formatCount } from "../../shared/lib/format";
+import { formatCount } from "../../shared/lib/intl";
 import { useCopy } from "./use-copy";
 import { t } from "../i18n";
 
@@ -70,7 +70,7 @@ function UsageRow(props: { activity: RequestActivity; modelName?: string; onOpen
   const usage = computed(() => usageParts(props.activity));
   const cost = () => props.activity.costUsd === undefined ? "—" : formatMoney(props.activity.costUsd);
   const at = () => props.activity.at * 1_000;
-  const summary = () => usage().map(({ value, unit }) => [value, unit].join(" ")).join(", ");
+  const summary = () => usage().map((part) => t("unit.figure", part)).join(", ");
   return (
     <PressTarget
       accessibilityLabel={t("receipt.view", { record: [client(), outcome().label, target(), summary(), cost(), formatTimestamp(at(), true)].filter(Boolean).join(", ") })}

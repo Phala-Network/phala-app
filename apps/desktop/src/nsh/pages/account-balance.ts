@@ -1,7 +1,7 @@
 import { effect, lifecycle, type ResourceControls } from "nsh";
 import type { AccountBalance } from "../../shared/contracts";
 import { t } from "../i18n";
-import { inLanguage } from "../../shared/lib/format";
+import { inLanguage } from "../../shared/lib/intl";
 
 const resetDate = inLanguage((language) => new Intl.DateTimeFormat(language, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",

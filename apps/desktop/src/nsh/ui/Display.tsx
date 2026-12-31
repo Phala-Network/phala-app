@@ -13,7 +13,7 @@ export function toneColor(tone: Tone) {
 }
 
 const TONE_DOT: Record<Tone, string> = {
-  success: "bg-primary",
+  success: "bg-signal",
   warning: "bg-warning",
   danger: "bg-destructive",
   neutral: "bg-muted-foreground",
@@ -22,7 +22,7 @@ const TONE_DOT: Record<Tone, string> = {
 /** A dot and a short state, such as "Connected" or "Protected". */
 export function StateLabel(props: { tone: Tone; text: string }): JSX.Element {
   return (
-    <View class="min-h-5 max-w-full flex-row items-center gap-1 self-start rounded-3xl border border-border px-2" role="status" accessibilityLabel={props.text}>
+    <View class="min-h-5 max-w-full flex-row items-center gap-1 self-start rounded-(--radius-tag) border border-border px-2" role="status" accessibilityLabel={props.text}>
       <View class={`size-1.5 rounded-full ${TONE_DOT[props.tone]}`} />
       <Text class="shrink text-xs font-medium text-muted-foreground">{props.text}</Text>
     </View>
@@ -32,7 +32,7 @@ export function StateLabel(props: { tone: Tone; text: string }): JSX.Element {
 /** The original outline `Badge` beside a name: "TEE", "Uncensored". */
 export function Badge(props: { text: string; tone?: Tone }): JSX.Element {
   return (
-    <View class="h-5 flex-row items-center rounded-3xl border border-border px-2">
+    <View class="h-5 flex-row items-center rounded-(--radius-tag) border border-border px-2">
       <Text class={`text-xs font-medium ${props.tone ? TONE_TEXT[props.tone] : "text-foreground"}`}>{props.text}</Text>
     </View>
   );

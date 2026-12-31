@@ -91,6 +91,8 @@ function seeded(values: KeyValues, prefix: string, now: number, chats: () => Con
   const storage = plainStorage(values, prefix);
   const seed = async () => {
     if (await values.getItem(SEEDED + prefix)) return;
+    // A visit that ended while it wrote them left some, which cannot be written again.
+    for (const key of await values.keys()) if (key.startsWith(prefix)) await values.removeItem(key);
     const found = chats();
     if (found.length) {
       const { textSize } = PLAN;

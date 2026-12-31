@@ -116,8 +116,8 @@ impl Reasoning {
     /// Whether the model offers it, by its entry in the gateway's catalog.
     fn is_offered(&self, entry: &Value) -> bool {
         let offer = &entry["reasoning"];
-        match (self, offer["supported_efforts"].as_array()) {
-            (Self::Effort(effort), Some(efforts)) => {
+        match (self, offer.get("supported_efforts")) {
+            (Self::Effort(effort), Some(Value::Array(efforts))) => {
                 efforts.iter().any(|offered| offered == effort)
                     && (effort != "none" || offer["mandatory"] != true)
             }

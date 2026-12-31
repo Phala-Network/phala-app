@@ -209,6 +209,10 @@ pub async fn upstream() -> Upstream {
                     ),
                     ("untitled", json!({ "mandatory": false })),
                     ("noisy", json!({ "mandatory": true })),
+                    (
+                        "broken",
+                        json!({ "mandatory": false, "supported_efforts": "high" }),
+                    ),
                 ];
                 entries.extend(thinking.map(|(id, how)| json!({ "id": id, "reasoning": how })));
                 Json(json!({ "data": entries }))

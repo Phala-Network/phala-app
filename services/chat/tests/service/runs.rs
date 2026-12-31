@@ -374,6 +374,7 @@ async fn a_model_thinks_as_long_as_the_user_chose(pool: PgPool) {
             "reasoningUnsupported",
         ),
         ("noisy", json!({ "enabled": false }), "reasoningUnsupported"),
+        ("broken", json!({ "enabled": true }), "reasoningUnsupported"),
         ("quick", json!({ "enabled": true }), "reasoningUnsupported"),
         ("unlisted", json!({ "enabled": true }), "modelUnavailable"),
         (

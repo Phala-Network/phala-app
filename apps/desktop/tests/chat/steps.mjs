@@ -47,7 +47,16 @@ export async function firstChats(page) {
   return code;
 }
 
+/** From the page of locked chats to the first step of new ones. */
+export async function startNewChats(page, lost = "Lost your recovery code?") {
+  await page.getByRole("button", { name: lost }).click();
+  await page.getByRole("button", { name: "Start new chats" }).click();
+}
+
 export async function unlock(page, code) {
+  // A passkey that works here comes first.
+  await page.getByRole("button", { name: "Use recovery code" }).or(page.getByRole("textbox", { name: "Recovery code" })).waitFor();
+  if (await page.getByRole("button", { name: "Use recovery code" }).isVisible()) await page.getByRole("button", { name: "Use recovery code" }).click();
   await page.getByRole("textbox", { name: "Recovery code" }).fill(code);
   await page.getByRole("button", { name: "Unlock" }).click();
   await declinePasskey(page);

@@ -366,6 +366,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     canPasskey: usable,
     /** Whether one of the locked sets has a passkey to try. */
     hasPasskey: () => state().state === "locked" && usable() && passkeys!.has(vaults),
+    /** Whether one of the locked sets has a recovery code. */
+    hasCode: () => state().state === "locked" && vaults.some(({ id }) => !lacksCode(id)),
     retry: () => void check(),
     /** Opens the copy of the locked chats, to read. `retry` leaves it. */
     readCopy: () => act(readCopy),
@@ -463,7 +465,10 @@ export function createVaultStore({ account, name, addresses, platform, device, p
 
     unlockWithCode: (text: string) => act(async () => {
       const code = readRecoveryCode(text);
-      return code ? tryUnlock(({ id, wraps }) => openWithCode(code, id, wraps), "wrongCode") : "wrongCode";
+      if (!code) return "wrongCode";
+      // Another device may have made this code while the page stood here.
+      await read();
+      return tryUnlock(({ id, wraps }) => openWithCode(code, id, wraps), "wrongCode");
     }),
     unlockWithPasskey: () => act(async () => {
       const found = await askPasskeys(vaults, (open) => unlock(service, vaults, open));

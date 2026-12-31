@@ -27,7 +27,7 @@ const weekdayFormat = inLanguage((language) => new Intl.DateTimeFormat(language,
 const shortDayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }));
 const daysFormat = inLanguage((language) => new Intl.RelativeTimeFormat(language, { numeric: "auto" }));
 const listFormat = inLanguage((language) => new Intl.ListFormat(language, { type: "conjunction" }));
-// The native app's engine has no Intl.PluralRules (NSH 0.10); one and other are all that English and Chinese need.
+// The native app's engine has no Intl.PluralRules (NSH 0.12); one and other are all that English and Chinese need.
 const pluralRules = inLanguage((language) => typeof Intl.PluralRules === "function" ? new Intl.PluralRules(language) : undefined);
 const compactFormat = inLanguage((language) => new Intl.NumberFormat(language, { notation: "compact" }));
 // The short "$" also where a language writes "US$", as an axis has little room.

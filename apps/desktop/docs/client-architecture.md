@@ -304,7 +304,7 @@ To add a language:
 3. Add the language to `src/nsh/language.ts`, under its own name, and to
    `locales` in every `nsh.json`, so that the native app carries its dates.
 
-The native app's engine has no `Intl.PluralRules` (NSH 0.10) and knows only
+The native app's engine has no `Intl.PluralRules` (NSH 0.12) and knows only
 `one` and `other` there, which is enough for English and Chinese. A language
 with more forms needs them added in `pluralForm` first; the web has them all.
 

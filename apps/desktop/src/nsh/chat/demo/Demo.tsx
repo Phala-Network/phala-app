@@ -170,7 +170,7 @@ export function ChatDemo(props: { model: string; /** Whether somebody is signed 
               if (stored) round.set(round() + 1);
             }}
             onRestart={() => { state.set("normal"); round.set(round() + 1); }}
-            model={model()} onModel={(id) => { model.set(id); void Storage.setItem(MODEL, id); }}
+            model={model()} onModel={(id) => { model.set(id); void Storage.setItem(MODEL, id).catch(() => {}); }}
             appearance={props.appearance} active={props.active} show={props.show} host={props.host} />
         )}
       </Each>

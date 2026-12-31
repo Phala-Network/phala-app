@@ -66,7 +66,7 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
     return (
       // It starts below the status bar by itself while the keyboard is up.
       <BottomSheet open={props.open} closeOnSwipe={!props.full} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
-        // Hidden, not taken away: NSH 0.10.0 would put it back below the content.
+        // Hidden, not taken away: NSH 0.12 would put it back below the content.
         grabberClass={fills() ? "hidden" : "mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"}
         popupClass={`bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${!fills() ? "max-h-[92%] rounded-t-(--radius-sheet)" : keyboardFrame().height ? "h-full" : "h-full pt-[env(safe-area-inset-top)]"}`} backdropClass="bg-neutral-950/40">
         <Layer />

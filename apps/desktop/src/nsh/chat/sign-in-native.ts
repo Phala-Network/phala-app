@@ -12,8 +12,8 @@ export type ChatSignIn = Pick<DesktopApi, "pollAccountLogin" | "getAccountBalanc
   resume?(): Promise<(LoginPresentation & { provider: AccountProvider; adding?: Adding }) | null>;
   /** Whether this error of it says that a key was made that never came. */
   answerLost(error: unknown): boolean;
-  /** Shows the provider's page, where beginning does not do that yet. */
-  openPage?(url: string): void;
+  /** Shows the provider's page, where beginning does not do that yet, and takes it away once it is of no use. */
+  page?: { open(url: string): Promise<void>; close(): Promise<void> };
 };
 
 interface Kept {
@@ -82,10 +82,14 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
     try {
       signal.throwIfAborted();
       let details: AccountLoginDetails | null = null;
-      while (!details) {
-        await pause();
-        signal.throwIfAborted();
-        details = await api.pollAccountLogin(id);
+      try {
+        while (!details) {
+          await pause();
+          signal.throwIfAborted();
+          details = await api.pollAccountLogin(id);
+        }
+      } finally {
+        if (!goesOn()) api.page?.close().catch(console.error);
       }
       signal.throwIfAborted();
       const { auth, workspaces } = details;
@@ -143,7 +147,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       await cancelling;
       const login = await api.beginAccountLogin(profileOf(provider), adding);
       const done = follow(login, provider, adding)(signal, choose, showCode ?? (() => {}));
-      if (!signal.aborted) api.openPage?.(login.url);
+      if (!signal.aborted) api.page?.open(login.url).catch(console.error);
       return done;
     },
     unfinished: api.resume && (async () => {

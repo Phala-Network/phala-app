@@ -4,6 +4,7 @@ import { PhoneSignIn } from "phone-host";
 import { API_KEY_PAGES, type ServiceProvider } from "../shared/contracts";
 import type { SealedValues } from "../nsh/chat/device-native";
 import { nativeSignIn } from "../nsh/chat/sign-in-native";
+import { signInWindow } from "./sign-in-window";
 
 async function open(url: string) {
   if (!await openUrl(url)) throw new Error("The page could not be opened.");
@@ -21,7 +22,7 @@ export const phoneSignIn = (values: SealedValues) => nativeSignIn({
     const login = JSON.parse(await PhoneSignIn.resume());
     return login && { ...login, adding: login.note ?? undefined };
   },
-  openPage: (url) => void open(url).catch(console.error),
+  page: signInWindow,
   pollAccountLogin: async (id) => JSON.parse(await PhoneSignIn.poll(id)),
   getAccountBalance: async (target) => {
     if (target.kind !== "login") throw new Error("A phone has no profiles.");

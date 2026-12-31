@@ -60,6 +60,8 @@ base64 = "0.23"
 futures-util = "0.3"
 hex = "0.4"
 hpke = { version = "0.14", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
+# As in account-login, whose tests need a crypto provider too.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tempfile = "3"
 test-hardware = { path = "../../test-hardware" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }

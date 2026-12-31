@@ -1,6 +1,5 @@
 import { Text, View, type JSX } from "nsh";
 import { Button, createRows, IconButton, icons, LIT, Muted, PressTarget, Sheet } from "../ui";
-import { labels } from "../ui/labels";
 import { binDate, deleteForGood, emptyBin, endOffer, restore } from "./dialogs";
 import type { Conversation } from "./engine/types";
 import { t } from "./i18n";
@@ -19,10 +18,7 @@ export function BinSheet(props: ShelfProps) {
     <Shelf {...props} title={t("bin.title")} about={t("bin.about")} none={t("bin.none")} chats={store.bin()}
       detail={(chat) => t("bin.until", { date: binDate(chat) })} back={t("bin.restore")} backLabel={({ title }) => t("bin.restoreChat", { title })} onBack={({ id }) => void restore(store, id)}
       action={(chat, onLeave) => <IconButton ghost label={t("bin.deleteChat", { title: chat.title })} icon={icons.trash} onPress={() => void deleteForGood(store, chat, onLeave)} />}
-      footer={<>
-        <View class="mr-auto"><Button variant="danger" label={t("bin.empty")} disabled={!store.bin().length} onPress={() => void emptyBin(store)} /></View>
-        <Button label={labels.done()} onPress={props.onClose} />
-      </>} />
+      footer={<View class="mr-auto"><Button variant="danger" label={t("bin.empty")} disabled={!store.bin().length} onPress={() => void emptyBin(store)} /></View>} />
   );
 }
 
@@ -54,7 +50,7 @@ function Shelf(props: ShelfProps & {
   for (const { id } of props.chats) endOffer(id);
   const open = ({ id }: Conversation) => { props.onChosen(); props.store.engine.select(id); props.onClose(); };
   return (
-    <Sheet open title={props.title} onClose={props.onClose} footer={props.footer}>
+    <Sheet open title={props.title} onClose={props.onClose} footer={props.footer ?? null}>
       <View class="gap-3">
         <Muted text={props.chats.length ? props.about : props.none} />
         <View role="group" accessibilityLabel={props.title}>

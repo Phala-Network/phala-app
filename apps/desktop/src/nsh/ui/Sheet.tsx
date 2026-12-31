@@ -108,18 +108,20 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place }): J
   );
 }
 
-export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; place?: Place }): JSX.Element {
+export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Element; place?: Place }): JSX.Element {
   return <>
     <SheetScroll place={props.place}>{props.children}</SheetScroll>
-    <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
-      {props.footer}
-    </View>
+    <If when={props.footer}>
+      <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
+        {props.footer}
+      </View>
+    </If>
   </>;
 }
 
-export function Sheet(props: FrameProps & { footer?: JSX.Element; place?: Place }): JSX.Element {
+export function Sheet(props: FrameProps & { /** A button that closes it, unless given. None with `null`, where everything takes effect at once. */ footer?: JSX.Element | null; place?: Place }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
-    <SheetContent place={props.place} footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
+    <SheetContent place={props.place} footer={props.footer === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : props.footer}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

@@ -58,9 +58,25 @@ const draftsOf = (account: string) => `drafts.${account}`;
 export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): VaultDevice {
   const held = new Map<string, AccountKey>();
   const placeOf = (account: string) => `vault.${account}`;
-  /** The copies opened since the last sign-out, with what is being written. */
+  /** What is being written since the last sign-out: keys, and the copies opened since. */
   let open = { writes: new Set<Promise<void>>(), over: false };
+  const tracked = <T>({ writes }: typeof open, write: Promise<T>): Promise<T> => {
+    const settled = write.then(() => {}, () => {});
+    writes.add(settled);
+    void settled.then(() => writes.delete(settled));
+    return write;
+  };
+  const keep = async (account: string, key: AccountKey, raw: Uint8Array) => {
+    const place = placeOf(account);
+    let { state } = await files.open(place);
+    if (state === "keyMissing") {
+      await files.clear(place);
+      ({ state } = await files.open(place));
+    }
+    if (state === "ready") await files.set(place, KEY, JSON.stringify({ vault: key.vault, version: key.version, raw: toBase64(raw) }));
+  };
   return {
+    clearsAllCopies: true,
     async readKey(account) {
       const { state, items } = await files.open(placeOf(account));
       if (state === "locked") throw new Error("This device does not give its keys now.");
@@ -71,13 +87,7 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
     },
     async writeKey(account, key, raw) {
       held.set(account, key);
-      const place = placeOf(account);
-      let { state } = await files.open(place);
-      if (state === "keyMissing") {
-        await files.clear(place);
-        ({ state } = await files.open(place));
-      }
-      if (state === "ready") await files.set(place, KEY, JSON.stringify({ vault: key.vault, version: key.version, raw: toBase64(raw) }));
+      await tracked(open, keep(account, key, raw));
     },
     async removeKey(account) {
       held.delete(account);
@@ -90,9 +100,7 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
         ...copy,
         async setItem(key, value) {
           if (own.over) throw new Error("The account was signed out.");
-          const write = copy.setItem(key, value);
-          own.writes.add(write);
-          await write.finally(() => own.writes.delete(write));
+          await tracked(own, copy.setItem(key, value));
         },
       };
     },
@@ -102,10 +110,11 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
       open.over = true;
       const { writes } = open;
       open = { writes: new Set(), over: false };
+      // What is written after the deletion would stay.
+      await Promise.all(writes);
       await files.clear(placeOf(account));
       await files.clear(draftsOf(account));
-      await Promise.allSettled(writes);
-      // Those of other accounts are read from the service again.
+      // Of every account. The others keep their keys, and read their chats from the service again.
       await host.ChatCopies.clear();
     },
   };

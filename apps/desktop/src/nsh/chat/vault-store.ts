@@ -10,9 +10,9 @@ import { type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
-import { createService, inVault, refusedWith } from "./service/service";
+import { createService, inVault, shutOut } from "./service/service";
 import { serviceTransport } from "./service/transport";
-import { accepts, addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, Tampered, unlock, type Vault } from "./service/vaults";
+import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, type Vault } from "./service/vaults";
 
 /** What this device keeps for the chats of each account. */
 export interface VaultDevice {
@@ -27,6 +27,8 @@ export interface VaultDevice {
   openDrafts(account: string, vault: string): Promise<ChatStorage>;
   /** Deletes all of these, for every vault of the account, with the keys. What was opened before can write nothing any more. */
   forget(account: string): Promise<void>;
+  /** `forget` deletes the copies of all accounts, not only of this one. */
+  clearsAllCopies?: boolean;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
 }
@@ -76,6 +78,7 @@ export type VaultState =
   | { state: "new" }
   /** Shown once. Nothing exists at the service yet. */
   | { state: "saveCode"; code: string }
+  /** `vaults` is empty when the service does not know the chats that this device has a key to. */
   | { state: "locked"; vaults: readonly ChatSet[] }
   | {
     state: "open";
@@ -142,15 +145,23 @@ export function createVaultStore({ account, name, address, platform, device, pas
   /** The service may know the new key already, and this device not yet. */
   let renewing = false;
 
+  /** The device keeps a key, whether or not the service knows its vault. */
+  let hasKey = false;
+  /** How many checks began or were overtaken by chats that opened. Only the newest may act. */
+  let checks = 0;
+
   const show = (next: VaultState) => { if (!closed) state.set(next); };
   const setsOf = (current?: string) => vaults.map(({ id, createdOn, usedOn, deletesOn }): ChatSet =>
     ({ id, createdOn, usedOn, deletesOn: id === current ? undefined : deletesOn, current: id === current }));
   const read = async () => { vaults = await listVaults(service); };
-  const showLocked = () => show(vaults.length ? { state: "locked", vaults: setsOf() } : { state: "new" });
+  const showLocked = () => show(vaults.length || hasKey ? { state: "locked", vaults: setsOf() } : { state: "new" });
 
   const lacksCode = (vault: string) => vaults.some(({ id, wraps }) => id === vault && !wraps.some(({ kind }) => kind === "recovery"));
 
   const open = (key: AccountKey, canAddPasskey = false) => {
+    // Signed out meanwhile: opening the copy would make it anew.
+    if (closed) return;
+    checks++;
     const inside = inVault(service, accessSecret(key).then(({ secret }) => secret), () => {
       // Chats that are open no more may still wait for an answer.
       if (chats === storage && !renewing) void check();
@@ -175,12 +186,20 @@ export function createVaultStore({ account, name, address, platform, device, pas
     const current = state();
     if (current.state === "open") show({ ...current, ...change });
   };
-  const forget = async (key: AccountKey) => {
-    await device.removeKey(account);
-    const copy = device.openCopy(account, key.vault);
+  /**
+   * Deletes what this device keeps of a vault that was deleted, the key last: what was
+   * cut short goes on with the next check. A key to another vault stays, as another tab
+   * may have written it meanwhile.
+   */
+  const forget = async ({ vault }: AccountKey) => {
+    if (closed) return;
+    const copy = device.openCopy(account, vault);
     for (const item of await copy.keys()) await copy.removeItem(item);
-    const drafts = await device.openDrafts(account, key.vault).catch(() => undefined);
+    if (closed) return;
+    const drafts = await device.openDrafts(account, vault).catch(() => undefined);
     for (const { chat } of await drafts?.heads() ?? []) await drafts!.remove(chat);
+    if (closed || (await device.readKey(account))?.vault !== vault || closed) return;
+    await device.removeKey(account);
   };
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
@@ -190,27 +209,33 @@ export function createVaultStore({ account, name, address, platform, device, pas
   };
 
   /** From the start: whether this device's key still opens the chats it used before. */
-  const check = async () => {
+  const check = async (): Promise<void> => {
     // The sign-in may be another account's by now, which knows nothing of these chats.
     if (closed) return;
+    const own = ++checks;
+    const over = () => closed || own !== checks;
     show({ state: "checking" });
     error.set(undefined);
+    let key: AccountKey | undefined;
     try {
-      const key = await device.readKey(account);
-      try {
-        await read();
-        if (!key) return showLocked();
-        if (await accepts(service, key)) return open(key);
-        // Deleted, by another device. Else its key was replaced: the copy stays for when it is unlocked.
-        if (!closed && !vaults.some(({ id }) => id === key.vault)) await forget(key);
-        showLocked();
-      } catch (failure) {
-        // The copy can be read, and the chat itself says what is wrong with the service.
-        if (key && failure instanceof ChatError) open(key);
-        else throw failure;
-      }
+      key = await device.readKey(account);
+      if (over()) return;
+      hasKey = Boolean(key);
+      const listed = await listVaults(service);
+      if (over()) return;
+      vaults = listed;
+      const standing = key && await standingOf(service, key);
+      if (over()) return;
+      if (standing === "open") return open(key!);
+      // Else the key and the copy stay: for when the chats are unlocked, or the service knows them again.
+      if (standing !== "deleted") return showLocked();
+      await forget(key!);
+      if (!over()) return check();
     } catch (failure) {
-      explain(failure);
+      if (over()) return;
+      // The copy can be read, and the chat itself says what is wrong with the service.
+      if (key && failure instanceof ChatError) open(key);
+      else explain(failure);
     }
   };
   void check();
@@ -334,7 +359,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
           await unlocked(await replaceKey(service, key, raw, [wrap], chats!.wrapFor), raw);
           replacing = false;
         } catch (failure) {
-          if (!refusedWith(failure, "locked")) throw failure;
+          if (!shutOut(failure)) throw failure;
           // Another device was first, or an earlier try arrived and only its answer was lost.
           replacing = false;
           await check();

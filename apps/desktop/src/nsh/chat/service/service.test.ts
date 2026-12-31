@@ -63,7 +63,7 @@ test("a vault is deleted only when that is certain", async () => {
   const key = await holdKey(newAccountKey(), { vault, version: 1 });
   const json = (status: number, value: object): SealedReply => ({ status, body: new Response(JSON.stringify(value)).body! });
   const locked = () => json(403, { error: { kind: "locked", message: "Locked." } });
-  const page = (more: boolean, ...ids: string[]) => json(200, { more, vaults: ids.map((id) => ({ id, created_on: "2026-12-30", used_on: "2026-12-30", key_version: 1, wraps: [] })) });
+  const deleted = (id: string) => json(410, { error: { kind: "vaultDeleted", message: "Deleted." }, vault: id });
   const lost = () => new Unanswered();
   const remove = async (...answers: (SealedReply | ChatError)[]) => {
     const { sent, service } = answering(...answers);
@@ -71,12 +71,14 @@ test("a vault is deleted only when that is certain", async () => {
     return { result: await deleteVault(here, key).catch((error: Error) => error.message), requests: sent.length };
   };
   expect(await remove(empty().answer)).toEqual({ result: true, requests: 1 });
-  // Without a lost answer it only means that the key is not the vault's.
+  // Another device was first.
+  expect(await remove(deleted(vault))).toEqual({ result: true, requests: 1 });
+  // It only means that the key is not the vault's.
   expect(await remove(locked())).toEqual({ result: "Locked.", requests: 1 });
   expect(await remove(lost(), empty().answer)).toEqual({ result: true, requests: 2 });
-  expect(await remove(lost(), locked(), page(true, "a"), page(false, "b"))).toEqual({ result: true, requests: 4 });
-  expect(await remove(new ChatError("interrupted", "cut"), locked(), page(false))).toEqual({ result: true, requests: 3 });
-  expect(await remove(lost(), locked(), page(true, "a"), page(false, vault))).toEqual({ result: "Locked.", requests: 4 });
-  expect(await remove(lost(), locked(), page(true, "a"), lost(), lost())).toEqual({ result: false, requests: 5 });
+  expect(await remove(lost(), deleted(vault))).toEqual({ result: true, requests: 2 });
+  expect(await remove(new ChatError("interrupted", "cut"), deleted(vault))).toEqual({ result: true, requests: 2 });
+  expect(await remove(lost(), locked())).toEqual({ result: false, requests: 2 });
+  expect(await remove(lost(), deleted("another"))).toEqual({ result: false, requests: 2 });
   expect(await remove(lost(), lost())).toEqual({ result: false, requests: 2 });
 });

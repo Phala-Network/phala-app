@@ -34,6 +34,8 @@ export interface AccountService {
 export interface AccountDevice {
   /** Deletes everything of the account. */
   forget(account: string): Promise<void>;
+  /** `forget` deletes the copies of the other accounts' chats too. They are read from the service again. */
+  clearsAllCopies?: boolean;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
 }
@@ -65,6 +67,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   };
   return {
     account, loading, waiting, error, leaving, cancel,
+    clearsAllCopies: device.clearsAllCopies ?? false,
 
     /** Resolves to whether it signed in. The account in use stays until the new one is ready. */
     async signIn(provider: AccountProvider): Promise<boolean> {

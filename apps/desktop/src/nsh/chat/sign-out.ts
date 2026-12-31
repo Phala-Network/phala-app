@@ -1,4 +1,4 @@
-// Signing out: it takes everything of the account off this device, so it says first what that costs.
+// Signing out: it takes everything of the account off this device, in the apps also the copies of other accounts' chats, so it says first what that costs.
 import { choose } from "../ui/alert";
 import type { AccountStore } from "./account-store";
 import { t } from "./i18n";
@@ -15,7 +15,7 @@ export async function askSignOut({ accounts, vault, unsent, onSaveCode }: { acco
   const lacksCode = onSaveCode && (way === "passkey" || way === "none");
   const answer = await choose({
     title: t("signOut.title"),
-    description: [t("signOut.about"), t(`signOut.way.${way}`), ...unsent === false ? [] : [t(unsent ? "signOut.unsent" : "signOut.maybeUnsent")]].join("\n\n"),
+    description: [t("signOut.about"), ...accounts.clearsAllCopies ? [t("signOut.others")] : [], t(`signOut.way.${way}`), ...unsent === false ? [] : [t(unsent ? "signOut.unsent" : "signOut.maybeUnsent")]].join("\n\n"),
     cancel: t("common.cancel"),
     answers: [...lacksCode ? [{ id: "code" as const, label: t("vault.code") }] : [], { id: "out", label: t("common.signOut"), destructive: true }],
   });

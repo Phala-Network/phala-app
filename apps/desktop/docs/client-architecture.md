@@ -108,7 +108,10 @@ once per backend version.
   settings offer to delete them and start over (`KeyLost`).
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
-  (`VaultDevice.forget`). An expired sign-in deletes nothing.
+  (`VaultDevice.forget`). The desktop and phone apps delete the copies of all
+  accounts then; the others keep their keys and read their chats again. An expired
+  sign-in deletes nothing. A chat key goes by itself only when the service says that
+  its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
 - `scripts/stage-chat.mjs --service` writes `_headers` beside the web app: what its
   server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like

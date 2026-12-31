@@ -70,6 +70,7 @@ export function Chat(props: Shown) {
     async forget(account) {
       await Promise.all([device.forget(account), forgetNotes()]);
     },
+    clearsAllCopies: device.clearsAllCopies,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
   });
   const model = signal<string | undefined>(undefined);

@@ -5,7 +5,7 @@ import type { TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
 import type { RecordCipher } from "./channel";
 import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
-import { refusedWith, type VaultService } from "./service";
+import { refusedWith, shutOut, type VaultService } from "./service";
 
 interface WrappedKey {
   wrapped_key: string;
@@ -152,7 +152,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     try {
       await sync(chat);
     } catch (error) {
-      if (refusedWith(error, "locked") || !(await cursors(chat)).length) throw error;
+      if (shutOut(error) || !(await cursors(chat)).length) throw error;
     }
   };
 

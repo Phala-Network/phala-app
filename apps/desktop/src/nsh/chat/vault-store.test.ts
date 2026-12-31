@@ -1,9 +1,11 @@
 // What the start does when the service does not take the sign-in, or somebody signs in to another account.
+import { mount } from "nsh";
 import { expect, test } from "nsh/test";
+import { memoryValues, plainStorage } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import type { SealedReply, ServicePlatform } from "./service/channel";
-import { holdKey, newAccountKey } from "./service/keys";
-import { createVaultStore, type VaultDevice } from "./vault-store";
+import { type AccountKey, holdKey, newAccountKey } from "./service/keys";
+import { createVaultStore, type VaultDevice, type VaultStore } from "./vault-store";
 
 const ADDRESS = "https://chat.example";
 
@@ -88,5 +90,112 @@ test("a request under way while somebody signs in to another account takes nothi
   go();
   expect(await settled()).toBe("open");
   expect(lost).toEqual([]);
+  end();
+});
+
+const FIRST = "01941a00-0000-7000-8000-000000000001";
+const SECOND = "01941a00-0000-7000-8000-000000000002";
+
+/** A device that keeps what is written, and a service whose answers the test gives one by one. */
+async function byHand() {
+  const keyOf = (vault: string) => holdKey(newAccountKey(), { vault, version: 1 });
+  let kept: AccountKey | undefined = await keyOf(FIRST);
+  const opened: string[] = [];
+  const asked: { path: string; answer: (status: number, value: object) => void }[] = [];
+  const platform = {
+    openChannel: () => ({
+      confirm: async () => {},
+      send: ({ path }) => new Promise<SealedReply>((resolve) => {
+        asked.push({ path, answer: (status, value) => resolve({ status, body: new Response(JSON.stringify(value)).body! }) });
+      }),
+    }),
+  } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
+  const device = {
+    readKey: async () => kept,
+    removeKey: async () => { kept = undefined; },
+    openCopy: (_account, vault) => { opened.push(vault); return memoryValues(); },
+    openDrafts: async () => plainStorage(memoryValues()),
+  } as Partial<VaultDevice> as VaultDevice;
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ instances: [{ url: ADDRESS, accepting: true }] }))) as typeof fetch;
+  let store!: VaultStore;
+  const leave = mount(() => {
+    store = createVaultStore({ account: "one", name: "One", address: ADDRESS, platform, device });
+    return null;
+  });
+  const until = async (done: () => unknown) => {
+    for (let tries = 0; !done() && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(Boolean(done())).toBe(true);
+  };
+  const next = async (path: string) => {
+    await until(() => asked.some((request) => request.path === path));
+    return asked.splice(asked.findIndex((request) => request.path === path), 1)[0]!.answer;
+  };
+  const list = (...ids: string[]) => ({ more: false, vaults: ids.map((id) => ({ id, created_on: "2026-12-30", used_on: "2026-12-30", key_version: 1, wraps: [] })) });
+  return {
+    store, leave, until, next, list, opened, vault: () => kept?.vault,
+    write: async (vault: string) => { kept = await keyOf(vault); },
+    end: () => { leave(); globalThis.fetch = real; },
+  };
+}
+const LOCKED = { error: { kind: "locked", message: "Locked." } };
+const deleted = (vault: string) => ({ error: { kind: "vaultDeleted", message: "Deleted." }, vault });
+/** Long enough for what an answer sets off. */
+const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+test("only the newest check acts, and none deletes a key that was written meanwhile", async () => {
+  const { store, next, list, write, vault, until, opened, end } = await byHand();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  const late = await next("/v1/vault");
+  // Another tab deleted the first chats and made others.
+  await write(SECOND);
+  store.retry();
+  (await next("/v1/vaults"))(200, list(SECOND));
+  (await next("/v1/vault"))(200, { id: SECOND });
+  await until(() => store.state().state === "open");
+  late(410, deleted(FIRST));
+  await pause();
+  expect([vault(), store.state().state, opened]).toEqual([SECOND, "open", [SECOND]]);
+
+  // The same with no other check here: what was asked for is not what is kept now.
+  store.retry();
+  (await next("/v1/vaults"))(200, list());
+  const answer = await next("/v1/vault");
+  await write(FIRST);
+  answer(410, deleted(SECOND));
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  expect(vault()).toBe(FIRST);
+  end();
+});
+
+test("a check under way at sign-out opens and deletes nothing any more", async () => {
+  for (const [status, value] of [[200, { id: FIRST }], [410, deleted(FIRST)], [500, {}]] as const) {
+    const { leave, next, list, vault, opened, end } = await byHand();
+    (await next("/v1/vaults"))(200, list(FIRST));
+    const answer = await next("/v1/vault");
+    leave();
+    answer(status, value);
+    await pause();
+    expect([vault(), opened]).toEqual([FIRST, []]);
+    end();
+  }
+});
+
+test("a key goes only when the service says that its own vault was deleted", async () => {
+  const { store, next, list, vault, until, opened, end } = await byHand();
+  for (const [status, value] of [[403, LOCKED], [410, deleted(SECOND)]] as const) {
+    (await next("/v1/vaults"))(200, list());
+    (await next("/v1/vault"))(status, value);
+    await until(() => store.state().state !== "checking");
+    expect([store.state(), vault(), opened]).toEqual([{ state: "locked", vaults: [] }, FIRST, []]);
+    store.retry();
+  }
+  (await next("/v1/vaults"))(200, list());
+  (await next("/v1/vault"))(410, deleted(FIRST));
+  (await next("/v1/vaults"))(200, list());
+  await until(() => store.state().state === "new");
+  expect(vault()).toBe(undefined);
   end();
 });

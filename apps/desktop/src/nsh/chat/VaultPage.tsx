@@ -132,23 +132,30 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
         <Create vault={vault} withCode={vault.startNew} />
         <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={() => turn(false)} />
         <VaultError vault={vault} />
-        <View class="pt-3"><ChatSets vault={vault} sets={props.state.vaults} /></View>
+        <If when={props.state.vaults.length}><View class="pt-3"><ChatSets vault={vault} sets={props.state.vaults} /></View></If>
       </Step>
     }>
-      <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : "vault.lockedCode")}>
-        <If when={vault.hasPasskey()}>
-          <Button wide size="md" variant="primary" label={t("vault.usePasskey")} disabled={vault.busy()} onPress={() => void vault.unlockWithPasskey()} />
-        </If>
-        <Field label={t("vault.codeLabel")} value={code()} onChange={code.set} onSubmit={unlock} disabled={vault.busy()} />
-        <Button wide size="md" variant={vault.hasPasskey() ? "outline" : "primary"} label={t("vault.unlock")} loading={vault.busy() && Boolean(code())} disabled={!code().trim() || vault.busy()} onPress={unlock} />
-        <VaultError vault={vault} />
-        <Button wide size="md" variant="ghost" label={t("vault.cannot")} disabled={vault.busy()} onPress={() => turn(true)} />
-        <View class="gap-1">
-          <Each of={props.state.vaults} key={({ id }) => id}>
-            {(set) => <Text class="text-center text-xs leading-4 text-muted-foreground">{`${madeOn(set())} · ${lastDay(set())}`}</Text>}
-          </Each>
-        </View>
-      </Step>
+      <If when={props.state.vaults.length} else={
+        <Step icon={icons.lock} title={t("vault.missing")} text={t("vault.missingText")}>
+          <Button wide size="md" variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={vault.retry} />
+          <Button wide size="md" variant="ghost" label={t("vault.lost")} onPress={() => turn(true)} />
+        </Step>
+      }>
+        <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : "vault.lockedCode")}>
+          <If when={vault.hasPasskey()}>
+            <Button wide size="md" variant="primary" label={t("vault.usePasskey")} disabled={vault.busy()} onPress={() => void vault.unlockWithPasskey()} />
+          </If>
+          <Field label={t("vault.codeLabel")} value={code()} onChange={code.set} onSubmit={unlock} disabled={vault.busy()} />
+          <Button wide size="md" variant={vault.hasPasskey() ? "outline" : "primary"} label={t("vault.unlock")} loading={vault.busy() && Boolean(code())} disabled={!code().trim() || vault.busy()} onPress={unlock} />
+          <VaultError vault={vault} />
+          <Button wide size="md" variant="ghost" label={t("vault.cannot")} disabled={vault.busy()} onPress={() => turn(true)} />
+          <View class="gap-1">
+            <Each of={props.state.vaults} key={({ id }) => id}>
+              {(set) => <Text class="text-center text-xs leading-4 text-muted-foreground">{`${madeOn(set())} · ${lastDay(set())}`}</Text>}
+            </Each>
+          </View>
+        </Step>
+      </If>
     </If>
   );
 }

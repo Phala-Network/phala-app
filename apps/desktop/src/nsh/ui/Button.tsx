@@ -36,11 +36,16 @@ export function pressRow(row: { label: () => string; onPress: () => void; state?
       "hover:bg-accent": !pressed() && !row.current,
       "hover:bg-muted": !pressed() && !!row.current && !row.current(),
     }),
-    Target: (): JSX.Element => (
-      <BaseButton accessibilityLabel={row.label()} accessibilityState={row.state?.()} disabled={row.disabled?.()} onPress={press} class="pointer-events-none absolute inset-0"
+    Target: (props: { ref?: (node: ViewRef) => void }): JSX.Element => (
+      <BaseButton ref={props.ref} accessibilityLabel={row.label()} accessibilityState={row.state?.()} disabled={row.disabled?.()} onPress={press} class="pointer-events-none absolute inset-0"
         onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)} />
     ),
   };
+}
+
+/** Around a control in a `pressRow` that can be disabled: NSH gives a press on a disabled one to what is around it. */
+export function RowControl(props: { children: JSX.Element }): JSX.Element {
+  return <View onPress={() => {}} focusable={false} accessible={false}>{props.children}</View>;
 }
 
 /** For clickable rows whose content and layout are owned by the page. */

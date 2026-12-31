@@ -2,7 +2,7 @@
 // listed in features.json. The source map of a bundle names every module in it.
 // "desktop" is also the web UI that the desktop app's service hosts.
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -21,6 +21,10 @@ execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: 
 const sample = path.join(root, ".nsh/share.json");
 await writeFile(sample, JSON.stringify({ services: ["https://chat.example.com"] }));
 execFileSync(process.execPath, ["scripts/stage-share.mjs", sample], { cwd: root, stdio: "ignore" });
+// What chat-web/build.mjs makes for the page, which only takes their addresses.
+const made = path.join(root, ".nsh/share/src/nsh/chat/service/web");
+await mkdir(made, { recursive: true });
+for (const name of ["colors.js", "colors.wasm", "colors-licenses.txt", "syntaxes.bin"]) await writeFile(path.join(made, name), "");
 const failures = [];
 const { entry: released } = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 if (released !== targets.desktop.entry) failures.push(`releases build ${released}, not the entry checked here`);

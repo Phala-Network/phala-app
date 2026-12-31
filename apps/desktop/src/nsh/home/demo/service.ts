@@ -223,7 +223,7 @@ const platform: UiPlatform = {
   getCliRegistration: async () => ({ command: "phala-ai", executable: "", commandPath: "/usr/local/bin/phala-ai", installed: true, onPath: true, systemManaged: false }),
   stopAllAndQuit: async () => undefined, closeWindow: undefined, quit: undefined, relaunch: undefined,
   copyText: async (text) => void await Clipboard.writeText(text),
-  selectProfileBackup: elsewhere, saveProfileExport: elsewhere, saveDiagnosticsExport: elsewhere, saveFile: undefined, readPdf: undefined, chatSignIn: undefined,
+  selectProfileBackup: elsewhere, saveProfileExport: elsewhere, saveDiagnosticsExport: elsewhere, saveFile: undefined, readPdf: undefined, shrinkPicture: undefined, chatSignIn: undefined,
   requestNotificationPermission: async () => ({ permission: "granted", alertsEnabled: true }), openNotificationSettings: async () => undefined, revealSettingsFile: elsewhere,
   openAboutLink: elsewhere, openWebUi: elsewhere, openAgentWebsite: elsewhere, openApiKeyPage: elsewhere, openOrganization: elsewhere, openTopUp: elsewhere,
   presentAccountLogin: () => undefined,

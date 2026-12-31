@@ -1,5 +1,5 @@
 // The page around the one that shows a shared chat.
-export const createHost = () => {
+export const createHost = (player) => {
   // Another link put into the same tab changes only what is after `#`.
   addEventListener("hashchange", () => location.reload());
   // The browser follows a link in the text by itself when it is to open in a new tab or
@@ -14,6 +14,7 @@ export const createHost = () => {
   for (const kind of ["click", "auxclick"]) addEventListener(kind, plain, true);
   return {
     call(name, value) {
+      if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
       if (name === "page.address") return location.href;
       // Starts the mail program, and the page stays.
       if (name === "page.open" && typeof value === "string" && /^mailto:/i.test(value)) return location.assign(value);

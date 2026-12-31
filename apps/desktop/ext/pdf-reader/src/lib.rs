@@ -5,6 +5,9 @@ use serde::Serialize;
 
 #[cfg(feature = "module")]
 mod module;
+mod picture;
+
+pub use picture::shrink;
 
 #[cfg(feature = "module")]
 #[nsh_core::prelude::native_module("pdf-reader")]

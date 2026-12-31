@@ -11,7 +11,7 @@ async function noKeyLeft(app: App) {
   expect(app.texts().filter((text) => /^(No key left|A (key|recovery code) left|The recording)/.test(text))).toEqual(["No key left"]);
 }
 
-test("a chat made in the native app opens in another one with the recovery code, and no key leaves either", async () => {
+test("a chat made in the native app opens in another one with the recovery code, and no key leaves either, not even on signing out", async () => {
   const app = await start();
   await app.waitFor("role:button[Create recovery code]", { timeout: 20_000 });
   await app.press("role:button[Create recovery code]");
@@ -44,6 +44,11 @@ test("a chat made in the native app opens in another one with the recovery code,
   await other.press("role:button[Create link]");
   await other.waitFor("text:The link is ready.", { timeout: 20_000 });
   await other.press("role:button[Close]");
+  // Signing out, which also ends the link.
+  await other.press("label:/^Account: /");
+  await other.press("text:Sign out");
+  await other.press("role:button[Turn off links and sign out]");
+  await other.waitFor("role:button[Continue with Phala]", { timeout: 20_000 });
 
   // A device that starts afresh.
   const fresh = await start();

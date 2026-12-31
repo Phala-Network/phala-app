@@ -8,6 +8,7 @@ export const createHost = (player) => {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
       if (name === "page.address") return location.href;
+      if (name === "page.reload") return location.reload();
       if (name === "page.go" && typeof value === "string" && /^https?:/.test(value)) return location.assign(value);
       // Starts the mail program, and the page stays.
       if (name === "page.open" && typeof value === "string" && /^mailto:/i.test(value)) return location.assign(value);
@@ -20,6 +21,7 @@ export const createHost = (player) => {
       if (name === "microphone.stop") return microphone.stop();
       if (name === "microphone.cancel") return microphone.cancel();
       if (name === "voices.languages") return voices.languages();
+      if (name === "voices.speed") return voices.setSpeed(value);
       if (name === "voices.speak") return voices.speak(value);
       if (name === "voices.stop") return voices.stop();
       throw new Error(`No host function ${name}`);
@@ -143,6 +145,9 @@ function createVoices(player) {
     return local().filter(({ lang }) => lang.toLowerCase().split(/[-_]/)[0] === language)
       .sort((a, b) => b.default - a.default || region(a) - region(b) || STANDARD.test(b.name) - STANDARD.test(a.name))[0];
   };
+  // Safari makes 2 the fastest its voices can, which is four times their speed: https://bugs.webkit.org/show_bug.cgi?id=258587
+  const rateOf = (speed) => speed > 1 && navigator.vendor.startsWith("Apple") ? 1 + (speed - 1) / 3 : speed;
+  let rate = 1;
   let turn = 0;
   // Chrome tells the end of an utterance only while something holds it.
   let current;
@@ -158,12 +163,13 @@ function createVoices(player) {
     const voice = voiceFor(language);
     if (!voice) return reject(new Error("unavailable"));
     current = Object.assign(new SpeechSynthesisUtterance(text), {
-      voice, lang: voice.lang, onend: resolve, onerror: ({ error }) => reject(new Error(error)),
+      voice, lang: voice.lang, rate, onend: resolve, onerror: ({ error }) => reject(new Error(error)),
     });
     synthesis.speak(current);
   });
   return {
     languages, stop,
+    setSpeed(speed) { rate = rateOf(speed); },
     async speak(utterances) {
       stop();
       const mine = turn;

@@ -61,8 +61,8 @@ export interface Version {
   count: number;
 }
 
-function Action(props: { ref?: (button: ViewRef) => void; label: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
-  return <IconButton ref={props.ref} ghost size="sm" label={props.label} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
+function Action(props: { ref?: (button: ViewRef) => void; label: string; about?: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
+  return <IconButton ref={props.ref} ghost size="sm" label={props.label} about={props.about} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
 }
 
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
@@ -99,7 +99,7 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
   };
   return (
     <If when={props.version.count > 1}>
-      <View class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
+      <View role="group" class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
         <Action ref={(button) => { earlier = button; }} label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => go(-1)} />
         <Text class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.version.index}/${props.version.count}`}</Text>
         <Action ref={(button) => { later = button; }} label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => go(1)} />
@@ -384,7 +384,7 @@ export function Reply(props: {
                 onPress={() => void copyReply(props.message)} />
             </If>
             <If when={reading() || (text() && props.aloud.available(props.message))}>
-              <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+              <Action label={t(reading() ? "aloud.stop" : "aloud.start")} about={reading() ? undefined : t("aloud.about")} icon={reading() ? icons.stop : icons.volume}
                 onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
             </If>
             <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>

@@ -1,5 +1,6 @@
 import { announce, cleanup, computed, effect, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, keyboardRoom, SheetFrame } from "../ui";
+import { hasHistoryStep } from "../ui/HistoryStep";
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
@@ -150,8 +151,8 @@ export function ChatPage(props: {
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
   const opened = signal<PreviewItem | undefined>(undefined);
-  /** What is shown beside the chat, as long as its reply is. Another page in place of the chat closes it for that time, and so stops a page that runs. */
-  const preview = () => { const item = opened(); return item && !around?.page() && shown(item.messageId) ? item : undefined; };
+  /** What is shown beside the chat, as long as its reply is: another page closes it for that time, and so stops one that runs. */
+  const preview = () => { const item = opened(); return item && shown(item.messageId) ? item : undefined; };
 
   const savingCode = signal(false);
   const paying = signal(false);
@@ -201,14 +202,29 @@ export function ChatPage(props: {
     offerCodeInTime(props.vault, () => savingCode.set(true));
   }
 
-  const shown = (id: string) => store.messages().some((message) => message.id === id && !message.erased);
+  /** Whether a reply is in front of the user, and no other page of the app in its place. */
+  const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
   announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Said on the page of a new chat, and in the list only where that page or its message box is not in view. */
   const unread = () => store.history().state === "failed" && !written() && !around?.page() && (wide() || !navigation.menu());
   /** Two sheets on top of each other are one too many: the side menu goes first. */
-  const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => { navigation.menu.set(false); open(...chosen); };
+  const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => {
+    // A sheet of the iPhone that comes while the side menu still slides out is over it, goes with it, and ends the app when it comes again.
+    // The menu takes presses until it is gone, so a second one waits, too.
+    if (platform.os === "ios" && hasHistoryStep()) afterMenu = () => open(...chosen); else open(...chosen);
+    navigation.menu.set(false);
+  };
+  let afterMenu: (() => void) | undefined;
+  effect(() => {
+    // Opened again on its way out: nobody waits for that sheet any more.
+    if (navigation.menu()) afterMenu = undefined;
+    if (hasHistoryStep()) return;
+    const open = afterMenu;
+    afterMenu = undefined;
+    if (open) untracked(open);
+  });
   const list = (top?: () => JSX.Element) => <>
     <ConversationList store={store} top={top} toldFailed={unread()} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
       onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />

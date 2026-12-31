@@ -138,8 +138,9 @@ export function channelError({ code, status, message }: { code?: unknown; status
       return new NotVerified(message, proof?.checks);
     case "refused":
       return status === 413 ? new ChatError("tooLarge", "The request is too large.") : new ChatError("network", message);
+    case "clock":
     case "date":
-      return new ChatError("network", "The clock of this device is wrong.");
+      return new ChatError("clock", message);
     case "unsupported-request":
       return new ChatError("invalidRequest", message);
     case "signed-out":

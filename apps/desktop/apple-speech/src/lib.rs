@@ -119,7 +119,13 @@ mod tests {
             .iter()
             .map(|pair| i16::from_le_bytes(*pair))
             .collect();
-        println!("before: {:?}", state("en-US").await);
+        let before = state("en-US").await;
+        println!("before: {before:?}");
+        if before == State::Unavailable {
+            // As on the virtual Macs of the workflows.
+            assert!(prepare("en-US").await.is_err());
+            return println!("this Mac writes nothing down");
+        }
         prepare("en-US").await.unwrap();
         assert_eq!(state("en-US").await, State::Ready);
         let text = transcribe("en-US", &samples, 16_000).await.unwrap();

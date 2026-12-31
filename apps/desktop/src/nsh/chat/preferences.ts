@@ -14,12 +14,15 @@ export const enterKey = deviceChoice("chat.enter", ["send", "newline"]);
 /** Phones keep it for lines. */
 export const enterSends = () => platform.desktop && enterKey.value() === "send";
 
+/** How fast replies are read aloud, as a multiple of the voice's own speed. */
+export const readingSpeed = deviceChoice("chat.readingSpeed", ["1", "0.75", "1.25", "1.5", "2"]);
+
 /** Minutes away from the app after which it asks who holds the phone. */
 export const lockAfter = deviceChoice("chat.lock", ["off", "1", "5", "15", "60"]);
 
 /** Call it before the first page shows, and keep it for as long as the app runs. */
 export async function restorePreferences() {
-  await Promise.all([language.restore(), textSize.restore(), enterKey.restore(), lockAfter.restore(), replyNotices.restore()]);
+  await Promise.all([language.restore(), textSize.restore(), enterKey.restore(), readingSpeed.restore(), lockAfter.restore(), replyNotices.restore()]);
   effect(() => {
     const scale = SCALES[textSize.value()];
     // The user may have been in the system's settings. An own scale hides a change made there.

@@ -39,11 +39,13 @@ const LANGUAGES: readonly (readonly [plainWith: RegExp | undefined, names: strin
 
 const KNOWN = new Map(LANGUAGES.flatMap(([plainWith, names]) => names.trim().split(/\s+/).map((name) => [name, { name, plainWith }] as const)));
 
-/**
- * The language to color `code` as, if any. It is a name of the list and never what
- * the reply says, which NSH may read in another way.
- */
+const knownAs = (language?: string) => KNOWN.get(language?.split(/[ ,]/, 1)[0]!.toLowerCase() ?? "");
+
+/** The language that a block of code names, if it is one of the list. It is the name in the list and never what the reply says, which could be read in another way. */
+export const languageOf = (language?: string) => knownAs(language)?.name;
+
+/** The language in which NSH may color `code`, if any. */
 export function coloredAs(language: string | undefined, code: string): string | undefined {
-  const known = KNOWN.get(language?.split(/[ ,]/, 1)[0]!.toLowerCase() ?? "");
+  const known = knownAs(language);
   return known?.plainWith?.test(code) ? undefined : known?.name;
 }

@@ -4,6 +4,7 @@ import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { icons } from "./icons";
 import { labels } from "./labels";
+import { Layer } from "./Layer";
 import { Notifications } from "./Notifications";
 import { isMobileApp } from "./platform";
 import { isCramped, isLow, keyboardRoom } from "./room";
@@ -42,6 +43,7 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
     return (
       <SystemSheet open={props.open} presentation={props.full ? "fullScreen" : "pageSheet"} detents={fills() ? ["large"] : ["medium", "large"]} grabber={!props.full} accessibilityLabel={props.title} onOpenChange={onOpenChange}
         class={`flex-1 bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${props.full ? "pt-[env(safe-area-inset-top)]" : "pt-3"}`}>
+        <Layer />
         <View class="min-h-0 grow shrink">{props.children}</View>
       </SystemSheet>
     );
@@ -53,6 +55,7 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
         // Hidden, not taken away: NSH 0.10.0 would put it back below the content.
         grabberClass={fills() ? "hidden" : "mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"}
         popupClass={`bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${!fills() ? "max-h-[92%] rounded-t-(--radius-sheet)" : keyboardFrame().height ? "h-full" : "h-full pt-[env(safe-area-inset-top)]"}`} backdropClass="bg-neutral-950/40">
+        <Layer />
         <View class="min-h-0 shrink" classList={{ grow: fills() }}>{props.children}</View>
       </BottomSheet>
     );

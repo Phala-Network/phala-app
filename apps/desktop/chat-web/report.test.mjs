@@ -16,10 +16,10 @@ await import("../src/nsh/chat/service/web/report.js");
 const ask = async (report = recorded.report) => {
   await onmessage({ data: { id: 1, question: JSON.stringify({ report, nonce: recorded.nonce, options: { now: Date.parse(recorded.captured_at) / 1000 } }) } });
   const { transcript } = answers.pop();
-  return { hardware: transcript.lines.find(({ id }) => id === "id-1").status, unchecked: Boolean(transcript.hardwareUnchecked), verified: transcript.verdict.verified };
+  return { hardware: transcript.lines.find(({ id }) => id === "id-1").status, unchecked: Boolean(transcript.hardwareUnchecked), dated: transcript.hardwareDated === true, verified: transcript.verdict.verified };
 };
-const OPEN = { hardware: "fail", unchecked: true, verified: false };
-const REFUTED = { hardware: "fail", unchecked: false, verified: false };
+const OPEN = { hardware: "fail", unchecked: true, dated: false, verified: false };
+const REFUTED = { hardware: "fail", unchecked: false, dated: false, verified: false };
 afterEach(() => mock.restoreAll());
 
 test("missing certificates leave the hardware open, and pass nothing", async () => {

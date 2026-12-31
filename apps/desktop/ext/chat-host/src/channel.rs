@@ -208,6 +208,7 @@ impl ChatReceipts {
 fn js_error(error: ChannelError) -> JsError {
     let code = match error {
         ChannelError::Attestation(_) => "attestation",
+        ChannelError::Clock(_) => "clock",
         ChannelError::OhttpKey => "ohttp-key",
         ChannelError::Date => "date",
         ChannelError::Refused(_) => "refused",

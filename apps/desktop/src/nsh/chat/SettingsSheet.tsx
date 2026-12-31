@@ -187,7 +187,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} {...opens("archive")} />
         </SettingRow>
         <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
-          <Button label={t("common.open")} disabled={!store.bin().length} {...opens("bin")} />
+          <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} disabled={!store.bin().length} {...opens("bin")} />
         </SettingRow>
         <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
           <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />

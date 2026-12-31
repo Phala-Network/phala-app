@@ -179,7 +179,7 @@ test("back to a chat that is gone gives a new one, and forward still goes on", a
   await expect(rows).toHaveCount(1);
   await page.getByRole("button", { name: /^Account: / }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Open", exact: true }).last().click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Open: Bin" }).click();
   await page.getByRole("button", { name: /^Delete .* for good$/ }).click();
   await page.getByRole("button", { name: "Delete now" }).click();
   await expect(page.getByRole("button", { name: /^Delete .* for good$/ })).toHaveCount(0);

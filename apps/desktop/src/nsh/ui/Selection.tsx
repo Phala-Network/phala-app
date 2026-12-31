@@ -45,7 +45,7 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
               "px-3": !props.fullWidth && !props.dense,
               "px-2": !!props.dense,
               "pointer-coarse:min-w-(--touch)": !!props.iconOnly,
-              "hover:bg-border": props.value !== option().value,
+              [LIT_QUIET]: props.value !== option().value,
             }}
           >
             <If when={option().mark}>{(mark) => <BrandMark source={mark()} selected={props.value === option().value} />}</If>
@@ -65,7 +65,7 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
 }
 
 /** The field that opens a list, as high and in the colour of the fields beside it. */
-export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-field px-3 hover:bg-control-hover`;
+export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-field px-3 hover:bg-control-hover active:bg-accent-active`;
 
 /** The list of a select, which looks as a `Menu` does: a popup at its field, or a sheet from the bottom on phones. */
 export const PICKER_LIST = {
@@ -102,7 +102,7 @@ export function Select(props: SelectProps): JSX.Element {
   const searchable = () => props.searchable ?? props.options.length > 8;
   const trigger = () => (
     // The arrow of a compact one is at the row's end, as switches and buttons are.
-    <View class={props.compact ? `${CONTROL} -mr-3 flex-row items-center gap-2 rounded-(--radius-control) px-3 ${LIT_QUIET}` : PICKER} classList={{ "opacity-50": !!props.disabled }}>
+    <View class={`focus-visible:ring-2 focus-visible:ring-ring ${props.compact ? `${CONTROL} -mr-3 flex-row items-center gap-2 rounded-(--radius-control) px-3 ${LIT_QUIET}` : PICKER}`} classList={{ "opacity-50": !!props.disabled }}>
       <If when={props.value}>{(value) => props.renderMark?.(value)}</If>
       <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "flex-1 pointer-coarse:text-base": !props.compact }}>{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
       <Icon source={icons.chevronDown} muted />

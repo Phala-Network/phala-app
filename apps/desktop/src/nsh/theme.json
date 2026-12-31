@@ -25,6 +25,7 @@
       "height-row": "52px",
       "height-nav": "32px",
       "touch": "44px",
+      "touch-over": "10px",
       "radius-tag": "4px",
       "radius-item": "2px",
       "radius-icon": "4px",

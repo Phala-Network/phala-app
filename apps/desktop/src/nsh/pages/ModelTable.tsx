@@ -63,7 +63,7 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; copied: 
   return (
     <TableRow class="border-t border-border">
       <View {...row.area} classList={row.look()}
-        class="flex-1 flex-row items-center rounded-(--radius-item) px-2 py-2 @max-[420px]/models:flex-wrap @max-[420px]/models:gap-x-4 @max-[420px]/models:gap-y-1.5">
+        class="flex-1 flex-row items-center rounded-(--radius-item) px-2 py-2 @max-[420px]/models:flex-wrap @max-[420px]/models:gap-x-4 @max-[420px]/models:gap-y-1.5 pointer-coarse:@max-[420px]/models:gap-y-(--touch-over)">
         <TableCell class="min-w-0 flex-1 flex-row items-center gap-2 @max-[420px]/models:min-w-full">
           <row.Target />
           <ModelMark id={props.model.id} />

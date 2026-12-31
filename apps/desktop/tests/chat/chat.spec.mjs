@@ -1204,6 +1204,8 @@ test("what is deleted without a connection stays away and is deleted later, what
   const tab = await context.newPage();
   await tab.goto("/");
   for (const each of [other, tab]) for (const title in ids) await expect(chatRow(each, title)).toBeVisible();
+  // The list is there before the check of the service has passed. One that fails is only made again when the user asks for it.
+  await expect(encrypted(tab)).toBeVisible();
 
   const connect = await cutOff(page);
   for (const title in ids) {

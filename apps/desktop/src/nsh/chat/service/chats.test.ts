@@ -85,7 +85,7 @@ test("a copy that is too old is read again whole, and the service is told so on 
     }),
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
   const instance = "https://chat.example";
-  const own = createService(platform, instance, "one");
+  const own = createService(platform, [instance], "one");
   const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
   const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: memoryValues() });

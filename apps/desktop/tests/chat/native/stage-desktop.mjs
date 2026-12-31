@@ -13,8 +13,8 @@ for (const source of ["src", "assets", "brand", "src-tauri/icons", "node_modules
   await cp(path.join(root, source), path.join(app, source), { recursive: true, filter: (file) => path.basename(file) !== ".nsh" });
 }
 await cp(path.join(import.meta.dirname, "desktop.test.ts"), path.join(app, "desktop.test.ts"));
-const { address, releases } = JSON.parse(await readFile(settings, "utf8"));
-await writeFile(path.join(app, "App.tsx"), `import { startWithService } from "./src/nsh/AppWithService";\nvoid startWithService(${JSON.stringify({ address, releases })});\n`);
+const { addresses, releases } = JSON.parse(await readFile(settings, "utf8"));
+await writeFile(path.join(app, "App.tsx"), `import { startWithService } from "./src/nsh/AppWithService";\nvoid startWithService(${JSON.stringify({ addresses, releases })});\n`);
 const manifest = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 for (const module of Object.values(manifest.dependencies)) module.path = path.relative(app, path.join(root, module.path));
 manifest.dependencies["chat-host"].features.push("test-folder", ...(testRoot ? ["test-root"] : []));

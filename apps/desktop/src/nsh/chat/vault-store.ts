@@ -122,18 +122,18 @@ export type WayBack = "code" | "passkey" | "none" | "unknown";
 
 export type VaultStore = ReturnType<typeof createVaultStore>;
 
-export function createVaultStore({ account, name, address, platform, device, passkeys, askLoss }: {
+export function createVaultStore({ account, name, addresses, platform, device, passkeys, askLoss }: {
   account: string;
   /** What the user sees beside their passkey. */
   name: string;
-  address: string;
+  addresses: readonly string[];
   platform: ServicePlatform;
   device: VaultDevice;
   passkeys?: Passkeys;
   /** Asks before the key to other chats, which this device could still read, is replaced. Undefined to leave all as it is. */
   askLoss: () => Promise<"replace" | "read" | undefined>;
 }) {
-  const service = createService(platform, address, account);
+  const service = createService(platform, addresses, account);
   const state = signal<VaultState>({ state: "checking" });
   const error = signal<VaultTrouble | undefined>(undefined);
   const busy = signal(false);

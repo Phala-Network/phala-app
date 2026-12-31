@@ -17,7 +17,7 @@ contain '
   node src/nsh/chat/preview/hash.mjs
   site=.nsh/preview
   rm -rf "$site" && mkdir -p "$site/assets/src/nsh/chat"
-  echo "{\"address\":\"https://chat.test\",\"releases\":{},\"signIn\":{}}" > .nsh/preview.json
+  echo "{\"addresses\":[\"https://chat.test\"],\"releases\":{},\"signIn\":{}}" > .nsh/preview.json
   node scripts/stage-chat.mjs --service .nsh/preview.json
   cp .nsh/chat/_headers "$site/" && cp -r src/nsh/chat/preview "$site/assets/src/nsh/chat/"
   cp src/nsh/chat/app/host.js "$site/"

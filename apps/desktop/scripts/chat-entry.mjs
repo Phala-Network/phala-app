@@ -4,8 +4,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const { address, releases } = JSON.parse(await readFile(process.argv[2], "utf8"));
+const { addresses, releases } = JSON.parse(await readFile(process.argv[2], "utf8"));
 const entry = path.join(root, ".nsh/AppWithService.tsx");
 await mkdir(path.dirname(entry), { recursive: true });
-await writeFile(entry, `import { startWithService } from "../src/nsh/AppWithService";\nawait startWithService(${JSON.stringify({ address, releases })});\n`);
+await writeFile(entry, `import { startWithService } from "../src/nsh/AppWithService";\nawait startWithService(${JSON.stringify({ addresses, releases })});\n`);
 console.log(entry);

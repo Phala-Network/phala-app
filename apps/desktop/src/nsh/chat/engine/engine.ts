@@ -122,6 +122,7 @@ export function createChatEngine(options: EngineOptions) {
   const watch = async () => {
     if (watching || !storage.changes) return;
     watching = true;
+    let renewed = false;
     for (let attempts = 0; !lifetime.signal.aborted;) {
       if (resting) {
         await new Promise<void>((resolve) => { wake = resolve; });
@@ -132,6 +133,9 @@ export function createChatEngine(options: EngineOptions) {
         const changes = await storage.changes();
         attempts = 0;
         if (changes.length && !lifetime.signal.aborted) await take(changes);
+        // Now the list is the service's.
+        if (!renewed) renewDates();
+        renewed = true;
       } catch {
         await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts++)));
       }
@@ -156,7 +160,7 @@ export function createChatEngine(options: EngineOptions) {
   const renewDates = () => {
     const { autoDeleteDays } = state().settings;
     if (state().conversations.every((chat) => chat.temporary || !(chat.body || chat.messages.length) || dateFits(chat, autoDeleteDays, now()))) return;
-    void records.renewDates(autoDeleteDays, now()).catch(() => {});
+    void records.renewDates(now()).catch(() => {});
   };
 
   /** A reply was being written when this chat was last saved. When it ended meanwhile, nobody has seen it. */

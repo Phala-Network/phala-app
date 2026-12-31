@@ -499,8 +499,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       await putSettings([(theirs) => ({ ...theirs, autoDeleteDays: days })]);
     }),
 
-    /** Gives every chat the date that the setting asks for. */
-    renewDates: (days: number | undefined, now: number) => inTurn(() => setDates(days, now)),
+    /** Gives every chat the date that the setting asks for, as it is stored now: what this device had may be switched off since. */
+    renewDates: (now: number) => inTurn(async () => {
+      const stored = (await storage.heads()).find(({ chat }) => chat === account);
+      if (stored) await setDates(decode<ChatSettings>(stored.data).autoDeleteDays, now);
+    }),
 
     /**
      * Deletes a message for good, with all that follow it if asked, wherever they

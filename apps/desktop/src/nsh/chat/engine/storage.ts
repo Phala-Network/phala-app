@@ -120,19 +120,85 @@ export interface KeyValues {
   keys(): Promise<string[]>;
 }
 
+/** Values of which many are read or written at once: one by one, each costs a way to the disk and back. */
+export interface ManyValues extends KeyValues {
+  getItems(keys: readonly string[]): Promise<(string | null)[]>;
+  /** The keys that begin with one of the prefixes. */
+  keysOf(...prefixes: string[]): Promise<string[]>;
+  /** The same with their values. */
+  entriesOf(...prefixes: string[]): Promise<[key: string, value: string][]>;
+  /** Writes in this order. `null` removes. */
+  write(changes: readonly (readonly [key: string, value: string | null])[]): Promise<void>;
+}
+
 /** Values that several tabs may read and write. */
-export interface SharedValues extends KeyValues {
+export interface SharedValues extends ManyValues {
   /**
    * Does `work` as one step: no other tab changes anything meanwhile, and all it wrote
    * is kept, or nothing if it fails. It may wait for nothing but these values.
    */
-  together<T>(work: (values: KeyValues) => Promise<T>): Promise<T>;
+  together<T>(work: (values: ManyValues) => Promise<T>): Promise<T>;
   /** Does `work`, which may take long, while no other tab does the like with the same chat. */
   alone(chat: string, work: () => Promise<void>): Promise<void>;
 }
 
-/** Of an app, whose windows are one program: nobody else writes. */
-export const unshared = (values: KeyValues): SharedValues => ({ ...values, together: (work) => work(values), alone: (_chat, work) => work() });
+/**
+ * Does `work` on values that are at hand once they were read, and writes at its end all that it
+ * changed, at once and each key where it was changed last. Nothing is written when it fails.
+ */
+export async function staged<T>(values: ManyValues, work: (values: ManyValues) => Promise<T>): Promise<T> {
+  const known = new Map<string, string | null>();
+  const changed = new Set<string>();
+  const change = (key: string, value: string | null) => {
+    known.set(key, value);
+    changed.delete(key);
+    changed.add(key);
+  };
+  const getItems = async (keys: readonly string[]) => {
+    const missing = [...new Set(keys)].filter((key) => !known.has(key));
+    if (missing.length) (await values.getItems(missing)).forEach((value, at) => { known.set(missing[at]!, value); });
+    return keys.map((key) => known.get(key)!);
+  };
+  const begins = (key: string, prefixes: readonly string[]) => prefixes.some((prefix) => key.startsWith(prefix));
+  const keysOf = async (...prefixes: string[]) => {
+    const keys = new Set(await values.keysOf(...prefixes));
+    for (const key of changed) if (known.get(key) === null) keys.delete(key); else if (begins(key, prefixes)) keys.add(key);
+    return [...keys];
+  };
+  const result = await work({
+    getItem: async (key) => (await getItems([key]))[0]!,
+    setItem: async (key, value) => change(key, value),
+    removeItem: async (key) => change(key, null),
+    keys: () => keysOf(""),
+    getItems, keysOf,
+    async entriesOf(...prefixes) {
+      const entries = new Map(await values.entriesOf(...prefixes));
+      for (const key of changed) {
+        const value = known.get(key)!;
+        if (value === null) entries.delete(key);
+        else if (begins(key, prefixes)) entries.set(key, value);
+      }
+      return [...entries];
+    },
+    write: async (changes) => { for (const [key, value] of changes) change(key, value); },
+  });
+  if (changed.size) await values.write([...changed].map((key) => [key, known.get(key)!]));
+  return result;
+}
+
+/** Of an app, whose windows are one program: nobody else writes, but its own steps still take turns, as in a browser. */
+export function unshared(values: ManyValues): SharedValues {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    ...values,
+    together(work) {
+      const done = last.then(() => work(values));
+      last = done.catch(() => {});
+      return done;
+    },
+    alone: (_chat, work) => work(),
+  };
+}
 
 /** How long the bin keeps a chat. The service decides it. */
 export const BIN = 30 * 24 * 60 * 60 * 1000;
@@ -246,11 +312,16 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
 
 export function memoryValues(): SharedValues {
   const values = new Map<string, string>();
+  const entriesOf = async (...prefixes: string[]) => [...values].filter(([key]) => prefixes.some((prefix) => key.startsWith(prefix)));
   return unshared({
     getItem: async (key) => values.get(key) ?? null,
     setItem: async (key, value) => void values.set(key, value),
     removeItem: async (key) => void values.delete(key),
     keys: async () => [...values.keys()],
+    getItems: async (keys) => keys.map((key) => values.get(key) ?? null),
+    keysOf: async (...prefixes) => (await entriesOf(...prefixes)).map(([key]) => key),
+    entriesOf,
+    write: async (changes) => { for (const [key, value] of changes) if (value === null) values.delete(key); else values.set(key, value); },
   });
 }
 

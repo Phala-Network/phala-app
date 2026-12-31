@@ -1186,6 +1186,8 @@ const keptOf = (page, chat) => page.evaluate(async (chat) => {
 }, chat);
 
 test("what is deleted without a connection stays away and is deleted later, whatever another device did meanwhile", async ({ page, context, browser }) => {
+  // Three chats, three pages and two restarts.
+  test.slow();
   const user = newUser();
   const code = await setUp(page, user);
   const ids = {};

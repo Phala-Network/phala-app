@@ -11,7 +11,10 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export const fromBase64 = (text: string): Bytes => Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
+/** In every browser since the end of 2025, and many times faster. */
+const { fromBase64: decode } = Uint8Array as { fromBase64?: (text: string) => Bytes };
+
+export const fromBase64 = (text: string): Bytes => decode ? decode.call(Uint8Array, text) : Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
 
 export const toBase64Url = (bytes: Uint8Array) => toBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 

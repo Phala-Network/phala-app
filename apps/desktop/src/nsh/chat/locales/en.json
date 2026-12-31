@@ -274,6 +274,7 @@
   "share.endAllTitle": "Turn off all links?",
   "share.endFailed": "It could not be turned off. Check your connection and try again.",
   "share.ends": "Shared links that stop working for good: %{count}.",
+  "share.later": "The service cannot be reached right now. Until it can, the links keep working.",
   "share.binTitle": "Move to the bin and end its links?",
   "share.leftOut.file": "A file was left out",
   "share.leftOut.image": "A picture was left out",

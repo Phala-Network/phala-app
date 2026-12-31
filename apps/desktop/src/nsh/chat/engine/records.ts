@@ -362,7 +362,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       const found: Project[] = [];
       let unreadable = 0;
       const here = await storage.heads(true);
-      for (const record of here.length ? here : await storage.heads()) {
+      // One that does not open may need what the service has: after a change of the account key every chat does.
+      for (const record of here.length && here.every(({ data }) => data) ? here : await storage.heads()) {
         try {
           known(record);
           if (record.chat === account) {

@@ -107,6 +107,18 @@ test("a chat that is opened shows what this device has of it, takes in what is n
   }
 });
 
+test("a list that this device cannot open is read from the service, and nothing of it is called unreadable", async () => {
+  const storage = plainStorage(memoryValues());
+  for (const record of recordsOf(chat)) await storage.write(record);
+  // As after a change of the account key, until the service has given the chats' keys for the new one.
+  const heads = async (here?: boolean) => (await storage.heads()).map((head) => here ? { ...head, data: "" } : head);
+  const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage: { ...storage, heads }, account: "account", device: memoryValues(), onChange: () => {} });
+  await engine.load();
+  const { conversations, history } = engine.state();
+  expect([conversations.some(({ id }) => id === "chat"), history.unreadable]).toEqual([true, 0]);
+  engine.dispose();
+});
+
 test("a chat that is read again has nothing of a message that another device deleted", async () => {
   const [here, there] = await devices(2);
   await there!.engine.refresh("chat");

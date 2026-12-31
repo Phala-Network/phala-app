@@ -104,9 +104,10 @@ function weigh(parts: readonly (TextViewBlock | TextViewInline)[], so: Load, lis
       }
     }
     if (part.type === "table") {
+      // A short row does not name all its cells, but while a reply is written each is drawn.
+      const columns = part.align?.length ?? 0;
+      so.columns = Math.max(so.columns, columns);
       for (const row of [part.head, ...(part.rows ?? [])]) {
-        const columns = row.reduce((sum, { colspan = 1 }) => sum + colspan, 0);
-        so.columns = Math.max(so.columns, columns);
         so.left -= CELL * columns;
         if (so.left < 0) return;
         for (const { content } of row) weigh(content, so, lists);

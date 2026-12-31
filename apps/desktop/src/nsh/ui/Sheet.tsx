@@ -123,7 +123,7 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place; /** 
   const { place } = props;
   const title = Title();
   return (
-    // A Tab stop wherever there is a Tab key: Firefox makes it one anyway, and from one that NSH 0.10.0 does not know, Tab goes back to the first control. On a phone it could hide the text inside from TalkBack.
+    // A Tab stop wherever there is a Tab key: Chromium and Firefox make it one anyway, Safari does not. On a phone it could hide the text inside from TalkBack.
     <Scroll keyboardShouldPersistTaps="handled" focusable={!isMobileApp} role={isMobileApp ? undefined : "group"} accessibilityLabel={isMobileApp ? undefined : title()} classList={{ grow: isLow() }} class="min-h-0 shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
       <SheetHead />
       <If when={isTiny()}>{props.over?.()}</If>

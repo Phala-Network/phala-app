@@ -202,7 +202,6 @@ function WrittenCode(props: { block: TextViewCodeBlock; /** Whether its own end 
     () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : language,
   );
   return (
-    // In a browser NSH 0.10 is not told to draw when only a TextView changes in a frame's callback. A change of a View tells it.
     <View class="gap-2" testID={block.colored() ? "code-colored" : "code"}>
       <CodeFrame language={language} code={code} writing={props.writing}>
         <TextView

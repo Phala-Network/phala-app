@@ -14,7 +14,7 @@ import { ProtectionStatus, ProtectionSwitch, protectionTone } from "../pages/pro
 import { lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { Hint, Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
+import { FoldButton, Hint, Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
@@ -73,14 +73,10 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
   const inProtection = () => page() === "overview" || under.some(({ name }) => name === page());
   const here = () => page() === "overview" || (!unfolded() && inProtection());
   const unfolded = () => protectionPages.value() === "shown";
-  // Whoever is on one of its pages sees them all. They stay in view until the arrow puts them away.
+  // Whoever goes to one of its pages sees them all. They stay in view until the arrow puts them away.
   effect(() => { if (inProtection()) untracked(() => protectionPages.set("shown")); });
-  // A press on the page that is open already folds or unfolds what is under it.
-  const open = () => {
-    protectionPages.set(page() === "overview" && unfolded() ? "hidden" : "shown");
-    props.request("overview");
-  };
-  const row = pressRow({ label: () => t("home.entry", { state: protectionWord() }), state: () => ({ current: here() ? "page" : undefined, expanded: unfolded() }), current: here, onPress: open });
+  const open = () => { protectionPages.set("shown"); props.request("overview"); };
+  const row = pressRow({ label: () => t("home.entry", { state: protectionWord() }), state: () => ({ current: here() ? "page" : undefined }), current: here, onPress: open });
   /** Beside a page in a narrow window what shows without Chat is a menu, as the list of chats is. */
   const menu = signal(false);
   effect(() => { page(); menu.set(false); });
@@ -90,7 +86,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
       <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 pl-3 pr-2">
         <Icon source={icons.shield} />
         <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "font-medium": here() }}>{titleOf("overview")}</Text>
-        <Icon source={unfolded() ? icons.chevronDown : icons.chevronRight} size={12} muted />
+        <FoldButton label={t("home.pages")} open={unfolded()} onToggle={() => protectionPages.set(unfolded() ? "hidden" : "shown")} />
         <View class="ml-auto flex-row items-center gap-1.5">
           <If when={needsAttention()}>
             <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionState() ? undefined : <Hint label={protectionWord()} />}><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>

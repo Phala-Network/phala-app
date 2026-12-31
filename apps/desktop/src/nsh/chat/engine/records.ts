@@ -805,10 +805,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return text;
     },
 
-    /** What is saved of the user's computer. */
+    /** What is stored of the user's computer, if anything is: a reply that never used it leaves an entry with nothing in it. */
     computer(): SavedComputer | undefined {
-      const [, stored] = firstComputer(computers) ?? [];
-      return stored && { files: stored.files && { size: stored.files.size, savedAt: stored.files.savedAt } };
+      const all = [...computers.values()];
+      const files = firstComputer(computers)?.[1].files;
+      const attached = all.some(({ uploads }) => uploads?.length);
+      if (!files && !attached && !all.some(({ pending }) => pending?.length)) return undefined;
+      return { files: files && { size: files.size, savedAt: files.savedAt }, attached };
     },
 
     /** The user's computer, made if there is none, with these files for its next step. Those it was given before are not sent again. */

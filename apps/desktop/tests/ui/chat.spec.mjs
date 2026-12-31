@@ -903,6 +903,24 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
 });
 
+test("whoever has not moved in the search is on the first chat found, also when one found later comes before it", async ({ page }) => {
+  await open(page);
+  // One has this in its title. The one above it has it in its text, which is read a moment after the search opens.
+  await page.evaluate(() => new MutationObserver((_, observer) => {
+    const field = document.querySelector('[placeholder="Search titles and messages"]');
+    if (!field) return;
+    observer.disconnect();
+    field.focus();
+    document.execCommand("insertText", false, "heat");
+  }).observe(document, { childList: true, subtree: true }));
+  await page.keyboard.press("Control+k");
+  const found = page.getByRole("dialog").getByRole("option");
+  await expect(found).toHaveCount(2);
+  // The page has the rows in the order they came, not as they stand.
+  const newer = await found.filter({ hasText: "Questions for the week" }).getAttribute("id");
+  await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", newer);
+});
+
 test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

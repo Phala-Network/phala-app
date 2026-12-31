@@ -45,7 +45,8 @@ export interface MessageActions {
   /** Starts a new chat with everything up to a reply. A temporary chat has no such copy. */
   branch?: (message: AssistantMessage) => void;
   remove: (message: Message) => void;
-  quote: (passage: string) => void;
+  /** Absent where nothing can be written. */
+  quote?: (passage: string) => void;
   /** What was kept for later chats of the message with this id. */
   remembered: (id: string) => readonly string[];
   openMemory: () => void;
@@ -119,7 +120,7 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
     const further = [
       ...onAloud ? [{ label: t("aloud.start"), icon: icons.volume, symbol: "speaker.wave.2", onSelect: onAloud }] : [],
       // Elsewhere what is marked can be quoted. In these apps the menu of a selection is the system's.
-      ...isMobileApp && text ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
+      ...isMobileApp && text && quote ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
       ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
     ];
     return [

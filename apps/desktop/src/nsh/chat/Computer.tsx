@@ -148,8 +148,10 @@ export function ComputerSetting(props: { store: ChatStore }) {
   const about = () => {
     const waits = store.computerWaits();
     if (waits) return t(waits === "page" ? "computer.waitsHere" : "computer.waits");
-    const files = store.computer()?.files;
-    return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t("computer.none");
+    const stored = store.computer();
+    if (!stored) return t("computer.none");
+    const { files, attached } = stored;
+    return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t(attached ? "computer.attached" : "computer.part");
   };
   const remove = async () => {
     if (!await confirmed({ title: t("computer.deleteTitle"), description: sentences(t("computer.deleteAbout"), t("delete.how")), confirm: t("common.delete"), cancel: t("common.cancel") })) return;

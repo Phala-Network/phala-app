@@ -310,16 +310,19 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     </If>
   </>;
 
+  /** Such a chat is only read. What was written for it is back once it is restored. */
+  const binned = () => Boolean(store.selected().binnedUntil);
   const blocker = (brief?: () => void) => (
     <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} unread={props.unread} onChooseModel={() => chooseModel?.()} onDone={() => { /* The list of models has the focus then. */ if (store.selectedModel() || !store.models().length) refocus(); }} brief={brief} />
   );
 
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pt-1" classList={{ "pb-3": !cramped() }}>
-      <If when={!cramped()}>
+      <If when={!cramped() || binned()}>
         {blocker()}
         <Queue store={store} />
       </If>
+      <If when={!binned()}>
       {/* Its empty places belong to the field. */}
       <View ref={(view: ViewRef) => box.set(view)} onPress={() => input?.focus()} focusable={false} accessible={false} class={`cursor-text gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
@@ -396,6 +399,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         </If>
         </If>
       </View>
+      </If>
     </View>
   );
 }

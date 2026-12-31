@@ -595,6 +595,12 @@ test("the service proves itself once at a start, and again before anything goes 
   await send(page, "One");
   await expect(reply(page, "Encrypted")).toBeVisible();
   expect([asked[0], proofs()]).toEqual(["GET", 1]);
+  // What follows the reply is over once only the long question for changes is open.
+  await expect.poll(async () => {
+    const before = asked.length;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return asked.length - before;
+  }).toBe(0);
 
   const takesKey = await standIn(page, "**/ohttp-gateway", (route) => route.request().method() === "GET" ? route.continue() : route.fulfill({
     status: 400, contentType: "application/problem+json", headers: { "access-control-allow-origin": "*" },

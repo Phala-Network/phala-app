@@ -1,4 +1,4 @@
-import { cleanup, context, platform, Scroll, Text, View, type JSX } from "nsh";
+import { cleanup, context, platform, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Dialog as SystemSheet, Sheet as BottomSheet } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
@@ -20,15 +20,26 @@ interface FrameProps {
   heading?: string;
   description?: string;
   mark?: JSX.Element;
+  /** Buttons in its head, before the one that closes it. */
+  actions?: JSX.Element;
   /** For a column beside its content: wider, and as high as it may be whatever it shows. */
   wide?: boolean;
+  /** Over the whole screen, for a page of its own on a phone. */
+  full?: boolean;
   onClose: () => void;
   children?: JSX.Element;
 }
 
 /** The sheet itself: the system's on iPhone, from the bottom on Android, and a panel in the middle elsewhere. */
-function Panel(props: { open: boolean; title: string; wide?: boolean; onClose: () => void; children?: JSX.Element }): JSX.Element {
+function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boolean; onClose: () => void; children?: JSX.Element }): JSX.Element {
   const onOpenChange = ({ open }: { open: boolean }) => { if (!open) props.onClose(); };
+  if (props.full) {
+    return (
+      <Dialog open={props.open} presentation="fullScreen" accessibilityLabel={props.title} onOpenChange={onOpenChange} class="size-full bg-popover pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+        {props.children}
+      </Dialog>
+    );
+  }
   if (platform.os === "ios") {
     return (
       <SystemSheet open={props.open} presentation="pageSheet" detents={["medium", "large"]} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
@@ -62,13 +73,15 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; onClose: (
 export function SheetFrame(props: FrameProps): JSX.Element {
   const register = PageSheets();
   if (register) cleanup(register());
+  /** The first control has the focus at first, and Enter must not do one of the actions by surprise. */
+  const focusClose = (close: ViewRef) => { if (props.actions && platform.desktop) requestAnimationFrame(() => close.focus()); };
   return (
-    <Panel open={props.open} title={props.title} wide={props.wide} onClose={props.onClose}>
+    <Panel open={props.open} title={props.title} wide={props.wide} full={props.full} onClose={props.onClose}>
       <View class="gap-1 border-b border-border px-4 py-3 md:px-5">
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
           <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground">{props.heading ?? props.title}</Text>
-          <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))]"><IconButton ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
+          <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))] flex-row items-center gap-1 pointer-coarse:gap-0">{props.actions}<IconButton ref={focusClose} ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
         </View>
         <If when={props.description}>
           <Text class="text-sm text-muted-foreground">{props.description}</Text>

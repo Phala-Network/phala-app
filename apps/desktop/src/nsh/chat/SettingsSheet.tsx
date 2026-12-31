@@ -207,7 +207,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           <If when={store.unsent.lasting() === false}>
-            <SettingRow wrap title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
+            <SettingRow title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>
           </If>

@@ -103,7 +103,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
             <Muted text={t("share.key")} />
           </View>
           <Section title={t("share.options")}>
-            <SettingRow wrap title={t("share.expires")} last={!has("image") && !has("file")}>
+            <SettingRow title={t("share.expires")} last={!has("image") && !has("file")}>
               <Segmented label={t("share.expires")} value={expiry()} onChange={expiry.set}
                 options={EXPIRY.filter((days) => Number(days) <= (store.links.offer()?.maxDays ?? 0)).map((value) => ({ value, label: t(`share.days.${value}`) }))} />
             </SettingRow>

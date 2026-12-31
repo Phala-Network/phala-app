@@ -34,6 +34,51 @@ async function open(page) {
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
 }
 
+test("a source number says its page and address to the pointer and the keyboard, and asks no other server", async ({ page }) => {
+  const elsewhere = [];
+  page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Search the web", { exact: true }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await message.fill("What is new?");
+  await message.press("Enter");
+  const [title, address] = [page.getByText("Example Domain", { exact: true }), page.getByText("https://example.com/", { exact: true })];
+  await page.getByRole("link", { name: "[1]" }).hover();
+  await expect(title).toBeVisible();
+  await expect(address).toBeVisible();
+  await page.mouse.move(1, 1);
+  await expect(title).toHaveCount(0);
+  await page.getByRole("link", { name: "[2]" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("link", { name: "[1]" })).toBeFocused();
+  await expect(title).toBeVisible();
+  await expect(address).toBeVisible();
+  expect(elsewhere).toEqual([]);
+});
+
+test("an empty message field invites to ask in a new chat, and is called the same in every chat", async ({ page }) => {
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(message).toHaveAttribute("placeholder", "Ask anything");
+  await message.fill("What is new?");
+  await message.press("Enter");
+  await expect(message).toHaveAttribute("placeholder", "Message");
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect(message).toHaveAttribute("placeholder", "Ask anything");
+});
+
+test("tabs opened at the same moment on a first visit all show the sample chats", async ({ context }) => {
+  const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
+  await Promise.all(tabs.map(route));
+  await Promise.all(tabs.map((tab) => tab.goto("https://chat.test/")));
+  for (const tab of tabs) {
+    await expect(tab.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible();
+    await expect(tab.getByText("Your saved chats could not be read.")).toHaveCount(0);
+  }
+});
+
 async function ask(page) {
   await page.getByRole("textbox", { name: "Message" }).fill("Show me the quadratic formula with an example");
   await page.keyboard.press("Enter");
@@ -125,6 +170,102 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
   });
 }
 
+test("a screen reader hears how a reply ended, in the words that stand under it", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    window.heard = [];
+    new MutationObserver(([{ target }]) => window.heard.push(target.textContent)).observe(document.querySelector(".nsh-live"), { childList: true, characterData: true, subtree: true });
+  });
+  const heard = () => page.evaluate(() => window.heard.join(" "));
+  const copy = page.getByRole("button", { name: "Copy reply" });
+  await ask(page);
+  await expect.poll(heard).toContain("The reply is being written.");
+  await expect.poll(heard).toContain("The reply is finished.");
+  await expect(copy).toBeVisible();
+  for (const [state, words] of [["Reply cut off", "The reply reached the model's length limit."], ["Reply not verified", "Not verified"]]) {
+    await page.evaluate(() => { window.heard = []; });
+    await page.getByRole("button", { name: "Demo" }).click();
+    await page.getByRole("menuitemradio", { name: state }).click();
+    await expect.poll(heard, { timeout: 10_000 }).toContain(words);
+    if (state === "Reply cut off") expect(await heard()).not.toContain("finished");
+    await expect(copy).toBeVisible();
+  }
+});
+
+test("a screen reader finds the question as a heading, and hears the formulas in words", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await expect(page.getByRole("heading", { name: "You: Show me the quadratic formula with an example", level: 2 })).toBeVisible();
+  await expect(page.getByRole("img", { name: "a, x, squared, plus, b, x, plus, c, equals, 0", exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: /start fraction, minus, b, plus minus, square root of/ })).toBeVisible();
+  // What is copied off the page still has the formula in its place.
+  const { x, y } = await page.getByText("The quadratic formula solves").boundingBox();
+  await page.mouse.click(x + 5, y + 8, { clickCount: 3 });
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("The quadratic formula solves $ax^2 + bx + c = 0$:");
+});
+
+test("a notice stays while the keyboard or the pointer is on it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.install();
+  await open(page);
+  // The page answers a key or the pointer in its next frame.
+  const wait = async (time) => { await page.clock.runFor(100); await page.clock.runFor(time); };
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Move to the bin" }).click();
+  const undo = page.getByRole("button", { name: "Undo" });
+  // The list first gives the focus to the chat after the one that left.
+  await expect(page.getByRole("button", { name: "Water cycle diagram", exact: true })).toBeFocused();
+  await undo.focus();
+  await wait(30_000);
+  await expect(undo).toBeFocused();
+  await undo.hover();
+  await undo.evaluate((button) => button.blur());
+  await wait(30_000);
+  await expect(undo).toBeVisible();
+  await page.mouse.move(700, 300);
+  await wait(11_000);
+  await expect(undo).toHaveCount(0);
+});
+
+test("the keyboard passes the sidebar in one step, and a chat in the list with its menu in one stop", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const field = page.getByRole("textbox", { name: "Message" });
+  // The last control of the page, after which the keyboard starts over.
+  await page.getByRole("button", { name: "Dictate" }).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Skip to the chat" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(field).toBeFocused();
+  const chat = page.getByRole("button", { name: "Tip calculator", exact: true });
+  const options = page.getByRole("button", { name: "Options for Tip calculator" });
+  await chat.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Action items from Monday's meeting", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowRight");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(chat).toBeFocused();
+});
+
+test("a screen reader hears that a file was added", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Milk") });
+  await expect(page.locator(".nsh-live")).toContainText("notes.txt was added.");
+});
+
 test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -156,7 +297,7 @@ test("a finger that rests on a chat opens its menu, and the row is not lit any m
   const row = page.getByRole("button", { name: "Tip calculator", exact: true });
   await expect(row).toBeVisible();
   // The row around its button, and around what has the hint, is what lights up.
-  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement.parentElement).backgroundColor);
+  const lit = () => row.evaluate((button) => getComputedStyle(button.closest("[role=toolbar]").parentElement).backgroundColor);
   const before = await lit();
   const { x, y } = await row.boundingBox();
   const touch = await context.newCDPSession(page);
@@ -173,7 +314,8 @@ test("a finger that rests on a chat opens its menu, and the row is not lit any m
 test("the keyboard keeps its place when a chat leaves the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Options for Flat sourdough" }).press("Enter");
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).press("ArrowRight");
+  await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "Archive" }).press("Enter");
   await expect(page.getByRole("button", { name: "Water cycle diagram", exact: true })).toBeFocused();
   await page.getByRole("button", { name: "Undo" }).press("Enter");
@@ -453,7 +595,7 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   expect(code.scrolls).toBe(true);
   const copy = await page.getByRole("button", { name: "Copy code" }).boundingBox();
   expect(code.top).toBeGreaterThanOrEqual(copy.y + copy.height);
-  const formula = await scroller(page.getByLabel(/text\{cost\}/));
+  const formula = await scroller(page.getByLabel(/text\{cost\}/).last());
   expect(await formula.evaluate((node) => { node.scrollLeft = 9999; return node.scrollLeft; })).toBeGreaterThan(0);
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
 });
@@ -523,6 +665,72 @@ test("a file that is added to a full row comes into view, also when it is read l
   await page.waitForTimeout(300);
   await expect(card("first.txt")).toBeInViewport({ ratio: 0.95 });
   await expect(card("last.txt")).not.toBeInViewport();
+});
+
+test("a message waits for the file it is sent with, and stays when the file is taken off", async ({ page }) => {
+  // Reads one page of any PDF, when the test says so.
+  let read;
+  const held = new Promise((resolve) => { read = resolve; });
+  await page.route(/pdf-thread/, async (route) => {
+    await held;
+    await route.fulfill({ contentType: "text/javascript", body: 'onmessage = () => { postMessage({ of: 1, text: "The contract" }); postMessage({ trouble: undefined }); };' }).catch(() => {});
+  });
+  await open(page);
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  // It is announced too, and that stays outside the page.
+  const line = page.getByRole("region").getByText("Sends as soon as your files are read.");
+  const add = async () => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Add files" }).click();
+    await (await chooser).setFiles({ name: "contract.pdf", mimeType: "application/pdf", buffer: Buffer.from("PDF") });
+    await expect(page.getByRole("button", { name: "Remove contract.pdf" })).toBeVisible();
+  };
+  await add();
+  await field.fill("Sum it up");
+  await field.press("Enter");
+  await expect(line).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  // Enter once more changes nothing, and the next key holds it back.
+  await field.press("Enter");
+  await expect(line).toBeVisible();
+  await field.press("End");
+  await page.keyboard.type("!");
+  await expect(line).toHaveCount(0);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(line).toBeVisible();
+  await page.getByRole("button", { name: "Remove contract.pdf" }).click();
+  await expect(line).toHaveCount(0);
+  await expect(field).toHaveValue("Sum it up!");
+
+  await add();
+  await field.press("Enter");
+  await expect(line).toBeVisible();
+  read();
+  await expect(page.getByText("I received contract.pdf.")).toBeVisible({ timeout: 15_000 });
+  await expect(field).toHaveValue("");
+});
+
+test("a message sent right after large pictures were chosen waits until they are smaller", async ({ page }) => {
+  await open(page);
+  // As a slow phone: each picture takes a while.
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = async (...given) => { await new Promise((resolve) => setTimeout(resolve, 1500)); return decode(...given); };
+  });
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add images" }).click();
+  const buffer = await page.screenshot();
+  await field.fill("What are these?");
+  await (await chooser).setFiles(["One.png", "Two.png"].map((name) => ({ name, mimeType: "image/png", buffer })));
+  await field.press("Enter");
+  await expect(page.getByRole("region").getByText("Sends as soon as your files are read.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Images" })).toBeVisible();
+  await expect(field).toHaveValue("What are these?");
+  await expect(page.getByText("I received One.png, Two.png.")).toBeVisible({ timeout: 15_000 });
+  await expect(field).toHaveValue("");
 });
 
 test("a sent picture rests in view above its reply, and an empty rest of the page is nothing to go to", async ({ page }) => {
@@ -1003,9 +1211,101 @@ test("a chat in the list shows when it last changed, under the pointer and where
   await page.mouse.move(0, 0);
   await expect(shown).toHaveCount(0);
   await chat("Flat sourdough").focus();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowRight");
   await expect(shown).toHaveCount(0);
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowLeft");
   await expect(chat("Flat sourdough")).toBeFocused();
   await expect(shown).toHaveCount(1);
+});
+
+test.describe("west of UTC", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test("the settings name the day of the recovery code as the user's calendar does", async ({ page }) => {
+    // The sample code is 40 days old: made at 03:00 on January 1 in UTC.
+    await page.clock.setFixedTime("2027-02-10T03:00:00Z");
+    await open(page);
+    await page.keyboard.press("Control+,");
+    await page.getByRole("tab", { name: "Account", exact: true }).click({ force: true });
+    await expect(page.getByText("Saved · made on Dec 31, 2026", { exact: true })).toBeVisible();
+  });
+});
+
+test.describe("before the chats", () => {
+  const button = (page, name) => page.getByRole("button", { name, exact: true });
+  const show = async (page, state) => {
+    await open(page);
+    await button(page, "Demo").click();
+    await page.getByText(state, { exact: true }).click();
+  };
+
+  test("a step takes the focus, and Back and Escape return to the button that led there", async ({ page }) => {
+    await show(page, "On another device");
+    await expect(page.getByRole("heading", { name: "Unlock your chats" })).toBeFocused();
+    await button(page, "Use recovery code").click();
+    await expect(page.getByRole("textbox", { name: "Recovery code" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Use recovery code")).toBeFocused();
+    await button(page, "Lost your passkey and recovery code?").click();
+    await expect(page.getByRole("heading", { name: "Lost your passkey and recovery code?" })).toBeFocused();
+    await button(page, "Start new chats").click();
+    await expect(page.getByText(/nobody can open them on another device/)).toBeVisible();
+    await button(page, "Use a recovery code instead").click();
+    await expect(page.getByRole("heading", { name: "Save your recovery code" })).toBeFocused();
+    await button(page, "Back").click();
+    await expect(button(page, "Use a recovery code instead")).toBeFocused();
+    await button(page, "Back").click();
+    await expect(button(page, "Start new chats")).toBeFocused();
+    await button(page, "Back").click();
+    await expect(button(page, "Lost your passkey and recovery code?")).toBeFocused();
+  });
+
+  test("Escape on a question ends the question, and the step below stays", async ({ page }) => {
+    await show(page, "On another device");
+    await button(page, "Lost your passkey and recovery code?").click();
+    const step = page.getByRole("heading", { name: "Lost your passkey and recovery code?" });
+    for (const [press, title] of [
+      [page.getByRole("button", { name: /^Delete/ }).first(), "Delete these locked chats?"],
+      [button(page, "Sign out"), "Sign out and delete your chats from this device?"],
+    ]) {
+      await press.click();
+      await expect(page.getByRole("alertdialog", { name: title })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(step).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Unlock your chats" })).toBeVisible();
+  });
+
+  test("a wrong code is told at the field, which keeps the focus", async ({ page }) => {
+    await show(page, "On another device");
+    await button(page, "Use recovery code").click();
+    const field = page.getByRole("textbox", { name: "Recovery code" });
+    await field.fill("SAMP1-ECODE");
+    await button(page, "Unlock").click();
+    await expect(field).toHaveAccessibleDescription(/It has 26 letters and numbers/);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toBeFocused();
+    await field.fill("SAMP1-ECODE-N0TRE-A1234-567890");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await field.press("Enter");
+    await expect(field).toHaveAccessibleDescription("This code opens none of your chats. Check it and try again.");
+    await expect(field).toBeFocused();
+    await field.fill("SAMP1-ECODE-N0TRE-A1234-56789A");
+    await field.press("Enter");
+    await expect(page.getByRole("heading", { name: "Unlock with a passkey next time" })).toBeFocused();
+  });
+
+  test("the code is there at once after the passkey was made, and copying it comes before going on", async ({ page }) => {
+    await show(page, "First sign-in");
+    await button(page, "Continue with Face ID, fingerprint or passkey").click();
+    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
+    await expect(button(page, "Later")).toBeVisible();
+    await expect(button(page, "Continue")).toHaveCount(0);
+    await expect(button(page, "I wrote it down")).toBeVisible();
+    await button(page, "Copy").click();
+    await button(page, "Continue").click();
+    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toHaveCount(0);
+  });
 });

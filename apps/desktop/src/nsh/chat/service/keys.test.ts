@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { toBase64 } from "./bytes";
 import { holdKey, newAccountKey, unwrapChatKey, wrapChatKey } from "./keys";
-import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./recovery";
+import { hasCodeForm, newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./recovery";
 
 const VAULT = "01941a00-0000-7000-8000-000000000001";
 const OTHER = "01941a00-0000-7000-8000-000000000002";
@@ -36,4 +36,7 @@ test("a recovery code opens nothing with a typo, or in a vault its wrap was copi
   expect(await openWithCode(readRecoveryCode(code)!, VAULT, [{ ...wrap, wrapped: "not JSON" }])).toBe(undefined);
   expect(readRecoveryCode(code.slice(1))).toBe(undefined);
   expect(readRecoveryCode(`${code.slice(0, -1)}U`)).toBe(undefined);
+  // Only the length and the letters are told apart. The last letter of a code is never a Z.
+  const never = `${code.slice(0, -1)}Z`;
+  expect([readRecoveryCode(never), ...[code, `${code}\n`, typo, never, code.slice(1), `${code.slice(0, -1)}U`].map(hasCodeForm)]).toEqual([undefined, true, true, true, true, false, false]);
 });

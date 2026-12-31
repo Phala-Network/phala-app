@@ -6,6 +6,7 @@ import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { copyItem } from "../clipboard";
+import { coloredAs } from "../code-language";
 import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
@@ -151,7 +152,7 @@ function Body(props: PreviewProps) {
       }>
         <Scroll focusable role="group" accessibilityLabel={nameOf(props.item)} class="min-h-0 flex-1" contentClass="px-4 py-4">
           <If when={source()} else={<Markdown text={props.item.source} streaming={false} saveFile={props.saveFile} />}>
-            <TextView selectable document={{ blocks: [{ type: "codeBlock", code: props.item.source, language: props.item.source.length > COLORED ? undefined : LANGUAGE[props.item.kind] || undefined }] }} codeBlockActions={[]} />
+            <TextView selectable document={{ blocks: [{ type: "codeBlock", code: props.item.source, language: props.item.source.length > COLORED ? undefined : coloredAs(LANGUAGE[props.item.kind] || undefined, props.item.source) }] }} codeBlockActions={[]} />
           </If>
         </Scroll>
       </If>

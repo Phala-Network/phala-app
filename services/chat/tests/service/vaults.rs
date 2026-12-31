@@ -57,7 +57,31 @@ async fn keys_rotate_as_a_whole(pool: PgPool) {
         .send("DELETE", &path, remove(b"secret").as_bytes())
         .await;
     assert_eq!(removed.status, 204);
-    assert_eq!(device.vaults().await[0]["wraps"], json!([next]));
+    let mut listed = device.vaults().await.remove(0);
+    listed["wraps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("created_at");
+    assert_eq!(listed["wraps"], json!([next]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_way_in_is_listed_with_the_time_it_was_made(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let earlier = "update key_wraps set created_at = '2026-03-04 23:59:59+00'";
+    sqlx::query(earlier).execute(&pool).await.unwrap();
+    let next = wrap("recovery", b"next");
+    let path = format!("/v1/keys/1/wraps/{}", next["id"].as_str().unwrap());
+    assert_eq!(owner.put(&path, &next).await.status, 204);
+    let listed = owner.vaults().await.remove(0);
+    assert_eq!(listed["wraps"][0]["created_at"], "2026-03-04T23:59:59Z");
+    let made = listed["wraps"][1]["created_at"].as_str().unwrap();
+    assert!(*made > *shares::in_days(-1) && *made < *shares::in_days(1));
+    // It is not for a client to say.
+    let mut dated = wrap("recovery", b"dated");
+    dated["created_at"] = json!("2020-01-01T00:00:00Z");
+    let path = format!("/v1/keys/1/wraps/{}", dated["id"].as_str().unwrap());
+    assert_eq!(owner.put(&path, &dated).await.status, 400);
 }
 
 #[sqlx::test(migrations = false)]
@@ -421,13 +445,18 @@ async fn a_vault_is_deleted_without_its_key_only_if_nobody_uses_it(pool: PgPool)
 #[sqlx::test(migrations = false)]
 async fn a_copied_wrap_or_row_leads_the_owner_nowhere(pool: PgPool) {
     let (_upstream, _home, owner) = setup(&pool).await;
-    let wraps = owner.vaults().await[0]["wraps"].clone();
+    let wraps_of = async |vault: usize| {
+        let mut wraps = owner.vaults().await[vault]["wraps"].take();
+        wraps[0].as_object_mut().unwrap().remove("created_at");
+        wraps
+    };
+    let wraps = wraps_of(0).await;
     let decoy = owner.with_other_vault([9; 32]);
     let mut copied = decoy.new_vault(&json!([owner.vault]));
     copied["wraps"] = wraps.clone();
     let path = format!("/v1/vaults/{}", decoy.vault);
     assert_eq!(decoy.put(&path, &copied).await.status, 204);
-    assert_eq!(owner.vaults().await[1]["wraps"], wraps);
+    assert_eq!(wraps_of(1).await, wraps);
     // The key from the wrap makes another secret for another vault.
     let mut deceived = owner.clone();
     deceived.vault = decoy.vault;

@@ -1,11 +1,13 @@
-import { cleanup, Clipboard, effect, signal, Text, untracked, View, type JSX } from "nsh";
+import { cleanup, Clipboard, computed, effect, platform, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
-import { citeSources, displayMath } from "./engine/markdown";
+import { coloredAs } from "./code-language";
+import { citeSources, displayMath, openCode } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
+import { Formula } from "./Formula";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
 import { openLink } from "./open-link";
@@ -17,6 +19,9 @@ const BEFORE = 5;
 const COLORED = 200;
 /** The least width of a table's column. NSH takes half of the longest text, so that one column can fill a phone. */
 const COLUMN = 136;
+/** What a formula stands between: `$`, `\(`, `\[`, or the fence of a block of code. With more of them, words for all formulas could take too long. */
+const MATH_MARKS = /\$|\\[()[\]]|```|~~~/g;
+const MOST_MATH_MARKS = 300;
 
 /**
  * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
@@ -38,6 +43,20 @@ const colorNext = (resting: () => boolean) => {
     colorNext(resting);
   });
 };
+
+/**
+ * In a browser NSH colors code between two frames, and prepares each rule of a
+ * language when it first needs it. That takes a moment for most, but up to 0.7 s
+ * for these, and seconds on a slow phone. So the first code in one of them gets its
+ * colors once its reply has ended, and all other code as soon as it is whole.
+ */
+const SLOW_FIRST = new Set(platform.os === "web" ? [
+  "js", "javascript", "mjs", "cjs", "jsx", "ts", "typescript", "mts", "cts", "tsx",
+  // They contain other languages.
+  "html", "htm", "vue", "svelte", "md", "markdown",
+] : []);
+/** How long after the end of a reply, in ms. */
+const RESTED = 400;
 
 /** Which long code blocks of a reply are shown whole. */
 export interface CodeFolds {
@@ -66,18 +85,44 @@ export function FoundText(props: TextViewProps & { found?: Found }) {
  * tell their host who reads the reply, and a prompt could smuggle text out in
  * the address. The address shows instead, and opens only when the user asks.
  */
-export function Markdown(props: { text: string; /** What its `[n]` may mean. */ sources?: readonly Source[]; streaming: boolean; /** Absent for a reply seen while it was written: what is on the page stays. */ folds?: CodeFolds; saveFile?: SaveFile; found?: Found }): JSX.Element {
+export function Markdown(props: MarkdownProps): JSX.Element {
+  /** Code that is still written has a view of its own, which grows. Within the other it would be made anew with each change. */
+  const open = computed(() => props.streaming ? openCode(props.text) : undefined);
+  return (
+    <View class="gap-3">
+      <If when={open()?.before.trim() !== ""}><Written {...props} text={open()?.before ?? props.text} caret={props.streaming && !open()} /></If>
+      <If when={open()}>{(code) => <OpenCode language={code().language} fence={code().fence} code={code().code} />}</If>
+    </View>
+  );
+}
+
+interface MarkdownProps {
+  text: string;
+  /** What its `[n]` may mean. */
+  sources?: readonly Source[];
+  streaming: boolean;
+  /** Absent for a reply seen while it was written: what is on the page stays. */
+  folds?: CodeFolds;
+  saveFile?: SaveFile;
+  found?: Found;
+}
+
+function Written(props: MarkdownProps & { caret: boolean }) {
+  const inWords = computed(() => !props.streaming && (props.text.match(MATH_MARKS)?.length ?? 0) <= MOST_MATH_MARKS);
+  const width = signal(Infinity);
   return (
     <FoundText
       found={props.found}
       selectable
-      renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
+      onLayout={({ bounds }) => width.set(bounds.size.width)}
+      renderCodeBlock={(block) => <CodeBlock block={block} flowing={props.streaming} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
       markdown={citeSources(displayMath(props.text), props.sources ?? [])}
       options={{ streaming: props.streaming }}
-      streamingCaret={props.streaming ? <Caret /> : undefined}
+      streamingCaret={props.caret ? <Caret /> : undefined}
+      renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={width()} />}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{
@@ -103,45 +148,75 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
 }
 
 /** Code under a line with its language, if it names one, and the button that copies it. */
-function CodeBlock(props: { block: TextViewCodeBlock; /** It is made anew with each change, so a press on its button would be lost. */ writing: boolean; folds?: CodeFolds }) {
+function CodeFrame(props: { language?: string; code: string; /** A press on its button would be lost, or copy a part. */ writing: boolean; children: JSX.Element }) {
+  const copied = signal(false);
+  const copy = async () => {
+    await Clipboard.writeText(props.code);
+    copied.set(true);
+    setTimeout(() => copied.set(false), 1600);
+  };
+  return (
+    <View class="overflow-hidden rounded-(--radius-code) border border-border bg-muted">
+      {/* Over the code, which would take a part of the button from a finger. */}
+      <View class="z-10 flex-row items-center justify-between pl-4 pr-1 pt-1 pointer-coarse:pr-(--touch-over) pointer-coarse:pt-(--touch-over)">
+        <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{props.language}</Text>
+        <IconButton ghost size="xs" label={copied() ? t("common.copied") : t("message.copyCode")} icon={copied() ? icons.check : icons.copy} disabled={props.writing} onPress={() => void copy()} />
+      </View>
+      {props.children}
+    </View>
+  );
+}
+
+const CODE_CLASSES = { codeBlock: "rounded-none border-0 bg-transparent" };
+
+/** Code whose end is yet to come. It has no colors, which would take more of each frame the longer it gets. */
+function OpenCode(props: { language: string; fence: string; code: string }) {
+  return (
+    <CodeFrame language={props.language} code={props.code} writing>
+      <TextView selectable codeBlockLanguageLabel={false} markdown={`${props.fence}\n${props.code}`} options={{ streaming: true }} streamingCaret={<Caret inCode />} classes={CODE_CLASSES} />
+    </CodeFrame>
+  );
+}
+
+function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is being written. */ flowing: boolean; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
   const { code, language } = props.block;
   const lines = code.split("\n");
   const long = Boolean(props.folds) && lines.length > FOLD_OVER;
   const open = () => !long || Boolean(props.folds?.isOpen(code));
   /** A folded block starts at the line looked for, with a few before it. */
   const from = () => Math.max(0, Math.min((props.folds?.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
-  const moving = () => Boolean(props.folds?.moving());
+  const waits = SLOW_FIRST.has(language?.toLowerCase() ?? "") && untracked(() => props.flowing);
+  const moving = () => Boolean(props.folds?.moving()) || (waits && props.flowing);
   const colored = signal(untracked(() => !moving()));
   if (!untracked(colored)) {
-    const color = () => colored.set(true);
+    const color = () => {
+      colored.set(true);
+      if (untracked(shown)) SLOW_FIRST.delete(language?.toLowerCase() ?? "");
+    };
     uncolored.add(color);
     cleanup(() => uncolored.delete(color));
-    effect(() => { if (!moving()) colorNext(() => !untracked(moving)); });
+    effect(() => {
+      if (moving()) return;
+      const rested = setTimeout(() => colorNext(() => !untracked(moving)), waits ? RESTED : 0);
+      cleanup(() => clearTimeout(rested));
+    });
   }
-  const copied = signal(false);
-  const copy = async () => {
-    await Clipboard.writeText(code);
-    copied.set(true);
-    setTimeout(() => copied.set(false), 1600);
-  };
+  // One whose end is to come is made anew in each frame.
+  const shown = () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : coloredAs(language, code);
   return (
-    <View class="gap-2">
-      <View class="overflow-hidden rounded-(--radius-code) border border-border bg-muted">
-        {/* Over the code, which would take a part of the button from a finger. */}
-        <View class="z-10 flex-row items-center justify-between pl-4 pr-1 pt-1 pointer-coarse:pr-(--touch-over) pointer-coarse:pt-(--touch-over)">
-          <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{language}</Text>
-          <IconButton ghost size="xs" label={copied() ? t("common.copied") : t("message.copyCode")} icon={copied() ? icons.check : icons.copy} disabled={props.writing} onPress={() => void copy()} />
-        </View>
+    // In a browser NSH 0.10 is not told to draw when only a TextView changes in a frame's callback. A change of a View tells it.
+    <View class="gap-2" testID={colored() ? "code-colored" : "code"}>
+      <CodeFrame language={language} code={code} writing={props.writing}>
         <TextView
           selectable
           codeBlockLanguageLabel={false}
           document={{ blocks: [{
-            type: "codeBlock", ...props.block, code: open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
-            language: !colored() || (lines.length > COLORED && open()) ? undefined : language,
+            type: "codeBlock", ...props.block, meta: undefined, code: open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
+            language: shown(),
           }] }}
-          classes={{ codeBlock: "rounded-none border-0 bg-transparent" }}
+          classes={CODE_CLASSES}
         />
-      </View>
+      </CodeFrame>
       <If when={long}>
         <View class="flex-row">
           <Button size="xs" variant="ghost" icon={open() ? icons.chevronUp : icons.chevronDown} label={open() ? t("message.codeLess") : t("message.codeAll", { count: lines.length })} onPress={() => props.folds?.toggle(code)} />
@@ -180,8 +255,8 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   );
 }
 
-export function Caret() {
-  return <View class="ml-0.5 h-4 w-1.5 animate-pulse rounded-sm bg-muted-foreground motion-reduce:animate-none" />;
+export function Caret(props: { /** Within a line of code, which a higher one would stretch. */ inCode?: boolean }) {
+  return <View class={`ml-0.5 ${props.inCode ? "h-3" : "h-4"} w-1.5 animate-pulse rounded-sm bg-muted-foreground motion-reduce:animate-none`} />;
 }
 
 function ImageLink(props: { source: string; alt?: string }) {

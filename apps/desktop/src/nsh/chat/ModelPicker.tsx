@@ -1,7 +1,7 @@
 import { announce, cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, HoverCard, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
-import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isPhone, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
+import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import type { ChatModel } from "./engine/types";
 import { asksForVariant, type ListedModel, listModels, modelName, plainName, remarksOn, rowOf } from "./models";
@@ -67,6 +67,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
       {...popup("max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg")}
       trigger={button()}
     >
+      <Layer />
       <View class="min-h-0 w-88 max-w-full shrink">{list(windowSize().width >= WIDE)}</View>
     </Popover>
     {sheet}

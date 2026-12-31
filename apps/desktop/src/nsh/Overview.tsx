@@ -1,19 +1,20 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
-import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
-import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
-import { Button, providerMark, CardHeader, Divider, Empty, Hint, Icon, IconButton, icons, LeadText, LIT, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
+import { SERVICE_PROVIDERS, type AccountBalance, type AppState, type ConfidentialProfile, type VerificationCheck } from "../shared/contracts";
+import { api, backendUnavailable, capabilities, navigate, report, setPanel, state } from "./session";
+import { Button, providerMark, CardHeader, Divider, Empty, Hint, Icon, IconButton, icons, LeadText, LIT, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
-import { followBalance, showsPlan, weeklyUsage } from "./pages/account-balance";
+import { followBalance, showsPlan, usedUpPlan, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { LocalApiExamples } from "./pages/local-api-examples";
 import { ProtectionStatus, SessionTime } from "./pages/protection";
+import { ServiceDownButton, ServiceDownReason } from "./pages/service-down";
 import { formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { receiptSheet, UsageList } from "./pages/receipt";
-import { isKey, serviceText, t } from "./i18n";
+import { isKey, t } from "./i18n";
 
 function activeProfile(current: AppState): ConfidentialProfile | undefined {
   return current.profiles.find((profile) => profile.id === current.activeProfileId);
@@ -122,11 +123,6 @@ function StatusCard(): JSX.Element {
   // A check can pass with a caveat, such as a TCB status that needs attention.
   const warning = () => protectedNow() ? state().checks.find((check) => check.status === "pass" && check.warning)?.warning : undefined;
   const backendDown = () => state().backendConnected === false;
-  const appUpdated = () => state().appOutdated === true;
-  const relaunch = () => {
-    const restart = api.relaunch;
-    if (restart) void restart().catch(report);
-  };
   return (
     <View
       role="region"
@@ -145,49 +141,33 @@ function StatusCard(): JSX.Element {
       <If when={warning()}>
         <Text class="text-xs text-warning">{t("overview.warning", { text: warning() ?? "" })}</Text>
       </If>
-      {/* The problem is the title; the cause and the way out follow it. */}
-      <If when={backendDown() && state().error}>
-        <If when={appUpdated()} else={
-          <View class="gap-0.5">
-            <Text class="select-text text-xs text-muted-foreground">{t("overview.details", { text: serviceText(state().error ?? "", state().errorCode) })}</Text>
-            <Muted text={t("overview.serviceStopped")} />
-          </View>
-        }>
-          <View class="gap-0.5">
-            <Text class="text-xs font-medium text-foreground">{t("overview.updated")}</Text>
-            <Muted text={t("overview.updatedText")} />
-          </View>
-        </If>
+      <If when={protection().phase === "apiKeyRequired" ? profile() : undefined}>
+        {(current) => <ProfileProblem text={t(SERVICE_PROVIDERS[current().provider].accountLogin ? "overview.keyMissingSignIn" : "overview.keyMissing", { profile: current().name })} />}
       </If>
+      <If when={backendUnavailable()}><ServiceDownReason /></If>
       <View class="mt-auto flex-row flex-wrap items-center justify-between gap-2">
-        <If when={appUpdated() && api.relaunch} else={
-          <If when={backendDown()} else={
-            <>
-              <View class="max-w-full flex-row items-center gap-2">
-                <View class="shrink">
-                  <Button
-                    variant={profile() ? "outline" : "primary"}
-                    label={profile()?.name ?? t("common.addProfile")}
-                    accessibilityLabel={profile() ? t("overview.profile", { profile: profile()?.name ?? "" }) : t("common.addProfile")}
-                    mark={providerMark(profile()?.provider)}
-                    icon={profile() ? undefined : icons.plus}
-                    trailingIcon={profile() ? icons.chevronDown : undefined}
-                    onPress={() => setPanel(profile() ? "profiles" : "profile-setup")}
-                  />
-                </View>
-                <IconButton ghost size="sm" label={t("common.privacy")} icon={icons.info} onPress={() => setPanel("privacy")} />
+        <If when={backendDown()} else={
+          <>
+            <View class="max-w-full flex-row items-center gap-2">
+              <View class="shrink">
+                <Button
+                  variant={profile() ? "outline" : "primary"}
+                  label={profile()?.name ?? t("common.addProfile")}
+                  accessibilityLabel={profile() ? t("overview.profile", { profile: profile()?.name ?? "" }) : t("common.addProfile")}
+                  mark={providerMark(profile()?.provider)}
+                  icon={profile() ? undefined : icons.plus}
+                  trailingIcon={profile() ? icons.chevronDown : undefined}
+                  onPress={() => setPanel(profile() ? "profiles" : "profile-setup")}
+                />
               </View>
-              <If when={balanceProfile()}>
-                {(shown) => <AccountBalanceValue profile={shown()} enabled={protectedNow()} />}
-              </If>
-            </>
-          }>
-            <If when={protection().phase !== "starting"}>
-              <Button icon={icons.refreshCw} label={startingBackend() ? t("overview.starting") : t("overview.startService")} loading={startingBackend()} onPress={() => void startBackend()} />
+              <IconButton ghost size="sm" label={t("common.privacy")} icon={icons.info} onPress={() => setPanel("privacy")} />
+            </View>
+            <If when={balanceProfile()}>
+              {(shown) => <AccountBalanceValue profile={shown()} enabled={protectedNow()} />}
             </If>
-          </If>
+          </>
         }>
-          <Button icon={icons.rotateCw} label={t("overview.restartApp")} onPress={relaunch} />
+          <If when={backendUnavailable()}><ServiceDownButton /></If>
         </If>
       </View>
     </View>
@@ -208,8 +188,10 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
     key, value: await api.getAccountBalance({ kind: "profile", profileId: props.profile.id }),
   }));
   const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
+  const usedUp = () => { const value = balance(); return value && usedUpPlan(props.profile, value); };
   followBalance(() => props.enabled, balances);
   const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
+  const billingLink = (value: AccountBalance) => capabilities.accountPortalLinks && value.canTopUp && Boolean(scopeSlug(value));
   const openBilling = async (value: AccountBalance) => {
     const slug = scopeSlug(value);
     if (!slug || !value.canTopUp) return;
@@ -224,19 +206,39 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
       {(value) => (
         <If when={showsPlan(props.profile, value())} else={
           <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? <Hint label={t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) })} /> : undefined}>
-            <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
+            <If when={billingLink(value())} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
             }>
               <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => void openBilling(value())} />
             </If>
           </View>
         }>
-          <If when={value().subscriptionInactive || value().usedPercent != null}>
-            <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{weeklyUsage(value()) ?? ""}</Text>
+          <If when={usedUp()} else={
+            <If when={value().subscriptionInactive || value().usedPercent != null}>
+              <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{weeklyUsage(value()) ?? ""}</Text>
+            </If>
+          }>
+            {(plan) => (
+              <If when={plan().paysOn} else={
+                <ProfileProblem text={plan().text} onBilling={plan().empty && billingLink(value()) ? () => void openBilling(value()) : undefined} />
+              }>
+                <Text class="w-full text-xs text-muted-foreground">{plan().text}</Text>
+              </If>
+            )}
           </If>
         </If>
       )}
     </If>
+  );
+}
+
+/** What keeps the requests of the active profile from being answered, with the way out: its billing page or its settings. */
+function ProfileProblem(props: { text: string; onBilling?: () => void }): JSX.Element {
+  return (
+    <View role="status" class="w-full flex-row flex-wrap items-center justify-between gap-2">
+      <Text class="min-w-48 flex-1 text-xs text-warning">{props.text}</Text>
+      <Button label={props.onBilling ? t("profile.billing") : t("overview.openProfile")} onPress={() => props.onBilling ? props.onBilling() : setPanel("profile-setup")} />
+    </View>
   );
 }
 

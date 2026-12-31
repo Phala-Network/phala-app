@@ -25,6 +25,9 @@ export async function signIn(page, user, provider = "RedPill", choice = undefine
 export const withCode = (page) => page.getByRole("button", { name: /^(Use a recovery code instead|Create recovery code)$/ });
 export const recoveryCode = (page) => page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
 
+/** Ends the step of the code: the words change once it was copied or saved. */
+export const CODE_KEPT = /^(I wrote it down|I have saved it|Continue)$/;
+
 /** Playwright's WebKit has no passkeys, so there the app must not offer one. */
 export async function declinePasskey(page) {
   if (page.context().browser().browserType().name() !== "webkit") return page.getByRole("button", { name: "Not now" }).click();
@@ -41,13 +44,22 @@ export async function setUp(page, user, provider, choice) {
 export async function firstChats(page) {
   await withCode(page).click();
   const code = await recoveryCode(page);
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await declinePasskey(page);
   await expect(encrypted(page)).toBeVisible();
   return code;
 }
 
+/** From the page of locked chats to the first step of new ones. */
+export async function startNewChats(page, lost = "Lost your recovery code?") {
+  await page.getByRole("button", { name: lost }).click();
+  await page.getByRole("button", { name: "Start new chats" }).click();
+}
+
 export async function unlock(page, code) {
+  // A passkey that works here comes first.
+  await page.getByRole("button", { name: "Use recovery code" }).or(page.getByRole("textbox", { name: "Recovery code" })).waitFor();
+  if (await page.getByRole("button", { name: "Use recovery code" }).isVisible()) await page.getByRole("button", { name: "Use recovery code" }).click();
   await page.getByRole("textbox", { name: "Recovery code" }).fill(code);
   await page.getByRole("button", { name: "Unlock" }).click();
   await declinePasskey(page);
@@ -55,7 +67,10 @@ export async function unlock(page, code) {
 
 export async function useModel(page, name) {
   await page.getByRole("button", { name: /^Model: / }).click();
-  await page.getByRole("option", { name }).click();
+  const model = page.getByRole("option", { name });
+  // A click that itself scrolls a list that still slides in sends Firefox no event at all, and says it worked.
+  await model.scrollIntoViewIfNeeded();
+  await model.click();
 }
 
 export async function send(page, text) {

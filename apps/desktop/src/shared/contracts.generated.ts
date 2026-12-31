@@ -300,7 +300,12 @@ export type ActionFailure = { title: string, message: string, };
 export type ProfileBackup = { version: number, profiles: Array<ProfileConfiguration>, };
 export type ProfileConfiguration = { name: string, provider: ServiceProvider, remoteUrl: string, };
 export type ImportResult = { imported: number, skipped: number, };
-export type UsageQuery = { agent?: string, model?: string, sessionId?: string, since?: number, until?: number, cursor?: string, limit?: number, };
+export type UsageQuery = { agent?: string, model?: string, sessionId?: string, since?: number, until?: number, cursor?: string, limit?: number,
+/**
+ * Only the records and the next cursor, for a page after the first: its
+ * totals, series and filter choices are left empty.
+ */
+itemsOnly?: boolean, };
 export type UsagePage = { items: Array<RequestActivity>, nextCursor: string | null, summary: UsageSummary, series: Array<UsagePoint>, modelSeries: Array<UsageModelPoint>, agents: Array<string>, models: Array<string>, };
 export type UsagePoint = { day: string, requests: number, inputTokens: number, outputTokens: number, tokens: number, costUsd: number, };
 export type UsageModelPoint = { day: string, model: string | null, requests: number, tokens: number, costUsd: number, };

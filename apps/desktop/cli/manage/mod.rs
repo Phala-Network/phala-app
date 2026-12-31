@@ -984,6 +984,7 @@ fn usage(client: &Client, global: &Global, command: &Usage) -> Result<Value, Cal
         until: filter.until,
         cursor: page.and_then(|page| page.cursor.clone()),
         limit: page.map(|page| page.limit as usize),
+        items_only: None,
     };
     match command {
         Usage::List { filter, page } => value(client.call(rpc::QueryUsage {

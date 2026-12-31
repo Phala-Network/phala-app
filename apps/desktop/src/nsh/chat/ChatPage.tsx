@@ -200,7 +200,7 @@ export function ChatPage(props: {
 
   const shown = (id: string) => store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
-  announceReply(() => selected().id, () => store.messages().at(-1));
+  announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Two sheets on top of each other are one too many: the side menu goes first. */
   const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => {
@@ -219,7 +219,7 @@ export function ChatPage(props: {
     if (open) untracked(open);
   });
   const list = () => <>
-    <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around?.places} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
+    <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
       onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
     {around?.foot()}
     <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(() => signOut())}
@@ -319,7 +319,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
@@ -344,7 +344,7 @@ export function ChatPage(props: {
           </SheetFrame>
         )}
       </If>
-      <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
+      <If when={shortcuts()}><ShortcutsSheet onClose={() => shortcuts.set(false)} /></If>
       <SettingsPartSheet part={savingCode() ? "code" : undefined} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onClose={() => savingCode.set(false)} />
       <If when={settings() && !settingsPaged()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onSignOut={signOut} onOpen={openPart} place={place} onClose={closeSettings} />

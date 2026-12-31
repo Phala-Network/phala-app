@@ -2,7 +2,7 @@
 // key for drafts, which no script can read out, and what is sealed with them. Each
 // account has a database of its own, so that signing out deletes it whole.
 import { sealedStorage } from "./engine/sealed";
-import { type ChatStorage, type KeyValues, plainStorage } from "./engine/storage";
+import { type ChatStorage, type KeyValues, plainStorage, type SharedValues } from "./engine/storage";
 import type { AccountKey } from "./service/keys";
 import type { VaultDevice } from "./vault-store";
 
@@ -41,9 +41,29 @@ function database(name: string): Promise<IDBDatabase> {
 const store = async (from: Promise<IDBDatabase>, name: "keys" | "values", mode: IDBTransactionMode) => (await from).transaction(name, mode).objectStore(name);
 
 /** The values whose names begin with `prefix`, under the rest of their names. Once their database was deleted, they are gone and none can be written. */
-function valuesOf(name: string, prefix: string): KeyValues {
+function valuesOf(name: string, prefix: string): SharedValues {
   const opened = database(name);
   const values = (mode: IDBTransactionMode) => store(opened, "values", mode);
+  return {
+    ...valuesIn(values, prefix),
+    async together(work) {
+      const inside = await values("readwrite");
+      const { transaction } = inside;
+      const kept = new Promise<void>((resolve, reject) => {
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error ?? new Error("Nothing was kept."));
+      });
+      const worked = work(valuesIn(async () => inside, prefix));
+      // It may have ended by itself.
+      worked.catch(() => { try { transaction.abort(); } catch {} });
+      const [result] = await Promise.all([worked, kept]);
+      return result;
+    },
+    alone: (chat, work) => navigator.locks.request(`${name}/${prefix}${chat}`, work),
+  };
+}
+
+function valuesIn(values: (mode: IDBTransactionMode) => Promise<IDBObjectStore>, prefix: string): KeyValues {
   return {
     getItem: async (key) => await done((await values("readonly")).get(prefix + key)) ?? null,
     setItem: async (key, value) => void await done((await values("readwrite")).put(value, prefix + key)),

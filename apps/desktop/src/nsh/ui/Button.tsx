@@ -147,3 +147,16 @@ export function IconButton(props: { label: string; about?: string; icon: IconSou
     </BaseButton>
   );
 }
+
+/** The arrow behind the name of a `pressRow` that has something below it. It alone shows and hides that; the row goes to its page. The label names what is below, the state says whether it shows. */
+export function FoldButton(props: { label: string; open: boolean; onToggle: () => void }): JSX.Element {
+  return (
+    // With a mouse its chevron stands as close to the name as one without a button.
+    <View class="-ml-1.5 pointer-coarse:ml-0">
+      <BaseButton accessibilityLabel={props.label} accessibilityState={{ expanded: props.open }} tooltip={<Hint label={props.label} />} onPress={() => props.onToggle()}
+        class={`items-center justify-center rounded-(--radius-icon) border border-transparent ${FOCUS} ${ICON_BUTTON_SIZE.xs} ${VARIANT.ghost}`}>
+        <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={12} muted />
+      </BaseButton>
+    </View>
+  );
+}

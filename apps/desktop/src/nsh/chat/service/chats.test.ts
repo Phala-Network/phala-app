@@ -1,8 +1,12 @@
 // The device's copy of the chats: what is asked of the service, and when.
 import { expect, test } from "nsh/test";
-import { memoryValues } from "../engine/storage";
+import { type ChatStorage, type KeyValues, memoryValues, type SharedValues } from "../engine/storage";
+import { createChatEngine } from "../engine/engine";
+import { idleService } from "../engine/fake-service";
+import { recordsOf } from "../engine/stored";
+import { ChatError } from "../engine/types";
 import { type Bytes, randomBytes, toBase64, utf8 } from "./bytes";
-import { vaultChats } from "./chats";
+import { deletionsWaiting, vaultChats } from "./chats";
 import { holdKey, newAccountKey, wrapChatKey } from "./keys";
 import { createService, type VaultService } from "./service";
 import { type ServicePlatform, Unanswered } from "./channel";
@@ -93,10 +97,409 @@ test("a copy that is too old is read again whole, and the service is told so on 
   const from = (after: number, more = "") => `/v1/changes?after=${after}&summaries=true${more}`;
   // Only a read that began at 0 says it: one from a stored place has to hear that it is too old.
   expect(asked).toEqual([from(0), from(5), from(0), from(3, "&whole=true"), from(6, "&whole=true"), from(8), from(9)]);
-  // After a lost answer the next read says it no more, as the service may have changed meanwhile.
+  // After a lost answer the old copy is still there, and the next read begins with it.
   asked.length = 0;
   for (let time = 0; time < 2; time++) await chats.heads();
-  expect(asked).toEqual([from(10), from(0), from(4, "&whole=true"), from(4)]);
+  expect(asked).toEqual([from(10), from(0), from(4, "&whole=true"), from(10)]);
+});
+
+/** One copy for several tabs, as a browser keeps it: steps take turns, and each takes a moment. */
+function sharedCopy(values: KeyValues, moment: () => Promise<void>): SharedValues {
+  let last: Promise<unknown> = Promise.resolve();
+  const alone = new Map<string, Promise<unknown>>();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const done = last.then(moment).then(work);
+    last = done.catch(() => {});
+    return done;
+  };
+  return {
+    getItem: (key) => inTurn(() => values.getItem(key)),
+    setItem: (key, value) => inTurn(() => values.setItem(key, value)),
+    removeItem: (key) => inTurn(() => values.removeItem(key)),
+    keys: () => inTurn(() => values.keys()),
+    together: (work) => inTurn(() => work(values)),
+    alone(chat, work) {
+      const done = (alone.get(chat) ?? Promise.resolve()).then(work);
+      alone.set(chat, done.catch(() => {}));
+      return done;
+    },
+  };
+}
+
+test("tabs that find their copy too old at the same moment all end with every chat whole", async () => {
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  const wrapped = await wrapChatKey(key, id(0), randomBytes(32));
+  const record = (name: string, data: string) => ({ id: name, chat_id: id(0), revision: 1, ciphertext: toBase64(utf8(data)) });
+  // Of the first eight changes, what was deleted is not told any more.
+  const PURGED = 8;
+  const pages = [record(id(0), "head"), ...Array.from({ length: 8 }, (_, n) => record(id(n + 1), `text ${n}`))].map((one, n) => ({ seq: 2 + n * 2, one }));
+  const LAST = pages.at(-1)!.seq;
+  for (let round = 1; round <= 40; round++) {
+    // The same times in every run, others in every round.
+    let seed = round;
+    const moment = (most: number) => new Promise<void>((resolve) => setTimeout(resolve, (seed = seed * 48271 % 2147483647) % most));
+    let asked = 0;
+    const platform = {
+      openChannel: () => ({
+        confirm: async () => {},
+        async send({ path }) {
+          asked++;
+          const query = new URLSearchParams(path.split("?")[1]);
+          const after = Number(query.get("after"));
+          await moment(6);
+          const old = after > 0 && after < PURGED && !query.has("whole");
+          const next = pages.filter(({ seq }) => seq > after).slice(0, 3);
+          const cursor = next.at(-1)?.seq ?? LAST;
+          const value = old ? { error: { kind: "resync", message: "Too old." } } : {
+            cursor, more: cursor < LAST, chats: after ? [] : [{ id: id(0), deleted: false, wrapped_key: wrapped, key_version: 1 }],
+            records: next.map(({ one }) => one).filter((one) => !query.has("summaries") || one.id === one.chat_id),
+          };
+          return { status: old ? 410 : 200, body: new Response(JSON.stringify(value)).body! };
+        },
+      }),
+    } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
+    const instance = "https://chat.example";
+    const values = memoryValues();
+    for (const [name, value] of [
+      ["cursor/", "1"], [`cursor/${id(0)}`, "1"],
+      ...[id(0), id(20)].flatMap((chat) => [[`chat/${chat}`, JSON.stringify({ wrapped_key: wrapped, key_version: 1 })], [`record/${chat}/${chat}`, `1 ${toBase64(utf8("old"))}`]]),
+    ] as [string, string][]) await values.setItem(name, value);
+    const copy = sharedCopy(values, () => moment(2));
+    const tab = () => {
+      const own = createService(platform, [instance], "one");
+      const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
+      return vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
+    };
+    const read = async (chats: ReturnType<typeof tab>) => {
+      const heads = await chats.heads();
+      return [heads.map(({ chat }) => chat), (await chats.records([id(0)])).length];
+    };
+    const whole = [[id(0)], pages.length];
+    expect(await Promise.all([tab(), tab(), tab()].map(read))).toEqual([whole, whole, whole]);
+    // None made another begin again and again.
+    expect(asked < 60).toBe(true);
+    expect(await read(tab())).toEqual(whole);
+  }
+});
+
+const tooOld = { error: { kind: "resync", message: "Too old." } };
+
+/** Two tabs with one copy, and a service whose answers `answer` gives by method and path. `before` comes before each step of the first one. */
+async function twoTabs(kept: Record<string, string>, answer: (request: string) => Promise<unknown>, { moment = async () => {}, before = async () => {} } = {}) {
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  const wrapped = { wrapped_key: await wrapChatKey(key, id(0), randomBytes(32)), key_version: 1 };
+  const values = memoryValues();
+  for (const [name, value] of Object.entries(kept)) await values.setItem(name, value);
+  await values.setItem(`chat/${id(0)}`, JSON.stringify({ seq: 1, ...wrapped }));
+  await values.setItem(`record/${id(0)}/${id(0)}`, `1 ${toBase64(utf8("head"))}`);
+  const platform = {
+    openChannel: () => ({
+      confirm: async () => {},
+      async send({ method, path }) {
+        const value = await answer(`${method} ${path}`) ?? {};
+        return { status: value === tooOld ? 410 : 200, body: new Response(JSON.stringify(value)).body! };
+      },
+    }),
+  } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
+  const instance = "https://chat.example";
+  const own = createService(platform, [instance], "one");
+  const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
+  const copy = sharedCopy(values, moment);
+  const tab = (copy: SharedValues) => vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
+  const first: SharedValues = {
+    getItem: (key) => before().then(() => copy.getItem(key)), setItem: (key, value) => before().then(() => copy.setItem(key, value)),
+    removeItem: (key) => before().then(() => copy.removeItem(key)), keys: () => before().then(copy.keys), together: (work) => before().then(() => copy.together(work)), alone: copy.alone,
+  };
+  return { one: tab(first), other: tab(copy), values, wrapped, key };
+}
+
+test("a chat that another tab learns is deleted does not come back with an answer from before", async () => {
+  // Opened here for the first time, and read before with all chats.
+  for (const mark of ["cursor/", "cursor/all"]) {
+    let arrive = () => {};
+    const late = new Promise<void>((resolve) => { arrive = resolve; });
+    let gone = false;
+    const { one, other, values, wrapped } = await twoTabs({ "cursor/": "5", [mark]: "5" }, async (request) => {
+      if (request.includes("chat=")) {
+        const records = [0, 1].map((n) => ({ id: id(n), chat_id: id(0), revision: 2, ciphertext: toBase64(utf8("late")) }));
+        const page = { cursor: 6, more: false, chats: [{ id: id(0), seq: 6, deleted: false, ...wrapped }], records };
+        if (!gone) await late;
+        return page;
+      }
+      gone = true;
+      return { cursor: 7, more: false, chats: [{ id: id(0), seq: 7, deleted: true }], records: [] };
+    });
+    const opening = one.records([id(0)]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await other.heads()).length).toBe(0);
+    arrive();
+    expect(await opening).toEqual([]);
+    expect((await values.keys()).filter((name) => !name.startsWith("cursor/"))).toEqual([]);
+  }
+});
+
+test("a late answer to one tab does not undo what another tab did since", async () => {
+  let arrive = () => {};
+  const late = new Promise<void>((resolve) => { arrive = resolve; });
+  const { one, other, values, wrapped } = await twoTabs({ "cursor/": "1" }, async (request) => {
+    if (request.startsWith("GET")) return { cursor: 1, more: false, chats: [], records: [] };
+    if (request.startsWith("DELETE")) return { id: id(0), seq: 7, deleted: false, ...wrapped };
+    if (!request.endsWith("/bin")) return undefined;
+    await late;
+    return { id: id(0), seq: 6, deleted: false, ...wrapped, binned_until: "2027-01-30T00:00:00Z" };
+  }, { moment: () => new Promise((resolve) => setTimeout(resolve, 1)) });
+  await one.bin(id(0));
+  const restored = other.restore(id(0));
+  await pause();
+  arrive();
+  await restored;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect((await other.heads())[0]!.binnedUntil).toBe(undefined);
+  // Both look at what is there before either writes.
+  await Promise.all([other.write({ chat: id(0), id: id(1), revision: 3, data: "new" }), one.write({ chat: id(0), id: id(1), revision: 2, data: "old" })]);
+  expect(await values.getItem(`record/${id(0)}/${id(1)}`)).toBe(`3 ${toBase64(utf8("new"))}`);
+});
+
+test("while a copy that is too old is replaced, no chat looks deleted or without its messages", async () => {
+  let purged = 0;
+  const wrapped = new Map<number, object>();
+  const answer = async (request: string) => {
+    const query = new URLSearchParams(request.split("?")[1]);
+    const after = Number(query.get("after"));
+    if (after > 0 && after < purged) return tooOld;
+    const cursor = Math.max(9, purged);
+    if (after) return { cursor, more: false, chats: [], records: [] };
+    const chats = [0, 10].filter((chat) => !query.has("chat") || query.get("chat") === id(chat));
+    return {
+      cursor, more: false, chats: chats.map((chat) => ({ id: id(chat), seq: 2 + chat / 2, deleted: false, ...wrapped.get(chat) })),
+      records: chats.flatMap((chat) => (query.has("summaries") ? [chat] : [chat, chat + 1]).map((n) => ({ id: id(n), chat_id: id(chat), revision: 1, ciphertext: toBase64(utf8("text")) }))),
+    };
+  };
+  // Another tab replaces it with the list alone, between this one's read of all messages and its look at them.
+  let replaced = false;
+  const tabs = await twoTabs({}, answer, { before: async () => {
+    if (replaced || await tabs.values.getItem("cursor/all") === null) return;
+    replaced = true;
+    purged = 20;
+    await tabs.other.heads();
+  } });
+  for (const chat of [0, 10]) wrapped.set(chat, { wrapped_key: await wrapChatKey(tabs.key, id(chat), randomBytes(32)), key_version: 1 });
+  expect([(await tabs.one.records([id(0), id(10)])).length, replaced]).toEqual([4, true]);
+  // This one replaces it with the chat it opens.
+  purged = 30;
+  await tabs.one.records([id(0)]);
+  const told = await tabs.one.changes!();
+  expect(told.map(({ chat, head }) => [chat, Boolean(head)]).sort()).toEqual([[id(0), true], [id(10), true]]);
+});
+
+/** A service with chats that other devices change too, and devices of the same account whose connection can go. */
+async function devices(chats: number[]) {
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  let seq = 0;
+  const rows = new Map<string, { id: string; seq: number; deleted: boolean; binned_until?: string; wrapped_key?: string; key_version: number }>();
+  const records = new Map<string, { id: string; chat_id: string; revision: number; ciphertext: string; seq: number }>();
+  const say = (chat: number, n: number, revision: number, data: string) => void records.set(id(n), { id: id(n), chat_id: id(chat), revision, ciphertext: toBase64(utf8(data)), seq: ++seq });
+  for (const chat of chats) {
+    rows.set(id(chat), { id: id(chat), seq: ++seq, deleted: false, wrapped_key: await wrapChatKey(key, id(chat), randomBytes(32)), key_version: 1 });
+    say(chat, chat, 1, "head");
+    say(chat, chat + 1, 1, "text");
+  }
+  const asked: string[] = [];
+  const act = async (method: string, path: string, body?: Uint8Array): Promise<[number, object]> => {
+    const [, , , chat, part, record] = path.split("?")[0]!.split("/");
+    const row = rows.get(chat ?? "");
+    if (method !== "GET") asked.push(`${method} ${path}`);
+    if (method === "GET") {
+      const query = new URLSearchParams(path.split("?")[1]);
+      if (query.has("wait")) await new Promise((resolve) => setTimeout(resolve, 5));
+      const after = Number(query.get("after"));
+      const only = query.get("chat");
+      return [200, {
+        cursor: seq, more: false, chats: [...rows.values()].filter((one) => one.seq > after && (!only || one.id === only)),
+        records: [...records.values()].filter((one) => one.seq > after && !rows.get(one.chat_id)!.deleted && (!only || one.chat_id === only) && (!query.has("summaries") || one.id === one.chat_id)),
+      }];
+    }
+    if (!row && method === "PUT" && !part) {
+      rows.set(chat!, { ...JSON.parse(new TextDecoder().decode(body)), id: chat!, seq: ++seq, deleted: false });
+      return [200, {}];
+    }
+    if (!row || row.deleted) return method === "DELETE" && !part ? [200, {}] : [404, { error: { kind: "notFound", message: "Gone." } }];
+    if (part === "records") {
+      const { revision, ciphertext } = JSON.parse(new TextDecoder().decode(body)) as { revision: number; ciphertext: string };
+      records.set(record!, { id: record!, chat_id: chat!, revision, ciphertext, seq: ++seq });
+      return [200, {}];
+    }
+    if (!part) rows.set(row.id, { id: row.id, seq: ++seq, deleted: true, key_version: 1 });
+    else if (Boolean(row.binned_until) !== (method === "PUT")) rows.set(row.id, { ...row, seq: ++seq, binned_until: method === "PUT" ? "2027-01-30T00:00:00Z" : undefined });
+    return [200, rows.get(row.id)!];
+  };
+  const connection: { up: boolean; answer?: (method: string, path: string) => Promise<void> | void } = { up: true };
+  /** With no copy given, a device of its own, which is always online. */
+  const tab = (copy?: SharedValues) => {
+    const platform = {
+      openChannel: () => ({
+        confirm: async () => {},
+        async send({ method, path, body }) {
+          if (copy && !connection.up) throw new Unanswered();
+          const [status, value] = await act(method, path, body);
+          if (copy) await connection.answer?.(method, path);
+          return { status, body: new Response(JSON.stringify(value)).body! };
+        },
+      }),
+    } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
+    const instance = "https://chat.example";
+    const own = createService(platform, [instance], "one");
+    const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
+    return vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: copy ?? memoryValues() });
+  };
+  return { tab, rows, records, asked, connection };
+}
+const shown = async (chats: ReturnType<typeof vaultChats>) => (await chats.heads()).map(({ chat, binnedUntil }) => `${Number(chat.slice(-12))}${binnedUntil ? " in the bin" : ""}`).sort();
+const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+test("what is deleted without a connection is gone here at once and after a restart, and at the service once it can be asked", async () => {
+  const { tab, rows, asked, connection } = await devices([10, 20, 30]);
+  const values = memoryValues();
+  const copy = sharedCopy(values, async () => {});
+  const first = tab(copy);
+  const other = tab(copy);
+  await Promise.all([first.heads(), other.heads()]);
+  await first.records([id(10), id(20), id(30)]);
+  connection.up = false;
+  await first.remove(id(10));
+  await first.bin(id(20));
+  expect([await shown(first), await deletionsWaiting(copy)]).toEqual([["20 in the bin", "30"], 2]);
+  expect((await other.changes!()).map(({ chat, head }) => [chat, Boolean(head?.binnedUntil)])).toEqual([[id(20), true], [id(10), false]]);
+  // Nothing of it stays, but that it is to be deleted.
+  expect((await values.keys()).filter((name) => name.includes(id(10)))).toEqual([`waiting/${id(10)}`]);
+  expect(Object.keys(JSON.parse((await values.getItem(`waiting/${id(10)}`))!)).sort()).toEqual(["at", "to"]);
+
+  // The app was closed. Two tabs open, and one of them does it.
+  const again = [tab(copy), tab(copy)] as const;
+  expect(await shown(again[0])).toEqual(["20 in the bin", "30"]);
+  expect(asked).toEqual([]);
+  connection.up = true;
+  await Promise.all(again.map(async (one) => { await one.heads(); await one.changes!(); }));
+  await pause();
+  expect([asked, rows.get(id(10))!.deleted, Boolean(rows.get(id(20))!.binned_until)]).toEqual([[`DELETE /v1/chats/${id(10)}`, `PUT /v1/chats/${id(20)}/bin`], true, true]);
+  expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
+});
+
+test("the last thing a person did to a chat here is done, whether the answer to the one before came, is late or is lost", async () => {
+  const presses = ["bin", "restore", "remove"] as const;
+  const wrong: unknown[] = [];
+  const press = (one: ChatStorage, what: (typeof presses)[number], chat: string) => one[what](chat).catch(() => {});
+  await Promise.all([false, true].flatMap((binned) => presses.flatMap((first) => presses.flatMap((second) => (["there", "late", "lost"] as const).map(async (answer) => {
+    const { tab, rows, asked, connection } = await devices([10, 20]);
+    if (binned) await tab().bin(id(10));
+    await pause();
+    asked.length = 0;
+    const here = tab(sharedCopy(memoryValues(), async () => {}));
+    await here.heads();
+    let go = () => {};
+    const late = new Promise<void>((resolve) => { go = resolve; });
+    if (answer !== "there") connection.answer = async (method) => {
+      if (method === "GET") return;
+      connection.answer = undefined;
+      if (answer === "late") return late;
+      connection.up = false;
+      throw new Unanswered();
+    };
+    const pressed = press(here, first, id(10));
+    await pause();
+    const next = press(here, second, id(10));
+    // The list is read meanwhile.
+    if (answer !== "lost") await here.changes!();
+    go();
+    await Promise.all([pressed, next]);
+    connection.up = true;
+    await here.changes!();
+    await pause();
+    const last = first === "remove" ? first : second;
+    const found = [rows.get(id(10))!.deleted, Boolean(rows.get(id(10))!.binned_until), await shown(here)];
+    const wanted = [last === "remove", last === "bin", last === "remove" ? ["20"] : last === "bin" ? ["10 in the bin", "20"] : ["10", "20"]];
+    if (JSON.stringify(found) !== JSON.stringify(wanted)) wrong.push({ binned, first, second, answer, found, asked });
+  })))));
+  expect(wrong).toEqual([]);
+});
+
+test("what a person deleted for good goes, also when another device wrote in it, or took it out of the bin, since", async () => {
+  const { tab, rows, connection } = await devices([10, 20, 30]);
+  const elsewhere = tab();
+  await elsewhere.heads();
+  await elsewhere.bin(id(20));
+  await pause();
+  const here = tab(sharedCopy(memoryValues(), async () => {}));
+  await here.heads();
+  connection.up = false;
+  for (const chat of [10, 20]) await here.remove(id(chat));
+  await elsewhere.write({ chat: id(10), id: id(10), revision: 2, data: "newer" });
+  await elsewhere.restore(id(20));
+  connection.up = true;
+  await here.changes!();
+  await pause();
+  expect([[10, 20, 30].map((chat) => rows.get(id(chat))!.deleted), await shown(here)]).toEqual([[true, true, false], ["30"]]);
+});
+
+test("a deletion waits for what is being written to the chat, and one that the service refuses keeps no other from going", async () => {
+  const { tab, rows, asked, connection } = await devices([10, 20, 30]);
+  const here = tab(sharedCopy(memoryValues(), async () => {}));
+  await here.heads();
+  const writing = here.write({ chat: id(10), id: id(10), revision: 2, data: "renamed" });
+  await here.remove(id(10), writing);
+  await pause();
+  expect([asked.map((one) => one.split(" ")[0]), await shown(here)]).toEqual([["PUT", "DELETE"], ["20", "30"]]);
+  connection.answer = (method, path) => { if (path.endsWith(id(20))) throw new ChatError("forbidden", "Broken."); };
+  await here.remove(id(20));
+  await here.remove(id(30));
+  await pause();
+  expect(rows.get(id(30))!.deleted).toBe(true);
+});
+
+test("a chat is taken out of the bin, and while its answer is late or lost all else goes on, here and in other tabs", async () => {
+  const presses = {
+    "bin another": (engine) => engine.bin(id(20)), "delete another": (engine) => engine.remove(id(20)),
+    "delete it": (engine) => engine.remove(id(10)), "delete all": (engine) => engine.removeAll(),
+  } satisfies Record<string, (engine: ReturnType<typeof createChatEngine>) => unknown>;
+  const found = await Promise.all([false, true].flatMap((lost) => Object.entries(presses).map(async ([name, press]) => {
+    const { tab, rows, records, connection } = await devices([]);
+    const elsewhere = tab();
+    for (const chat of [10, 20, 30, 40]) for (const record of recordsOf({
+      id: id(chat), title: `About ${chat}`, createdAt: 1, updatedAt: 1, chosen: {},
+      messages: [{ role: "user", id: id(chat + 1), parentId: null, createdAt: 1, parts: [{ type: "text", text: "Hello" }] }],
+    })) await elsewhere.write(record);
+    await elsewhere.bin(id(10));
+    await pause();
+    const copy = sharedCopy(memoryValues(), async () => {});
+    const engine = createChatEngine({ transport: idleService(), storage: tab(copy), account: VAULT, device: memoryValues(), onChange: () => {} });
+    await engine.load();
+    let go = () => {};
+    const late = new Promise<void>((resolve) => { go = resolve; });
+    connection.answer = (method, path) => {
+      if (method !== "DELETE" || !path.endsWith("/bin")) return;
+      connection.answer = undefined;
+      return lost ? late.then(() => { throw new Unanswered(); }) : late;
+    };
+    const restored = engine.restore(id(10));
+    await pause();
+    press(engine);
+    // Neither what is saved nor another tab waits for the answer.
+    engine.setInstructions("Be brief.");
+    if (name !== "delete all") await tab(copy).remove(id(40));
+    await pause();
+    const meanwhile = [records.has(VAULT), rows.get(id(40))!.deleted];
+    go();
+    const result = await restored;
+    // What was not answered goes with the next look for changes.
+    await tab(copy).changes!();
+    await pause();
+    engine.dispose();
+    return [name, lost, ...meanwhile, result, [10, 20, 30].map((chat) => rows.get(id(chat))!.deleted ? "deleted" : rows.get(id(chat))!.binned_until ? "bin" : "list")];
+  })));
+  expect(found).toEqual([false, true].flatMap((lost) => [
+    ["bin another", lost, true, true, "restored", ["list", "bin", "list"]], ["delete another", lost, true, true, "restored", ["list", "deleted", "list"]],
+    ["delete it", lost, true, true, "gone", ["deleted", "list", "list"]], ["delete all", lost, true, true, "gone", ["deleted", "deleted", "deleted"]],
+  ]));
 });
 
 test("a chat that is asked for before the wrap for a new account key is here stays readable", async () => {
@@ -106,8 +509,8 @@ test("a chat that is asked for before the wrap for a new account key is here sta
   const wraps = await Promise.all(keys.map((key) => wrapChatKey(key, chat, raw)));
   const copy = memoryValues();
   /** The chats as one of the two keys opens them. */
-  const withKey = (n: number) => vaultChats({
-    key: keys[n]!, copy, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same },
+  const withKey = (n: number, kept = copy) => vaultChats({
+    key: keys[n]!, copy: kept, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same },
     service: {
       send: () => Promise.reject(new Error("Nothing is sent here.")),
       open: () => Promise.reject(new Error("Nothing is sent here.")),
@@ -122,4 +525,23 @@ test("a chat that is asked for before the wrap for a new account key is here sta
   // As the list of links does, which does not wait for the chats.
   expect(toBase64((await chats.keyOf(chat))!)).toBe(toBase64(raw));
   expect((await chats.heads())[0]?.data).toBe("head");
+  // And a chat that is read while the new wrap is being written.
+  let read = 0;
+  const late = withKey(1, { ...copy, getItem: async (at) => at === `chat/${chat}` && ++read === 1 ? JSON.stringify({ wrapped_key: wraps[0], key_version: 1 }) : copy.getItem(at) });
+  expect((await late.record(chat, chat))?.data).toBe("head");
+  expect(read).toBe(2);
+});
+
+test("a deletion that this device could not note at first is noted when it is tried again, and is sent", async () => {
+  const { tab, rows } = await devices([10, 20]);
+  const copy = sharedCopy(memoryValues(), async () => {});
+  let full = false;
+  const here = tab({ ...copy, together: (work) => full ? Promise.reject(new Error("The disk is full.")) : copy.together(work) });
+  await here.heads();
+  full = true;
+  await expect(here.remove(id(10), Promise.resolve())).rejects.toThrow("The disk is full.");
+  full = false;
+  await here.remove(id(10));
+  await pause();
+  expect([rows.get(id(10))!.deleted, await deletionsWaiting(copy), await shown(here)]).toEqual([true, 0, ["20"]]);
 });

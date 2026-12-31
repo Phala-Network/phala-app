@@ -10,6 +10,8 @@ interface ModelTableProps {
   label: string;
   columns: ModelColumn[];
   models: ModelSummary[];
+  /** A row that the filter leaves out stays, hidden: to draw it again takes long. */
+  isShown?: (id: string) => boolean;
   isCopied: (id: string) => boolean;
   onCopy: (id: string) => void;
   onOpen: (model: ModelSummary) => void;
@@ -22,7 +24,7 @@ export function ModelTable(props: ModelTableProps) {
       <TableBody>
         <Each of={props.models} key={(model) => model.id}>
           {(model) => (
-            <ModelRow model={model()} columns={props.columns} copied={props.isCopied(model().id)}
+            <ModelRow model={model()} columns={props.columns} hidden={props.isShown?.(model().id) === false} copied={props.isCopied(model().id)}
               onCopy={() => props.onCopy(model().id)} onOpen={() => props.onOpen(model())} />
           )}
         </Each>
@@ -53,7 +55,7 @@ function HeaderRow(props: { columns: ModelColumn[] }): JSX.Element {
   );
 }
 
-function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; copied: boolean; onCopy: () => void; onOpen: () => void }): JSX.Element {
+function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; hidden: boolean; copied: boolean; onCopy: () => void; onOpen: () => void }): JSX.Element {
   const lifecycle = () => modelLifecycle(props.model);
   const title = () => {
     const name = displayName(props.model);
@@ -61,7 +63,7 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; copied: 
   };
   const row = pressRow({ label: () => t("modelTable.details", { model: displayName(props.model) }), onPress: () => props.onOpen() });
   return (
-    <TableRow class="border-t border-border">
+    <TableRow class="border-t border-border" classList={{ hidden: props.hidden }}>
       <View {...row.area} classList={row.look()}
         class="flex-1 flex-row items-center rounded-(--radius-item) px-2 py-2 @max-[420px]/models:flex-wrap @max-[420px]/models:gap-x-4 @max-[420px]/models:gap-y-1.5 pointer-coarse:@max-[420px]/models:gap-y-(--touch-over)">
         <TableCell class="min-w-0 flex-1 flex-row items-center gap-2 @max-[420px]/models:min-w-full">

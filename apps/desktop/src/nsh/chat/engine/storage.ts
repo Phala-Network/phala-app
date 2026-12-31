@@ -59,8 +59,8 @@ export class RevisionConflict extends Error {
  * memory must encrypt it on this device, bound to its chat, id and revision.
  */
 export interface ChatStorage {
-  /** The record that describes each chat, and the settings. */
-  heads(): Promise<ChatHead[]>;
+  /** The record that describes each chat, and the settings. `here`: as this device knows them, without asking anybody. */
+  heads(here?: boolean): Promise<ChatHead[]>;
   /**
    * Waits for a change of any head, whoever made it, and tells how each is now.
    * Returns none when nothing changed for a while. Storage that only this app
@@ -95,10 +95,13 @@ export interface ChatStorage {
    * Puts a chat into the bin, and tells when it is deleted for good. Nothing of it
    * is lost until then, but it takes nothing new: `ChatError` with `binned`.
    * Doing it again changes nothing. A chat that is gone is `notFound`.
+   * Storage that others write too may note it here and do it once it can, as with
+   * `restore` and `remove`: of a chat's notes the last one counts, whatever other
+   * devices did since. `after`: what is being written to the chat, which goes first.
    */
-  bin(chat: string): Promise<number>;
+  bin(chat: string, after?: Promise<unknown>): Promise<number>;
   /** Takes a chat out of the bin. One that is gone is `notFound`. */
-  restore(chat: string): Promise<void>;
+  restore(chat: string, after?: Promise<unknown>): Promise<void>;
   /**
    * Sets when chats are deleted for good by themselves, for any number of them, and
    * returns the dates that hold now: one less than a day ahead is moved to that. A
@@ -106,7 +109,7 @@ export interface ChatStorage {
    */
   setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
   /** Deletes a chat with all its records and images, for good. */
-  remove(chat: string): Promise<void>;
+  remove(chat: string, after?: Promise<unknown>): Promise<void>;
 }
 
 /** The part of NSH's `Storage` used here. */
@@ -116,6 +119,20 @@ export interface KeyValues {
   removeItem(key: string): Promise<void>;
   keys(): Promise<string[]>;
 }
+
+/** Values that several tabs may read and write. */
+export interface SharedValues extends KeyValues {
+  /**
+   * Does `work` as one step: no other tab changes anything meanwhile, and all it wrote
+   * is kept, or nothing if it fails. It may wait for nothing but these values.
+   */
+  together<T>(work: (values: KeyValues) => Promise<T>): Promise<T>;
+  /** Does `work`, which may take long, while no other tab does the like with the same chat. */
+  alone(chat: string, work: () => Promise<void>): Promise<void>;
+}
+
+/** Of an app, whose windows are one program: nobody else writes. */
+export const unshared = (values: KeyValues): SharedValues => ({ ...values, together: (work) => work(values), alone: (_chat, work) => work() });
 
 /** How long the bin keeps a chat. The service decides it. */
 export const BIN = 30 * 24 * 60 * 60 * 1000;
@@ -198,13 +215,15 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       last = written.catch(() => {});
       return written;
     },
-    async bin(chat) {
+    async bin(chat, after) {
+      await after;
       await existing(chat);
       const until = await binnedUntil(chat) ?? now() + BIN;
       await values.setItem(bin(chat), String(until));
       return until;
     },
-    async restore(chat) {
+    async restore(chat, after) {
+      await after;
       await existing(chat);
       await values.removeItem(bin(chat));
     },
@@ -218,18 +237,21 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       }
       return set;
     },
-    remove,
+    async remove(chat, after) {
+      await after;
+      await remove(chat);
+    },
   };
 }
 
-export function memoryValues(): KeyValues {
+export function memoryValues(): SharedValues {
   const values = new Map<string, string>();
-  return {
+  return unshared({
     getItem: async (key) => values.get(key) ?? null,
     setItem: async (key, value) => void values.set(key, value),
     removeItem: async (key) => void values.delete(key),
     keys: async () => [...values.keys()],
-  };
+  });
 }
 
 /** Forgets everything when the app closes. */

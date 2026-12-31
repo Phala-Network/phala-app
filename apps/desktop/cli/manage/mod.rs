@@ -1569,7 +1569,7 @@ fn read_key(global: &Global, stdin: bool) -> Result<String, String> {
         return Err("Use --key-stdin for noninteractive credential input".into());
     }
     let key = rpassword::prompt_password("API key: ").map_err(|_| "Cannot read credential")?;
-    desktop_core::config::validate_api_key(&key)
+    desktop_core::config::validate_api_key(&key).map_err(String::from)
 }
 
 /// Reads a new web UI password from stdin or a hidden prompt. A command-line

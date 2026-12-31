@@ -749,6 +749,7 @@
   "service.profileDeletedWhileProtected": "请先停止保护再删除配置",
   "service.credentialDeletedWhileProtected": "请先停止保护再删除配置的凭据",
   "service.apiKeyMissing": "请输入 API 密钥",
+  "service.apiKeyMalformed": "API 密钥不能包含空格",
   "service.profileApiKeyMissing": "请为此配置输入 API 密钥",
   "service.addressInUse": "无法监听 %{address}，该地址已被占用（%{reason}）",
   "service.localApiBlocked": "本地 API 不可用：%{reason}。请释放端口，或用 `phala-ai settings set local-api.port <port>` 选择其他端口。",

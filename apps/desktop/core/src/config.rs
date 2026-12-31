@@ -671,13 +671,13 @@ pub fn resolve_runtime_config(mut config: StartConfig) -> Result<StartConfig, St
 }
 
 /// Validate a key the user typed: trimmed, single line, bounded length.
-pub fn validate_api_key(value: &str) -> Result<String, String> {
+pub fn validate_api_key(value: &str) -> Result<String, Message> {
     let key = value.trim();
     if key.is_empty() {
-        return Err("Enter an API key".to_string());
+        return Err(Text::ApiKeyMissing.into());
     }
     if key.len() > MAX_KEY_LEN || key.chars().any(char::is_whitespace) {
-        return Err("The API key must be a single token without spaces".to_string());
+        return Err(Text::ApiKeyMalformed.into());
     }
     Ok(key.to_string())
 }
@@ -749,7 +749,10 @@ mod tests {
     #[test]
     fn rejects_blank_and_multiline_keys() {
         assert!(validate_api_key("  ").is_err());
-        assert!(validate_api_key("sk-a\nsk-b").is_err());
+        assert_eq!(
+            validate_api_key("sk-a\nsk-b"),
+            Err(Text::ApiKeyMalformed.into())
+        );
         assert_eq!(validate_api_key("  sk-abc  ").unwrap(), "sk-abc");
     }
 

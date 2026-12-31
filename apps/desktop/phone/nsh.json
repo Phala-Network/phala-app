@@ -13,7 +13,7 @@
     "phone-host": { "path": "../../ext/phone-host" },
     "pdf-reader": { "path": "../../ext/pdf-reader" },
     "chat-host": { "path": "../../ext/chat-host", "features": ["microphone", "voices"] },
-    "nsh-extra": { "version": "0.10.0", "features": ["camera"] }
+    "nsh-extra": { "version": "0.12.0", "features": ["camera"] }
   },
   "capabilities": {
     "clipboard": true,

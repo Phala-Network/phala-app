@@ -182,7 +182,7 @@ Requirements:
 - Node.js 22.22.2 or later in the 22.x series, 24.15.0 or later in the 24.x series, or 26 and newer
 - npm 12.2.3
 - Rust 1.100.1 with rustfmt and clippy
-- [Native Shell 0.10.0](https://nsh.dev/docs/installation), including the web component
+- [Native Shell 0.12.0](https://nsh.dev/docs/installation), including the web component
 - macOS 14+, Windows 10 1809+, or Linux with GTK 4.14+ and WebKitGTK 6 development packages
 - Xcode 26 or newer when generating the adaptive macOS icon
 

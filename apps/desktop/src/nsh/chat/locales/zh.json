@@ -267,6 +267,7 @@
   "share.endAllTitle": "关闭所有链接？",
   "share.endFailed": "无法关闭。请检查网络连接后重试。",
   "share.ends": "将永久失效的分享链接：%{count} 个。",
+  "share.later": "目前无法连接服务。恢复连接之前，这些链接仍然有效。",
   "share.binTitle": "移到回收站并让其链接失效？",
   "share.leftOut.file": "有一个文件未包含",
   "share.leftOut.image": "有一张图片未包含",

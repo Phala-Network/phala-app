@@ -99,7 +99,10 @@
         "pinned": true,
         "createdAt": 1767099999960,
         "updatedAt": 1767099999970,
-        "chosen": { "": "01941a00-0000-7000-8000-000000000003", "01941a00-0000-7000-8000-000000000003": "01941a00-0000-7000-8000-000000000004" }
+        "chosen": {
+          "": "01941a00-0000-7000-8000-000000000003",
+          "01941a00-0000-7000-8000-000000000003": "01941a00-0000-7000-8000-000000000004"
+        }
       }
     }
   },
@@ -115,7 +118,13 @@
     "record": "01941a00-0000-7000-8000-00000000000c",
     "content": {
       "version": 1,
-      "value": { "role": "user", "id": "01941a00-0000-7000-8000-00000000000c", "parentId": null, "createdAt": 1767099999000, "erased": true }
+      "value": {
+        "role": "user",
+        "id": "01941a00-0000-7000-8000-00000000000c",
+        "parentId": null,
+        "createdAt": 1767099999000,
+        "erased": true
+      }
     }
   },
   {
@@ -137,27 +146,16 @@
             "callId": "call-2",
             "name": "run_command",
             "state": "output-available",
-            "input": {
-              "command": "python sum.py",
-              "timeout_seconds": 120
-            },
-            "output": {
-              "text": "2\ndone\n",
-              "exit": 0,
-              "length": 9000
-            }
+            "input": { "command": "python sum.py", "timeout_seconds": 120 },
+            "output": { "text": "2\ndone\n", "exit": 0, "length": 9000 }
           },
           {
             "type": "tool",
             "callId": "call-3",
             "name": "give_file",
             "state": "output-error",
-            "input": {
-              "path": "sum.txt"
-            },
-            "output": {
-              "text": "sum.txt: no such file"
-            },
+            "input": { "path": "sum.txt" },
+            "output": { "text": "sum.txt: no such file" },
             "error": "refused"
           },
           {
@@ -165,34 +163,13 @@
             "callId": "call-5",
             "name": "give_file",
             "state": "output-available",
-            "input": {
-              "path": "sum.py"
-            },
-            "output": {
-              "file": {
-                "blob": "01941a00-0000-7000-8000-00000000000d",
-                "name": "sum.py",
-                "size": 12
-              }
-            }
+            "input": { "path": "sum.py" },
+            "output": { "file": { "blob": "01941a00-0000-7000-8000-00000000000d", "name": "sum.py", "size": 12 } }
           },
-          {
-            "type": "text",
-            "text": "Here it is."
-          }
+          { "type": "text", "text": "Here it is." }
         ],
-        "responses": [
-          {
-            "runId": "01941a00-0000-7000-8000-000000000005",
-            "model": "sample/model"
-          }
-        ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000005",
-          "cursor": 3,
-          "at": 1767100000900,
-          "state": "over"
-        },
+        "responses": [{ "runId": "01941a00-0000-7000-8000-000000000005", "model": "sample/model" }],
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 3, "at": 1767100000900, "state": "over" },
         "unsavedFiles": "timeout"
       }
     }

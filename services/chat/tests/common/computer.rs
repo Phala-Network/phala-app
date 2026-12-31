@@ -21,11 +21,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router, extract::DefaultBodyLimit};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
-use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
-use super::{guest, machine, now};
+use super::{Port, guest, machine, now};
 
 /// How its proof is not that of a good computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -67,26 +66,6 @@ pub struct Computer {
     runtime: Arc<Mutex<Option<Runtime>>>,
 }
 
-struct Port(TcpListener, TlsAcceptor);
-
-impl axum::serve::Listener for Port {
-    type Io = TlsStream<TcpStream>;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        loop {
-            let (stream, address) = self.0.accept().await.unwrap();
-            if let Ok(stream) = self.1.accept(stream).await {
-                return (stream, address);
-            }
-        }
-    }
-
-    fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.0.local_addr()
-    }
-}
-
 type Lines = futures_util::stream::BoxStream<'static, Result<Bytes, io::Error>>;
 
 impl Computer {
@@ -118,7 +97,8 @@ impl Computer {
             .layer(DefaultBodyLimit::disable())
             .layer(middleware::from_fn_with_state(computer.clone(), hear))
             .with_state(computer.clone());
-        runtime.spawn(async move { axum::serve(Port(listener, tls), router).await });
+        runtime
+            .spawn(async move { axum::serve(Port(listener, move || tls.clone()), router).await });
         *computer.runtime.lock().unwrap() = Some(runtime);
         computer
     }
@@ -262,10 +242,6 @@ async fn command(State(computer): State<Computer>, Json(asked): Json<Value>) -> 
         let rest = words.next().unwrap_or_default().to_owned();
         let mut code = 0;
         match word {
-            "ls" => {
-                let count = computer.inside.lock().unwrap().files.len();
-                yield output(&format!("{count}\n"));
-            }
             "say" => yield output(&command[4..]),
             "put" => {
                 computer.inside.lock().unwrap().files.insert(first.into(), rest.into());

@@ -157,17 +157,16 @@ pub fn tls_key() -> (TlsAcceptor, String) {
 }
 
 /// The gateway's port: TLS with the key it has at the time.
-struct Port(TcpListener, Arc<Mutex<Shown>>);
+struct Port<F>(TcpListener, F);
 
-impl axum::serve::Listener for Port {
+impl<F: Fn() -> TlsAcceptor + Send + 'static> axum::serve::Listener for Port<F> {
     type Io = TlsStream<TcpStream>;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
             let (stream, address) = self.0.accept().await.unwrap();
-            let tls = KEYS[self.1.lock().unwrap().key].0.clone();
-            if let Ok(stream) = tls.accept(stream).await {
+            if let Ok(stream) = (self.1)().accept(stream).await {
                 return (stream, address);
             }
         }
@@ -246,7 +245,8 @@ pub async fn upstream() -> Upstream {
         .route("/v1/accepted-releases", get(accepted_releases))
         .layer(DefaultBodyLimit::disable())
         .with_state(upstream.clone());
-    let port = Port(gateway, upstream.shown.clone());
+    let shown = upstream.shown.clone();
+    let port = Port(gateway, move || KEYS[shown.lock().unwrap().key].0.clone());
     tokio::spawn(async move { axum::serve(port, router).await });
     upstream
 }

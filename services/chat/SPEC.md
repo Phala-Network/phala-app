@@ -384,7 +384,7 @@ Public text may use a sentence only when its row says "enforced" and the release
 - **Web:** `tests/chat/chat.spec.mjs`, in CI, in Chromium, Firefox and WebKit. The machines and the gateway are stand-ins, and passkeys come from Chromium's test device alone.
 - **Channel:** `chat-channel/tests`, in CI: how the desktop app sends, with a stand-in for the service.
 - **App:** `src/nsh/chat`, in CI: the code that all clients share, with a stand-in for the service and no window.
-- **Linux:** `tests/chat/native`, the app's own pages against the service. They are run by hand, not in CI. Nothing like them runs on macOS, on Windows or on phones.
+- **Linux:** `tests/chat/native`, in CI: the app's own pages against the service. Nothing like them runs on macOS, on Windows or on phones.
 - **Machine:** `tests/chat/machine.spec.mjs`, the web app against a service on real hardware, by hand. The gateway is a stand-in there.
 
 Those of the gateway are in its own repository, at the revision that `Cargo.toml` names.

@@ -38,10 +38,7 @@ struct Files(ChatOnDevice);
 
 impl Files {
     async fn new(device: &Device) -> Self {
-        let chat = ChatOnDevice::new(device);
-        let path = format!("/v1/chats/{}", chat.id);
-        assert_eq!(device.put(&path, &chat.created()).await.status, 204);
-        Self(chat)
+        Self(ChatOnDevice::made(device).await)
     }
 
     /// A run in a new chat, whose model carries these steps out.
@@ -53,10 +50,16 @@ impl Files {
         (chat, run, reply, start)
     }
 
-    /// The same until its end. Returns the reply.
-    async fn work(&self, device: &Device, steps: &Value) -> Value {
+    /// The same, started.
+    async fn start(&self, device: &Device, steps: &Value) -> (ChatOnDevice, Uuid, Uuid) {
         let (chat, run, reply, start) = self.run(device, steps);
         assert_eq!(device.put_run(run, &start).await.status, 201);
+        (chat, run, reply)
+    }
+
+    /// The same until its end. Returns the reply.
+    async fn work(&self, device: &Device, steps: &Value) -> Value {
+        let (chat, run, reply) = self.start(device, steps).await;
         assert_eq!(device.ended(run).await["state"], "done");
         chat.read(device, reply).await
     }
@@ -69,7 +72,7 @@ impl Files {
     async fn attach(&self, device: &Device, revision: i64, name: &str, content: &[u8]) -> Uuid {
         let Self(chat) = self;
         let blob = Uuid::new_v4();
-        let path = format!("/v1/chats/{}/blobs/{blob}", chat.id);
+        let path = format!("{}/blobs/{blob}", chat.path());
         let sealed = chat.seal_blob(blob, content);
         assert_eq!(device.send("PUT", &path, &sealed).await.status, 204);
         let head = match revision {
@@ -79,7 +82,7 @@ impl Files {
         let mut head = json!({ "version": 1, "value": head });
         head["value"]["uploads"] = json!([{ "blob": blob, "name": name }]);
         let sealed = chat.seal(chat.id, revision, &head);
-        let path = format!("/v1/chats/{}/records/{}", chat.id, chat.id);
+        let path = format!("{}/records/{}", chat.path(), chat.id);
         let record = json!({ "revision": revision, "ciphertext": sealed });
         assert_eq!(device.put(&path, &record).await.status, 204);
         blob
@@ -106,6 +109,25 @@ fn outcomes(reply: &Value) -> Vec<String> {
         _ => part["state"].as_str().unwrap().to_owned(),
     };
     tools(reply).into_iter().map(outcome).collect()
+}
+
+/// The last step told the model that the attached file has another name.
+fn assert_told_of_the_other_name(upstream: &Upstream) {
+    let calls = upstream.calls.lock().unwrap();
+    let told = &calls.replies.last().unwrap()["messages"][2]["content"];
+    let told = told.as_str().unwrap();
+    assert!(
+        told.ends_with("an is in /workspace/uploads/an (2)"),
+        "{told}"
+    );
+}
+
+/// How many computers are known, and how many of them somebody has.
+async fn known(pool: &PgPool) -> (i64, i64) {
+    sqlx::query_as("select count(*), count(vault_id) from computers")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// The blobs of this chat, as they are stored.
@@ -139,8 +161,7 @@ async fn a_model_works_while_nobody_listens(pool: PgPool) {
         ["give_file", { "path": "report" }],
         command("missing"),
     ]);
-    let (chat, run, reply, start) = files.run(&device, &steps);
-    assert_eq!(device.put_run(run, &start).await.status, 201);
+    let (chat, run, reply) = files.start(&device, &steps).await;
     // The page is closed after the first step.
     let mut events = device.follow(run, 0).await;
     while events.event().await.unwrap()["event"]["type"] != "tool" {}
@@ -174,7 +195,7 @@ async fn a_model_works_while_nobody_listens(pool: PgPool) {
         (&json!("report"), &json!(14))
     );
     let given: Uuid = file["blob"].as_str().unwrap().parse().unwrap();
-    let path = format!("/v1/chats/{}/blobs/{given}", chat.id);
+    let path = format!("{}/blobs/{given}", chat.path());
     let sealed = device.get(&path).await.bytes().await;
     assert_eq!(chat.open_blob(given, &sealed), b"planted report");
 
@@ -251,11 +272,7 @@ async fn a_computer_that_proves_something_else_gets_nothing(pool: PgPool) {
         drop(inside);
         refused.push(computer);
     }
-    let left: i64 = sqlx::query_scalar("select count(*) from computers")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(left, 0);
+    assert_eq!(known(&pool).await, (0, 0));
     // A good one after a bad one is found in the same step.
     add(&pool, Fault::TwoOwners).await;
     add(&pool, Fault::None).await;
@@ -267,9 +284,9 @@ async fn a_computer_that_proves_something_else_gets_nothing(pool: PgPool) {
 async fn a_command_runs_at_most_once_and_ends_with_its_run(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     let computer = add(&pool, Fault::None).await;
-    let (chat, run, reply, start) =
-        files.run(&device, &json!([command("put a kept"), command("hang")]));
-    device.put_run(run, &start).await;
+    let (chat, run, reply) = files
+        .start(&device, &json!([command("put a kept"), command("hang")]))
+        .await;
     until("the command runs", || computer.heard("hang") == 1).await;
     // The step was stored before it was sent.
     let stored = chat.read(&device, reply).await;
@@ -355,8 +372,9 @@ async fn what_goes_wrong_in_a_step_is_told_and_the_run_goes_on(pool: PgPool) {
 async fn output_never_shows_beside_silence(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     add(&pool, Fault::None).await;
-    let (_, run, _, start) = files.run(&device, &json!([command("flood"), command("hang")]));
-    device.put_run(run, &start).await;
+    let (_, run, _) = files
+        .start(&device, &json!([command("flood"), command("hang")]))
+        .await;
     let mut events = device.follow(run, 0).await;
     let mut shown = 0;
     loop {
@@ -387,8 +405,7 @@ async fn a_save_that_breaks_off_changes_nothing(pool: PgPool) {
     let (mut home, mut device, mut computer) = (home, device, first);
     for hangs_after in [0, 8_500_000] {
         computer.inside.lock().unwrap().save_hangs_after = Some(hangs_after);
-        let (_, run, _, start) = files.run(&device, &json!([command("put a new")]));
-        device.put_run(run, &start).await;
+        let (_, run, _) = files.start(&device, &json!([command("put a new")])).await;
         let stored = 2 + hangs_after / 8_000_000;
         let waits = async {
             while files.head(&device).await.get("pending").is_none()
@@ -435,9 +452,9 @@ async fn a_save_that_breaks_off_changes_nothing(pool: PgPool) {
 async fn one_run_has_the_computer_and_the_next_finds_it(pool: PgPool) {
     let (upstream, home, device, files) = setup(&pool).await;
     let computer = add(&pool, Fault::None).await;
-    let (_, run, _, start) =
-        files.run(&device, &json!([command("put a unsaved"), command("hang")]));
-    device.put_run(run, &start).await;
+    let (_, run, _) = files
+        .start(&device, &json!([command("put a unsaved"), command("hang")]))
+        .await;
     until("the command runs", || computer.heard("hang") == 1).await;
     let reply = files.work(&device, &json!([command("cat a")])).await;
     assert_eq!(outcomes(&reply), ["busy"]);
@@ -483,15 +500,7 @@ async fn what_was_attached_stays_until_a_save_has_it(pool: PgPool) {
     }
     assert_eq!(first.file("uploads/an (2)").unwrap(), b"attached");
     assert_eq!(first.inside.lock().unwrap().files.len(), 3);
-    {
-        let calls = upstream.calls.lock().unwrap();
-        let messages = &calls.replies.last().unwrap()["messages"];
-        let told = messages[2]["content"].as_str().unwrap();
-        assert!(
-            told.ends_with("an is in /workspace/uploads/an (2)"),
-            "{told}"
-        );
-    }
+    assert_told_of_the_other_name(&upstream);
     first.destroy();
     assert_eq!(
         files.head(&device).await["uploads"][0]["blob"],
@@ -528,23 +537,14 @@ async fn another_name_is_told_even_if_the_run_stops(pool: PgPool) {
     let upload = files
         .attach(&device, next.unwrap() + 1, "an", b"second")
         .await;
-    let (_, run, _, start) = files.run(&device, &json!([command("hang")]));
-    device.put_run(run, &start).await;
+    let (_, run, _) = files.start(&device, &json!([command("hang")])).await;
     until("the command runs", || computer.heard("hang") == 1).await;
     assert_eq!(device.cancel(run).await.json().await["state"], "stopped");
     let head = files.head(&device).await;
     assert_eq!(head["uploads"][0]["blob"], json!(upload));
 
     files.work(&device, &json!([command("say on")])).await;
-    {
-        let calls = upstream.calls.lock().unwrap();
-        let messages = &calls.replies.last().unwrap()["messages"];
-        let told = messages[2]["content"].as_str().unwrap();
-        assert!(
-            told.ends_with("an is in /workspace/uploads/an (2)"),
-            "{told}"
-        );
-    }
+    assert_told_of_the_other_name(&upstream);
     assert_eq!(computer.inside.lock().unwrap().files.len(), 2);
     assert_eq!(files.head(&device).await["uploads"], json!([]));
 }
@@ -569,12 +569,7 @@ async fn a_fault_of_ours_wastes_no_computers(pool: PgPool) {
         let reply = files.work(&there, &json!([command("cat a")])).await;
         assert_eq!(outcomes(&reply), ["unavailable"]);
     }
-    let (all, taken): (i64, i64) =
-        sqlx::query_as("select count(*), count(vault_id) from computers")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!((all, taken), (5, 1));
+    assert_eq!(known(&pool).await, (5, 1));
     assert!(!own.is_destroyed());
 
     // However many are bad, a step tries only some.
@@ -590,19 +585,14 @@ async fn a_fault_of_ours_wastes_no_computers(pool: PgPool) {
     let there = device.at(home.address).await;
     let reply = files.work(&there, &json!([command("cat a")])).await;
     assert_eq!(outcomes(&reply), ["noneFree"]);
-    let left: i64 = sqlx::query_scalar("select count(*) from computers")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(left, 2);
+    assert_eq!(known(&pool).await, (2, 0));
 }
 
 #[sqlx::test(migrations = false)]
 async fn nothing_of_a_deleted_computer_comes_back(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     let delete = async |files: &Files| {
-        let path = format!("/v1/chats/{}", files.0.id);
-        assert_eq!(device.send("DELETE", &path, b"").await.status, 204);
+        assert_eq!(device.delete(&files.0.path()).await.status, 204);
     };
     // While a command runs, and while the files are being saved.
     for in_save in [false, true] {
@@ -619,8 +609,7 @@ async fn nothing_of_a_deleted_computer_comes_back(pool: PgPool) {
         if in_save {
             computer.inside.lock().unwrap().save_hangs_after = Some(8_500_000);
         }
-        let (chat, run, reply, start) = files.run(&device, &steps);
-        device.put_run(run, &start).await;
+        let (chat, run, reply) = files.start(&device, &steps).await;
         until("it has begun", || match in_save {
             true => computer.heard("GET /v1/workspace") == 1,
             false => computer.heard("hang") == 1,
@@ -643,8 +632,7 @@ async fn nothing_of_a_deleted_computer_comes_back(pool: PgPool) {
     let files = Files::new(&device).await;
     let computer = add(&pool, Fault::None).await;
     let steps: Vec<_> = (0..25).map(|at| command(&format!("say {at}"))).collect();
-    let (chat, run, reply, start) = files.run(&device, &json!(steps));
-    device.put_run(run, &start).await;
+    let (chat, run, reply) = files.start(&device, &json!(steps)).await;
     until("it works", || computer.heard("say 1") == 1).await;
     delete(&files).await;
     device.ended(run).await;
@@ -660,10 +648,8 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
     let refused = async |device: &Device, change: &dyn Fn(&mut Value)| {
         let (_, run, _, mut start) = files.run(device, &json!([command("say no")]));
         change(&mut start);
-        let answer = device.put_run(run, &start).await.json().await;
-        answer["error"]["kind"].as_str().map(str::to_owned)
+        device.put_run(run, &start).await.kind().await
     };
-    let invalid = Some("invalidRequest".to_owned());
     for change in [
         &|start: &mut Value| start["search"] = true.into(),
         &|start: &mut Value| start["kind"] = "compaction".into(),
@@ -674,7 +660,7 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
         &|start: &mut Value| start["computer"]["key"] = "AAAA".into(),
     ] as [&dyn Fn(&mut Value); 5]
     {
-        assert_eq!(refused(&device, change).await, invalid);
+        assert_eq!(refused(&device, change).await, "invalidRequest");
     }
 
     // Without the setting there is nothing of it.
@@ -682,7 +668,7 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
     let elsewhere = device.at(without.address).await;
     let features = elsewhere.get("/v1/features").await.json().await;
     assert!(features.get("computer").is_none());
-    assert_eq!(refused(&elsewhere, &|_| {}).await, invalid);
+    assert_eq!(refused(&elsewhere, &|_| {}).await, "invalidRequest");
 
     // So many steps, and then the model has to answer.
     let steps: Vec<_> = (0..40).map(|_| command("say on")).collect();
@@ -753,9 +739,8 @@ async fn real_computers_do_what_the_stand_ins_do(pool: PgPool) {
     assert!(reply.get("unsavedFiles").is_none());
 
     // Stopped, it is ours again at once, and still has its files.
-    let (_, run, _, started) =
-        files.run(&device, &json!([command("touch late; echo up; sleep 60")]));
-    device.put_run(run, &started).await;
+    let steps = json!([command("touch late; echo up; sleep 60")]);
+    let (_, run, _) = files.start(&device, &steps).await;
     let mut events = device.follow(run, 0).await;
     while events.event().await.unwrap()["event"]["type"] != "tool_output" {}
     assert_eq!(device.cancel(run).await.json().await["state"], "stopped");

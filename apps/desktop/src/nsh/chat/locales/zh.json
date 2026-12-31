@@ -149,7 +149,6 @@
   "project.aboutInstructions": "这里的每条回复都会遵守项目的指令。",
   "project.aboutFiles": "这里的每条回复都会读取项目的文件。",
   "project.aboutBoth": "这里的每条回复都会遵守项目的指令，并读取项目的文件。",
-  "search.recent": "最近",
   "search.placeholder": "搜索标题和消息",
   "search.reading": "正在搜索… %{count} / %{all} 个聊天",
   "search.part": "%{all} 个聊天中只搜索了 %{count} 个。",

@@ -5,10 +5,10 @@
 // The settings: `services`, the addresses of the chat service's instances, and
 // `report`, the mail address for reports. Without one the page has no button for it.
 // The service's setting `share_page` is the origin that serves this build. It must be
-// a host of its own, not one below the web app's. `_headers` is as in stage-chat.mjs.
+// a host of its own, not one below the web app's. `_headers` and `404.html` are as in stage-chat.mjs.
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { webHeaders } from "./web-headers.mjs";
+import { NOT_FOUND, webHeaders } from "./web-headers.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.join(root, ".nsh/share");
@@ -31,6 +31,7 @@ const hosts = [...new Set(services.map((address) => new URL(address).origin))].m
   .map(({ protocol, hostname }) => ({ host: hostname, schemes: [protocol.slice(0, -1)] }));
 declared.capabilities.network = { http: hosts.map((host) => ({ ...host, methods: ["GET"], pathPrefix: "/v1/shares/" })) };
 await writeFile(manifest, JSON.stringify(declared));
+await writeFile(path.join(app, "404.html"), NOT_FOUND);
 await writeFile(path.join(app, "_headers"), webHeaders({ hosts, rules: { "/*": { "X-Robots-Tag": "noindex, nofollow" } } }));
 const { compilerOptions } = JSON.parse(await readFile(path.join(root, "src/nsh/tsconfig.json"), "utf8"));
 await writeFile(path.join(app, "tsconfig.json"), JSON.stringify({ extends: "./.nsh/tsconfig.json", compilerOptions, include: ["*.tsx", "src/nsh/chat/share/page/**/*"] }));

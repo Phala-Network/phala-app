@@ -1,7 +1,7 @@
 // The web app as it is, against the chat service as it is. Every browser context is
 // a device of its own.
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rmdir } from "node:fs/promises";
+import { mkdir, readdir, readFile, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
@@ -354,7 +354,8 @@ test("the network sees no word of an answer", async ({ page, context }) => {
     const [headers, body] = await Promise.all([answer.allHeaders(), answer.body()]);
     return `${request.method()} ${request.url()}\n${JSON.stringify(headers)}\n${body.toString("latin1")}`;
   };
-  context.on("requestfinished", (request) => { if (addresses.includes(new URL(request.url()).origin)) answers.push(written(request)); });
+  const note = (request) => { if (addresses.includes(new URL(request.url()).origin)) answers.push(written(request)); };
+  context.on("requestfinished", note);
   await setUp(page, newUser());
   await send(page, "About a pelican");
   await expect(page.getByText("You said: About a pelican")).toBeVisible();
@@ -364,6 +365,8 @@ test("the network sees no word of an answer", async ({ page, context }) => {
   await second.goto(page.url());
   await expect(second.getByText("You said: About a pelican")).toBeVisible();
   await expect(encrypted(second)).toBeVisible();
+  // An answer that comes later could not be read to its end before the test is over.
+  context.off("requestfinished", note);
   const seen = await Promise.all(answers);
   expect(seen.filter((one) => one.startsWith("POST")).length).toBeGreaterThan(5);
   for (const words of ["You said", "pelican", "A title from the model"]) expect(findIn(seen, words)).toEqual([]);
@@ -642,6 +645,19 @@ test("a request whose connection hangs goes out once more", async ({ page }) => 
   await page.waitForTimeout(1_000);
   work();
   await expect(page.getByText("You said: Did it arrive?")).toBeVisible({ timeout: 25_000 });
+});
+
+test("a browser keeps only what is named after its content, and never the answer for what is missing", async ({ request }) => {
+  const kept = async (address) => /immutable/.test((await request.get(address)).headers()["cache-control"]);
+  for (const [folder, site] of [[".nsh/run/web/Phala", "http://localhost:8123"], [".nsh/run/share/site", SHARE_PAGE]]) {
+    const files = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((file) => file.isFile() && !/\.(br|gz)$/.test(file.name))
+      .map((file) => path.relative(folder, path.join(file.parentPath, file.name)));
+    for (const file of files) expect([file, await kept(new URL(file, site).href)]).toEqual([file, /\.[0-9a-f]{10}[./]/.test(file) && !/\/preview\/|^browser.*\.txt$/.test(file)]);
+    for (const file of ["app.0123456789.js", "assets/gone.0123456789.svg"]) {
+      const answer = await request.get(new URL(file, site).href);
+      expect([answer.status(), answer.headers()["cache-control"]]).toEqual([404, "no-store"]);
+    }
+  }
 });
 
 test("the build says what its server has to send", async ({ page }) => {

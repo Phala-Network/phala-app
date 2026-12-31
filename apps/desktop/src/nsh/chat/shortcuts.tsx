@@ -21,6 +21,11 @@ export interface Commands {
 /** As in Gmail. It works while text is selected. */
 export const QUOTE_KEYS = "mod+shift+9";
 
+/** As in LobeHub. Those of LibreChat for this and for editing, mod+shift+e and mod+shift+i, belong to Firefox and Edge. */
+export const REGENERATE_KEYS = "alt+r";
+/** As in Open WebUI: in the empty message field, where it has nothing else to do. */
+export const EDIT_LAST_KEYS = "up";
+
 const KEYS = {
   search: "mod+k", find: "mod+f", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/", sidebar: "mod+shift+s",
 } as const satisfies Record<keyof Commands, string>;
@@ -70,6 +75,8 @@ export const SEND_KEYS = "mod+enter";
 const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: "escape", text: "keys.stop" },
   { keys: KEYS.focusMessage, text: "keys.focus" },
+  { keys: EDIT_LAST_KEYS, text: "keys.editLast" },
+  { keys: REGENERATE_KEYS, text: "keys.regenerate" },
   { keys: KEYS.copyReply, text: "keys.copyReply" },
   { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },

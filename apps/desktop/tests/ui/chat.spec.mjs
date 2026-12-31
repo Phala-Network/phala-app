@@ -601,6 +601,69 @@ test("a reply is asked for again with another level of thinking", async ({ page 
   await expect(page.getByRole("button", { name: /^Model: .*, thinking: Quick$/ })).toBeVisible();
 });
 
+test("on a phone the message box of a new chat is at the foot, where the first message leaves it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  const top = async () => (await box.boundingBox()).y;
+  for (const temporary of [false, true]) {
+    if (temporary) {
+      await page.getByRole("button", { name: "New chat", exact: true }).click();
+      await page.getByRole("button", { name: /temporary/i }).click();
+      await expect(page.getByText("This chat is never saved.", { exact: false })).toBeInViewport();
+    } else await expect(page.getByText("What can I help with?")).toBeInViewport();
+    const before = await top();
+    expect(before).toBeGreaterThan(844 - 150);
+    await ask(page);
+    await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+    expect(await top()).toBe(before);
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect.poll(top).toBeLessThan(844 / 2);
+});
+
+test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  const field = page.getByRole("textbox", { name: "Edit message" });
+  await expect(box).toBeFocused();
+  // Even with the message far out of view.
+  await page.getByTestId("transcript").hover();
+  await page.mouse.wheel(0, -20_000);
+  // With something written, the key moves the caret as ever.
+  await box.fill("A draft");
+  await page.keyboard.press("ArrowUp");
+  await expect(field).toHaveCount(0);
+  await box.fill("");
+  await page.keyboard.press("ArrowUp");
+  await expect(field).toBeFocused();
+  await expect(field).not.toHaveValue("");
+  await expect(field).toBeInViewport();
+  // Not while a message is being edited.
+  await page.keyboard.press("Alt+r");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(box).toBeFocused();
+  // Nor behind a dialog.
+  await page.keyboard.press("ControlOrMeta+/");
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  await page.keyboard.press("Alt+r");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Alt+r");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  await expect(box).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Earlier version" })).toBeVisible();
+});
+
 test("on a computer one's own message is edited in its place, and the draft below stays", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

@@ -111,6 +111,15 @@ export function ChatPage(props: {
   noticeField.focus = backToMessage;
   cleanup(() => { noticeAbove.set(0); noticeField.focus = undefined; });
   let find: (() => void) | undefined;
+  let editLast: ((back: () => void) => void) | undefined;
+  const retry = (reply: AssistantMessage, wish?: string) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); };
+  const regenerate = () => {
+    const messages = store.messages();
+    const reply = messages.at(-1);
+    // As the button below it, which is not there without its question.
+    if (reply?.role !== "assistant" || reply.erased || store.streaming() || !store.ready() || !messages.some(({ id, erased }) => id === reply.parentId && !erased)) return;
+    retry(reply);
+  };
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   // One of the other places was chosen, maybe in the menu.
   effect(() => { if (around?.page()) navigation.menu.set(false); });
@@ -236,26 +245,28 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
     </Each>
   );
+  /** On a phone the message box of a new chat is where it stays: the first message does not move it. */
+  const atFoot = () => written() || isPhone || windowSize().width < 720;
   // Notices stand over a message box at the foot.
-  effect(() => { if (!written()) noticeAbove.set(0); });
+  effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<NewChat store={store} composer={composer} onProject={(current) => project.set({ project: current })} />}>
+          <If when={written()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onProject={(current) => project.set({ project: current })} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
               sendEdited: (message, text) => { endEditing(); store.engine.edit(message.id, text, store.model()); backToMessage(); },
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
-              retry: (reply, wish) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); },
+              retry,
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],
               rethink: (reply, level) => { endEditing(); store.chooseThinking(level); store.engine.retry(reply.id, store.model()); backToMessage(); },
               chooseModel: choosing.set,
@@ -280,7 +291,7 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
-      <If when={written()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
+      <If when={atFoot()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
           <Icon source={icons.paperclip} size={24} />

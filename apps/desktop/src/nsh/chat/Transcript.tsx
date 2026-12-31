@@ -1,7 +1,7 @@
 import { type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
-import { Button, IconButton, icons } from "../ui";
+import { Button, IconButton, icons, isPhone } from "../ui";
 import { compactionBelow } from "./engine/compaction";
-import { versionsOf } from "./engine/tree";
+import { textOf, versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
 import { t } from "./i18n";
 import { Remembered } from "./MemorySheet";
@@ -52,6 +52,8 @@ export function Transcript(props: {
   onFind: (find: () => void) => void;
   /** The search was closed. */
   onFindEnd: () => void;
+  /** Hands out what edits the last message that was sent. Cancelled, `back` takes the focus. */
+  onEditLast: (edit: (back: () => void) => void) => void;
 }) {
   let list: ListRef | undefined;
   const { places, conversation: { id: conversationId } } = props;
@@ -160,6 +162,15 @@ export function Transcript(props: {
     // The text itself brings the match into view once its row is there.
     list?.scrollToIndex({ index: props.messages.findIndex((message) => message.id === id), viewOffset: PADDING, animated: false });
   };
+  props.onEditLast((back) => {
+    const index = props.messages.findLastIndex(({ role, erased }) => role === "user" && !erased);
+    const message = props.messages[index];
+    if (message?.role !== "user" || props.actions.busy() || !props.actions.ready()) return;
+    if (isPhone) return props.actions.edit(message);
+    following.set(false);
+    list?.scrollToIndex({ index, viewOffset: PADDING, animated: false });
+    props.edits.begin(message.id, textOf(message), back);
+  });
   const find = async (text: string) => {
     query.set(text);
     // As a browser does, from what is in view.

@@ -13,6 +13,7 @@ import { hasCodeForm, newRecoveryCode, openWithCode, readRecoveryCode, wrapWithC
 import { copyOnly, createService, inVault, shutOut } from "./service/service";
 import { type Shares, vaultShares } from "./service/shares";
 import { serviceTransport } from "./service/transport";
+import type { ErasedNews } from "./unsent";
 import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, type Vault } from "./service/vaults";
 
 /** What this device keeps for the chats of each account. */
@@ -29,6 +30,8 @@ export interface VaultDevice {
   openCopy(account: string, vault: string): SharedValues;
   /** What was written there and not sent. */
   openDrafts(account: string, vault: string): Promise<ChatStorage>;
+  /** Where the app can be open in several tabs: what each tells the others of unsent messages. */
+  tabsOf?(account: string, vault: string): ErasedNews;
   /** Deletes all of these, for every vault of the account, with the keys. What was opened before can write nothing any more. */
   forget(account: string, everyone?: boolean): Promise<void>;
   /** `forget` deletes the copies of all accounts, not only of this one. */

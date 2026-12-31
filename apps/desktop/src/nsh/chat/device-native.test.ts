@@ -22,12 +22,12 @@ const kept = (text: string) => ({ text, attachments: [{ type: "image" as const, 
 
 test("drafts go to the sealed files of their account and come back after a restart", async () => {
   const { files, saved } = host();
-  const start = async (account: string) => createDrafts({ storage: await openNativeDevice(files)(account), isStored: async () => false });
+  const start = async (account: string) => createDrafts({ storage: await openNativeDevice(files)(account), isStored: async () => false, isThere: async () => false });
   const drafts = await start("alice");
   drafts.keep("chat", kept("a plan"));
   await drafts.flush();
   const found = await (await start("alice")).load();
-  expect(found.get("chat")).toEqual({ text: "a plan", attachments: kept("").attachments, queue: [] });
+  expect(found.get("chat")).toEqual({ text: "a plan", attachments: kept("").attachments, queue: [], edits: [], joined: [] });
   expect((await (await start("bob")).load()).size).toBe(0);
   drafts.keep("chat", { text: "", attachments: [], sending: [], queue: [] });
   await drafts.flush();

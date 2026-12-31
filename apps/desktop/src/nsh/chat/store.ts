@@ -12,7 +12,7 @@ import { downloadFile, type SaveFile } from "./save-file";
 import type { Shares } from "./service/shares";
 import { createSharedLinks } from "./share/links";
 import { createReadAloud, type Voices } from "./read-aloud";
-import { createUnsent } from "./unsent";
+import { createUnsent, type ErasedNews } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
@@ -64,6 +64,8 @@ export interface ChatHost {
    * - Log neither key nor values.
    */
   openDevice?: (account: string) => Promise<ChatStorage>;
+  /** Where the app can be open in several tabs. */
+  tabs?: ErasedNews;
 }
 
 interface ChatStoreOptions {
@@ -106,6 +108,7 @@ export function createChatStore(options: ChatStoreOptions) {
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent goes with them.
     onGone: (chats) => unsent.forget(chats),
+    onErase: (messages) => unsent.erase(messages),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
@@ -224,6 +227,7 @@ export function createChatStore(options: ChatStoreOptions) {
     onLeft: () => notify(t("queue.left"), "neutral"),
     onHeld: () => notify(t("composer.unsent"), "neutral"),
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
+    tabs: options.host?.tabs,
     onForget: (chats) => dictations.forget(chats),
   });
 

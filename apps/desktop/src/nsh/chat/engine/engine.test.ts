@@ -622,7 +622,7 @@ test("asking again and editing add versions, and each keeps what followed it", a
   engine.switchVersion(last().id, -1);
   expect(texts()).toEqual(["one", "first", "two", "second"]);
 
-  engine.edit(messages()[0]!.id, "changed", "m");
+  engine.edit(messages()[0]!.id, { text: "changed" }, "m");
 
   await settle();
   expect(requests[3]!.sent).toEqual(["changed"]);

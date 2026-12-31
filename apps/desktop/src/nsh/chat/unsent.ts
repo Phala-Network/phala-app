@@ -2,11 +2,12 @@
 // messages on their way, and those that wait: for the reply before them, or for
 // the proof of the connection.
 import { batch, effect, signal, untracked } from "nsh";
-import { createDrafts, joinDrafts, type Kept, type Queued, type Sending } from "./engine/drafts";
+import { createDrafts, joinDrafts, type Kept, type Queued, type Sending, withoutDraft } from "./engine/drafts";
 import type { ChatEngine } from "./engine/engine";
 import { KeyLost } from "./engine/sealed";
 import type { ChatStorage } from "./engine/storage";
-import { activePath } from "./engine/tree";
+import { decodeMessage } from "./engine/stored";
+import { activePath, attachmentsOf } from "./engine/tree";
 import type { AssistantMessage, Attachment, ChatState } from "./engine/types";
 
 /** A file whose text is not read yet, or what a picker of the system has yet to give. */
@@ -37,8 +38,15 @@ const NEW = "new";
 
 type ByPlace<T> = Readonly<Record<string, T>>;
 
+/** Between the tabs of the app, which may show the same unsent messages. */
+export interface ErasedNews {
+  tell: (messages: readonly string[]) => void;
+  /** Calls back with what another tab tells, until the signal ends it. */
+  hear: (notice: (messages: readonly string[]) => void, until: AbortSignal) => void;
+}
+
 interface UnsentOptions {
-  engine: Pick<ChatEngine, "send" | "stop" | "state" | "reconnect">;
+  engine: Pick<ChatEngine, "send" | "edit" | "stop" | "state" | "reconnect">;
   state: () => ChatState;
   /** Whether messages can leave this device now. */
   open: () => boolean;
@@ -56,17 +64,23 @@ interface UnsentOptions {
   device: Promise<ChatStorage | undefined>;
   /** Resolves when the list of chats is read. */
   loaded: Promise<void>;
+  /** Without it no other tab shows these messages. */
+  tabs?: ErasedNews;
   signal: AbortSignal;
   /** What was written for these chats, or for all, is gone. */
   onForget?: (chats?: readonly string[]) => void;
 }
 
-export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onHeld, storage, device, loaded, signal: lifetime, onForget }: UnsentOptions) {
+export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onHeld, storage, device, loaded, tabs, signal: lifetime, onForget }: UnsentOptions) {
   const drafts = signal<ByPlace<ComposerDraft>>({});
   let written = false;
   const queues = signal<ByPlace<readonly Queued[]>>({});
   /** Sent or about to be, and not known to be stored in the chat, by the place they were written in. */
   let sending: ByPlace<readonly Sending[]> = {};
+  /** The edits that did not arrive, by the message they are to change. They stay in `sending`, and wait for the user in the place of that message. */
+  const returned = signal<Readonly<Record<string, Sending>>>({});
+  /** The messages that never arrived and came back into a draft at the start, by its place. */
+  let joined: ByPlace<readonly Sending[]> = {};
 
   const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   // Chats not written in share one draft, as only one of them is kept.
@@ -81,17 +95,23 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const startOver = signal<(() => Promise<ChatStorage>) | undefined>(undefined);
   const recordsIn = (opened: ChatStorage | undefined) => {
     lasting.set(Boolean(opened));
-    return opened && createDrafts({ storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)) });
+    return opened && createDrafts({ storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)), isThere: async (chat, id) => {
+      const record = await storage.record(chat, id);
+      return Boolean(record && !decodeMessage(record.data).erased);
+    } });
   };
   let kept = device.then(recordsIn, (error: unknown) => {
     if (error instanceof KeyLost) startOver.set(error.startOver);
     return recordsIn(undefined);
   });
-  const keep = (key: string) => untracked(() => {
-    if (conversationOf(key)?.temporary) return;
+  const keptAt = (key: string): Kept => {
     const { text, attachments } = drafts()[key] ?? NO_DRAFT;
     const away = sending[key] ?? [];
-    const value: Kept = { text, attachments, sending: away, queue: (queues()[key] ?? []).filter(({ id }) => !away.some((message) => message.id === id)) };
+    return { text, attachments, sending: away, queue: (queues()[key] ?? []).filter(({ id }) => !away.some((message) => message.id === id)) };
+  };
+  const keep = (key: string) => untracked(() => {
+    if (conversationOf(key)?.temporary) return;
+    const value = keptAt(key);
     void kept.then((records) => records?.keep(key, value));
   });
   const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft) => {
@@ -109,6 +129,30 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       keep(key);
     }
   };
+
+  const drop = (concerns: (message: Sending) => boolean) => {
+    returned.update((all) => Object.values(all).some(concerns) ? Object.fromEntries(Object.entries(all).filter(([, message]) => !concerns(message))) : all);
+    changeSending(concerns);
+  };
+  /** Takes messages that the user deleted off this device, with all that came back of them. Rejects when that fails, and they stay. */
+  const erase = (ids: readonly string[]) => untracked(async () => {
+    const back = returned();
+    // An edit that came back stands in the place of its message, and goes with it.
+    const isGone = ({ id, edits }: Sending) => ids.includes(id) || Boolean(edits && ids.includes(edits) && back[edits]?.id === id);
+    const before = Object.entries(sending).flatMap(([key, messages]) => messages.some(isGone) ? [[key, messages.filter(isGone)] as const] : []);
+    drop(isGone);
+    const records = await kept;
+    try {
+      await Promise.all(before.map(([key]) => records?.replace(key, keptAt(key))));
+    } catch (error) {
+      for (const [key, messages] of before) sending = { ...sending, [key]: [...messages, ...sending[key] ?? []] };
+      returned.set({ ...back, ...returned() });
+      // With a picture gone from it, the place was cleared before it could not be written.
+      for (const [key] of before) keep(key);
+      throw error;
+    }
+    for (const [key, messages] of Object.entries(joined)) for (const message of messages.filter(isGone)) changeDraft(key, (draft) => withoutDraft(draft, message));
+  });
 
   /** Sends to a chat, and remembers the message at `key` until that chat has stored it. */
   const send = (key: string, chat: string, { text, attachments }: Pick<ComposerDraft, "text" | "attachments">, model: string) => {
@@ -223,7 +267,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   });
 
   const forget = (keys: readonly string[]) => batch(() => {
-    changeSending(({ chat }) => keys.includes(chat));
+    drop(({ chat }) => keys.includes(chat));
     for (const key of keys) {
       const { [key]: _sent, ...others } = sending;
       sending = others;
@@ -234,10 +278,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     onForget?.(keys);
   });
 
-  void kept.then(async (records) => {
-    const found = await records?.load();
+  const found = kept.then((records) => records?.load());
+  void found.then(async (found) => {
     if (!found || lifetime.aborted) return;
-    batch(() => found.forEach(({ queue, ...draft }, key) => {
+    batch(() => found.forEach(({ queue, edits, joined: again, ...draft }, key) => {
+      joined = { ...joined, [key]: again };
+      sending = { ...sending, [key]: [...edits, ...sending[key] ?? []] };
+      returned.update((all) => ({ ...all, ...Object.fromEntries(edits.map((edit) => [edit.edits!, edit])) }));
       // Those just sent go first.
       queues.update((all) => ({ ...all, [key]: all[key]?.some(({ id }) => due().has(id)) ? [...all[key] ?? [], ...queue] : [...queue, ...all[key] ?? []] }));
       // What was typed before this was read comes after it.
@@ -254,7 +301,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     forget(missing.filter((key) => !there.has(key)));
   }).catch(() => {});
 
+  tabs?.hear((ids) => void found.then(() => erase(ids)).catch(() => {}), lifetime);
+
   const queue = () => queues()[place()] ?? [];
+  /** The user gave up an edit that had come back, or sends it again. */
+  const endEdit = (messageId: string) => {
+    const edit = returned()[messageId];
+    if (edit) drop(({ id }) => id === edit.id);
+  };
   return {
     lasting, startOver,
     /** Deletes what this device cannot read any more, and keeps all that is written from now on. */
@@ -311,10 +365,37 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       if (sent) keep(NEW);
       return sent;
     },
-    noteStored: (messageId: string) => changeSending(({ id }) => id === messageId),
+    returned,
+    /** Notes an edit on this device, and only then sends it. */
+    async edit(messageId: string, text: string, model: string) {
+      const chat = state().selectedId;
+      const original = conversationOf(chat)?.messages.find(({ id }) => id === messageId);
+      if (!original) return;
+      endEdit(messageId);
+      const id = crypto.randomUUID();
+      if (conversationOf(chat)!.temporary) return void engine.edit(messageId, { id, text }, model, chat);
+      const key = Object.keys(sending).find((place) => sending[place]!.some((message) => message.id === messageId)) ?? chat;
+      const others = sending[key] ?? [];
+      const before = others.find((message) => message.id === messageId);
+      // One that never arrived has no place to come back to: the new wording takes it over.
+      const edits = before ? before.edits : messageId;
+      const message: Sending = { id, text, attachments: attachmentsOf(original), chat, edits };
+      sending = { ...sending, [key]: [...others.filter((other) => other !== before && !(edits && other.edits === edits)), message] };
+      keep(key);
+      await kept.then((records) => records?.flush());
+      if (lifetime.aborted) return;
+      if (!engine.edit(messageId, { id, text }, model, chat)) returned.update((all) => ({ ...all, [messageId]: message }));
+    },
+    endEdit,
+    async erase(ids: readonly string[]) {
+      await erase(ids);
+      tabs?.tell(ids);
+    },
+    noteStored: (messageId: string) => drop(({ id }) => id === messageId),
     forget,
     forgetAll() {
       sending = {};
+      returned.set({});
       forget([NEW, ...Object.keys(drafts()), ...Object.keys(queues())]);
       onForget?.();
     },

@@ -56,8 +56,8 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
     const timer = setTimeout(dismiss, shown.action ? 10_000 : 4000);
     return () => clearTimeout(timer);
   });
-  /** On a phone the text would be a narrow column beside the button. A short one to undo something stays beside it. */
-  const isBelow = () => current()?.tone === "danger" && windowSize().width < 480;
+  /** On a phone, and over a page, the text would be a narrow column beside the button. A short one to undo something stays beside it. */
+  const isBelow = () => current()?.tone === "danger" && (!props.inSheet || windowSize().width < 480);
   const stack = () => (
     <ToastStack class={props.inSheet ? "w-full" : "w-80 max-w-full"} placement="bottomRight" closeOnEscape={false} onExpandedChange={({ expanded: open }) => expanded.set(open)}>
       <If when={current()}>

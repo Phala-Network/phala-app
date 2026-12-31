@@ -237,6 +237,39 @@ test("links that could not be turned off are told of also after the question or 
   }
 }, 90_000);
 
+test("trying again to sign out with the links waits for the chats to be unlocked, and asks nothing about another account", async () => {
+  const app = await start("macos");
+  const demo = async (state: string) => { await app.press("role:button[Demo]"); await app.press(`text:${state}`); };
+  await app.press("text:The quadratic formula");
+  await app.press("role:button[Share…]");
+  await app.press("role:button[Create link]");
+  await app.waitFor("text:The link is ready.");
+  await app.keyboard.press("Escape");
+  await demo("Offline");
+  await app.keyboard.press("mod+,");
+  await app.press("role:tab[Account]");
+  await app.press("role:button[Sign out]");
+  await app.press("role:checkbox[/^Turn off/]");
+  await app.press("role:dialog >> role:button[Sign out]");
+  await app.window("settings").pressClose();
+  await app.waitFor("text:/^Your shared links could not be turned off/");
+
+  await demo("On another device");
+  await app.press("role:button[Try again]");
+  await app.waitFor("role:alert[Unlock your chats]");
+  await app.press("role:button[Use passkey]");
+  await app.waitFor("id:composer");
+  expect(app.count("role:dialog")).toBe(0);
+
+  await app.press("label:/^Account: /");
+  await app.chooseMenuItem("Switch account");
+  await app.press("role:button[Continue with Phala]");
+  await app.waitFor("text:Your chats will appear here.");
+  await app.press("role:button[Try again]");
+  await app.waitFor("text:/^The links could not be turned off/");
+  expect([app.count("role:dialog"), app.count("role:button[Try again]"), app.dialogs().length]).toEqual([0, 0, 0]);
+}, 90_000);
+
 test("an editor in one window keeps what is written when another opens in the other window", async () => {
   const app = await start("macos");
   await app.keyboard.press("mod+1");

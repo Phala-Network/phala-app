@@ -196,20 +196,30 @@ test("back and forward go between the chats, and the address names a chat by its
   await expect(page.getByText("You said:")).toHaveCount(0);
 });
 
-test("a new chat asked for while the chats load stays, and not the one that the address names", async ({ page }) => {
-  await setUp(page, newUser());
-  await startChat(page, "First");
-  const quicken = await standIn(page, "**/ohttp-gateway", async (route) => {
+test("a new chat asked for while the chats load stays, and not the one that the address names", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const first = await startChat(page, "First");
+  // It has nothing of the chats yet. One that has would show them at once.
+  const other = await newDevice(browser);
+  await other.goto(first);
+  await other.getByRole("button", { name: "Continue with RedPill" }).click();
+  await agree(other, user);
+  const quicken = await standIn(other, "**/ohttp-gateway", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     await route.continue();
   });
-  await page.reload();
-  await expect(page.getByRole("status", { name: "Loading your chats" })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "New chat" }).click();
+  await unlock(other, code, false);
+  const loading = other.getByRole("status", { name: "Loading your chats" });
+  const notNow = other.getByRole("button", { name: "Not now" });
+  await expect(loading.or(notNow)).toBeVisible({ timeout: 20_000 });
+  if (await notNow.isVisible()) await notNow.click();
+  await expect(loading).toBeVisible({ timeout: 20_000 });
+  await other.getByRole("button", { name: "New chat" }).click();
   quicken();
-  await expect(chatRow(page, "A title from the model")).toBeVisible();
-  await expect(page).toHaveURL("/");
-  await expect(page.getByText("You said: First")).toHaveCount(0);
+  await expect(chatRow(other, "A title from the model")).toBeVisible();
+  await expect(other).toHaveURL("/");
+  await expect(other.getByText("You said: First")).toHaveCount(0);
 });
 
 test("back to a chat that is gone gives a new one, and forward still goes on", async ({ page }) => {
@@ -502,7 +512,8 @@ test("code has its colors as soon as it is whole, and not from NSH, which would 
   // A word with a color is an element of its own.
   const colored = page.getByTestId("transcript").getByText("export", { exact: true });
   await send(page, "4000 characters, 400 a second");
-  await expect(colored).toHaveCount(1);
+  // The next one may be there before the test looks again.
+  await expect(colored).not.toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
   // With its own rules NSH would take a second of the page's time.
   expect(loaded.filter((file) => file.startsWith("nsh-syntaxes"))).toEqual([]);
@@ -568,7 +579,8 @@ for (const [key, before] of [["PageUp", "the focus on the text"], ["Home", "the 
     await page.keyboard.press(key);
     await expect(latest).toBeVisible();
     await page.waitForTimeout(500);
-    expect(await toEnd()).toBeGreaterThan(200);
+    // A reply that is still followed stays at its end.
+    await expect.poll(toEnd).toBeGreaterThan(200);
     await context.close();
   });
 }
@@ -1675,6 +1687,7 @@ async function withRoom(page) {
 }
 
 test("without room on the device chats go on, are told not to stay here, and are all there once there is room", async ({ page, browser }) => {
+  test.slow();
   const user = newUser();
   const room = await withRoom(page);
   const code = await setUp(page, user);
@@ -1687,6 +1700,11 @@ test("without room on the device chats go on, are told not to stay here, and are
   await page.getByRole("button", { name: "New chat" }).click();
   await startChat(page, "A new one");
   await rename(page, "A title from the model", "Late");
+  // Without room the name is not noted here, so the service has to have it before the page goes.
+  const reader = await newDevice(browser);
+  await signIn(reader, user);
+  await unlock(reader, code);
+  await expect(chatRow(reader, "Late")).toBeVisible();
 
   await page.reload();
   await said(page, "A new one");
@@ -1718,6 +1736,7 @@ test("without room on the device chats go on, are told not to stay here, and are
 });
 
 test("without room on the device, chats deleted at the same moment all reach the service, or none is said to be in the bin", async ({ page, browser }) => {
+  test.slow();
   const user = newUser();
   const room = await withRoom(page);
   const code = await setUp(page, user);

@@ -331,7 +331,7 @@ test("while a copy that is too old is replaced, no chat looks deleted or without
   // This one replaces it with the chat it opens.
   purged = 30;
   await tabs.one.records([id(0)]);
-  const told = await tabs.one.changes!();
+  const { changes: told } = await tabs.one.changes!();
   expect(told.map(({ chat, head }) => [chat, Boolean(head)]).sort()).toEqual([[id(0), true], [id(10), true]]);
 });
 
@@ -425,7 +425,7 @@ test("what is deleted without a connection is gone here at once and after a rest
   await first.remove(id(10));
   await first.bin(id(20));
   expect([await shown(first), await deletionsWaiting(copy)]).toEqual([["20 in the bin", "30"], 2]);
-  expect((await other.changes!()).map(({ chat, head }) => [chat, Boolean(head?.binnedUntil)])).toEqual([[id(20), true], [id(10), false]]);
+  expect((await other.changes!()).changes.map(({ chat, head }) => [chat, Boolean(head?.binnedUntil)])).toEqual([[id(20), true], [id(10), false]]);
   // Nothing of it stays, but that it is to be deleted.
   expect((await values.keys()).filter((name) => name.includes(id(10)))).toEqual([`waiting/${id(10)}`]);
   expect(Object.keys(JSON.parse((await values.getItem(`waiting/${id(10)}`))!)).sort()).toEqual(["at", "to"]);
@@ -717,11 +717,101 @@ test("the list shows as this device has it while the service is slow, and what i
   expect(await chats.records([id(100)], undefined, true)).toEqual([]);
   const news = chats.changes!();
   answer();
-  expect((await news).map(({ chat }) => chat)).toEqual([id(104)]);
+  expect((await news).changes.map(({ chat }) => chat)).toEqual([id(104)]);
   expect(paths.length).toBe(1);
   await chats.records([id(100)]);
   expect((await chats.records([id(100)], undefined, true)).length).toBe(2);
   expect(paths.length).toBe(2);
+});
+
+test("what was done on this device is told before the service is asked, and not as if it had been heard, though another request hears it meanwhile", async () => {
+  for (const other of [false, true]) {
+    const { tab } = await devices([100, 102]);
+    const values = unshared(memoryValues());
+    await tab(values).heads();
+    await tab().write({ chat: id(104), id: id(104), revision: 1, data: "head" });
+    // Right after the look at the copy, before its result is told.
+    let then: (() => Promise<unknown>) | undefined;
+    const chats = tab({ ...values, async together(work) {
+      const done = await values.together(work);
+      const next = then;
+      then = undefined;
+      await next?.();
+      return done;
+    } });
+    await chats.heads(true);
+    await tab(values).bin(id(100));
+    if (other) then = () => chats.heads();
+    const first = await chats.changes!();
+    expect([first.heard, first.changes.map(({ chat }) => chat)]).toEqual([false, [id(100)]]);
+    // That the bin has it by now may also be told first.
+    const told = [];
+    for (let heard = false; !heard && told.length < 10;) {
+      const next = await chats.changes!();
+      told.push(...next.changes.map(({ chat }) => chat));
+      heard = next.heard;
+    }
+    expect(told).toContain(id(104));
+  }
+});
+
+test("that the service was heard is told at once, also when another request heard it and nothing is new", async () => {
+  const { tab, connection } = await devices([100]);
+  const copy = unshared(memoryValues());
+  await tab(copy).heads();
+  const paths: string[] = [];
+  connection.answer = (_, path) => { paths.push(path); };
+  const chats = tab(copy);
+  await chats.heads(true);
+  await chats.sync!();
+  await chats.heads(true);
+  expect(await chats.changes!()).toEqual({ changes: [], heard: true });
+  expect(paths.filter((path) => path.includes("wait="))).toEqual([]);
+  await chats.changes!();
+  expect(paths.filter((path) => path.includes("wait=")).length).toBe(1);
+});
+
+test("while the list cannot be read, no date to delete a chat comes from what this device had, though a change of its own waits", async () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const { tab, rows, records, connection } = await devices([]);
+  const elsewhere = tab();
+  const [then, now] = [Date.now() - 10 * DAY, Date.now()];
+  for (const record of recordsOf(aChat(10, { updatedAt: then }))) await elsewhere.write(record);
+  await elsewhere.write({ chat: VAULT, id: VAULT, revision: 1, data: encode({ instructions: "", autoDeleteDays: 30 }) });
+  const copy = sharedCopy(memoryValues(), async () => {});
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    return engine;
+  };
+  await tab(copy).heads();
+  connection.up = false;
+  const first = await open();
+  first.pin(id(10), true);
+  await pause();
+  first.dispose();
+
+  // Another device wrote in the chat, which gave it a later date.
+  const later = deleteDate({ updatedAt: now }, 30, now)!;
+  const { revision, ciphertext } = records.get(id(10))!;
+  await elsewhere.write({ chat: id(10), id: id(10), revision: revision + 1, data: encode({ ...decode<Conversation>(fromUtf8(fromBase64(ciphertext))), updatedAt: now }) });
+  await elsewhere.setDeleteDates([{ chat: id(10), deleteAt: later }]);
+  const dates: string[] = [];
+  let lost = true;
+  connection.up = true;
+  connection.answer = (method, path) => {
+    if (path.endsWith("/delete-at")) dates.push(path);
+    if (lost && method === "GET") throw new Unanswered();
+  };
+  const second = await open();
+  await pause();
+  expect(second.state().conversations.find((chat) => chat.id === id(10))!.pinned).toBe(true);
+  expect([dates, Date.parse(rows.get(id(10))!.delete_at!)]).toEqual([[], later]);
+  lost = false;
+  for (let tries = 0; tries < 100 && second.waits(); tries++) await pause();
+  await second.saved();
+  expect([dates, Date.parse(rows.get(id(10))!.delete_at!)]).toEqual([[], later]);
+  second.dispose();
 });
 
 test("a page of many chats is kept with one write, and the list and a search read them with a few", async () => {
@@ -752,7 +842,7 @@ test("a change reads the chats that changed and not the whole list, and no tab m
   };
   const [one, two, far] = [tab(seen("one")), tab(seen("two")), tab()];
   for (const chats of [one, two, far]) await chats.heads();
-  const news = async (chats: ChatStorage) => (await chats.changes!()).map(({ chat, head }) => `${chat.slice(-3)} ${head ? `${head.data}${head.binnedUntil ? " in the bin" : ""}` : "gone"}`).sort();
+  const news = async (chats: ChatStorage) => (await chats.changes!()).changes.map(({ chat, head }) => `${chat.slice(-3)} ${head ? `${head.data}${head.binnedUntil ? " in the bin" : ""}` : "gone"}`).sort();
   const write = (n: number, revision: number, data: string) => far.write({ chat: id(n), id: id(n), revision, data });
 
   // The first look asks the service, and finds nothing.

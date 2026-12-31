@@ -3,7 +3,7 @@ import { readSource, sourceOfUri } from "./attachments";
 import { addPhoto, receive } from "./Composer";
 import { expect, test } from "nsh/test";
 import { fakeService, idleService } from "./engine/fake-service";
-import { type HeadChange, memoryStorage, memoryValues } from "./engine/storage";
+import { type HeadChange, type HeadNews, memoryStorage, memoryValues } from "./engine/storage";
 import { ChatError, type Features, type Turn } from "./engine/types";
 import { chatModels } from "./engine/wire";
 import { createChatStore } from "./store";
@@ -88,7 +88,7 @@ test("the models are still loading when an earlier reading of them ends first", 
 
 test("what is written for a chat goes with it when another device deletes it", async () => {
   let tell = (_changes: HeadChange[]) => {};
-  const storage = { ...memoryStorage(), changes: () => new Promise<HeadChange[]>((resolve) => { tell = resolve; }) };
+  const storage = { ...memoryStorage(), changes: () => new Promise<HeadNews>((resolve) => { tell = (changes) => resolve({ changes, heard: true }); }) };
   const store = createChatStore({ account: "account", storage, device: memoryValues(), online: () => true, transport: fakeService({ chats: storage, answer: () => ({}) }).transport });
   await settle();
   store.engine.send({ text: "Hi" }, "m");

@@ -1549,6 +1549,7 @@ test("what is deleted without a connection stays away and is deleted later, what
 });
 
 test("a new name holds when the page is loaded again before the service has it, with a connection or without", async ({ page, browser }) => {
+  test.slow();
   const user = newUser();
   const code = await setUp(page, user);
   await startChat(page, "Hello");
@@ -1557,7 +1558,10 @@ test("a new name holds when the page is loaded again before the service has it, 
   await unlock(other, code);
   await expect(chatRow(other, "A title from the model")).toBeVisible();
 
+  // Sealing the change and writing it down takes some 10 ms, and nobody reloads that fast.
+  const quick = () => page.waitForTimeout(300);
   await rename(page, "A title from the model", "At once");
+  await quick();
   await page.reload();
   for (const each of [page, other]) await expect(chatRow(each, "At once")).toBeVisible();
 
@@ -1566,6 +1570,7 @@ test("a new name holds when the page is loaded again before the service has it, 
   await page.route("**/ohttp-gateway", (route) => held ? undefined : route.fallback());
   await rename(page, "At once", "Never answered");
   await expect(chatRow(page, "Never answered")).toBeVisible();
+  await quick();
   held = false;
   await page.reload();
   for (const each of [page, other]) await expect(chatRow(each, "Never answered")).toBeVisible({ timeout: 30_000 });

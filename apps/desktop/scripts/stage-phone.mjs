@@ -32,6 +32,11 @@ const app = path.join(root, ".nsh", name);
 for (const file of ["host.ts", ...service ? ["service.tsx", "sign-in.ts", "sign-in-window.ts"] : []]) await cp(path.join(phone, file), path.join(app, "src/phone", file));
 if (service) {
   const { addresses, releases } = JSON.parse(await readFile(service, "utf8"));
+  // The list of the instances is the one request of the page's own. All others are Rust's, which NSH does not limit.
+  const manifest = path.join(app, "nsh.json");
+  const settings = JSON.parse(await readFile(manifest, "utf8"));
+  settings.capabilities.network = { http: addresses.map((address) => new URL(address)).map(({ protocol, hostname }) => ({ host: hostname, schemes: [protocol.slice(0, -1)] })) };
+  await writeFile(manifest, JSON.stringify(settings, null, 2));
   await writeFile(path.join(app, "App.tsx"), `import { startWithService } from "./src/phone/service";\nawait startWithService(${JSON.stringify({ addresses, releases })});\n`);
 } else {
   await stage("probe", probe, "probe", [

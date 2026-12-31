@@ -67,7 +67,7 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
       classList={{ "w-full": !!props.fullWidth, "self-start": !props.fullWidth }}>
       <If when={pairs().length} else={<Each of={props.options} key={(option) => option.value}>{segment}</Each>}>
         <Each of={pairs()} key={([first]) => first!.value}>
-          {(pair) => <View class="grow flex-row" onLayout={({ bounds }) => { if (pair() !== pairs()[0]) stacked.set(bounds.origin.y >= bounds.size.height); }}><Each of={pair()} key={(option) => option.value}>{segment}</Each></View>}
+          {(pair) => <View class="grow flex-row" onLayout={({ bounds }) => { if (pair()[0]!.value !== props.options[0]!.value) stacked.set(bounds.origin.y >= bounds.size.height); }}><Each of={pair()} key={(option) => option.value}>{segment}</Each></View>}
         </Each>
       </If>
     </RadioGroup>

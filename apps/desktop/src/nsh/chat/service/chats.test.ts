@@ -1208,3 +1208,20 @@ test("a memory that an older version sends again after its deletion does not cou
   expect(memoriesOf(settings())).toEqual(["b", "c"]);
   engine.dispose();
 });
+
+test("a memory deleted while the clock was years behind stays deleted", async () => {
+  const { open, settings, settingsElsewhere } = await sharedChat();
+  await settingsElsewhere({ memories: [memory("a"), memory("b")] });
+  const { engine, own } = await open();
+  own.up = false;
+  const { now } = Date;
+  Date.now = () => 1;
+  engine.setMemory({ memories: [memory("b")] });
+  Date.now = now;
+  await pause();
+  expect(memoriesOf(engine.state().settings)).toEqual(["b"]);
+  own.up = true;
+  await arrived({ engine });
+  expect([memoriesOf(settings()), Object.keys(settings().forgotten ?? {})]).toEqual([["b"], ["a"]]);
+  engine.dispose();
+});

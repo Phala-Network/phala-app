@@ -166,7 +166,8 @@ const FORGOTTEN = 365 * 24 * 60 * 60_000;
 export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSettings {
   const { instructions, remember } = note;
   const noted = memoriesIn(note);
-  const gone = noted.flatMap((field) => note[field]!.to ? [] : [[field.slice(MEMORY.length), note[field]!.at] as const]);
+  // From now on, as the clock may have been wrong when it was deleted.
+  const gone = noted.flatMap((field) => note[field]!.to ? [] : [[field.slice(MEMORY.length), Date.now()] as const]);
   const forgotten = Object.fromEntries(Object.entries({ ...Object.fromEntries(gone), ...theirs.forgotten }).filter(([, at]) => Date.now() - at < FORGOTTEN));
   const memories = [...theirs.memories ?? []];
   for (const field of noted) {

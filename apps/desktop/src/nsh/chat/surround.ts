@@ -20,6 +20,8 @@ export interface Surround {
   onUsage: () => void;
   /** One of the places needs the user. It shows where the sidebar is away, too. */
   attention: () => boolean;
+  /** Chat shows its sign-in page. Returns how to say that it is gone. */
+  signIn: () => () => void;
   /** The chat page is there, and brings the sidebar. Returns how to say that it is gone. */
   opened: (chat: { settings: () => void; /** Starts a new chat. */ create: () => void }) => () => void;
 }

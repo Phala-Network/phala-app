@@ -47,7 +47,7 @@
   "page.usage": "用量",
   "page.models": "模型",
   "page.settings": "设置",
-  "page.home": "主页",
+  "page.home": "新聊天",
   "page.protection": "保护",
   "home.on": "已连接的 Agent 和本地 API 只向通过验证的服务发送请求。",
   "home.off": "Agent 使用各自的账号，本地 API 会拒绝请求。聊天仍然加密。",

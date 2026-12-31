@@ -1,5 +1,5 @@
 // The signed-out page, and the account at the foot of the conversations.
-import { fontScale, type JSX, signal, Text, View } from "nsh";
+import { cleanup, fontScale, type JSX, signal, Text, View } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
@@ -13,6 +13,8 @@ const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
 const labelOf = (provider: AccountProvider) => SERVICE_PROVIDERS[provider].label;
 
 export function SignInPage(props: { account: AccountStore; corner?: JSX.Element }) {
+  const around = Around();
+  if (around) cleanup(around.signIn());
   return (
     <StartPage corner={props.corner}>
       <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={icons.lock} size={22} /></View>

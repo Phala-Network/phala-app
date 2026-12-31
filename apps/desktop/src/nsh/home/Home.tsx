@@ -6,7 +6,7 @@ import { Entry } from "../chat/ConversationList";
 import { type AppPage, Around, type Surround } from "../chat/surround";
 import { SessionSummary } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
-import { homeAsked, navigate, page, titleOf, type Page } from "../session";
+import { homeAsked, lastPage, navigate, page, titleOf, type Page } from "../session";
 import { Settings } from "../Settings";
 import { Link, List, SectionTitle } from "../settings/controls";
 import { RestartButton } from "../settings/Updates";
@@ -17,7 +17,7 @@ import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
 import { t } from "../i18n";
 import { ProtectionPage } from "./ProtectionPage";
-import { needsAttention, protectedNow, protectionWord } from "./state";
+import { needsAttention, protectedNow, protectionWord, usesProxy } from "./state";
 
 /** As wide as the chat page draws it. */
 const SIDEBAR = 256;
@@ -28,6 +28,9 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
   /** The chat page, once somebody is signed in and the chats are open. It brings the sidebar. */
   const chat = signal<{ settings: () => void; create: () => void } | undefined>(undefined);
   effect(() => { if (homeAsked()) untracked(() => chat()?.create()); });
+  /** Who comes from the app without Chat finds Protection first, not a sign-in page. It holds until they choose a page. */
+  const signIn = signal(false);
+  effect(() => { if (signIn() && !lastPage.value() && page() === "chat" && usesProxy()) untracked(() => navigate("agents")); });
 
   const inset = () => pageInset(sidebar());
   const appPage = (name: Page, view: () => JSX.Element): AppPage => ({
@@ -66,7 +69,13 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
     foot: () => <View class="px-2"><RestartButton sidebar /></View>,
     onChat: () => navigate("chat"),
     onSettings: () => navigate("settings"),
+    signIn() {
+      signIn.set(true);
+      return () => signIn.set(false);
+    },
     opened(open) {
+      // Who has been in Chat stays there when they sign out.
+      if (!untracked(lastPage.value)) lastPage.set("chat");
       chat.set(open);
       return () => chat.set(undefined);
     },
@@ -74,10 +83,10 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
 
   /** While Chat asks to sign in or to unlock, there is no list yet: the way to everything else stays. */
   const Without = () => (
-    <View role="navigation" accessibilityLabel={titleOf("overview")} class="border-border" classList={{ "w-64 border-r": sidebar() > 0, "border-b": !sidebar() }}>
+    <View role="navigation" accessibilityLabel={t("page.chat")} class="border-border" classList={{ "w-64 border-r": sidebar() > 0, "border-b": !sidebar() }}>
       <If when={sidebar()}><SidebarTop /></If>
       <View class="gap-0.5 px-2 pb-2 pt-1">
-        <Entry icon={icons.messageCircle} label={titleOf("overview")} selected={page() === "chat"} onPress={() => props.request("chat")} />
+        <Entry icon={icons.squarePen} label={titleOf("overview")} selected={page() === "chat"} onPress={() => props.request("chat")} />
         <Protection />
         <Entry icon={icons.chartNoAxesColumn} label={titleOf("usage")} selected={shown() === usage} onPress={openUsage} />
       </View>

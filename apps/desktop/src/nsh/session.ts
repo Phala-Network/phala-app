@@ -16,12 +16,12 @@ const appPages = ["overview", "agents", "usage", "models", "settings"] as const;
 export type Page = "chat" | typeof appPages[number];
 /** The pages of this build. It opens with the first one, at the address "/". */
 export const pages: readonly Page[] = appPages;
-/** The page to open with beside Chat. Who uses only the proxy is not sent to a new chat each time. The entry restores it. */
-export const lastPage = deviceChoice("page", ["chat", "agents", "usage", "models", "settings"]);
+/** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. The entry restores it. */
+export const lastPage = deviceChoice("page", ["", "chat", "agents", "usage", "models", "settings"]);
 /** Chat is in this build: a new chat is its home, and the page of the agents is that of Protection. Called by the entry, before the app is mounted. */
 export function addChat() {
   besideChat = true;
-  currentPage.set({ name: lastPage.value() });
+  currentPage.set({ name: lastPage.value() || "chat" });
 }
 let besideChat = false;
 const asked = signal(0);

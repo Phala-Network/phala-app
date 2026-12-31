@@ -11,12 +11,12 @@ import { chatMenu } from "./chat/shortcuts";
 import { nativeSignIn } from "./chat/sign-in-native";
 import { nativeVoices } from "./chat/read-aloud-native";
 import { nativeSpeech } from "./chat/speech-native";
-import { api, appearance, report, saveAppearance } from "./session";
+import { api, appearance, lastPage, report, saveAppearance } from "./session";
 import { Home } from "./home/Home";
 import { start } from "./shell";
 
 export async function startWithService({ address, releases }: { address: string; releases: Releases | ReleaseList }) {
-  const [host] = await Promise.all([import("chat-host"), restorePreferences()]);
+  const [host] = await Promise.all([import("chat-host"), restorePreferences(), lastPage.restore()]);
   const values = deviceValues(host.ChatValues);
   const platform = nativePlatform(host, nativeReleases(host, releases));
   // One for as long as the app runs: it knows what is being written, and the keys that no key store takes.

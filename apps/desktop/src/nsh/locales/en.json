@@ -47,7 +47,7 @@
   "page.usage": "Usage",
   "page.models": "Models",
   "page.settings": "Settings",
-  "page.home": "Home",
+  "page.home": "New chat",
   "page.protection": "Protection",
   "home.on": "Connected agents and the Local API send requests only to the verified service.",
   "home.off": "Agents use their own accounts, and the Local API refuses requests. Chat stays encrypted.",

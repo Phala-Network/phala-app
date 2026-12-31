@@ -11,4 +11,7 @@ export const needsAttention = () => backendUnavailable() || NEEDS_USER.includes(
 
 export const protectionWord = () => needsAttention() ? t("agents.attention") : serviceText(state().protection.title);
 
+/** The proxy was set up here, maybe before the app had Chat. */
+export const usesProxy = () => state().profiles.length > 0 || agentsView.agents().some((agent) => agent.recorded);
+
 export const protectedNow = () => state().protection.phase === "protected";

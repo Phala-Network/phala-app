@@ -1,7 +1,7 @@
 // A small window that takes a question from anywhere on the desktop and shows the answer, in a chat of its own.
 import { cleanup, computed, effect, type JSX, Scroll, signal, Text, untracked, View } from "nsh";
 import { currentWindow, GlobalShortcut, type MenuItem, Window } from "nsh/desktop";
-import { Button, IconButton, icons } from "../ui";
+import { Button, IconButton, icons, WRITING } from "../ui";
 import { announceReply } from "./announce-reply";
 import { askKeys, choosing, refused as keysRefused } from "./ask-keys";
 import { AskSetting } from "./AskSetting";
@@ -107,7 +107,7 @@ function Ask(props: Page & { show: () => void }) {
   };
   return (
     // Clear room around it: Linux has the window manager place windows, some of them in a corner.
-    <View class="p-3"><View class="rounded-(--radius-composer) border border-input bg-card p-1.5">
+    <View class="p-3"><View class={`rounded-(--radius-composer) ${WRITING} p-1.5`}>
       <View class="flex-row items-end gap-1">
         <View class="min-w-0 flex-1">
           <MessageInput autoFocus label={t(conversation() ? "ask.more" : "ask.title")} value={question()} onChange={(text) => { question.set(text); refused.set(false); }} onSubmit={send} />

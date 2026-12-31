@@ -13,6 +13,8 @@ interface Option<T extends string> {
   label: string;
   icon?: IconSource;
   mark?: ImageAsset;
+  /** More about it, as a tooltip. */
+  hint?: string;
 }
 
 interface SelectionProps<T extends string> {
@@ -23,7 +25,7 @@ interface SelectionProps<T extends string> {
   onChange: (value: T) => void;
 }
 
-export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnly?: boolean; fullWidth?: boolean }): JSX.Element {
+export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnly?: boolean; fullWidth?: boolean; /** Beside its label in a narrow popup. */ dense?: boolean }): JSX.Element {
   return (
     <RadioGroup accessibilityLabel={props.label} class="max-w-full flex-row flex-wrap rounded-(--radius-segmented) bg-segment p-0.5"
       classList={{ "w-full": !!props.fullWidth, "self-start": !props.fullWidth }}>
@@ -31,7 +33,7 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
         {(option) => (
           <Radio
             accessibilityLabel={option().label}
-            tooltip={props.iconOnly ? option().label : undefined}
+            tooltip={props.iconOnly ? option().label : option().hint}
             checked={props.value === option().value}
             disabled={props.disabled}
             onChange={() => {
@@ -40,7 +42,8 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
             class="min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 justify-center rounded-(--radius-segment) checked:bg-segment-on checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             classList={{
               "min-w-20 flex-1 px-1": !!props.fullWidth,
-              "px-3": !props.fullWidth,
+              "px-3": !props.fullWidth && !props.dense,
+              "px-2": !!props.dense,
               "pointer-coarse:min-w-(--touch)": !!props.iconOnly,
               "hover:bg-border": props.value !== option().value,
             }}
@@ -61,8 +64,8 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
   );
 }
 
-/** The field that opens a list, as high and as white as the fields beside it. */
-export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-card px-3 hover:bg-control-hover`;
+/** The field that opens a list, as high and in the colour of the fields beside it. */
+export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-field px-3 hover:bg-control-hover`;
 
 /** The list of a select, which looks as a `Menu` does: a popup at its field, or a sheet from the bottom on phones. */
 export const PICKER_LIST = {

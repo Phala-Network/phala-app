@@ -2,7 +2,7 @@ import { signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import type { ModelKind, ModelSummary } from "../shared/contracts";
 import { state } from "./session";
-import { Button, Card, CardHeader, CONTROL, CONTROL_TEXT, Detail, Empty, Icon, IconButton, icons, ModelMark, Segmented, Sheet, Value } from "./ui";
+import { Button, Card, CardHeader, CONTROL, CONTROL_TEXT, Detail, Empty, Icon, IconButton, icons, ModelMark, Segmented, Sheet, Value, TEE } from "./ui";
 import { ModelTable } from "./pages/ModelTable";
 import { useCopy } from "./pages/use-copy";
 import { formatCalendarDate, formatCount } from "./pages/format";
@@ -43,7 +43,7 @@ export function Models(): JSX.Element {
                 onChange={(value) => selected.set(value)}
               />
             </If>
-            <View class={`${CONTROL} w-60 grow flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-card px-3 @max-[640px]/models:w-full`}>
+            <View class={`${CONTROL} w-60 grow flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-field px-3 @max-[640px]/models:w-full`}>
               <Icon source={icons.search} muted />
               <Input
                 value={search()}
@@ -93,7 +93,7 @@ function ModelSheet(props: { model: ModelSummary; copied: boolean; onCopy: () =>
   const labels = (values: string[]) => values.map(catalogLabel).join(", ");
   const tokens = (count: number) => t("models.tokenCount", { count: formatCount(count) });
   return (
-    <Sheet open mark={<ModelMark id={m().id} />} title={displayName(m())} description={[kind(), m().isTee && "TEE", m().uncensored && t("models.uncensored")].filter(Boolean).join(" · ")} onClose={props.onClose}>
+    <Sheet open mark={<ModelMark id={m().id} />} title={displayName(m())} description={[kind(), m().isTee && TEE, m().uncensored && t("models.uncensored")].filter(Boolean).join(" · ")} onClose={props.onClose}>
       <View class="gap-4">
         <If when={m().description}><Text class="select-text text-sm text-muted-foreground">{m().description}</Text></If>
         <Detail term={t("models.id")}>

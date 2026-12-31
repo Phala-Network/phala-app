@@ -1,7 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "nsh/base";
 import type { ModelSummary } from "../../shared/contracts";
-import { Badge, ModelMark, IconButton, icons, pressRow, StateLabel } from "../ui";
+import { Badge, ModelMark, IconButton, icons, pressRow, StateLabel, TeeMark } from "../ui";
 import { formatCalendarDate } from "./format";
 import { displayName, modelLifecycle, type ModelColumn } from "./models";
 import { t } from "../i18n";
@@ -70,7 +70,7 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; copied: 
           <View class="@container/identity min-w-0 flex-1">
             <View class="flex-row items-center gap-x-1.5 gap-y-1 @max-[320px]/identity:flex-wrap">
               <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground @max-[320px]/identity:w-full" tooltip={displayName(props.model)}>{title()}</Text>
-              <If when={props.model.isTee}><Badge text="TEE" /></If>
+              <If when={props.model.isTee}><TeeMark /></If>
               <If when={props.model.uncensored}><Badge text={t("models.uncensored")} /></If>
               <If when={lifecycle()}>
                 {(state) => state().status === "deprecated"

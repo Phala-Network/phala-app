@@ -5,6 +5,9 @@ import { Unanswered } from "./channel";
 import { type AccountKey, accessSecret, holdKey, type KeyWrap } from "./keys";
 import { refusedWith, type Service, shutOut } from "./service";
 
+/** With the time at which the service stored it. Absent from an older service. */
+type StoredWrap = KeyWrap & { created_at?: string };
+
 export interface Vault {
   id: string;
   /** Days, such as `2026-12-30`, in UTC. */
@@ -13,7 +16,7 @@ export interface Vault {
   /** Somebody asked to delete it without its key. Using it cancels that. */
   deletesOn?: string;
   keyVersion: number;
-  wraps: readonly KeyWrap[];
+  wraps: readonly StoredWrap[];
 }
 
 const REPLACE_TRIES = 3;
@@ -22,7 +25,7 @@ interface Page {
   more: boolean;
   /** Absent from a service that is older than sharing. */
   sharing?: boolean;
-  vaults: { id: string; created_on: string; used_on: string; deletes_on?: string; key_version: number; wraps: KeyWrap[] }[];
+  vaults: { id: string; created_on: string; used_on: string; deletes_on?: string; key_version: number; wraps: StoredWrap[] }[];
 }
 
 /** The oldest first, and whether the service offers links to copies of chats. */

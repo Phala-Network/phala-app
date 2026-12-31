@@ -1,6 +1,7 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
 import { batch, effect, type InputRef, keymap, platform, setAccessibilityFocus, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
+import { formatDay } from "../../shared/lib/intl";
 import { Button, Disclosure, Field, Icon, icons, isCovered, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
@@ -150,6 +151,10 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
     </If>
   );
   const known = () => props.state.vaults.length > 0;
+  const replaced = () => {
+    const change = props.state.replaced;
+    return change ? [change.at ? t("vault.replacedOn", { date: formatDay(change.at) }) : t("vault.replaced")] : [];
+  };
   /** What the user must have lost to have no way in here. */
   const lost = () => t(!known() ? "vault.lost" : !vault.hasPasskey() && vault.hasCode() ? "vault.lostCode" : vault.hasCode() ? "vault.lostBoth" : "vault.lostPasskey");
   const toLost = () => <Button wide size="md" variant="ghost" label={lost()} ref={ledTo(trail, "lost")} disabled={vault.busy()} onPress={() => go("lost")} />;
@@ -164,7 +169,10 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
       </Step>
     </If>
     <If when={place() === "ways" && known()}>
-      <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : vault.hasCode() ? "vault.lockedCode" : "vault.lockedElsewhere")} quiet={trail.from !== undefined || (!vault.hasPasskey() && vault.hasCode() && platform.desktop)}>
+      <Step icon={icons.lock} title={t("vault.locked")} text={[
+        ...replaced(),
+        t(vault.hasPasskey() ? "vault.lockedPasskey" : vault.hasCode() ? "vault.lockedCode" : "vault.lockedElsewhere"),
+      ].join("\n\n")} quiet={trail.from !== undefined || (!vault.hasPasskey() && vault.hasCode() && platform.desktop)}>
         <If when={vault.hasPasskey()} else={
           <If when={vault.hasCode()} else={<Button wide size="md" variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={vault.retry} />}>
             <CodeForm vault={vault} autoFocus={platform.desktop && trail.from === undefined} />
@@ -191,15 +199,18 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
       <Step icon={icons.lock} title={t("vault.enterCode")} text={t("vault.enterCodeText")} quiet>
         <CodeForm vault={vault} autoFocus />
         <VaultError vault={vault} />
-        {back("ways")}
+        {back(vault.hasCode() ? "ways" : "lost")}
       </Step>
     </If>
     <If when={place() === "lost"}>
       <Step icon={icons.lock} title={lost()} text={[
-        ...known() ? [t(vault.hasCode() ? "vault.lostWay" : "vault.lostNoCode")] : [],
+        ...known() ? [t("vault.lostWay")] : [],
         sentences(t("vault.lostText"), props.state.hasCopy && t("vault.lostCopy"), t(known() && !vault.hasCode() ? "vault.lostLaterPasskey" : "vault.lostLater")),
       ].join("\n\n")} quiet={trail.from !== undefined}>
         <Button wide size="md" variant="primary" label={t("vault.begin")} ref={ledTo(trail, "begin", "saving")} disabled={vault.busy()} onPress={() => vault.canPasskey() ? go("begin") : void vault.startNew()} />
+        <If when={known() && !vault.hasCode()}>
+          <Button wide size="md" variant="outline" label={t("vault.useCode")} ref={ledTo(trail, "code")} disabled={vault.busy()} onPress={() => go("code")} />
+        </If>
         {back("ways")}
         <VaultError vault={vault} />
         <If when={known()}><View class="pt-6"><ChatSets vault={vault} sets={props.state.vaults} /></View></If>

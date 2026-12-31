@@ -1,11 +1,12 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
-import { effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
+import { batch, effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
+import { formatDay } from "../../shared/lib/intl";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { isMobileApp } from "../ui/platform";
 import { notify } from "../ui/Notifications";
 import { copySecret } from "./clipboard";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import type { SaveFile } from "./save-file";
 import type { ChatHost } from "./store";
 import { SettingRow } from "./SettingRow";
@@ -63,20 +64,34 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
   const code = () => open(vault)?.code;
   const kept = signal<Kept>(undefined);
   const later = () => { vault.back(); props.onClose(); };
+  /** The code shown takes the place of passkeys that do not work. */
+  const instead = signal(false);
   /** The code shown takes the place of another. */
   const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;
+  /** Not when the service gave no answer: that says nothing of the passkey, and all others would stop working. */
+  const passkeyFails = () => !code() && ["passkeyRefused", "noPasskey", "passkeyUnfit"].includes(vault.error() ?? "");
+  const makeInstead = async () => {
+    // A code that another device saved meanwhile would stop working too, and is the better way.
+    await vault.readWays();
+    if (vault.error() === "failed" || !open(vault)?.codeMissing) return;
+    const description = sentences(t("vault.insteadAbout"), vault.canPasskey() && t("vault.insteadPasskey"));
+    if (!await confirmed({ title: t("vault.insteadTitle"), description, confirm: t("vault.replaceConfirm"), cancel: t("common.cancel") })) return;
+    if (!open(vault)?.codeMissing) return;
+    batch(() => { vault.error.set(undefined); instead.set(true); vault.replaceCode(); });
+  };
   effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
   // Right after the passkey was made nothing more is asked for, so the code is there at once.
   effect(() => { if (!vault.busy() && open(vault)?.codeMissing && !code() && vault.codeAtHand()) void vault.offerCode(); });
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
-      <Button size="md" variant="ghost" label={t(replaces() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
+      <Button size="md" variant="ghost" label={t(replaces() || instead() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
       <Button size="md" variant={code() && !kept() ? "outline" : "primary"} label={code() ? codeDone(kept()) : t("vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
-        <Text class="text-sm leading-5 text-muted-foreground">{t(replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
+        <Text class="text-sm leading-5 text-muted-foreground">{t(instead() ? "vault.codeInstead" : replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
         <If when={code()}>{(shown) => <CodeBox code={shown()} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
         <VaultError vault={vault} />
+        <If when={passkeyFails()}><View class="items-center"><Button size="md" label={t("vault.passkeyFails")} disabled={vault.busy()} onPress={() => void makeInstead()} /></View></If>
       </View>
     </Sheet>
   );
@@ -86,6 +101,8 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
 export function CodeSettings(props: { vault: VaultStore; onShow: () => void }) {
   const { vault } = props;
   const missing = () => open(vault)?.codeMissing;
+  /** So that a code that somebody else made on this device is noticed. */
+  const madeAt = () => open(vault)?.vaults.find(({ current }) => current)?.codeMadeAt;
   const replace = async () => {
     if (!await confirmed({ title: t("vault.replaceTitle"), description: t("vault.replaceAbout"), confirm: t("vault.replaceConfirm"), cancel: t("common.cancel") })) return;
     vault.replaceCode();
@@ -95,7 +112,7 @@ export function CodeSettings(props: { vault: VaultStore; onShow: () => void }) {
     // While the service cannot be reached there are no sets, and nothing to change.
     <If when={open(vault)?.vaults.length}>
       <Section title={t("vault.codeLabel")}>
-        <SettingRow wrap last title={t(missing() ? "vault.codeMissing" : "vault.codeThere")} description={t(missing() ? "vault.codeOffer" : "vault.codeLost")}>
+        <SettingRow wrap last title={missing() ? t("vault.codeMissing") : madeAt() ? t("vault.codeThereOn", { date: formatDay(madeAt()!) }) : t("vault.codeThere")} description={t(missing() ? "vault.codeOffer" : "vault.codeLost")}>
           <Button label={t(missing() ? "vault.code" : "vault.replace")} disabled={vault.busy()} onPress={() => missing() ? props.onShow() : void replace()} />
         </SettingRow>
       </Section>

@@ -4,6 +4,7 @@ import { effect, signal, Text, untracked, View, windowSize, type JSX } from "nsh
 import { AttentionDot, Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
 import { type AppPage, Around, type Surround } from "../chat/surround";
+import { SessionSummary } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
 import { homeAsked, navigate, page, titleOf, type Page } from "../session";
 import { Settings } from "../Settings";
@@ -39,7 +40,7 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
     view: () => <PageSheets.Provider value={props.registerPageSheet}>{view()}</PageSheets.Provider>,
   });
   const protection = appPage("agents", () => <ProtectionPage sidebar={sidebar()} />);
-  const usage = appPage("usage", () => <PageContent inset={inset()}><Usage cache={props.usageCache} /></PageContent>);
+  const usage = appPage("usage", () => <PageContent inset={inset()}><SessionSummary /><Usage cache={props.usageCache} /></PageContent>);
   const settings = appPage("settings", () => (
     <PageContent inset={inset()}>
       <If when={chat()}>

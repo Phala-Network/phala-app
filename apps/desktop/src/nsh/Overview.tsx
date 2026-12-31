@@ -30,9 +30,7 @@ const SUMMARY_CARD = `${SURFACE} min-h-[200px]`;
 /** Protection, the current session, the Local API, agents and the latest requests at a glance. */
 export function Overview(): JSX.Element {
   const receipt = receiptSheet();
-  const protectedNow = () => state().protection.phase === "protected";
   const backendDown = () => state().backendConnected === false;
-  const sessionShown = () => protectedNow() || state().sessionActive || state().reconnecting;
   const recent = () => sessionShown() ? state().activity.slice(0, 10) : [];
   const previewAgents = () => agentsView.agents().filter((agent) => agent.installed).slice(0, 3);
   const recentEmpty = () => backendDown()
@@ -42,7 +40,7 @@ export function Overview(): JSX.Element {
     <View class="@container/overview gap-4">
       <View class="grid grid-cols-2 gap-4 @max-[600px]/overview:grid-cols-1">
         <StatusCard />
-        <If when={state().profiles.length === 0 && !backendDown()} else={<SessionSummary active={sessionShown()} />}>
+        <If when={state().profiles.length === 0 && !backendDown()} else={<SessionSummary />}>
           <GettingStarted />
         </If>
         <LocalApiCard />
@@ -339,9 +337,12 @@ export function GettingStarted(): JSX.Element {
   );
 }
 
-function SessionSummary(props: { active: boolean }): JSX.Element {
+const sessionShown = () => state().protection.phase === "protected" || Boolean(state().sessionActive || state().reconnecting);
+
+/** The time, requests, tokens and cost of the current session. */
+export function SessionSummary(): JSX.Element {
   const summary = () => state().sessionUsage;
-  const media = () => props.active ? formatMediaUsage(summary()) : "";
+  const media = () => sessionShown() ? formatMediaUsage(summary()) : "";
   return (
     <View class={`@container/session ${SUMMARY_CARD}`}>
       <View class="gap-3 @max-[340px]/session:flex-row @max-[340px]/session:items-center @max-[340px]/session:justify-between">
@@ -356,11 +357,11 @@ function SessionSummary(props: { active: boolean }): JSX.Element {
       <View role="group" accessibilityLabel={t("overview.sessionUsage")} class="mt-auto gap-2">
         <If when={media()}>{(text) => <Text class="text-xs text-muted-foreground">{text()}</Text>}</If>
         <View class="grid grid-cols-[1fr_1px_1fr_1px_1.65fr] gap-2 @max-[340px]/session:grid-cols-1 @max-[340px]/session:gap-1">
-          <SessionFigure label={t("common.requests")} value={props.active ? formatCount(summary().requests) : "—"} />
+          <SessionFigure label={t("common.requests")} value={sessionShown() ? formatCount(summary().requests) : "—"} />
           <View class="w-px bg-border @max-[340px]/session:hidden" />
-          <SessionFigure label={t("common.tokens")} value={props.active ? formatTokens(summary().inputTokens + summary().outputTokens) : "—"} />
+          <SessionFigure label={t("common.tokens")} value={sessionShown() ? formatTokens(summary().inputTokens + summary().outputTokens) : "—"} />
           <View class="w-px bg-border @max-[340px]/session:hidden" />
-          <SessionFigure label={t("common.cost")} value={props.active ? formatMoney(summary().costUsd) : "—"} />
+          <SessionFigure label={t("common.cost")} value={sessionShown() ? formatMoney(summary().costUsd) : "—"} />
         </View>
       </View>
     </View>

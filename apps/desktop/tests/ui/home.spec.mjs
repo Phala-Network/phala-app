@@ -64,6 +64,7 @@ test("the account menu says what is left, in the app on the way to Usage", async
   await page.getByRole("button", { name: /^Account: / }).click();
   await page.getByRole("menuitem", { name: "Usage, 62% left" }).click();
   await expect(page.getByRole("region", { name: "Usage" })).toContainText("Usage history");
+  await expect(page.getByRole("group", { name: "Usage in this session" })).toContainText("42");
   await open(page, { app: "chat" });
   await page.getByRole("button", { name: /^Account: / }).click();
   await expect(page.getByRole("menuitem", { name: "Billing, 62% left" })).toBeVisible();

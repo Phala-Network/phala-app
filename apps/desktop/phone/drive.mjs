@@ -154,7 +154,7 @@ await test("the list is a side menu, and its menu moves a chat to the bin and ba
 await test("what the side menu opens is there once the menu has gone", async () => {
   const row = (label) => async () => { await hold("Tip calculator"); await press(label); };
   for (const [name, open, shown] of [
-    ["search", () => press("Search chats"), "Recent"],
+    ["search", () => press("Search chats"), "Close"],
     ["project", () => press("New project"), "Create"],
     ["project-pressed-twice", () => phone.pressTwice("New project"), "Create"],
     ["move", row("Move to project"), "Cancel"],

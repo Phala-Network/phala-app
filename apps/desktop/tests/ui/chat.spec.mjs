@@ -343,6 +343,9 @@ test("the parts of the settings are beside the open one, and on a phone a list t
   await settings.getByRole("button", { name: "Data", exact: true }).press("Enter");
   await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
   await expect(settings.getByText("Delete all chats")).toBeAttached();
+  // The part stands in the head in place of "Settings".
+  await expect(settings.getByRole("heading").first()).toHaveText("Data");
+  await expect(settings.getByText("Settings", { exact: true })).toHaveCount(0);
 });
 
 test("a theme chosen in the settings colours the page at once", async ({ page }) => {
@@ -911,7 +914,7 @@ test("a memory that a reply adds while the list is being edited is still there a
   await openSettings();
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
   await page.keyboard.press("Enter");

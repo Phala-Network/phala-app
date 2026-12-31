@@ -4,6 +4,8 @@ import type { ChatPane } from "./SettingsSheet";
 
 export interface AppPage {
   title: () => string;
+  /** In the head in place of the title. */
+  heading?: () => JSX.Element;
   /** `beside`: the sidebar is in view. */
   trailing: (beside: () => boolean) => JSX.Element;
   view: () => JSX.Element;

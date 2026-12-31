@@ -1,7 +1,6 @@
 import { cleanup, type JSX, keymap, platform, signal, untracked, View, type ViewRef, windowSize } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Muted, type Pane, Panes, panesFit, Section, Segmented, Select, SheetFooter, SheetFrame, SheetScroll, Switch, TextArea } from "../ui";
-import { labels } from "../ui/labels";
+import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Segmented, Select, SheetFrame, SheetScroll, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
@@ -33,8 +32,6 @@ export type ChatPane = typeof PARTS[number];
 const ICONS = { general: icons.settings, account: icons.circleUser, chat: icons.messageCircle, data: icons.database };
 /** The parts of the settings that Chat has. An app around it has its own for the first one. */
 export const CHAT_PANES: readonly Pane<ChatPane>[] = PARTS.map((name) => ({ name, title: () => t(`settings.${name}`), icon: ICONS[name] }));
-
-export const paneTexts = () => ({ label: t("settings.panes"), back: t("settings.back") });
 
 /** The lists that open from the settings. */
 export type SettingsList = "memory" | "links" | "archive" | "bin";
@@ -74,14 +71,16 @@ export function SettingsSheet(props: ChatSettingsProps & { place: SettingsPlace;
     Object.assign(place, { pane: name, offset: 0, list: undefined });
     pane.set(name);
   };
+  const column = () => panesFit(windowSize().width);
+  const part = () => column() ? undefined : CHAT_PANES.find(({ name }) => name === pane());
   return (
-    <SheetFrame open wide title={t("common.settings")} onClose={props.onClose}>
-      <Panes {...paneTexts()} panes={CHAT_PANES} column={panesFit(windowSize().width)} value={pane()} onChange={show} view={(name) => (
+    <SheetFrame open wide title={t("common.settings")} heading={part()?.title()} onClose={props.onClose}
+      mark={<If when={part()}><View class="-ml-2"><PaneBack label={t("settings.back")} onPress={() => show(undefined)} /></View></If>}>
+      <Panes label={t("settings.panes")} panes={CHAT_PANES} column={column()} value={pane()} onChange={show} view={(name) => (
         <SheetScroll place={place}>
           <ChatSettings {...props} pane={name} list={place.list} onSignOut={() => { props.onClose(); props.onSignOut(); }} />
         </SheetScroll>
       )} />
-      <SheetFooter><Button label={labels.done()} onPress={props.onClose} /></SheetFooter>
     </SheetFrame>
   );
 }

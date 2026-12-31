@@ -3,18 +3,48 @@
 // The picture's own data is copied as it is; only what is known to be needed to
 // show it stays: its colours, its animation and which side is up.
 
+import { isMobileApp } from "../ui";
+import { fromBase64 } from "./service/bytes";
+
+/** Of a picture that is opened. Unpacked it takes 3 bytes or more for each pixel, and a phone has less room. */
+export const MAX_MEGAPIXELS = isMobileApp ? 60 : 200;
+
 interface Picture {
   type: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
   bytes: Uint8Array;
 }
 
-/** The picture without its metadata, by what it is and not by its name. `undefined` for another kind of file, throws for a damaged one. */
-export function withoutMetadata(bytes: Uint8Array): Picture | undefined {
-  if (starts(bytes, 0, "\xff\xd8\xff")) return { type: "image/jpeg", bytes: jpeg(bytes) };
-  if (starts(bytes, 0, "\x89PNG\r\n\x1a\n")) return { type: "image/png", bytes: png(bytes) };
-  if (starts(bytes, 0, "RIFF") && starts(bytes, 8, "WEBP")) return { type: "image/webp", bytes: webp(bytes) };
-  if (starts(bytes, 0, "GIF87a") || starts(bytes, 0, "GIF89a")) return { type: "image/gif", bytes: gif(bytes) };
+/** By what it is and not by its name. */
+function typeOf(bytes: Uint8Array): Picture["type"] | undefined {
+  if (starts(bytes, 0, "\xff\xd8\xff")) return "image/jpeg";
+  if (starts(bytes, 0, "\x89PNG\r\n\x1a\n")) return "image/png";
+  if (starts(bytes, 0, "RIFF") && starts(bytes, 8, "WEBP")) return "image/webp";
+  if (starts(bytes, 0, "GIF87a") || starts(bytes, 0, "GIF89a")) return "image/gif";
   return undefined;
+}
+
+/** The picture without its metadata. `undefined` for another kind of file, throws for a damaged one. */
+export function withoutMetadata(bytes: Uint8Array): Picture | undefined {
+  const type = typeOf(bytes);
+  return type && { type, bytes: { "image/jpeg": jpeg, "image/png": png, "image/webp": webp, "image/gif": gif }[type](bytes) };
+}
+
+/** Whether the picture says a size that may be opened here. Nothing is unpacked to find out. */
+export function canShow(dataUrl: string): boolean {
+  const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  // The size is near the start, but for a JPEG with much before it.
+  for (const length of [4096, 1 << 20, data.length]) {
+    try {
+      const bytes = fromBase64(data.slice(0, length));
+      const type = typeOf(bytes);
+      if (!type) return false;
+      const [width, height] = sidesOf({ type, bytes });
+      return width * height <= MAX_MEGAPIXELS * 1e6;
+    } catch {
+      // Not in this much of it.
+    }
+  }
+  return false;
 }
 
 /** The width and height that the picture's own data says, before it is turned. Throws when it says none. */

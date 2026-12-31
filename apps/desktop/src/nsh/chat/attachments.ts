@@ -6,7 +6,7 @@ import { readOffice } from "./documents/office";
 import { toBase64 } from "./service/bytes";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
-import { isHeic, sidesOf, withoutMetadata } from "./image-metadata";
+import { isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "./image-metadata";
 import { isMobileApp } from "../ui";
 
 export const MAX_ATTACHMENTS = 8;
@@ -14,8 +14,6 @@ export const MAX_ATTACHMENTS = 8;
 const MAX_IMAGE = 10 * 1024 * 1024;
 /** On the longer side, in pixels. The models read no finer ones. */
 const MAX_SIDE = 2048;
-/** Of a picture before it is made smaller. Unpacked it takes 3 bytes or more for each, and a phone has less room. */
-const MAX_MEGAPIXELS = isMobileApp ? 60 : 200;
 /** Before it is read. A document may be mostly pictures, of which only its text is kept. */
 const MAX_FILE = 50 * 1024 * 1024;
 /** The text of the documents of one message: a stored message takes 1 MiB in all. */

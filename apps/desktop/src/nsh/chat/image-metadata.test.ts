@@ -1,7 +1,8 @@
 import { expect, test } from "nsh/test";
 import { readSource } from "./attachments";
 import type { ImagePart } from "./engine/types";
-import { sidesOf, withoutMetadata } from "./image-metadata";
+import { canShow, sidesOf, withoutMetadata } from "./image-metadata";
+import { toBase64 } from "./service/bytes";
 
 /** Pictures of 8 × 4 pixels made with ImageMagick. */
 const JPEG = "/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAEAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAXEAEAAwAAAAAAAAAAAAAAAAAAAxRS/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAbEQABBAMAAAAAAAAAAAAAAAABAAMUkQRSU//aAAwDAQACEQMRAD8Aibk2gFhEx+YoJMp/c2V//9k=";
@@ -124,6 +125,11 @@ test("a picture is made smaller only when it is too large, and not at all when i
   expect(await add(says(20, 2049))).toMatchObject({ dataUrl: (await add(photos["image/png"]) as ImagePart).dataUrl });
   expect(sides).toEqual([2048]);
   expect(await add(says(60_000, 60_000))).toMatch(/^a\.png is larger than \d+ megapixels\.$/);
+  // One that came another way is measured before it is shown, by what its first bytes say.
+  const url = (bytes: Uint8Array) => `data:image/png;base64,${toBase64(bytes)}`;
+  const late = inserted(photos["image/jpeg"], 2, ...Array.from({ length: 13 }, () => segment(0xe1, new Uint8Array(65_000))));
+  for (const bytes of [...Object.values(photos), late]) expect(canShow(url(bytes))).toBe(true);
+  for (const bytes of [says(60_000, 60_000), photos["image/png"].subarray(0, 20), latin("<svg/>")]) expect(canShow(url(bytes))).toBe(false);
   expect(await add(photos["image/png"], 51 * 1024 * 1024)).toBe("a.png is larger than 50 MB.");
   expect(sides).toEqual([2048]);
 });

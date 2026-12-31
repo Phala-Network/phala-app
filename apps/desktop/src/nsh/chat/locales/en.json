@@ -514,6 +514,7 @@
   "extent.sheet.first": "Only sheets 1–%{read} of %{of}",
   "extent.percent.first": "Only the first %{read}%",
   "attach.megapixels": "%{count} megapixels",
+  "attach.notShown": "Too large to show",
   "attach.tooLarge": "%{name} is larger than %{limit}.",
   "attach.notText": "%{name} is not an image, a document or a text file.",
   "attach.empty": "%{name} is empty.",

@@ -3,6 +3,7 @@
 import { type Bytes, fromBase64, fromUtf8, toBase64, utf8 } from "../service/bytes";
 import { attachmentsOf, sourcesOf, textOf } from "../engine/tree";
 import type { Attachment, Message, Source } from "../engine/types";
+import { canShow } from "../image-metadata";
 
 /** A picture or a file's text, or only that there was one. */
 export type SharedAttachment =
@@ -36,7 +37,7 @@ const PICTURE = /^data:(image\/(?:png|jpeg|webp|gif));base64,/;
 
 function attachmentIn(part: Attachment, { pictures, files }: Choice): SharedAttachment {
   if (part.type === "file") return files ? { type: "file", name: part.name, text: part.text } : { type: "omitted", kind: "file" };
-  return pictures && PICTURE.test(part.dataUrl) ? { type: "image", dataUrl: part.dataUrl } : { type: "omitted", kind: "image" };
+  return pictures && PICTURE.test(part.dataUrl) && canShow(part.dataUrl) ? { type: "image", dataUrl: part.dataUrl } : { type: "omitted", kind: "image" };
 }
 
 /** What a copy has of the messages on screen, and nothing else: each field is named here. It ends before a reply that is still being written. */

@@ -182,17 +182,18 @@ export function ModelList(props: {
 }
 
 function Facts(props: { of: ListedModel }) {
-  const { model, about } = props.of;
+  // One view shows many models: it stays as the pointer goes from one to the next.
+  const model = () => props.of.model;
   const facts = () => [
-    { term: t("models.fullName"), value: model.fullName !== model.name && model.fullName },
-    { term: t("models.maker"), value: model.maker },
-    { term: t("models.reads"), value: t(model.acceptsImages ? "models.textAndImages" : "models.textOnly") },
-    { term: t("models.context"), value: model.contextLength && t("models.tokens", { count: formatCompact(model.contextLength) }) },
-    { term: t("models.price"), value: model.price && t("models.priceValue", { input: currency(model.price.input), output: currency(model.price.output) }) },
+    { term: t("models.fullName"), value: model().fullName !== model().name && model().fullName },
+    { term: t("models.maker"), value: model().maker },
+    { term: t("models.reads"), value: t(model().acceptsImages ? "models.textAndImages" : "models.textOnly") },
+    { term: t("models.context"), value: model().contextLength && t("models.tokens", { count: formatCompact(model().contextLength) }) },
+    { term: t("models.price"), value: model().price && t("models.priceValue", { input: currency(model().price.input), output: currency(model().price.output) }) },
   ];
   return (
     <View class="gap-3">
-      <If when={about}>{(text) => <Text class="text-xs leading-5 text-muted-foreground">{t(text())}</Text>}</If>
+      <If when={props.of.about}>{(text) => <Text class="text-xs leading-5 text-muted-foreground">{t(text())}</Text>}</If>
       <View class="gap-1.5">
         <Each of={facts().filter(({ value }) => value)} key={({ term }) => term}>
           {(fact) => (

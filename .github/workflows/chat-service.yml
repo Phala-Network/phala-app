@@ -118,7 +118,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.98.1
-      - run: cargo build --locked -p aci-client --example release_list --example release_entries
+      - run: cargo build --locked -p aci-client --features release-list --example release_list --example release_entries
         working-directory: apps/desktop
       - run: sudo apt-get update && sudo apt-get install --yes faketime jq softhsm2 swig
       - run: pipx install uv==0.14.0 && uv sync --frozen --no-dev

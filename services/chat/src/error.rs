@@ -17,6 +17,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[serde(rename_all = "camelCase")]
 pub enum ErrorKind {
     Unauthorized,
+    AccountUnsupported,
     Forbidden,
     Locked,
     NotFound,
@@ -41,6 +42,7 @@ impl ErrorKind {
     pub fn message(self) -> &'static str {
         match self {
             Self::Unauthorized => "Sign in again.",
+            Self::AccountUnsupported => "Chat is not available for this account yet.",
             Self::Forbidden => "This is not allowed.",
             Self::Locked => "Unlock your chats first.",
             Self::NotFound => "This does not exist.",
@@ -65,7 +67,7 @@ impl ErrorKind {
     fn status(self) -> StatusCode {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::Forbidden | Self::Locked => StatusCode::FORBIDDEN,
+            Self::AccountUnsupported | Self::Forbidden | Self::Locked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::InvalidRequest | Self::ContextTooLong | Self::ModelUnavailable => {
                 StatusCode::BAD_REQUEST

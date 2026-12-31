@@ -532,9 +532,9 @@ test("a long chat is summarised, and the next question carries the summary", asy
   await expect(read("Summary of the earlier conversation")).toBeVisible();
 });
 
-/** The page gets the list on which another release has taken the place of the running one. */
-const withdraw = (page) => standIn(page, "**/list/**", async (route) =>
-  route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/list/", "/list/withdrawn/") }) }));
+/** The page gets a list without the running release: on `withdrawn` another one has taken its place, on `none` there is none of the service. */
+const withdraw = (page, list = "withdrawn") => standIn(page, "**/list/**", async (route) =>
+  route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/list/", `/list/${list}/`) }) }));
 const notReleased = "This is not a version that Phala has released, so nothing was sent.";
 
 test("nothing is sent to a service that is not the released one", async ({ page }) => {
@@ -545,6 +545,15 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   await expect(page.getByText(notReleased)).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
+});
+
+test("nothing is sent while the list names no release of the service", async ({ page }) => {
+  await withdraw(page, "none");
+  const asked = [];
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request); });
+  await signIn(page, newUser());
+  await expect(page.getByText(notReleased)).toBeVisible();
+  expect(asked).toEqual([]);
 });
 
 test("a withdrawn release stays refused when an older list comes again", async ({ page }) => {
@@ -641,6 +650,81 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   await expect(encrypted(page)).toBeVisible();
 });
 
+test("switching the account with a request under way keeps the chats, the key and the draft of the one before", async ({ page }) => {
+  const [first, second] = [newUser(), newUser()];
+  const switchTo = async (from, to) => {
+    await page.getByRole("button", { name: `Account: ${from}` }).click();
+    await page.getByText("Switch account").click();
+    await page.getByRole("button", { name: "Continue with RedPill" }).click();
+    await page.getByLabel("User", { exact: true }).fill(to);
+    await page.getByRole("button", { name: "Agree" }).click();
+  };
+  await setUp(page, first);
+  await send(page, "Of the first");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  // It gets no answer any more.
+  const answers = await standIn(page, "**/.well-known/ohttp-gateway", () => {});
+  const asked = page.waitForRequest("**/.well-known/ohttp-gateway");
+  await send(page, "On its way");
+  await asked;
+  await composer(page).fill("Half a thought");
+  // Drafts are written after a short pause.
+  await page.waitForTimeout(1_000);
+  await switchTo(first, second);
+  await expect(page.getByLabel("User", { exact: true })).toHaveCount(0);
+  answers();
+  await page.reload();
+  await withCode(page).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await declinePasskey(page);
+  await expect(encrypted(page)).toBeVisible();
+  await expect(page.getByText("Of the first")).toHaveCount(0);
+
+  await switchTo(second, first);
+  // No code is asked for: the key is still here.
+  await expect(encrypted(page)).toBeVisible();
+  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(page.getByText("You said: Of the first")).toBeVisible();
+  // A message that never arrived is put before it.
+  await expect(composer(page)).toHaveValue(/Half a thought$/);
+});
+
+/** The provider gives keys that the service does not take, until the function it returns is called. */
+async function refuseSignIn(page) {
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  const ends = [
+    await standIn(page, "**/redpill/key", (route) => route.request().method() === "POST" ? route.fulfill({ json: { api_key: "sk-expired" }, headers }) : route.continue()),
+    await standIn(page, "**/redpill/key/activate", (route) => route.fulfill({ status: 204, headers })),
+  ];
+  return () => { for (const end of ends) end(); };
+}
+
+test("a sign-in that the service refuses at the start is told as that, and signing in again goes on", async ({ page }) => {
+  const user = newUser();
+  const signInWorks = await refuseSignIn(page);
+  await signIn(page, user);
+  await expect(page.getByRole("heading", { name: "Your sign-in has expired" })).toBeVisible();
+  await expect(page.getByText("The service could not be reached")).toHaveCount(0);
+  signInWorks();
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await page.getByRole("button", { name: "Continue with RedPill" }).click();
+  await page.getByLabel("User", { exact: true }).fill(user);
+  await page.getByRole("button", { name: "Agree" }).click();
+  await expect(withCode(page)).toBeVisible();
+});
+
+test("an account that the provider does not identify is told that chat is not available, and not to sign in again", async ({ page }) => {
+  await signIn(page, `nameless-${newUser()}`, "Phala");
+  await expect(page.getByRole("heading", { name: "Chat is not available for this account yet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Chat is not available for this account yet" })).toBeVisible();
+  // The way to another account.
+  await signOut(page).click();
+  await signOut(page).last().click();
+  await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
+});
+
 test("an expired sign-in takes nothing from the device, and the same account goes on", async ({ page }) => {
   const user = newUser();
   await setUp(page, user);
@@ -649,12 +733,11 @@ test("an expired sign-in takes nothing from the device, and the same account goe
   await composer(page).fill("Half a thought");
   const again = async () => {
     await page.getByRole("button", { name: "Continue with RedPill" }).click();
-    await page.getByLabel("User").fill(user);
+    await page.getByLabel("User", { exact: true }).fill(user);
     await page.getByRole("button", { name: "Agree" }).click();
   };
   // The service knows a key for five minutes, so the page gets one that it never took.
-  const signInWorks = await standIn(page, "**/redpill/key", (route) => route.request().method() === "POST" ? route.fulfill({ json: { api_key: "sk-expired" }, headers: { "access-control-allow-origin": "*" } }) : route.continue());
-  const activates = await standIn(page, "**/redpill/key/activate", (route) => route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
+  const signInWorks = await refuseSignIn(page);
   // Drafts are written after a short pause.
   await page.waitForTimeout(1_000);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
@@ -665,7 +748,6 @@ test("an expired sign-in takes nothing from the device, and the same account goe
   await expect(composer(page)).toHaveValue("Half a thought");
 
   signInWorks();
-  activates();
   await page.getByRole("button", { name: "Sign in again" }).click();
   await again();
   await expect(page.getByText("You said: Before")).toBeVisible();

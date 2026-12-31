@@ -49,13 +49,14 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
         profile: field(params, "profile")?,
         workspace_id: field(params, "workspaceId")?,
     };
+    let account = field(params, "account")?;
     let provider = request.profile.provider;
     let token = ui_api::call(client, request).await?;
     let credential = Credential {
         issuer: issuer(provider)?.to_owned(),
         token: token.into(),
     };
-    blocking(move || chat_host::keep_sign_in(credential)).await?;
+    blocking(move || chat_host::keep_sign_in(account, credential)).await?;
     Ok(())
 }
 

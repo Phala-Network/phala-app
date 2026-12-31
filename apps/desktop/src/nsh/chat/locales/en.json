@@ -595,6 +595,7 @@
   "computer.delete": "Delete the computer and its files",
   "computer.deleteTitle": "Delete the computer and its files?",
   "computer.deleteAbout": "This includes files that your other devices save there until it is done. Files that a model gave you stay in their chats.",
+  "computer.waitsHere": "Not deleted yet. Keep this page open: the computer and its files are deleted as soon as this device is connected, but stay if you close it before.",
   "computer.deletedLater": "The computer and its files will be deleted as soon as this device is connected.",
   "computer.deletedDone": "The computer and its files are deleted.",
   "computer.deleteFailed": "The computer could not be deleted. Try again.",

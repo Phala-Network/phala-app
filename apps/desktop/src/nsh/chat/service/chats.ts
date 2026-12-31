@@ -789,7 +789,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     async removing(kind, tried) {
       const those = async () => (await allWaiting(copy)).filter((waiting) => waiting.kind === kind);
       if (tried) for (const { chat } of await those()) await delivered(chat);
-      return (await those()).length > 0;
+      const left = await those();
+      return left.some(({ chat }) => copy.unkept?.(WAITING + chat)) ? "page" : left.length ? "kept" : undefined;
     },
 
     async sealTurn({ chat, reply, records, deleteAt, readTo }, append) {

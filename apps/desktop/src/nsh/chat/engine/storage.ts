@@ -1,5 +1,5 @@
 import { type Bytes, fromBase64, toBase64, utf8 } from "../service/bytes";
-import { ChatError } from "./types";
+import { ChatError, type RemovalWaits } from "./types";
 
 /** What the service takes for one record. */
 const MAX_RECORD = 1024 * 1024;
@@ -134,8 +134,8 @@ export interface ChatStorage {
   setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
   /** Deletes a chat with all its records and images, for good. */
   remove(chat: string, after?: Promise<unknown>, kind?: string): Promise<void>;
-  /** Whether something of this `kind` was removed here and the service has not confirmed it. `tried`: once it was asked. Storage that does it at once does not have it. */
-  removing?(kind: string, tried?: boolean): Promise<boolean>;
+  /** How something of this `kind` waits that was removed here and that the service has not confirmed. `tried`: once it was asked. Storage that does it at once does not have it. */
+  removing?(kind: string, tried?: boolean): Promise<RemovalWaits | undefined>;
 }
 
 /** The part of NSH's `Storage` used here. */

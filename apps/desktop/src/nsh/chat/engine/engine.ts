@@ -101,7 +101,7 @@ export function createChatEngine(options: EngineOptions) {
 
   /** A computer that was deleted here, or in another tab, may still wait for the service. */
   const lookAtComputer = async () => {
-    const computerWaits = await records.computerWaits().catch(() => state().computerWaits) || undefined;
+    const computerWaits = await records.computerWaits().catch(() => state().computerWaits);
     if (computerWaits !== state().computerWaits) publish({ ...state(), computerWaits });
   };
 
@@ -404,8 +404,8 @@ export function createChatEngine(options: EngineOptions) {
       save(state().selectedId);
     },
 
-    /** Deletes the user's computer with all its files. Tells whether the service has done it: else it waits here for a connection. Rejects when that could not be done. */
-    async removeComputer(): Promise<boolean> {
+    /** Deletes the user's computer with all its files. Tells how that waits for a connection, unless the service has done it. Rejects when that could not be done. */
+    async removeComputer() {
       try {
         return await records.removeComputer();
       } finally {

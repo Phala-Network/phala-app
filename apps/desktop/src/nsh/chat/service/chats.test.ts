@@ -1003,12 +1003,12 @@ test("a computer deleted without a connection waits for the service, also after 
   for (let tries = 0; tries < 100 && !first.state().computer; tries++) await pause();
   expect(about(first)).toEqual([true, undefined]);
   connection.up = false;
-  expect(await first.removeComputer()).toBe(false);
-  expect(about(first)).toEqual([false, true]);
+  expect(await first.removeComputer()).toBe("kept");
+  expect(about(first)).toEqual([false, "kept"]);
   first.dispose();
 
   const second = await open();
-  expect([about(second), rows.get(id(40))!.deleted]).toEqual([[false, true], false]);
+  expect([about(second), rows.get(id(40))!.deleted]).toEqual([[false, "kept"], false]);
   connection.up = true;
   for (let tries = 0; tries < 100 && second.state().computerWaits; tries++) await pause();
   expect([about(second), rows.get(id(40))!.deleted]).toEqual([[false, undefined], true]);
@@ -1019,8 +1019,36 @@ test("a computer deleted without a connection waits for the service, also after 
   await tab().write({ chat: id(50), id: id(50), revision: 1, data: encode({ kind: "computer" }) });
   const third = await open();
   for (let tries = 0; tries < 100 && !third.state().computer; tries++) await pause();
-  expect([await third.removeComputer(), about(third), rows.get(id(50))!.deleted]).toEqual([true, [false, undefined], true]);
+  expect([await third.removeComputer(), about(third), rows.get(id(50))!.deleted]).toEqual([undefined, [false, undefined], true]);
   third.dispose();
+});
+
+test("without room to note it, a computer is deleted only as long as the page is open, and the app says so", async () => {
+  const { tab, rows, connection } = await devices([]);
+  await tab().write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "computer", files: { size: 7, savedAt: 9 } }) });
+  const values = memoryValues();
+  const state = { full: false };
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(roomy(database(values, state), () => {}, "cursor/")), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    for (let tries = 0; tries < 100 && !engine.state().computer; tries++) await pause();
+    return engine;
+  };
+  const about = (engine: ReturnType<typeof createChatEngine>) => [Boolean(engine.state().computer), engine.state().computerWaits];
+  const closed = await open();
+  state.full = true;
+  connection.up = false;
+  expect([await closed.removeComputer(), about(closed)]).toEqual(["page", [false, "page"]]);
+  closed.dispose();
+
+  // The page was closed before there was a connection.
+  const engine = await open();
+  expect(about(engine)).toEqual([true, undefined]);
+  expect(await engine.removeComputer()).toBe("page");
+  connection.up = true;
+  for (let tries = 0; tries < 100 && engine.state().computerWaits; tries++) await pause();
+  expect([about(engine), rows.get(id(40))!.deleted]).toEqual([[false, undefined], true]);
+  engine.dispose();
 });
 
 test("a note of a chat that was deleted for good goes with it", async () => {

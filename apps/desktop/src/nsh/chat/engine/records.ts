@@ -5,7 +5,7 @@ import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type
 import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isComputer, isProject, joinNote, mergeHead, mergeMessage, mergeProject, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredComputer, type StoredProject, withChange, withNote, withSettings } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
-import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type SavedComputer, type TurnStore } from "./types";
+import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type RemovalWaits, type SavedComputer, type TurnStore } from "./types";
 import type { Bytes } from "../service/bytes";
 
 interface RecordsOptions {
@@ -842,20 +842,23 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return id;
     },
 
-    /** Deletes the computer with all its files. Tells whether the service has done it, or else does it later. */
-    async removeComputer(): Promise<boolean> {
+    /** Deletes the computer with all its files. Tells how that waits, unless the service has done it. */
+    async removeComputer(): Promise<RemovalWaits | undefined> {
       await inTurn(async () => {
         for (const id of [...computers.keys()]) {
-          await storage.remove(id, undefined, COMPUTER);
+          await storage.remove(id, undefined, COMPUTER).catch(async (error) => {
+            // This page goes on trying.
+            if (!await storage.removing?.(COMPUTER)) throw error;
+          });
           computers.delete(id);
           uploaded.clear();
         }
       });
-      return !await storage.removing?.(COMPUTER, true);
+      return storage.removing?.(COMPUTER, true);
     },
 
-    /** Whether the service has yet to delete a computer that was deleted here. */
-    computerWaits: async () => await storage.removing?.(COMPUTER) ?? false,
+    /** How the deletion of a computer waits that the service has not done yet. */
+    computerWaits: async () => storage.removing?.(COMPUTER),
 
     /** A file that a model gave in a chat. */
     async givenFile(chat: string, blob: string): Promise<Bytes> {

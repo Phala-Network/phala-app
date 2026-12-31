@@ -383,6 +383,9 @@ export interface ChatSettings {
   autoDeleteDays?: number;
 }
 
+/** How long a deletion waits for the service: until it is done, or only as long as this page is open, for want of room to note it. */
+export type RemovalWaits = "kept" | "page";
+
 /** What is saved of the user's computer between runs. */
 export interface SavedComputer {
   /** Bytes of the last save, and when that was. Absent before the first. */
@@ -395,7 +398,7 @@ export interface ChatState {
   /** Absent until a run is to use it. */
   computer?: SavedComputer;
   /** One was deleted here, and the service has not confirmed it. */
-  computerWaits?: boolean;
+  computerWaits?: RemovalWaits;
   selectedId: string;
   /** The channel every message of this session is encrypted to. */
   channel: Channel;

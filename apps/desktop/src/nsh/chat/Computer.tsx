@@ -146,7 +146,8 @@ export function ComputerSetting(props: { store: ChatStore }) {
   const { store } = props;
   const deleting = signal(false);
   const about = () => {
-    if (store.computerWaits()) return t("computer.waits");
+    const waits = store.computerWaits();
+    if (waits) return t(waits === "page" ? "computer.waitsHere" : "computer.waits");
     const files = store.computer()?.files;
     return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t("computer.none");
   };
@@ -156,8 +157,9 @@ export function ComputerSetting(props: { store: ChatStore }) {
     // The service is asked, and may take a moment.
     notify(t("delete.deleting"), "neutral");
     try {
-      if (await store.engine.removeComputer()) notify(t("computer.deletedDone"));
-      else notify(t("computer.deletedLater"), "neutral");
+      const waits = await store.engine.removeComputer();
+      if (waits) notify(t(waits === "page" ? "computer.waitsHere" : "computer.deletedLater"), "neutral");
+      else notify(t("computer.deletedDone"));
     } catch {
       notify(t("computer.deleteFailed"), "danger");
     }

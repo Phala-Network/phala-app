@@ -5,6 +5,7 @@ import { mkdir, readFile, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { findCode, findIn, record } from "./sent.mjs";
 import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
@@ -987,6 +988,83 @@ async function paidBy(page, user, workspace) {
   await expect(page.getByRole("dialog", { name: "Paid by" })).toBeVisible();
 }
 const closeSheet = (page) => page.keyboard.press("Escape");
+
+test("neither the account key nor the recovery code ever leaves a device", async ({ page, context, browser, browserName }) => {
+  const user = newUser();
+  const devices = [await record(context)];
+  const passkeys = browserName === "chromium";
+  if (passkeys) await addPasskeyDevice(page);
+
+  // New chats, a way back by code and by passkey, a file, and a link.
+  await signIn(page, user);
+  await withCode(page).click();
+  const codes = [await recoveryCode(page)];
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  if (passkeys) await page.getByRole("button", { name: "Add a passkey" }).click();
+  else await declinePasskey(page);
+  await expect(encrypted(page)).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Add files").click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
+  await expect(page.getByText("notes.txt")).toBeVisible();
+  await send(page, "First");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await shareChat(page);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  // A second device by the code, and a message that comes from it.
+  const other = await newDevice(browser);
+  devices.push(await record(other.context()));
+  await signIn(other, user);
+  await unlock(other, codes[0]);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText(/You said: .*lantern. First/)).toBeVisible();
+  await send(other, "Second");
+  await expect(reply(other, "Encrypted")).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByText(/You said: Second/)).toBeVisible();
+
+  // Signed out, in again by passkey, and on the other device a fresh start.
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  if (passkeys) {
+    await signIn(page, user);
+    await page.getByRole("button", { name: "Use passkey" }).click();
+    await expect(encrypted(page)).toBeVisible();
+  }
+  await askToSignOut(other, user);
+  await signOut(other).click();
+  await signIn(other, user);
+  await other.getByRole("button", { name: "I cannot open these chats" }).click();
+  await withCode(other).click();
+  codes.push(await recoveryCode(other));
+  await other.getByRole("button", { name: "I have saved it" }).click();
+  await declinePasskey(other);
+  await send(other, "Afresh");
+  await expect(reply(other, "Encrypted")).toBeVisible();
+
+  const hex = (secrets) => new Set(secrets.map((secret) => secret.toString("hex")));
+  const [first, second] = devices.map((device) => hex(device.secrets((use) => use.startsWith("phala-chat access v1|"))));
+  // Of the first chats on both, and of the ones made afresh.
+  expect([first.size, second.size, first.union(second).size]).toEqual([1, 2, 2]);
+  const sent = (await Promise.all(devices.map((device) => device.all()))).flat();
+  for (const device of devices) {
+    // The recording holds what is sealed: these two are meant to be sent.
+    // The access secret shows that a device has the key, and tells nothing of it.
+    for (const secret of device.accessSecrets()) expect(findIn(device.opened(), secret).length).toBeGreaterThan(0);
+    // A chat's key goes along with a question, so that the service can save the reply.
+    expect(device.chatKeys().filter((key) => findIn(device.opened(), key).length).length).toBeGreaterThan(0);
+    // Not the secret of a link: it is kept with the chat, sealed, for the user's other devices.
+    const secrets = device.secrets((use) => !use.startsWith("phala-chat share "));
+    for (const secret of secrets) expect(findIn(sent, secret)).toEqual([]);
+  }
+  const uses = devices.flatMap((device) => device.secrets((use) => use.startsWith("phala-chat recovery v1|")));
+  expect(hex(uses).size).toBe(2);
+  for (const code of codes) expect(findCode(sent, code)).toEqual([]);
+  await other.context().close();
+});
 
 /** Signs in with RedPill's plan. The app asks what RedPill's page does not. */
 async function withPlan(page, user) {

@@ -45,7 +45,7 @@ const ISSUER: &str = "https://clerk.redpill.ai";
 const VERIFICATION_ORIGIN: &str = "https://accounts.redpill.ai";
 const KEY_URL: &str = "https://service.redpill.ai/api/oauth/key";
 const ACCOUNT_URL: &str = "https://service.redpill.ai/api/oauth/account";
-const PHALA_API: &str = "https://cloud-api.phala.com";
+pub(crate) const PHALA_API: &str = "https://cloud-api.phala.com";
 /// RedPill gives the same key again for the same installation. No profile can have this ID,
 /// so none shares its key with the chat, and ends it.
 pub(crate) const CHAT_INSTALLATION: &str = "the chat";
@@ -211,6 +211,8 @@ pub(crate) struct PendingLogin {
     deadline: Instant,
     saved: bool,
     making: Making,
+    /// The API of the Phala that the sign-in is at.
+    pub phala: String,
 }
 
 impl PendingLogin {
@@ -226,6 +228,7 @@ impl PendingLogin {
             deadline: Instant::now() + LOGIN_TIMEOUT,
             saved: false,
             making: Making::default(),
+            phala: PHALA_API.into(),
         }
     }
 
@@ -342,7 +345,7 @@ impl PendingLogin {
     /// for `credential`.
     pub async fn unused_key(mut self) -> Option<(ServiceProvider, String)> {
         let provider = self.profile.provider;
-        if provider != ServiceProvider::Phala {
+        if self.saved || provider != ServiceProvider::Phala {
             return None;
         }
         self.making.stop.cancel();
@@ -389,14 +392,18 @@ pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(),
 }
 
 /// Ends a key of the chat at its provider, or fails. One that is gone already is fine.
-pub(crate) async fn end_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
+pub(crate) async fn end_key(
+    provider: ServiceProvider,
+    key: &str,
+    phala: &str,
+) -> Result<(), Error> {
     let http = client()?;
     let (revoke, account) = match provider {
         // RFC 7009. A server that takes only the keys of the web sign-in answers the same, and
         // does nothing. Its account request looks at the same records, so it knows at once.
         ServiceProvider::Phala => {
-            let revoke = desktop_core::endpoint(PHALA_API, &["oauth", "revoke"])?;
-            let account = desktop_core::endpoint(PHALA_API, &["api", "v1", "private_ai", "self"])?;
+            let revoke = desktop_core::endpoint(phala, &["oauth", "revoke"])?;
+            let account = desktop_core::endpoint(phala, &["api", "v1", "private_ai", "self"])?;
             (
                 http.post(revoke).form(&[("token", key)]),
                 Some(http.get(account).bearer_auth(key)),
@@ -512,4 +519,4 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

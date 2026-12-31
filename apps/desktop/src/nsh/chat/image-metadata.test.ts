@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { readSource } from "./attachments";
 import type { ImagePart } from "./engine/types";
-import { canShow, sidesOf, withoutMetadata } from "./image-metadata";
+import { canShow, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "./image-metadata";
 import { toBase64 } from "./service/bytes";
 
 /** Pictures of 8 × 4 pixels made with ImageMagick. */
@@ -130,6 +130,23 @@ test("a picture is made smaller only when it is too large, and not at all when i
   const late = inserted(photos["image/jpeg"], 2, ...Array.from({ length: 13 }, () => segment(0xe1, new Uint8Array(65_000))));
   for (const bytes of [...Object.values(photos), late]) expect(canShow(url(bytes))).toBe(true);
   for (const bytes of [says(60_000, 60_000), says(60_000, 0), photos["image/png"].subarray(0, 20), latin("<svg/>")]) expect(canShow(url(bytes))).toBe(false);
+  // The same JPEG, which says that it is of this size, progressive or not, and samples its two last colours like this.
+  const jpeg = (progressive: boolean, side: number, sampling: number) => {
+    const bytes = photos["image/jpeg"].slice();
+    const at = bytes.findIndex((byte, index) => byte === 0xff && bytes[index + 1] === 0xc0);
+    bytes[at + 1] = progressive ? 0xc2 : 0xc0;
+    bytes.set(join(number(side, 2), number(side, 2)), at + 5);
+    bytes[at + 11] = sampling;
+    return bytes;
+  };
+  // Of the pixels an ordinary one may have, a progressive one may have half when its colours are halved both ways, else a third.
+  const most = Math.sqrt(MAX_MEGAPIXELS * 1e6);
+  for (const [progressive, part, sampling] of [[false, 1, 0x22], [true, 2, 0x22], [true, 3, 0x11]] as const) {
+    const side = Math.sqrt(1 / part) * most;
+    expect(canShow(url(jpeg(progressive, Math.floor(side), sampling)))).toBe(true);
+    expect(canShow(url(jpeg(progressive, Math.ceil(side) + 1, sampling)))).toBe(false);
+  }
+  expect(await add(jpeg(true, Math.floor(most), 0x22))).toBe("a.png is too large to open on this device.");
   expect(await add(says(60_000, 0))).toBe("a.png could not be read.");
   expect(await add(photos["image/png"], 51 * 1024 * 1024)).toBe("a.png is larger than 50 MB.");
   expect(sides).toEqual([2048]);

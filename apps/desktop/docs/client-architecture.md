@@ -113,7 +113,8 @@ once per backend version.
   PDFs elsewhere, and by the system for a phone's photo picker and camera. What is
   transparent stays PNG, the rest becomes JPEG, and of a large animation the
   first picture is left. The limits are 50 MB and 200 megapixels (60 on phones)
-  before, and 10 MB after. One that came another way, such as with an imported or
+  before, and 10 MB after. A progressive JPEG takes two to three times the memory,
+  so it may have only a half to a third of these megapixels. One that came another way, such as with an imported or
   a shared chat, is not shown when it says it has more megapixels than that.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.

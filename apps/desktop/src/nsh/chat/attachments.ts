@@ -6,7 +6,7 @@ import { readOffice } from "./documents/office";
 import { toBase64 } from "./service/bytes";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
-import { isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "./image-metadata";
+import { fits, isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "./image-metadata";
 import { isMobileApp } from "../ui";
 
 export const MAX_ATTACHMENTS = 8;
@@ -122,6 +122,7 @@ async function read(source: Source, { readPdf, shrinkPicture, ...options }: Read
     const [width, height] = picture ? sidesOf(picture) : [0, 0];
     if (picture && shrinkPicture && Math.max(width, height) > MAX_SIDE) {
       if (width * height > MAX_MEGAPIXELS * 1e6) return tooLarge(t("attach.megapixels", { count: MAX_MEGAPIXELS }));
+      if (!fits(picture)) return t("attach.unpacked", { name });
       picture = withoutMetadata(await shrinkPicture(picture.bytes, MAX_SIDE));
       options.signal.throwIfAborted();
     }

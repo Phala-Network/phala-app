@@ -15,7 +15,8 @@ const MAX_FILE: usize = 20 * 1024 * 1024;
 const MAX_PAGES: usize = 500;
 const TIME: Duration = Duration::from_secs(30);
 
-/// What a picture may take unpacked: about 60 million pixels.
+/// What a picture may take unpacked: about 60 million pixels. What a progressive JPEG
+/// takes beside that is counted before it gets here, by `fits` in `image-metadata.ts`.
 const PICTURE_MEMORY: u64 = 192 * 1024 * 1024;
 
 /// Reads the text of PDFs, and makes pictures smaller.

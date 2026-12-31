@@ -190,7 +190,7 @@ await test("what a reply made opens over the chat", async () => {
   await shot("preview-page");
 });
 
-await test("the sheets for protection and settings", async () => {
+await test("the sheet for protection, and the page of the settings with the system's way back", async () => {
   await press(/^Encrypted\. About this conversation/);
   await shot("protection");
   phone.dark(true);
@@ -204,12 +204,32 @@ await test("the sheets for protection and settings", async () => {
   await shot("account-menu");
   await press("Settings");
   await shot("settings");
-  // A notice in an open sheet, with a button of its own.
+  // A notice with a button of its own.
   await press("Billing");
   await see("Dismiss");
   await shot("settings-notice");
   await press("Dismiss");
   await until(() => !find("Dismiss"), "the notice stays");
+  phone.back();
+  await until(() => !find("Custom instructions") && find("Message"), "the settings stay");
+  // It would be the system's own screen if that had left the app.
+  await see("Demo");
+});
+
+await test("a list opens over the settings", async () => {
+  await toList();
+  await press(/^Account: /);
+  await press("Settings");
+  await see("Custom instructions");
+  phone.dark(true);
+  await shot("settings-dark");
+  phone.dark(false);
+  await pressSetting("Open: What is remembered");
+  await see(/^(Close|Done)$/);
+  await shot("settings-list");
+  phone.dark(true);
+  await shot("settings-list-dark");
+  phone.dark(false);
 });
 
 await test("each button of the top bar reacts to a touch", async () => {
@@ -386,6 +406,19 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await sleep(3000);
   await phone.authenticate();
   await until(() => find("After 1 min away") && !find("Off"), "the lock is not on", 60);
+  phone.background();
+  // Longer than the lock waits.
+  await sleep(65_000);
+  phone.launch();
+  await sleep(4000);
+  await phone.refuse();
+  await see("Phala is locked");
+  assert.deepEqual(phone.nodes().filter(({ label }) => /^(Settings|Custom instructions|Message)$/.test(label)), []);
+  await shot("locked-over-settings");
+  await press("Unlock");
+  await sleep(3000);
+  await phone.authenticate();
+  await see("Message");
   phone.background();
   await sleep(1500);
   phone.appSwitcher();

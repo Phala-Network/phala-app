@@ -130,11 +130,11 @@ export function Profiles(props: { onClose: () => void }): JSX.Element {
                   disabled={busy()}
                   onPress={() => select(profile())}
                 >
-                  <If when={providerMark(profile().provider)}>{(mark) => <BrandMark large source={mark()} />}</If>
+                  <If when={providerMark(profile().provider)}>{(mark) => <View class="size-6 items-center justify-center"><BrandMark large source={mark()} /></View>}</If>
                   <View class="min-w-0 flex-1 gap-0.5">
-                    <Text class="text-sm font-semibold text-card-foreground">{profile().name}</Text>
+                    <Text class="text-sm font-medium text-card-foreground">{profile().name}</Text>
                     <If when={profileScope(profile())}>{(scope) => <Text class="text-sm text-card-foreground">{scope()}</Text>}</If>
-                    <Text class="text-xs text-muted-foreground">{`${serviceHost(profile().remoteUrl)} · ${profileIsAvailable(profile(), state()) ? t("settings.ready") : connectionRequirement(profile())}`}</Text>
+                    <Text class="text-sm text-muted-foreground">{`${serviceHost(profile().remoteUrl)} · ${profileIsAvailable(profile(), state()) ? t("settings.ready") : connectionRequirement(profile())}`}</Text>
                   </View>
                   <If when={profile().id === state().activeProfileId}><Icon source={icons.check} color={toneColor("success")} /></If>
                 </PressTarget>
@@ -461,7 +461,8 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
       </View>
       <If when={!provider().presetUrl}>
         <Field disabled={working() || frozen()} label={t("profile.endpoint")} value={draft().remoteUrl} placeholder="https://" onChange={(remoteUrl) => draft.set({ ...draft(), remoteUrl })} />
-        <View class="flex-row flex-wrap items-center gap-1">
+        {/* The link's room to press reaches into the gaps, so that the line sits as close to its field as the other notes. */}
+        <View class="-my-2.5 flex-row flex-wrap items-center">
           <Muted text={t("profile.needsAci")} />
           <Button label={t("profile.aboutAci")} variant="link" size="sm" trailingIcon={icons.externalLink} onPress={() => void ops.run(() => api.openAboutLink("aci"))} />
         </View>
@@ -521,8 +522,8 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
             <Avatar name={name()} src={accountAuth()?.images?.organization} accessibilityLabel="" class="size-8 rounded-full"
               imageClass="rounded-full" fallbackClass="items-center justify-center rounded-full bg-muted text-xs text-muted-foreground" />
             <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-xs text-muted-foreground">{provider().workspaces ? t("profile.organization") : t("profile.workspace")}</Text>
-              <Text class="text-sm font-semibold text-foreground">{name()}</Text>
+              <Text class="text-sm text-muted-foreground">{provider().workspaces ? t("profile.organization") : t("profile.workspace")}</Text>
+              <Text class="text-sm font-medium text-foreground">{name()}</Text>
             </View>
           </View>
           <View class="flex-row gap-2">

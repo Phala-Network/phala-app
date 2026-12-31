@@ -5,9 +5,9 @@ export function SettingRow(props: { title: string; description?: string; mark?: 
   return (
     <View class="min-h-(--height-row) flex-row items-center gap-3 py-2.5" classList={{ "border-b border-border": !props.last, "flex-wrap": Boolean(props.wrap) }}>
       {props.mark}
-      <View class="min-w-0 flex-1 gap-0.5" classList={{ "basis-48": Boolean(props.wrap) }}>
+      <View class="min-w-0 flex-1 gap-1" classList={{ "basis-48": Boolean(props.wrap) }}>
         <Text class="text-sm font-medium text-foreground">{props.title}</Text>
-        <If when={props.description}><Text class="text-xs leading-4 text-muted-foreground">{props.description}</Text></If>
+        <If when={props.description}><Text class="text-sm text-muted-foreground">{props.description}</Text></If>
       </View>
       {props.children}
     </View>

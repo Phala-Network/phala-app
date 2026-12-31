@@ -40,7 +40,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
           <Sample text={props.sample} />
           <If when={channel().state === "failed"} else={
             <State verification={channel()} title={t(`channel.${channel().state as "verifying"}.title`)} text={t(`channel.${channel().state as "verifying"}.text`)}>
-              <If when={channel().state === "verified" ? proof() : undefined}>{(current) => <Text class="text-xs text-muted-foreground">{t("protect.at", { time: time(current().at) })}</Text>}</If>
+              <If when={channel().state === "verified" ? proof() : undefined}>{(current) => <Text class="text-sm text-muted-foreground">{t("protect.at", { time: time(current().at) })}</Text>}</If>
               <If when={channel().state === "unreachable"}>
                 <View class="flex-row pt-1"><Button variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.connect()} /></View>
               </If>
@@ -57,7 +57,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
           <Check title={t("protect.models")} text={t("protect.modelsText")} result={channel().state === "verified" ? "service" : "none"} last />
         </Section>
         <Section plain title={t("protect.limits")}>
-          <View class="gap-2 px-0.5">
+          <View class="gap-2">
             <Each of={["limitDevice", "limitAccount", ...(store.features().search ? ["limitSearch" as const] : []), ...(platform.os === "web" ? ["limitPage" as const] : []), "limitFlaws", "limitAnswers"] as const}>
               {(limit) => (
                 <View class="flex-row gap-2">
@@ -140,12 +140,12 @@ function State(props: { verification: Verification; title?: string; text: string
 function Check(props: { title: string; text: string; result: Result; last?: boolean }) {
   const result = () => RESULTS[props.result];
   return (
-    <View class="flex-row gap-3 px-4 py-3" classList={{ "border-b border-border": !props.last }}>
+    <View class="flex-row gap-3 py-3" classList={{ "border-b border-border": !props.last }}>
       <View class="pt-0.5"><Icon source={result().icon} color={toneColor(result().tone)} /></View>
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class="text-sm font-medium text-foreground">{props.title}</Text>
         <Text class="text-sm leading-5 text-muted-foreground">{props.text}</Text>
-        <Text class={`text-xs font-medium ${TONE_TEXT[result().tone]}`}>{t(`protect.${result().text}`)}</Text>
+        <Text class={`text-sm ${TONE_TEXT[result().tone]}`}>{t(`protect.${result().text}`)}</Text>
       </View>
     </View>
   );

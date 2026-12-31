@@ -443,8 +443,8 @@ test("the example model mark follows the selected model and generated code", asy
   for (const model of [models[1], models[0]]) {
     await picker.click();
     const option = page.getByRole("option", { name: model.name });
-    await expect(option.locator("img")).toBeVisible();
-    const mark = await option.locator("img").getAttribute("src");
+    await expect(option.locator("img").first()).toBeVisible();
+    const mark = await option.locator("img").first().getAttribute("src");
     await option.click();
     await expect(picker).toHaveText(model.name);
     await expect(picker.locator("img").first()).toHaveAttribute("src", mark);

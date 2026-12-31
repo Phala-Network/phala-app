@@ -1,6 +1,6 @@
-import { cleanup, keymap, platform, signal, Text, untracked, View } from "nsh";
+import { cleanup, keymap, platform, signal, untracked, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
+import { Button, icons, Muted, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
@@ -78,7 +78,7 @@ export function SettingsSheet(props: {
         </Section>
         <Section plain title={t("settings.instructions")}>
           <View class="gap-2">
-            <Text class="px-0.5 text-sm text-muted-foreground">{t("settings.instructionsAbout")}</Text>
+            <Muted text={t("settings.instructionsAbout")} />
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
               onChange={instructions.set} />
           </View>

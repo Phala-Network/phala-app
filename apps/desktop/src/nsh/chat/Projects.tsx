@@ -121,8 +121,7 @@ export function MoveSheet(props: { store: ChatStore; conversation: Conversation;
         <Each of={places()} key={({ id }) => id ?? ""}>
           {(place) => (
             <PressTarget role="radio" accessibilityLabel={place().name} accessibilityState={{ checked: place().id === current() }} onPress={() => move(place().id, place().name)}
-              class="min-h-(--height-row) flex-row items-center gap-2.5 rounded-(--radius-item) px-2.5 hover:bg-accent">
-              <View class="size-4">{place().id ? <Icon source={icons.folder} muted /> : undefined}</View>
+              class="min-h-(--height-row) flex-row items-center gap-2.5 -mx-3 rounded-(--radius-item) px-3 hover:bg-accent">
               <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{place().name}</Text>
               <If when={place().id === current()}><Icon source={icons.check} /></If>
             </PressTarget>

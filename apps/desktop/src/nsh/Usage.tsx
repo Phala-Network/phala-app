@@ -2,7 +2,7 @@ import { cleanup, computed, linkedSignal, resource, Scroll, signal, Text, UrlSch
 import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/base";
 import type { UsagePage, UsageQuery } from "../shared/contracts";
 import { api, desktopUsageFilters, isWeb, state, webAddress } from "./session";
-import { AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, Segmented, Select, Stat, SURFACE } from "./ui";
+import { PICKER, AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, Segmented, Select, Stat, SURFACE } from "./ui";
 import { protectedShare, type UsageMetric } from "../shared/lib/format";
 import { formatCount, inLanguage } from "../shared/lib/intl";
 import { agentName, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
@@ -159,9 +159,9 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
             onPosition={({ available }) => calendarHeight.set(available.height)}
             popupStyle={{ maxHeight: calendarHeight() }}
             popupClass="w-[312px] rounded-(--radius-group) border border-border bg-popover p-3 shadow-lg md:w-[560px]"
-            trigger={<View class="h-(--height-input) flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-muted px-3 hover:bg-border" accessibilityLabel={t("usage.dateRange", { range: usageDateLabel(range()) })}>
+            trigger={<View class={PICKER} accessibilityLabel={t("usage.dateRange", { range: usageDateLabel(range()) })}>
               <Icon source={icons.calendarRange} />
-              <Text class="min-w-0 shrink truncate text-sm text-foreground">{usageDateLabel(range())}</Text>
+              <Text class="min-w-0 shrink truncate text-sm pointer-coarse:text-base text-foreground">{usageDateLabel(range())}</Text>
               <View class="ml-auto"><Icon source={icons.chevronDown} muted /></View>
             </View>}>
             <Scroll class="min-h-0 shrink">
@@ -176,7 +176,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
                   value={draft()} onChangeStart={({ value }) => draft.set(value)} onChange={({ value }) => draft.set(value)}
                   previousAccessibilityLabel={t("usage.previousMonth")} nextAccessibilityLabel={t("usage.nextMonth")}
                   class="gap-1" headerClass="flex-row items-center justify-between" bodyClass="gap-3"
-                  itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring selected:bg-brand selected:text-brand-foreground data-range-middle:rounded-none data-range-middle:bg-muted data-range-middle:text-foreground data-range-preview-middle:bg-muted data-outside:text-muted-foreground disabled:opacity-40"
+                  itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring selected:bg-brand selected:text-brand-foreground data-range-middle:rounded-none data-range-middle:bg-muted data-range-middle:text-foreground data-range-preview-middle:bg-muted data-outside:text-muted-foreground data-range-start:data-outside:text-brand-foreground data-range-end:data-outside:text-brand-foreground disabled:opacity-40"
                   renderItem={calendarItem}
                   disabledMatcher={{ before: "1970-01-01", after: dayKey(new Date()) }} />
               </View>

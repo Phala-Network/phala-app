@@ -34,7 +34,7 @@ export function FindBar(props: {
       <Input ref={input} autoFocus accessibilityLabel={t("find.title")} placeholder={t("find.title")} value={props.query} onChange={({ value }) => props.onChange(value)}
         autoCapitalize="none" autoCorrect={false} submitBehavior="submit" onSubmit={() => props.onStep(1)}
         onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
-        class="ml-2 h-10 min-w-0 flex-1 text-[15px] text-foreground placeholder:text-muted-foreground" />
+        class="ml-2 h-10 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground" />
       <Text accessibilityLiveRegion="polite" class="px-1.5 text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{count()}</Text>
       <IconButton ghost size="sm" label={t("find.previous")} icon={icons.chevronUp} disabled={!props.count} onPress={() => props.onStep(-1)} />
       <IconButton ghost size="sm" label={t("find.next")} icon={icons.chevronDown} disabled={!props.count} onPress={() => props.onStep(1)} />

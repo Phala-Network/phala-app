@@ -50,7 +50,7 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
         {(state) => (
           <Step icon={icons.shieldX} title={t("reply.failed.title")} text={t(`vault.failed.${state().check ?? "other"}`)}>
             {retry(t("composer.checkAgain"))}
-            <Disclosure label={t("vault.details")}><Value mono text={state().detail} /></Disclosure>
+            <Disclosure centered label={t("vault.details")}><Value mono text={state().detail} /></Disclosure>
           </Step>
         )}
       </If>

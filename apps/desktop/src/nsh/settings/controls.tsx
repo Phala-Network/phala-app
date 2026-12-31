@@ -1,6 +1,6 @@
 import { signal, Text, View } from "nsh";
 import type { ImageAsset, JSX } from "nsh";
-import { BrandMark, Icon, icons, type IconSource, Switch, PressTarget, toneColor } from "../ui";
+import { BrandMark, SECTION_TITLE, Icon, icons, type IconSource, Switch, PressTarget, toneColor } from "../ui";
 import { errorText, t } from "../i18n";
 
 export { ask as confirm } from "../confirm";
@@ -38,14 +38,14 @@ export function operation() {
 }
 
 export function SectionTitle(props: { title: string; detail?: string }): JSX.Element {
-  return <View class="mb-2 mt-5 min-h-5 flex-row items-center gap-2 first:mt-0">
-    <Text class="text-sm font-medium text-foreground" role="header">{props.title}</Text>
+  return <View class="mb-2 mt-7 min-h-6 flex-row items-center gap-2 first:mt-0">
+    <Text class={SECTION_TITLE} role="header">{props.title}</Text>
     <If when={Boolean(props.detail)}><Text class="ml-auto text-xs text-muted-foreground">{props.detail ?? ""}</Text></If>
   </View>;
 }
 
 export function List(props: { children?: JSX.Element }): JSX.Element {
-  return <View class="w-full border-y border-card-border">{props.children}</View>;
+  return <View class="w-full border-t border-card-border">{props.children}</View>;
 }
 
 /** A row of a `List`: title and description, controls at the end (`SettingsItem`). */
@@ -56,7 +56,23 @@ export function Row(props: { title: string; leading?: JSX.Element; description?:
       <Text class="text-sm font-medium text-card-foreground">{props.title}</Text>
       <If when={Boolean(props.description)}><Text class="select-text text-sm text-muted-foreground">{props.description ?? ""}</Text></If>
     </View>
-    <View class="max-w-full flex-row flex-wrap items-center justify-end gap-2">{props.children}</View>
+    <View class="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-2">{props.children}</View>
+  </View>;
+}
+
+/** A row for a value to copy, with the whole width for what it is about: the value in a box as high as the buttons beside it. */
+export function ValueRow(props: { title: string; description?: string; value?: string; children?: JSX.Element }): JSX.Element {
+  return <View class="gap-2 border-b border-border py-3 last:border-b-0">
+    <View class="gap-1">
+      <Text class="text-sm font-medium text-card-foreground">{props.title}</Text>
+      <If when={props.description}><Text class="select-text text-sm text-muted-foreground">{props.description ?? ""}</Text></If>
+    </View>
+    <View class="flex-row flex-wrap items-center gap-2">
+      <If when={props.value}>{(value) => <View class="min-h-(--height-button) pointer-coarse:min-h-(--touch) min-w-0 flex-1 basis-52 justify-center rounded-(--radius-control) bg-muted px-3 py-1">
+        <Text class="select-text font-mono text-sm text-foreground">{value()}</Text>
+      </View>}</If>
+      <View class="ml-auto flex-row gap-2">{props.children}</View>
+    </View>
   </View>;
 }
 

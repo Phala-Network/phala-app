@@ -1,6 +1,6 @@
 // The settings' part about the sets of chats at the service, and what the unlock page shares with it.
-import { effect, Text, View } from "nsh";
-import { Button, Section } from "../ui";
+import { effect, View } from "nsh";
+import { Button, Muted, Section } from "../ui";
 import { choose, confirmed } from "../ui/alert";
 import { t } from "./i18n";
 import { SettingRow } from "./SettingRow";
@@ -47,7 +47,7 @@ export function VaultSettings(props: { vault: VaultStore; onSaveCode: () => void
     <CodeSettings vault={props.vault} onShow={props.onSaveCode} />
     <View class="gap-2">
       <ChatSets vault={props.vault} sets={sets()} onDeleted={props.onDeleted} />
-      <Text class="px-0.5 text-xs leading-4 text-muted-foreground">{t(sets().length ? "vault.others" : "vault.offline")}</Text>
+      <Muted text={t(sets().length ? "vault.others" : "vault.offline")} />
       <VaultError vault={props.vault} />
     </View>
   </>;

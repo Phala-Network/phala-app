@@ -48,6 +48,8 @@ try {
   Press 'Account: Alex Chen'
   Press 'Settings'
   Picture 'settings'
+  Press 'Chat'
+  Picture 'settings-chat'
 } catch {
   # What ran and which windows were open, for whoever looks into it.
   Get-Process | Where-Object StartTime -ge $app.StartTime | Format-Table Id, ProcessName, Responding, MainWindowTitle | Out-Host

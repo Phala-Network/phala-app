@@ -2,6 +2,7 @@
 // holders signed it, all its parts belong together and are in date, and it is not
 // older than the last one accepted here. services/chat/SPEC.md §6.
 import { type FileBackend, TUFClient } from "@freedomofpress/tuf-browser";
+import { hashOf } from "./hash.js";
 import { validateAcceptedReleases } from "./src/release.js";
 
 interface Values {
@@ -26,9 +27,6 @@ const ACCEPTED = "accepted version";
 /** The library's words for an answer other than 2xx. 404 and 403 say that there is no list, any other that the host is out of order. */
 const OUT_OF_ORDER = /^Failed to fetch\b.*: (?!40[34]\b)\d{3}\b/;
 const entryAt = (hash: string) => `entry/${hash}`;
-
-const hashOf = async (bytes: BufferSource) =>
-  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 /** `values` are kept for the list alone. Throws when there is none that holds: a `TypeError`, as `fetch` does, or a `TimeoutError` when it could not be reached. */
 export function readReleaseList(list: ReleaseList, values: Values) {

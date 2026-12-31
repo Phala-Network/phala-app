@@ -4,13 +4,15 @@
 // The verifier's `acceptedReleases` is not on npm yet, so it is built from a fixed
 // commit with `verifier.patch`, which is proposed there. `verifier-transcript.patch`
 // adds what was checked to a result and to a refusal, for the protection view.
-// `verifier-padding.patch` hides how long a request is.
+// `verifier-padding.patch` hides how long a request is. `verifier-thread.patch` takes the
+// check of a report from outside, as it runs in a worker: report.js, and verifier.js for the page.
 // The TUF client that reads the signed list of releases comes from npm.
 // Without a lockfile there, the date fixes what npm installs.
 //
 // --test-root <file>: trusts the stand-in hardware described there ({"root", "pccs"})
 // in place of the vendor's. For tests only; the output says so in its first line.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,7 +20,7 @@ import { parseArgs } from "node:util";
 
 const REPOSITORY = "https://github.com/Dstack-TEE/private-ai-gateway";
 const COMMIT = "6a2e0fee6456c8134b7fb2bd7abe64722d97e4e7";
-const PATCHES = ["verifier.patch", "verifier-transcript.patch", "verifier-padding.patch"].map((name) => path.join(import.meta.dirname, name));
+const PATCHES = ["verifier.patch", "verifier-transcript.patch", "verifier-padding.patch", "verifier-thread.patch"].map((name) => path.join(import.meta.dirname, name));
 const TUF = "@freedomofpress/tuf-browser@0.3.0";
 const INSTALLED_BEFORE = "2026-12-29";
 
@@ -71,14 +73,20 @@ const trusting = ({ root: certificate, pccs }) => ({
 });
 
 const verifier = await source();
-for (const file of ["verifier.ts", "release-list.ts"]) await cp(path.join(here, file), path.join(verifier, file));
+const OWN = ["verifier.ts", "report-thread.ts", "release-list.ts", "hash.ts"];
+for (const file of OWN) await cp(path.join(here, file), path.join(verifier, file));
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
+const hardware = testRoot && JSON.parse(await readFile(testRoot, "utf8"));
+// What both are made of, so that neither takes a word from one of another build.
+const made = createHash("sha256");
+for (const file of ["built-from", ...OWN]) made.update(await readFile(path.join(verifier, file)));
+const BUILD = JSON.stringify(made.update(JSON.stringify(hardware) ?? "").digest("hex"));
 await build({
-  absWorkingDir: verifier, entryPoints: ["verifier.ts"], outfile: path.join(output, "verifier.js"),
+  absWorkingDir: verifier, entryPoints: { verifier: "verifier.ts", report: "report-thread.ts" }, outdir: output, define: { BUILD },
   bundle: true, format: "esm", minify: true, platform: "browser", target: "es2022", inject: ["./browser-shim.js"],
-  ...(testRoot && {
-    plugins: [trusting(JSON.parse(await readFile(testRoot, "utf8")))],
+  ...(hardware && {
+    plugins: [trusting(hardware)],
     banner: { js: "// FOR TESTS ONLY: trusts stand-in hardware." },
   }),
 });

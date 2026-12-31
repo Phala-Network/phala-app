@@ -644,6 +644,7 @@
   "protect.why.release": "服务运行的软件不在已发布版本的清单中。",
   "protect.why.key": "加密密钥不属于已检查的硬件。",
   "protect.why.unknown": "本设备无法验证服务。",
+  "protect.why.unknownPage": "本设备无法验证服务。如果再次检查仍然失败，请重新加载页面。",
   "protect.checks": "检查了什么",
   "protect.hardware": "真正的安全硬件",
   "protect.hardwareText": "服务运行在真实处理器的受保护环境中，其设计连运营者也无法进入。",

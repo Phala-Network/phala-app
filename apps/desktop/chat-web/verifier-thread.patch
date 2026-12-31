@@ -1,0 +1,30 @@
+diff --git a/src/ohttp/client.ts b/src/ohttp/client.ts
+--- a/src/ohttp/client.ts
++++ b/src/ohttp/client.ts
+@@ -5,7 +5,7 @@
+ 
+ import { DEFAULT_ARTIFACT_TIMEOUT_MS, readAciJson } from '../attestation-http.js';
+ import { toHex } from '../crypto.js';
+-import { reportTranscript, type ReportTranscript } from '../transcript.js';
++import type { ReportTranscript, reportTranscript } from '../transcript.js';
+ import { validateAcceptedReleases, type GatewayMeasurements } from '../release.js';
+ import type { AttestationReport, WorkloadKeyset } from '../types.js';
+ import { OHTTP_KEY_ALGO } from './algo.js';
+@@ -70,6 +70,8 @@
+   relay?: OhttpRelayOptions;
+   /** The underlying `fetch`. Defaults to `globalThis.fetch`. */
+   fetch?: FetchLike;
++  /** Checks a report. The caller says where that runs, such as in a worker. */
++  reportTranscript: typeof reportTranscript;
+ }
+ 
+ /** The confirmed gateway key, for display or audit. */
+@@ -145,7 +147,7 @@
+     );
+     if (response === 'ohttp-key') throw new OhttpError('ohttp-key', 'the gateway refused the key it lists');
+     if (response.status !== 200) throw new OhttpError('attestation', `the attestation request failed: HTTP ${response.status}`);
+-    const transcript = await reportTranscript((await readAciJson(response)) as AttestationReport, nonce, {
++    const transcript = await options.reportTranscript((await readAciJson(response)) as AttestationReport, nonce, {
+       ...(options.acceptedReleases === undefined ? {} : { acceptedReleases: options.acceptedReleases }),
+       ...(options.acceptedComposeHashes === undefined
+         ? {}

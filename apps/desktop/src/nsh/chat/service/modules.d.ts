@@ -9,7 +9,11 @@ declare module "*/web/verifier.js" {
     report?: Readonly<Record<string, unknown>>;
     nonce?: string | null;
   }
-  export function createOhttpFetch(options: { gateway: string; acceptedReleases: readonly object[]; fetch?: typeof fetch }): {
+  /** The check of a report, which the page has done in the worker. */
+  export type ReportTranscript = (report: object, nonce: string | null, options: { now?: number; acceptedReleases?: readonly object[] }) => Promise<Transcript>;
+  /** Of which build it is. The worker has the same. */
+  export const build: string;
+  export function createOhttpFetch(options: { gateway: string; acceptedReleases: readonly object[]; fetch?: typeof fetch; reportTranscript: ReportTranscript }): {
     fetch: (url: string, init: RequestInit) => Promise<Response>;
     confirm: () => Promise<{ keyConfig: string; transcript: Transcript }>;
   };
@@ -18,7 +22,6 @@ declare module "*/web/verifier.js" {
     readonly status?: number;
     readonly transcript?: Transcript;
   }
-  export function reportTranscript(report: object, nonce: string, options: { now?: number; acceptedReleases: readonly object[] }): Promise<Transcript>;
   export function readReleaseList(list: { url: string; root: object }, values: {
     getItem(key: string): Promise<string | null>;
     setItem(key: string, value: string): Promise<void>;

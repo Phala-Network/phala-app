@@ -1325,6 +1325,36 @@ for (const [check, who, atStart, reason, results] of [
   });
 }
 
+for (const [what, answer] of [
+  ["cannot be loaded", (route) => route.fulfill({ status: 404 })],
+  ["is of another build", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(/(build:")[0-9a-f]{64}"/, `$1${"0".repeat(64)}"`) });
+  }],
+]) {
+  test(`a page whose check of the hardware ${what} sends nothing, and says to reload`, async ({ page, context }) => {
+    await setUp(page, newUser());
+    await send(page, "Before");
+    await expect(reply(page, "Encrypted")).toBeVisible();
+    const device = await record(context);
+    let asked = 0;
+    const works = await standIn(page, "**/report.*.js", (route) => { asked++; return answer(route); });
+    await page.reload();
+    await expect(lock(page, "Not verified")).toBeVisible();
+    expect(asked).toBeGreaterThan(0);
+    await composer(page).fill("For a checked one alone");
+    await composer(page).press("Enter");
+    await page.waitForTimeout(1000);
+    for (const request of requestsOf(device.notes)) expect(request).toContain("/v1/aci/attestation?nonce=");
+    await lock(page, "Not verified").click();
+    await expect(page.getByRole("dialog").getByText("If checking again does not help, reload the page.")).toBeVisible();
+    errors.length = 0;
+    works();
+    await page.reload();
+    await expect(encrypted(page)).toBeVisible();
+  });
+}
+
 test("the list under the lock shows no check as passed that failed or was not made", async ({ page }) => {
   await setUp(page, newUser());
   const device = "Checked by this device", none = "Not checked";

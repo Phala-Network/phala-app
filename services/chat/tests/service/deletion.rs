@@ -259,7 +259,7 @@ async fn erasing_stops_a_summary_in_progress_on_another_instance(pool: PgPool) {
         assert_eq!(events.len(), 1, "{events:?}");
         assert_eq!(events[0]["event"]["type"], "end");
     }
-    let rest = tokio::time::timeout(Duration::from_secs(5), follower.events());
+    let rest = tokio::time::timeout(PATIENCE, follower.events());
     let last = rest.await.expect("the follower ends").pop().unwrap();
     assert_eq!(last["event"]["type"], "end");
     until("the model stops", || {
@@ -343,7 +343,7 @@ async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
         assert_eq!(events.len(), 1, "{model}: {events:?}");
         assert_eq!(events[0]["event"]["type"], "end");
         // Who was reading is told that it is over.
-        let rest = tokio::time::timeout(Duration::from_secs(5), follower.events());
+        let rest = tokio::time::timeout(PATIENCE, follower.events());
         let last = rest.await.expect("the follower ends").pop().unwrap();
         assert_eq!(last["event"]["type"], "end");
     }
@@ -356,7 +356,7 @@ async fn deleting_a_vault_tells_every_instance(pool: PgPool) {
     listener.listen("chat_vault_changed").await.unwrap();
     let deleted = device.send("DELETE", "/v1/vault", b"").await;
     assert_eq!(deleted.status, 204);
-    let told = tokio::time::timeout(Duration::from_secs(5), listener.recv()).await;
+    let told = tokio::time::timeout(PATIENCE, listener.recv()).await;
     let told = told.expect("the instances are told").unwrap();
     assert_eq!(told.payload(), device.vault.to_string());
 }

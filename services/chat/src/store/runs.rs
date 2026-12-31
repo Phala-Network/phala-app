@@ -304,7 +304,6 @@ impl Writer {
 mod tests {
     use super::*;
     use crate::store::a_vault;
-    use std::time::Duration;
 
     #[sqlx::test]
     async fn a_lease_that_runs_out_during_a_save_ends_it(pool: PgPool) {
@@ -317,12 +316,16 @@ mod tests {
             reply: None,
             instance: "here",
             state: RunState::Running,
-            lease_seconds: 1.0,
+            lease_seconds: 60.0,
         };
         writer.insert_run(run).await.unwrap();
         let set = writer.set_run_state(id, RunState::Running, None).await;
         assert_eq!(set.unwrap(), Ok(()));
-        tokio::time::sleep(Duration::from_millis(1100)).await;
+        // Later than the transaction began.
+        sqlx::query("update runs set lease_until = clock_timestamp()")
+            .execute(&mut *writer.tx)
+            .await
+            .unwrap();
         for state in [RunState::Running, RunState::Done] {
             let set = writer.set_run_state(id, state, None).await;
             assert_eq!(set.unwrap(), Err(RunState::Interrupted), "{state:?}");

@@ -30,7 +30,7 @@ impl Writer {
         }
         let known = own.is_some();
         let address: Option<String> = sqlx::query_scalar(
-            "update computers set vault_id = $1, run_id = $2, used_at = now() where address = coalesce($3, (
+            "update computers set vault_id = $1, run_id = $2 where address = coalesce($3, (
                select address from computers where vault_id is null limit 1 for update skip locked))
              returning address",
         )

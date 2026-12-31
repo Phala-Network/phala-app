@@ -1,4 +1,4 @@
-import { expect, open, test } from "nsh/test";
+import { open, test } from "nsh/test";
 
 test("trying again asks again, as the offer stays and there may be new chats by then", async () => {
   for (const [button, answer] of [["All chats", "Move to the bin"], ["All chats", "Delete for good now"], ["The bin", "Empty the bin"]]) {

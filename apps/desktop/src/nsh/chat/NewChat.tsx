@@ -16,18 +16,21 @@ export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; 
   const project = () => props.store.project();
   const about = () => { const current = project(); return current && projectAbout(current); };
   const plain = () => !temporary() && !project();
+  const free = () => windowSize().height - insets().top - BAR - HEIGHT;
+  /** A phone on its side with the keyboard up: there is room for the message box alone. */
+  const low = () => keyboardFrame().height > 0 && free() < keyboardFrame().height;
   // A little above the middle, as the eye wants it. On a phone it is high enough that the
   // keyboard finds it in its place; where the screen is too short for that, it makes way.
   const top = () => {
+    if (low()) return 8;
     const { width, height } = windowSize();
     if (!plain()) return keyboardFrame().height ? 8 : Math.round(height * 0.22);
-    const free = height - insets().top - BAR - HEIGHT;
-    return Math.round(Math.max(8, Math.min(free * (width < 720 ? 0.36 : 0.42), free - keyboardFrame().height)));
+    return Math.round(Math.max(8, Math.min(free() * (width < 720 ? 0.36 : 0.42), free() - keyboardFrame().height)));
   };
   return (
     <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled" contentClass="pb-6" style={{ paddingTop: 0 }}>
       <View style={{ paddingTop: top() }}>
-        <If when={plain()} else={
+        <If when={!low()}><If when={plain()} else={
           <View class="items-center gap-2 px-4 pb-5">
             <Text role="header" class="text-center text-2xl font-semibold text-foreground">{temporary() ? t("page.temporary") : project()?.name}</Text>
             <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{temporary() ? t("page.temporaryAbout") : about()}</Text>
@@ -38,7 +41,7 @@ export function NewChat(props: { store: ChatStore; composer: () => JSX.Element; 
             <StartMark size={32} />
             <Rise step={0} class="min-w-0 shrink"><Text role="header" class="text-3xl leading-9 font-medium tracking-tight text-foreground">{t("page.welcome")}</Text></Rise>
           </View>
-        </If>
+        </If></If>
         {props.composer()}
       </View>
     </Scroll>

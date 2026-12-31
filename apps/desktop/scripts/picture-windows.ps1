@@ -45,7 +45,7 @@ try {
     Start-Sleep 5
     Picture "chat-$(if ($light) { 'light' } else { 'dark' })"
   }
-  Press 'Account: Alex Chen'
+  Press 'Account: Alex Chen, Pro, Personal'
   Press 'Settings'
   Picture 'settings'
   Press 'Chat'

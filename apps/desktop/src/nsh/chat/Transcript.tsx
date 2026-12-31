@@ -1,9 +1,9 @@
-import { type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
+import { announce, type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
 import { Button, IconButton, icons, isPhone } from "../ui";
 import { compactionBelow } from "./engine/compaction";
 import { textOf, versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import { Remembered } from "./MemorySheet";
 import { createUnfolded, DeletedMessage, type Edits, makingRoom, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
 import { type Found, findMatches, lineIn } from "./find";
@@ -130,6 +130,15 @@ export function Transcript(props: {
   requestAnimationFrame(() => {
     const index = props.messages.findIndex(({ id }) => id === place?.messageId);
     if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
+  });
+  // An edit that never arrived may be far from the end. It is known only once the device's notes are read.
+  let brought = Boolean(place);
+  effect(() => {
+    const index = brought ? -1 : props.messages.findIndex(({ id }) => props.edits.returned(id));
+    if (index < 0) return;
+    brought = true;
+    untracked(() => announce(countText("queue.closed", 1)));
+    requestAnimationFrame(() => list?.scrollToIndex({ index, viewOffset: PADDING, animated: false }));
   });
   /**
    * NSH follows the end in one step for each new line. This goes there evenly, as

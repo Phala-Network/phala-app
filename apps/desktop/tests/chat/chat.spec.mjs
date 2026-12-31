@@ -724,9 +724,12 @@ test("an edit in the middle of a chat that never arrived comes back in its place
   await attachNotes(page);
   await send(page, "Bread");
   await answered(page, "Bread");
-  await send(page, "Butter");
+  // So long that the edit is far out of view at the end.
+  await send(page, "Butter\n".repeat(80));
   await said(page, "Butter");
   const connect = await cutOff(page);
+  await page.getByText("You said: Butter").hover();
+  await page.mouse.wheel(0, -50_000);
   await editMessage(page, "Bread", "Rolls");
   await expect(page.getByRole("heading", { name: "You: Rolls", exact: true })).toBeVisible();
   const edited = page.getByRole("textbox", { name: "Edit message" });
@@ -734,9 +737,10 @@ test("an edit in the middle of a chat that never arrived comes back in its place
   for (let times = 0; times < 2; times++) {
     await page.reload();
     await expect(edited).toHaveValue("Rolls");
+    await expect(edited).toBeInViewport();
     await expect(composer(page)).toHaveValue("");
     await expect(page.getByRole("button", { name: "Open notes.txt" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "You: Butter" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^You: Butter/ })).toBeVisible();
   }
   connect();
   await page.reload();
@@ -745,7 +749,7 @@ test("an edit in the middle of a chat that never arrived comes back in its place
   await expect(page.getByRole("heading", { name: "You: Rolls" })).toHaveCount(0);
   await edited.press("Enter");
   await answered(page, "Rolls");
-  await expect(page.getByRole("heading", { name: "You: Butter" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /^You: Butter/ })).toHaveCount(0);
   await page.reload();
   await answered(page, "Rolls");
   await expect(page.getByRole("button", { name: "Open notes.txt" })).toBeVisible();

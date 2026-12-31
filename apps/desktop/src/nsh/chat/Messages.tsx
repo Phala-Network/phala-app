@@ -153,6 +153,7 @@ export function createEdits(onEnd: (id: string) => void) {
       ...Object.fromEntries(Object.entries(returned).map(([id, { text }]) => [id, { before: "", text, returned: true }])),
       ...Object.fromEntries(Object.entries(all).filter(([id, edit]) => !edit.returned || returned[id])),
     })),
+    returned: (id: string) => Boolean(edits()[id]?.returned),
     back: (id: string) => edits()[id]?.back,
     /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
     entered,

@@ -4378,6 +4378,7 @@ dependencies = [
  "governor",
  "hex",
  "hmac 0.13.0",
+ "httpdate",
  "indexmap",
  "libc",
  "mime",

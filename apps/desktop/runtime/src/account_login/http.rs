@@ -9,35 +9,61 @@ pub(super) fn client() -> Result<Client, Error> {
         .map_err(|_| "Cannot initialize account sign-in".into())
 }
 
-pub(super) async fn request_json(
+pub(super) enum RequestError {
+    /// A timeout or broken connection: the server may have acted on the request.
+    Unanswered(&'static str),
+    Rejected(Error),
+}
+
+impl From<RequestError> for Error {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Unanswered(message) => message.into(),
+            RequestError::Rejected(error) => error,
+        }
+    }
+}
+
+pub(super) async fn receive(
     request: reqwest::RequestBuilder,
-) -> Result<(StatusCode, Value), Error> {
-    let result = request
+) -> Result<(StatusCode, HeaderMap, Vec<u8>), RequestError> {
+    let response = request
         .send()
         .await
-        .map_err(|_| "Account service could not be reached")?;
-    let status = result.status();
-    let bytes = body(result).await?;
-    let data = serde_json::from_slice(&bytes).map_err(|_| {
+        .map_err(|_| RequestError::Unanswered("Account service could not be reached"))?;
+    let (status, headers) = (response.status(), response.headers().clone());
+    Ok((status, headers, body(response).await?))
+}
+
+pub(super) fn decode(status: StatusCode, bytes: &[u8]) -> Result<Value, Error> {
+    serde_json::from_slice(bytes).map_err(|_| {
         if status.is_success() {
             "Invalid account response".into()
         } else {
             rejected(status)
         }
-    })?;
-    Ok((status, data))
+    })
+}
+
+pub(super) async fn request_json(
+    request: reqwest::RequestBuilder,
+) -> Result<(StatusCode, Value), Error> {
+    let (status, _, bytes) = receive(request).await?;
+    Ok((status, decode(status, &bytes)?))
 }
 
 /// Bound untrusted account responses and never include bodies, tokens or URLs in errors.
-async fn body(mut response: reqwest::Response) -> Result<Vec<u8>, Error> {
+async fn body(mut response: reqwest::Response) -> Result<Vec<u8>, RequestError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "Account response interrupted")?
+        .map_err(|_| RequestError::Unanswered("Account response interrupted"))?
     {
         if bytes.len() + chunk.len() > 65536 {
-            return Err("Account response is too large".into());
+            return Err(RequestError::Rejected(
+                "Account response is too large".into(),
+            ));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -61,8 +87,12 @@ pub(super) async fn oauth_http(
     if let Some(headers) = http.headers_mut() {
         *headers = response.headers().clone();
     }
-    http.body(body(response).await.map_err(std::io::Error::other)?)
-        .map_err(|_| std::io::Error::other("Invalid account response"))
+    http.body(
+        body(response)
+            .await
+            .map_err(|error| std::io::Error::other(Error::from(error)))?,
+    )
+    .map_err(|_| std::io::Error::other("Invalid account response"))
 }
 
 pub(super) fn protocol_error(data: &Value) -> Option<&str> {

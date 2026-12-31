@@ -594,8 +594,20 @@ fn workspace_and_balance_responses_are_validated() {
     );
 }
 
+fn valid() -> SystemTime {
+    SystemTime::now() + Duration::from_secs(900)
+}
+
+fn broken_answer() -> axum::response::Response {
+    axum::response::Response::new(axum::body::Body::from_stream(futures_util::stream::once(
+        async { Err::<String, _>(std::io::Error::other("broken")) },
+    )))
+}
+
 /// A Phala device authorization mock whose token endpoint answers `errors`
-/// in order (`detail.error`, as Phala nests them), then issues a key.
+/// in order (`detail.error`, as Phala nests them), then issues a key. At
+/// `"broken"` the connection ends during the answer; a status is a server error
+/// without JSON that asks for a pause of 45 seconds.
 async fn phala_mock(
     errors: &'static [&'static str],
 ) -> (
@@ -603,7 +615,7 @@ async fn phala_mock(
     Arc<std::sync::atomic::AtomicUsize>,
     AbortOnDropHandle<std::io::Result<()>>,
 ) {
-    use axum::{routing::post, Json};
+    use axum::{response::IntoResponse, routing::post, Json};
     use std::sync::atomic::{AtomicUsize, Ordering};
     let calls = Arc::new(AtomicUsize::new(0));
     let token_calls = calls.clone();
@@ -616,24 +628,33 @@ async fn phala_mock(
                 "urn:ietf:params:oauth:grant-type:device_code"
             );
             match errors.get(calls.fetch_add(1, Ordering::SeqCst)) {
+                Some(&"broken") => broken_answer(),
+                Some(status) if status.parse::<StatusCode>().is_ok() => (
+                    status.parse::<StatusCode>().unwrap(),
+                    [("retry-after", "45")],
+                    "<html>",
+                )
+                    .into_response(),
                 Some(error) => (
                     StatusCode::BAD_REQUEST,
                     Json(json!({"detail":{"error":error}})),
-                ),
-                None => (
-                    StatusCode::OK,
-                    Json(json!({"access_token":"sk-test-credential"})),
-                ),
+                )
+                    .into_response(),
+                None => Json(json!({"access_token":"sk-test-credential"})).into_response(),
             }
         }
     });
+    let lookups = Arc::new(AtomicUsize::new(0));
     let app = Router::new()
         .route("/api/v1/auth/device/token", tokens)
         .route(
             "/api/v1/private_ai/self",
-            get(|headers: HeaderMap| async move {
+            get(move |headers: HeaderMap| async move {
                 assert_eq!(headers["authorization"], "Bearer sk-test-credential");
-                Json(json!({"user":{"username":"alice"},"workspace":{"name":"Research","slug":"research-team"}}))
+                if errors.contains(&"broken") && lookups.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return broken_answer();
+                }
+                Json(json!({"user":{"username":"alice"},"workspace":{"name":"Research","slug":"research-team"}})).into_response()
             }),
         );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -647,7 +668,7 @@ async fn phala_mock(
 #[tokio::test]
 async fn phala_polling_uses_the_device_authorization_contract() {
     let (base, calls, _server) = phala_mock(&["authorization_pending"]).await;
-    let credential = phala_at(client().unwrap(), "test-device".into(), 0, &base)
+    let credential = phala_at(client().unwrap(), "test-device".into(), 0, valid(), &base)
         .await
         .unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -662,7 +683,7 @@ async fn phala_polling_uses_the_device_authorization_contract() {
 async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     let (base, calls, _server) = phala_mock(&["slow_down", "access_denied"]).await;
     let started = Instant::now();
-    let error = phala_at(Client::new(), "test-device".into(), 0, &base)
+    let error = phala_at(Client::new(), "test-device".into(), 0, valid(), &base)
         .await
         .err()
         .unwrap();
@@ -673,6 +694,123 @@ async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     // RFC 8628 §3.5.
     assert!(started.elapsed() >= Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn phala_sign_in_survives_broken_connections() {
+    let (base, calls, _server) = phala_mock(&["broken", "authorization_pending", "broken"]).await;
+    phala_at(client().unwrap(), "test-device".into(), 0, valid(), &base)
+        .await
+        .unwrap();
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn phala_pauses_grow_while_connections_break() {
+    let (base, _, _server) =
+        phala_mock(&["broken", "broken", "broken", "broken", "access_denied"]).await;
+    let started = Instant::now();
+    let error = phala_at(Client::new(), "test-device".into(), 5, valid(), &base)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        crate::Error::account("Account: Authorization was declined.")
+    );
+    assert_eq!(started.elapsed().as_secs(), 5 + 10 + 20 + 30 + 30);
+}
+
+#[tokio::test(start_paused = true)]
+async fn phala_asks_again_only_after_temporary_server_errors() {
+    let (base, _, _server) = phala_mock(&["503", "temporarily_unavailable", "500"]).await;
+    let started = Instant::now();
+    let error = phala_at(Client::new(), "test-device".into(), 5, valid(), &base)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("HTTP 500"), "{error}");
+    // `Retry-After`, then the doubled interval's next step.
+    assert_eq!(started.elapsed().as_secs(), 5 + 45 + 20);
+}
+
+#[tokio::test]
+async fn phala_names_a_key_whose_answer_was_lost() {
+    let lost = "Account: Sign-in was approved, but the answer was lost.";
+    for (answers, expires, message) in [
+        (&["broken", "expired_token"][..], valid(), lost),
+        // Pending while the poll whose answer was lost still made the key.
+        (
+            &["broken", "authorization_pending", "expired_token"],
+            valid(),
+            lost,
+        ),
+        // The code can have expired while the computer slept.
+        (
+            &["broken", "expired_token"],
+            SystemTime::now(),
+            "Account: Authorization expired",
+        ),
+    ] {
+        let (base, _, _server) = phala_mock(answers).await;
+        let error = phala_at(client().unwrap(), "test-device".into(), 0, expires, &base)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().starts_with(message), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn phala_stops_asking_at_expiry_and_on_cancel() {
+    let (base, calls, _server) = phala_mock(&["broken"; 100]).await;
+    let error = phala(
+        client().unwrap(),
+        "test-device".into(),
+        1,
+        SystemTime::now() + Duration::from_secs(2),
+        &base,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(
+        error,
+        crate::Error::account("Account: Authorization expired; sign in again.")
+    );
+    let asked = calls.load(std::sync::atomic::Ordering::SeqCst);
+
+    let worker = tokio::spawn(async move {
+        phala(client()?, "test-device".into(), 1, valid(), &base)
+            .await
+            .map(Authorization::Inference)
+    });
+    let task = worker.abort_handle();
+    let pending = PendingLogin::new(
+        LoginPresentation {
+            id: "login-test".into(),
+            url: "https://cloud.phala.com/cli/verify".into(),
+            user_code: None,
+        },
+        ConfidentialProfileInput {
+            id: "profile-test".into(),
+            name: "Phala".into(),
+            provider: ServiceProvider::Phala,
+            remote_url: "https://rapid.inference.phala.com".into(),
+        },
+        worker,
+    );
+    timeout(Duration::from_secs(10), async {
+        while calls.load(std::sync::atomic::Ordering::SeqCst) == asked {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(pending);
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }
 
 #[test]

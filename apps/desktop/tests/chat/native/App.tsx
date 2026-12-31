@@ -20,7 +20,7 @@ const refuse = async () => { throw new Error("Not in this test."); };
 
 await start((appearance) => (
   <Chat appearance={appearance} setup={{
-    address: service.address, platform: nativePlatform(host, nativeReleases(host, service.releases)), device: nativeVaultDevice(files, host), host: {},
+    addresses: service.addresses, platform: nativePlatform(host, nativeReleases(host, service.releases)), device: nativeVaultDevice(files, host), host: {},
     accounts: { restore: async () => account, signIn: refuse, signOut: refuse, openBilling: refuse, openKeys: refuse },
   }} />
 ));

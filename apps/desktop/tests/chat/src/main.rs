@@ -97,7 +97,7 @@ async fn main() {
     let at = |path: &str| format!("http://{issuers}{path}");
     let written = json!({
         "service": {
-            "address": instances[0],
+            "addresses": instances,
             "releases": { "service": [service_release], "gateway": [gateway_release] },
             "signIn": {
                 "phala": { "client": "test", "scope": "chat", "authorize": at("/phala/authorize"), "token": at("/phala/token"), "account": at("/phala/self"), "revoke": at("/phala/revoke"), "resource": at("/phala") },

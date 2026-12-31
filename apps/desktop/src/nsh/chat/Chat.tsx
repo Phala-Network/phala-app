@@ -27,7 +27,7 @@ async function forgetNotes() {
 
 /** What one platform brings, and where the service is. */
 interface ChatSetup {
-  address: string;
+  addresses: readonly string[];
   accounts: AccountService;
   platform: ServicePlatform;
   device: VaultDevice;
@@ -58,7 +58,7 @@ function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vau
 function Unlocked(props: Shown & { accounts: AccountStore; account: Account; model: string }) {
   const { setup, account, accounts } = props;
   const vault = createVaultStore({
-    account: account.id, name: account.email ?? account.name, address: setup.address, platform: setup.platform, device: setup.device, passkeys: setup.passkeys, askLoss,
+    account: account.id, name: account.email ?? account.name, addresses: setup.addresses, platform: setup.platform, device: setup.device, passkeys: setup.passkeys, askLoss,
   });
   const session = () => {
     const state = vault.state();

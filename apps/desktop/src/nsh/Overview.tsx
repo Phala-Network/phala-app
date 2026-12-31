@@ -56,7 +56,7 @@ export function Overview(): JSX.Element {
                 <StateLabel tone={available() ? "success" : "neutral"} text={available() ? t("overview.available") : t("common.unavailable")} />
               </View>
             }
-            action={<View class="-mr-2 pointer-coarse:-mr-3.5"><IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} /></View>}
+            action={<View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))]"><IconButton ghost size="sm" label={t("settings.localApi")} icon={icons.settings} onPress={() => setPanel("local-api")} /></View>}
           />
           <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
         </View>

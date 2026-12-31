@@ -140,7 +140,8 @@ async fn receipt(State(gateway): State<Gateway>, Path(id): Path<String>) -> Resp
 /// The list of releases that it holds its models to: all of them but `loose`.
 async fn accepted_releases() -> Json<Value> {
     let models = [
-        "echo", "slow", "long", "forged", "unproven", "poor", "small", "curious", "speech",
+        "echo", "slow", "long", "forged", "unproven", "poor", "small", "curious", "writer",
+        "speech",
     ];
     Json(json!({
         "verified_at": now(),
@@ -166,6 +167,7 @@ async fn models() -> Json<Value> {
         model("loose", "Any machine"),
         sized("small", "Small", 1_000),
         curious,
+        model("writer", "Writer"),
     ] }))
 }
 
@@ -201,11 +203,16 @@ impl Gateway {
     }
 }
 
+/// What replies are made of: text in two scripts, a list, code, a table, a formula and emoji.
+const PROSE: &str = concat!(include_str!("prose.md"), "\n");
+
 /// `echo` repeats the last message at once, `slow` counts to 60 in twelve seconds
 /// and `long` to 60 in four minutes, with a pause of 80 seconds after 30.
 /// `forged` signs its receipt wrongly, `unproven` gives none and `poor` has no credit. For `small` a character
 /// is a token, and it tells how the first question it reads begins. `curious` searches
-/// for the question if it may, and then repeats what it found.
+/// for the question if it may, and then repeats what it found. `writer` is asked for
+/// "4000 characters, 300 a second", and gives `PROSE` over and over, first as its thoughts
+/// when they are asked for too.
 async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     let last = request["messages"]
@@ -290,7 +297,21 @@ async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: B
         };
         let delta = |delta: Value| json!({ "choices": [{ "delta": delta, "finish_reason": null }] }).to_string();
         yield event(delta(json!({ "reasoning_content": "Thinking." })));
-        if model == "slow" || model == "long" {
+        if model == "writer" {
+            let mut numbers = asked.split(' ').filter_map(|word| word.parse::<usize>().ok());
+            let (length, speed) = (numbers.next().unwrap_or(1_000), numbers.next().unwrap_or(300));
+            let text: Vec<char> = PROSE.chars().cycle().take(length).collect();
+            let kinds: &[&str] = if asked.contains("thoughts") { &["reasoning_content", "content"] } else { &["content"] };
+            // Four characters are about a token.
+            let mut clock = tokio::time::interval(Duration::from_micros(4_000_000 / speed as u64));
+            for kind in kinds {
+                for token in text.chunks(4) {
+                    clock.tick().await;
+                    let text: String = token.iter().collect();
+                    yield event(delta(json!({ (*kind): text })));
+                }
+            }
+        } else if model == "slow" || model == "long" {
             for number in 1..=60 {
                 let wait = match (model.as_str(), number) {
                     ("slow", _) => 400,

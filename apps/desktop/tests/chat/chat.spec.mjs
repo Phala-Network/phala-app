@@ -347,6 +347,105 @@ test("the button to the end of a chat comes far from it, and goes close to it", 
   }
 });
 
+test("a reply flows in, is followed evenly, and is there at once when it is opened again", async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });
+  watch(context);
+  const page = await context.newPage();
+  await setUp(page, newUser());
+  await useModel(page, "Writer");
+  await page.evaluate(() => {
+    window.seen = [];
+    const look = () => {
+      const list = document.querySelector('[data-testid="transcript"]');
+      const { text, top } = window.seen.at(-1) ?? {};
+      if (list && (list.textContent !== text || list.scrollTop !== top)) window.seen.push({ text: list.textContent, top: list.scrollTop, height: list.scrollHeight });
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  // Six seconds, in 60 pieces.
+  await send(page, "1800 characters, 300 a second");
+  await page.getByRole("button", { name: "Go to the latest message" }).click();
+  await expect(reply(page, "Encrypted")).toBeVisible({ timeout: 20_000 });
+  const seen = await page.evaluate(() => window.seen);
+  const steps = (values) => values.slice(1).map((value, index) => value - values[index]).filter((step) => step > 0);
+  expect(new Set(seen.map(({ text }) => text)).size).toBeGreaterThan(90);
+  // More steps than new lines, however few frames a busy machine draws.
+  expect(steps(seen.map(({ top }) => top)).length).toBeGreaterThan(steps(seen.map(({ height }) => height)).length);
+  // Half an emoji, or one without its skin tone.
+  expect(seen.filter(({ text }) => /[\ud800-\udbff](?![\udc00-\udfff])|👩(?!🏽‍✈️)/.test(text))).toEqual([]);
+
+  // Whoever scrolls back is let go.
+  const latest = page.getByRole("button", { name: "Go to the latest message" });
+  const transcript = page.getByTestId("transcript");
+  await send(page, "6000 characters, 300 a second");
+  const chapters = async () => (await transcript.textContent()).split("How the harbour works").length - 1;
+  const earlier = await chapters();
+  await expect.poll(chapters).toBeGreaterThan(earlier);
+  await latest.click();
+  await expect(latest).toHaveCount(0);
+  const top = () => transcript.evaluate((list) => list.scrollTop);
+  const before = await top();
+  await expect.poll(top).toBeGreaterThan(before + 60);
+  await transcript.hover();
+  await page.mouse.wheel(0, -300);
+  await expect(latest).toBeVisible();
+  // Some browsers take a moment for the way of a wheel.
+  let left;
+  await expect.poll(async () => { const last = left; left = await top(); return left === last; }).toBe(true);
+  const { length } = await transcript.textContent();
+  await expect.poll(async () => (await transcript.textContent()).length).toBeGreaterThan(length + 700);
+  expect(await top()).toBe(left);
+
+  // Opened again while it is written, it does not play from its start.
+  await page.reload();
+  const first = await page.waitForFunction(() => {
+    const text = document.querySelector('[data-testid="transcript"]')?.textContent ?? "";
+    return text.split("How the harbour works").length > 2 && text.length;
+  }, undefined, { polling: "raf" });
+  // The blocks further down are drawn a moment later.
+  expect(await first.jsonValue()).toBeGreaterThan(seen.at(-1).text.length + 1000);
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  await context.close();
+});
+
+test("long code at the end of a reply stays whole in front of the reader, and is folded when the chat is opened again", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, `Code\n\`\`\`\n${Array.from({ length: 60 }, (_, n) => `line ${n + 1}`).join("\n")}\n\`\`\`\nThat is all.`);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const all = page.getByRole("button", { name: "Show all 60 lines" });
+  // The text is still on its way to the screen when the reply ends.
+  await page.waitForTimeout(1000);
+  await expect(page.getByText("That is all.").last()).toBeVisible();
+  await expect(all).toHaveCount(0);
+  await page.reload();
+  await expect(all).toBeVisible();
+});
+
+for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {
+  test(`${key} leaves a reply that is followed${focused ? "" : ", after a click into the text"}`, async ({ browser }) => {
+    const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });
+    watch(context);
+    const page = await context.newPage();
+    await setUp(page, newUser());
+    await useModel(page, "Writer");
+    await send(page, "4000 characters, 300 a second");
+    const latest = page.getByRole("button", { name: "Go to the latest message" });
+    const transcript = page.getByTestId("transcript");
+    const toEnd = () => transcript.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop);
+    await latest.click();
+    // Far enough down that a page back is away from the end.
+    await expect.poll(() => transcript.evaluate((list) => list.scrollTop)).toBeGreaterThan(500);
+    if (focused) await transcript.focus();
+    else await page.mouse.click(700, 200);
+    await page.keyboard.press(key);
+    await expect(latest).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await toEnd()).toBeGreaterThan(200);
+    await context.close();
+  });
+}
+
 test("a new question goes to the other instance while one is drained for an update", async ({ page, request }) => {
   await setUp(page, newUser());
   const sealed = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().includes("ohttp"));

@@ -106,8 +106,8 @@ test("a chat that is asked for before the wrap for a new account key is here sta
   const wraps = await Promise.all(keys.map((key) => wrapChatKey(key, chat, raw)));
   const copy = memoryValues();
   /** The chats as one of the two keys opens them. */
-  const withKey = (n: number) => vaultChats({
-    key: keys[n]!, copy, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same },
+  const withKey = (n: number, kept = copy) => vaultChats({
+    key: keys[n]!, copy: kept, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same },
     service: {
       send: () => Promise.reject(new Error("Nothing is sent here.")),
       open: () => Promise.reject(new Error("Nothing is sent here.")),
@@ -122,4 +122,9 @@ test("a chat that is asked for before the wrap for a new account key is here sta
   // As the list of links does, which does not wait for the chats.
   expect(toBase64((await chats.keyOf(chat))!)).toBe(toBase64(raw));
   expect((await chats.heads())[0]?.data).toBe("head");
+  // And a chat that is read while the new wrap is being written.
+  let read = 0;
+  const late = withKey(1, { ...copy, getItem: async (at) => at === `chat/${chat}` && ++read === 1 ? JSON.stringify({ wrapped_key: wraps[0], key_version: 1 }) : copy.getItem(at) });
+  expect((await late.record(chat, chat))?.data).toBe("head");
+  expect(read).toBe(2);
 });

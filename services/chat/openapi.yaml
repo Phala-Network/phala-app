@@ -801,7 +801,7 @@ paths:
         - Anything else is `reasoningUnsupported`: a choice is never changed or
           ignored. Without `reasoning` the model's default applies. `compaction` with
           `reasoning` is `invalidRequest`.
-        - The choice is not stored. A run that continues a reply has to send it again,
+        - The service does not store the choice. A run that continues a reply has to send it again,
           or the model's default applies to the rest.
 
         When to ask for a compaction: after a reply whose last call's `usage` (input and output,

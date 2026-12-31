@@ -74,7 +74,7 @@ export const PICKER_LIST = {
   backdropClass: "bg-neutral-950/40",
   searchClass: `${CONTROL} ${CONTROL_TEXT} border-b border-border px-3 text-popover-foreground placeholder:text-muted-foreground`,
   listClass: "p-1",
-  itemClass: "group min-h-(--height-item) pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-1.5 hover:bg-accent focus:bg-accent active:bg-accent-active",
+  itemClass: "group min-h-(--height-item) pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-1.5 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active",
 } as const;
 
 /** One choice, with a check at its end as in a `Menu`. */

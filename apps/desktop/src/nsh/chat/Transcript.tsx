@@ -30,6 +30,9 @@ const PADDING = 12;
 /** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
 const TALL_SHOWN = 96;
 
+/** A chat with more messages than this fills any page. */
+const SHORT = 12;
+
 /** The message at the top of each conversation the reader left before its end, and how far into it. Kept while the app runs. */
 export type Places = Map<string, { messageId: string; offset: number }>;
 
@@ -64,6 +67,12 @@ export function Transcript(props: {
 }) {
   let list: ListRef | undefined;
   const { places, conversation: { id: conversationId } } = props;
+  /**
+   * NSH opens at the end with as many rows as it estimates would fill the page, and puts older ones behind them in
+   * the document. Most replies are far higher than 160, so a long chat needs few. One that fits on the page is
+   * drawn in one go: Firefox and Safari would go through it with Tab in the order of the document.
+   */
+  const estimate = props.messages.length > SHORT ? 600 : 160;
   // Read now, as opening at the end already counts as scrolling.
   const place = places.get(conversationId);
   const offset = signal(0);
@@ -279,7 +288,7 @@ export function Transcript(props: {
           ref={list}
           each={props.messages}
           keyExtractor={(message) => message.id}
-          estimatedItemSize={600}
+          estimatedItemSize={estimate}
           initialScrollAtEnd
           keyboardDismissMode="interactive"
           // The next step of the glide would end the reader's own scrolling before it shows in the position.

@@ -143,7 +143,10 @@ await test("each button of the top bar reacts to a touch", async () => {
   ]) {
     phone.kill();
     phone.launch();
-    await press(button, 60);
+    await see(button, 60);
+    // The page may still move as the app starts.
+    await sleep(1000);
+    await press(button);
     await see(shown);
     await shot(`top-bar-${name}`);
   }

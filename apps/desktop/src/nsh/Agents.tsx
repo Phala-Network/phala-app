@@ -58,7 +58,7 @@ export function Agents(): JSX.Element {
         </Section>
       </If>
       <If when={listed()}>
-        <Text class="mx-0.5 text-xs leading-5 text-muted-foreground">{t("agents.about")}</Text>
+        <Text class="text-xs leading-5 text-muted-foreground">{t("agents.about")}</Text>
       </If>
     </View>
   );

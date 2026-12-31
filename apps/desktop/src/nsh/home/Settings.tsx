@@ -10,7 +10,7 @@ import { Connections, FileNotices, WorkspaceDialog } from "../Settings";
 import { SETTINGS_WINDOW } from "../settings-window";
 import { General } from "../settings/General";
 import { About, Advanced } from "../settings/Updates";
-import { Button, Icon, icons, Muted } from "../ui";
+import { Button, Icon, icons, LIT_PLACE, Muted } from "../ui";
 import { Notifications, NoticeWindow, windowInUse } from "../ui/Notifications";
 
 const PANES = [
@@ -36,7 +36,7 @@ export function SettingsPanes(props: SettingsProps & { inset: number; centered?:
           <Each of={PANES} key={({ name }) => name}>
             {(pane) => (
               <Tab selected={settingsPane.value() === pane().name} onPress={() => settingsPane.set(pane().name)}
-                class="group h-11 min-w-0 shrink flex-row items-center gap-2 border-b-2 border-transparent px-3 selected:border-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                class={`group h-11 min-w-0 shrink flex-row items-center gap-2 border-b-2 border-transparent px-3 selected:border-foreground ${LIT_PLACE} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}>
                 <View class="hidden sm:flex"><Icon source={pane().icon} muted={settingsPane.value() !== pane().name} /></View>
                 <Text class="min-w-0 truncate text-sm text-muted-foreground group-selected:font-medium group-selected:text-foreground">{pane().title()}</Text>
               </Tab>

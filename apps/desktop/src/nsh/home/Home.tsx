@@ -12,7 +12,7 @@ import { ProtectionStatus, ProtectionSwitch } from "../pages/protection";
 import { lastPage, navigate, page, protectionPages, setSettingsWindow, state, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { Icon, icons, PressTarget, TONE_TEXT, toneColor } from "../ui";
+import { Icon, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
@@ -69,28 +69,30 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
   const unfolded = () => protectionPages.value() === "shown";
   // Whoever is on one of its pages sees them all. They stay in view until the arrow puts them away.
   effect(() => { if (inProtection()) untracked(() => protectionPages.set("shown")); });
-  const open = () => { protectionPages.set("shown"); props.request("overview"); };
+  // A press on the page that is open already folds or unfolds what is under it.
+  const open = () => {
+    protectionPages.set(page() === "overview" && unfolded() ? "hidden" : "shown");
+    props.request("overview");
+  };
+  const row = pressRow({ label: () => t("home.entry", { state: protectionWord() }), state: () => ({ current: here() ? "page" : undefined, expanded: unfolded() }), current: here, onPress: open });
   const Protection = () => <>
-    <View class="rounded-(--radius-nav)" classList={{ "bg-accent": here(), "hover:bg-muted": !here() }}>
-    <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center pr-2">
-      <PressTarget accessibilityLabel={t("home.entry", { state: protectionWord() })} accessibilityState={{ current: here() ? "page" : undefined }}
-        onPress={open} class="h-full min-w-0 flex-1 flex-row items-center gap-2.5 rounded-(--radius-nav) pl-3">
+    <View {...row.area} class="rounded-(--radius-nav)" classList={row.look()}>
+      <row.Target />
+      <View class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 pl-3 pr-2">
         <Icon source={icons.shield} />
-        <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": here() }}>{titleOf("overview")}</Text>
-      </PressTarget>
-      <PressTarget accessibilityLabel={t("home.pages")} accessibilityState={{ expanded: unfolded() }} onPress={() => protectionPages.set(unfolded() ? "hidden" : "shown")}
-        class="h-full w-7 pointer-coarse:w-(--touch) items-center justify-center rounded-(--radius-nav)">
+        <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "font-medium": here() }}>{titleOf("overview")}</Text>
         <Icon source={unfolded() ? icons.chevronDown : icons.chevronRight} size={12} muted />
-      </PressTarget>
-      <If when={needsAttention()}>
-        <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionWord()} class="mr-1.5"><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
+        <View class="ml-auto flex-row items-center gap-1.5">
+          <If when={needsAttention()}>
+            <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionWord()}><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
+          </If>
+          <RowControl><ProtectionSwitch small /></RowControl>
+        </View>
+      </View>
+      {/* The name of the row says it, too. */}
+      <If when={protectionState()}>
+        {(words) => <View accessibilityElementsHidden class="pb-2 pl-9.5 pr-2"><Text class={`text-xs ${TONE_TEXT[state().protection.tone]}`}>{words()}</Text></View>}
       </If>
-      <ProtectionSwitch small />
-    </View>
-    {/* The name of the button above says it, too. */}
-    <If when={protectionState()}>
-      {(words) => <View accessibilityElementsHidden onPress={open} focusable={false} class="pb-2 pl-9.5 pr-2"><Text class={`text-xs ${TONE_TEXT[state().protection.tone]}`}>{words()}</Text></View>}
-    </If>
     </View>
     <If when={unfolded()}>
       <View class="gap-0.5 pl-6.5">

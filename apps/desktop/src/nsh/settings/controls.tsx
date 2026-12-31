@@ -1,6 +1,6 @@
 import { signal, Text, View } from "nsh";
 import type { ImageAsset, JSX } from "nsh";
-import { BrandMark, SECTION_TITLE, Icon, icons, type IconSource, Switch, PressTarget, toneColor } from "../ui";
+import { BrandMark, SECTION_TITLE, Icon, icons, type IconSource, LIT, Switch, PressTarget, toneColor } from "../ui";
 import { errorText, t } from "../i18n";
 
 export { ask as confirm } from "../confirm";
@@ -50,12 +50,12 @@ export function List(props: { bare?: boolean; children?: JSX.Element }): JSX.Ele
 }
 
 /** A row of a `List`: title and description, controls at the end (`SettingsItem`). */
-export function Row(props: { title: string; leading?: JSX.Element; description?: string; children?: JSX.Element }): JSX.Element {
+export function Row(props: { title: string; leading?: JSX.Element; description?: string; /** The title presses the control, as the label of a switch does. */ onPress?: () => void; children?: JSX.Element }): JSX.Element {
   return <View class="min-h-(--height-row) flex-row flex-wrap items-center gap-x-3 gap-y-2 border-b border-border py-2.5 last:border-b-0">
     {props.leading}
-    <View class="min-w-32 flex-1 gap-1">
+    <View class="min-w-48 flex-1 gap-1" onPress={props.onPress} focusable={false} accessible={props.onPress ? false : undefined}>
       <Text class="text-sm font-medium text-card-foreground">{props.title}</Text>
-      <If when={Boolean(props.description)}><Text class="select-text text-sm text-muted-foreground">{props.description ?? ""}</Text></If>
+      <If when={Boolean(props.description)}><Text class={`text-sm text-muted-foreground ${props.onPress ? "" : "select-text"}`}>{props.description ?? ""}</Text></If>
     </View>
     <View class="ml-auto max-w-full flex-row flex-wrap items-center justify-end gap-2">{props.children}</View>
   </View>;
@@ -85,7 +85,7 @@ export function Link(props: { title: string; description?: string; mark?: ImageA
     accessibilityLabel={props.title}
     disabled={props.disabled}
     onPress={() => props.onPress()}
-    class="-mx-3 min-h-(--height-row) flex-row items-center gap-3.5 rounded-(--radius-item) px-3 py-2.5 hover:bg-muted focus-visible:bg-muted disabled:opacity-50"
+    class={`-mx-3 min-h-(--height-row) flex-row items-center gap-3.5 rounded-(--radius-item) px-3 py-2.5 disabled:opacity-50 ${LIT}`}
   >
     <If when={props.mark}>{(mark) => <BrandMark source={mark()} />}</If>
     <View class="min-w-0 flex-1 gap-1">
@@ -98,7 +98,7 @@ export function Link(props: { title: string; description?: string; mark?: ImageA
 
 /** Mount the switch at its saved position once the first read completes. */
 export function Toggle(props: { title: string; description?: string; checked: boolean | undefined; disabled?: boolean; busy?: boolean; onToggle: () => void }): JSX.Element {
-  return <Row title={props.title} description={props.description}>
+  return <Row title={props.title} description={props.description} onPress={() => { if (props.checked !== undefined && !props.disabled && !props.busy) props.onToggle(); }}>
     <If when={props.checked !== undefined} else={<View class="h-6 w-11 rounded-full bg-muted" />}>
       <Switch label={props.title} checked={props.checked === true} disabled={props.disabled} busy={props.busy} onToggle={() => props.onToggle()} />
     </If>

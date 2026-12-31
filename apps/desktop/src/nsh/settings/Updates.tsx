@@ -3,7 +3,7 @@ import type { JSX } from "nsh";
 import { Collapsible } from "nsh/base";
 import { api, backendConnected, capabilities, isWeb, notify, protectionPending, report, resetSettings, resettingSettings, state } from "../session";
 import { agentsView } from "../pages/agents";
-import { Button, Icon, IconButton, icons, Segmented, PressTarget, SECTION_TITLE } from "../ui";
+import { Button, Icon, IconButton, icons, LIT_QUIET, Segmented, PressTarget, SECTION_TITLE } from "../ui";
 import type { AboutLink, CliRegistration } from "../../shared/contracts";
 import { parentDirectory } from "../../shared/lib/format";
 import { formatList } from "../../shared/lib/intl";
@@ -150,7 +150,7 @@ export function Advanced(props: { bare?: boolean }): JSX.Element {
     <If when={!props.bare} else={list()}>
       <Collapsible open={open()} content={list()}>
         <PressTarget expanded={open()} onPress={() => open.set(!open())}
-          class="-ml-3 mb-1 h-(--height-button) pointer-coarse:h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-update) px-3 hover:bg-muted">
+          class={`-ml-3 mb-1 h-(--height-button) pointer-coarse:h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-update) px-3 ${LIT_QUIET}`}>
           <Text class={SECTION_TITLE}>{t("updates.advanced")}</Text>
           <View class={open() ? "rotate-90" : ""}><Icon source={icons.chevronRight} muted /></View>
         </PressTarget>

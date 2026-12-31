@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatUsageValue, protectedShare } from "../src/shared/lib/format.ts";
-import { currency, followLanguage, formatCalendarDate, formatCompact, formatCompactMoney, formatList, formatMoney, formatNearDay, pluralForm } from "../src/shared/lib/intl.ts";
+import { currency, followLanguage, formatCalendarDate, formatCompact, formatCompactMoney, formatCost, formatList, formatMoney, formatNearDay, pluralForm } from "../src/shared/lib/intl.ts";
 
 let language = "en";
 followLanguage(() => language);
@@ -38,6 +38,10 @@ test("a balance or total shows cents from $1, and four significant digits below 
   assert.equal(formatMoney(0), "$0.00");
   assert.equal(formatMoney(-0.2146123), "-$0.2146");
   assert.equal(formatMoney(-1234.5), "-$1,234.50");
+});
+
+test("a request's cost in a column has four decimals, however small", () => {
+  assert.deepEqual([0, 0.000035, 0.0001, 0.0125, 0.29, 1.23456].map(formatCost), ["$0.0000", "<$0.0001", "$0.0001", "$0.0125", "$0.2900", "$1.2346"]);
 });
 
 test("the usage chart writes a cost as the Cost card does, and a count in full", () => {

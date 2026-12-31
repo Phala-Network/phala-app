@@ -35,6 +35,7 @@ const compactMoneyFormat = inLanguage((language) => new Intl.NumberFormat(langua
 const countFormat = inLanguage((language) => new Intl.NumberFormat(language));
 const currencyFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6 }));
 const centsFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD" }));
+const costFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", minimumFractionDigits: 4, maximumFractionDigits: 4 }));
 const significantFormat = inLanguage((language) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", maximumSignificantDigits: 4 }));
 
 /** A time of day, or with `date` the day and time, of a millisecond timestamp. */
@@ -82,6 +83,11 @@ export function formatMoney(value: number): string {
   // Four significant digits only where cents would lose a sub-dollar amount.
   const fraction = significantFormat().formatToParts(value).find((part) => part.type === "fraction")?.value ?? "";
   return Math.abs(value) < 1 && fraction.length > 2 ? significantFormat().format(value) : centsFormat().format(value);
+}
+
+/** One request's cost in a column: always four decimals, so that the points stand below each other. The record's details have it exactly. */
+export function formatCost(value: number): string {
+  return value > 0 && value < 0.0001 ? `<${costFormat().format(0.0001)}` : costFormat().format(value);
 }
 
 /** A day close to now, for the middle of a sentence: yesterday, today, tomorrow, Friday; further away Nov 20. */

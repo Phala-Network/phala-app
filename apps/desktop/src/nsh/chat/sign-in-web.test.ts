@@ -1,0 +1,162 @@
+import { afterEach, beforeEach, expect, test } from "nsh/test";
+import type { ChatStorage } from "./engine/storage";
+import { type SignInConfig, webSignIn } from "./sign-in-web";
+
+const at = { client: "test", scope: "chat", authorize: "https://a.example/authorize", token: "https://a.example/token", account: "https://a.example/account" };
+const config: SignInConfig = {
+  phala: { ...at, resource: "https://a.example", revoke: "https://a.example/revoke" },
+  redpill: { ...at, key: "https://a.example/key", balance: "https://a.example/balance" },
+};
+const held = (id: string) => ({ id, workspace: id, funding: "credits", place: id, key: `sk-${id}` });
+
+const person = { id: "redpill-1", provider: "redpill", name: "Alex" };
+
+let saved: string;
+let ended: string[];
+let refuse = false;
+/** What the provider answers when it does not have to delete anything. */
+let provider: (init?: RequestInit) => Promise<Response>;
+const real = { fetch: globalThis.fetch, BroadcastChannel: globalThis.BroadcastChannel, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+beforeEach(() => {
+  ended = [];
+  refuse = false;
+  provider = async () => Response.json({ balance_usd: 3 });
+  saved = JSON.stringify({ kept: { person, held: [held("1"), held("2")], paying: "1" }, dropped: [] });
+  const locks = { request: async (...all: unknown[]) => (all.at(-1) as () => unknown)() };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks } });
+  const tabs = new Set<EventTarget>();
+  globalThis.BroadcastChannel = class extends EventTarget {
+    constructor() { super(); tabs.add(this); }
+    postMessage() { for (const tab of tabs) if (tab !== this) tab.dispatchEvent(new Event("message")); }
+  } as unknown as typeof BroadcastChannel;
+  globalThis.fetch = (async (_: unknown, init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      if (refuse) return new Response(null, { status: 503 });
+      ended.push(new Headers(init.headers).get("authorization") ?? "");
+    }
+    return provider(init);
+  }) as typeof fetch;
+});
+afterEach(() => {
+  globalThis.fetch = real.fetch;
+  globalThis.BroadcastChannel = real.BroadcastChannel;
+  if (real.navigator) Object.defineProperty(globalThis, "navigator", real.navigator);
+});
+
+const storage = { readBlob: async () => saved, writeBlob: async (_: string, __: string, text: string) => { saved = text; } } as unknown as ChatStorage;
+const start = () => webSignIn(config, new URL("https://chat.example/"), Promise.resolve(storage));
+/** Lets the time pass that a reply can take at most. */
+const later = () => {
+  const state = JSON.parse(saved);
+  for (const one of state.dropped) one.after -= 31 * 60_000;
+  saved = JSON.stringify(state);
+};
+
+test("the key of a removed way to pay ends at once, but one that has just paid only when no reply can be using it", async () => {
+  const service = start();
+  await service.restore();
+  const { use, remove, end } = service.payers!;
+  expect((await remove("1")).payers).toHaveLength(2);
+  expect((await remove("2")).payers.map(({ id }) => id)).toEqual(["1"]);
+  expect(await end()).toEqual([]);
+  expect(ended).toEqual(["Bearer sk-2"]);
+
+  saved = JSON.stringify({ kept: { person, held: [held("1"), held("2")], paying: "1" }, dropped: [] });
+  await service.restore();
+  await use("2");
+  await remove("1");
+  await end();
+  expect(ended).toHaveLength(1);
+  later();
+  await end();
+  expect(ended).toEqual(["Bearer sk-2", "Bearer sk-1"]);
+});
+
+test("a key that the provider could not delete is told once, and tried again", async () => {
+  const service = start();
+  await service.restore();
+  await service.payers!.remove("2");
+  refuse = true;
+  expect(await service.payers!.end()).toEqual(["redpill"]);
+  expect(await start().payers!.end()).toEqual([]);
+  refuse = false;
+  await start().payers!.end();
+  expect(ended).toEqual(["Bearer sk-2"]);
+  refuse = true;
+  expect(await service.signOut()).toEqual(["redpill"]);
+  expect(await start().restore()).toBeUndefined();
+});
+
+test("the way to pay that is chosen holds for the next message, and after a new start", async () => {
+  const service = start();
+  await service.restore();
+  expect(service.credential("redpill-1").token).toBe("sk-1");
+  await service.payers!.use("2");
+  expect(service.credential("redpill-1").token).toBe("sk-2");
+  expect((await start().restore())?.paying).toBe("2");
+});
+
+test("what the provider does not say is left out", async () => {
+  const service = start();
+  await service.restore();
+  const account = await service.payers!.refresh();
+  expect(account?.payers[0]).toMatchObject({ balance: { amount: 3, currency: "USD" } });
+  expect(account?.payers[0]?.plan).toBeUndefined();
+});
+
+test("another tab has every change at once, also while the provider does not answer", async () => {
+  const [here, there] = [start(), start()];
+  const seen: (string | undefined)[] = [];
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+  there.onChange!((account) => seen.push(account && `${account.paying} of ${account.payers.map(({ id }) => id)}`));
+  await Promise.all([here.restore(), there.restore()]);
+  provider = () => new Promise(() => {});
+  void there.payers!.refresh();
+
+  await here.payers!.use("2");
+  await settled();
+  expect(there.credential("redpill-1").token).toBe("sk-2");
+  await here.payers!.remove("1");
+  await settled();
+  expect(seen).toEqual(["2 of 1,2", "2 of 2"]);
+  provider = async () => Response.json({});
+  await here.signOut();
+  await settled();
+  expect(seen.at(-1)).toBeUndefined();
+  expect(() => there.credential("redpill-1")).toThrow();
+});
+
+test("no request to a provider waits without an end", async () => {
+  const limited: boolean[] = [];
+  provider = async (init) => { limited.push(Boolean(init?.signal)); return Response.json({}); };
+  const service = start();
+  await service.restore();
+  await service.payers!.refresh();
+  expect(limited).toEqual([true, true]);
+});
+
+test("two ways to pay that have one key keep it as long as one of them is there", async () => {
+  const same = { ...held("3"), key: "sk-2" };
+  saved = JSON.stringify({ kept: { person, held: [held("1"), held("2"), same], paying: "1" }, dropped: [] });
+  const service = start();
+  await service.restore();
+  await service.payers!.remove("3");
+  await service.payers!.end();
+  expect(ended).toEqual([]);
+  await service.payers!.remove("2");
+  await service.payers!.end();
+  expect(ended).toEqual(["Bearer sk-2"]);
+});
+
+test("a key that is in use is never ended, and a refusal does not say that a key is gone", async () => {
+  const dropped = (provider: string, key: string) => ({ provider, key, after: 0 });
+  saved = JSON.stringify({ kept: { person, held: [held("1"), held("2")], paying: "1" }, dropped: [dropped("redpill", "sk-2"), dropped("redpill", "sk-3"), dropped("phala", "sk-4")] });
+  const service = start();
+  await service.restore();
+  await service.payers!.use("2");
+  provider = async (init) => new Response(null, { status: init?.method === "DELETE" ? 204 : 401 });
+  expect(await service.payers!.end()).toEqual(["phala"]);
+  expect(ended).toEqual(["Bearer sk-3"]);
+  refuse = true;
+  expect(await service.signOut()).toEqual(["phala", "redpill"]);
+});

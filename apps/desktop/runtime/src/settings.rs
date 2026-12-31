@@ -153,6 +153,12 @@ impl Snapshot {
         Some(&credential.api_key)
     }
 
+    /// Whether any profile has it, also one that cannot use it now.
+    pub(crate) fn holds_key(&self, key: &str) -> bool {
+        let mut credentials = self.credentials.profiles.values();
+        credentials.any(|credential| credential.api_key == key)
+    }
+
     pub fn active_key(&self) -> Option<&str> {
         self.profile_key(&self.config.active_profile)
     }

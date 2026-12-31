@@ -27,7 +27,7 @@ export function CodeBox(props: { code: string } & Pick<ChatHost, "saveFile" | "c
   return (
     <View class="gap-3">
       <View class="items-center rounded-(--radius-group) border border-border bg-card px-3 py-4">
-        <Text accessibilityLabel={`${t("vault.codeLabel")}: ${props.code}`} class="select-text text-center font-mono text-base leading-6 text-foreground">{props.code}</Text>
+        <Text accessibilityLabel={t("common.pair", { name: t("vault.codeLabel"), value: props.code })} class="select-text text-center font-mono text-base leading-6 text-foreground">{props.code}</Text>
       </View>
       <View class="flex-row justify-center gap-2">
         <Button size="md" label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />

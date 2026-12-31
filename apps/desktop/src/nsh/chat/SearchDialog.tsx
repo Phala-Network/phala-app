@@ -56,12 +56,12 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         searchPrefix={<Icon source={icons.search} muted />}
         searchSuffix={<IconButton ghost size="sm" label={t("common.close")} icon={icons.x} onPress={props.onClose} />}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border pl-4 pr-2"
-        searchClass="h-12 min-w-0 flex-1 text-[15px] text-foreground placeholder:text-muted-foreground"
+        searchClass="h-12 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground"
         listClass="p-2"
         // The field and the room around the dialog stay.
         listStyle={{ maxHeight: Math.min(384, windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
-        itemClass="min-h-10 justify-center rounded-xl px-3 py-2 hover:bg-accent focus:bg-accent"
+        itemClass="min-h-10 justify-center rounded-(--radius-item) px-3 py-2 hover:bg-accent focus:bg-accent"
         renderItem={(entry) => {
           const result = results().find((current) => rowId(current) === entry.id);
           return (

@@ -19,8 +19,11 @@ export const noticeAbove = signal(0);
 /** Where the focus goes from a notice that is dismissed. */
 export const noticeField: { focus?: () => void } = {};
 
+/** Returns what takes this notice away, and no later one. */
 export function notify(message: string, tone: NoticeTone = "success", action?: NoticeAction) {
-  notice.set(message ? { message, tone, action } : undefined);
+  const shown = message ? { message, tone, action } : undefined;
+  notice.set(shown);
+  return () => { if (untracked(notice) === shown) notice.set(undefined); };
 }
 
 // Shown once: over the page, or in the open sheet, where a backdrop does not
@@ -50,7 +53,7 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
             // On iPhone the label would make it one element, which hides its buttons.
             accessible={platform.os === "ios" ? false : undefined}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
-            class="flex-row items-center gap-2 rounded-xl border border-border bg-popover py-2 pl-4 pr-2 shadow-lg">
+            class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${props.inSheet ? "bg-muted" : "bg-popover shadow-lg"}`}>
             <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
             <Scroll class="min-w-0 flex-1 max-h-40">
               <Text class="text-sm text-foreground">{item().message}</Text>

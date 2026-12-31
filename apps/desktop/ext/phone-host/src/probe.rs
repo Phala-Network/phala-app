@@ -48,7 +48,7 @@ impl PhoneProbe {
                 issuer: "phala".to_owned(),
                 token: token.into(),
             };
-            chat_host::keep_sign_in("probe".to_owned(), credential)
+            chat_host::keep_sign_in("probe".to_owned(), "probe".to_owned(), credential)
         })
         .await
     }

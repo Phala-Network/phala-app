@@ -1,5 +1,6 @@
 import { Text, token, View, type ImageAsset, type JSX } from "nsh";
 import { Radio, RadioGroup, Select as BaseSelect } from "nsh/base";
+import { CONTROL, CONTROL_TEXT } from "./Field";
 import { BrandMark } from "./Marks";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
@@ -21,7 +22,7 @@ interface SelectionProps<T extends string> {
 
 export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnly?: boolean; fullWidth?: boolean }): JSX.Element {
   return (
-    <RadioGroup accessibilityLabel={props.label} class="max-w-full flex-row flex-wrap rounded-2xl bg-muted p-0.5"
+    <RadioGroup accessibilityLabel={props.label} class="max-w-full flex-row flex-wrap rounded-(--radius-segmented) bg-segment p-0.5"
       classList={{ "w-full": !!props.fullWidth, "self-start": !props.fullWidth }}>
       <Each of={props.options} key={(option) => option.value}>
         {(option) => (
@@ -33,27 +34,49 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
             onChange={() => {
               if (props.value !== option().value) props.onChange(option().value);
             }}
-            class="flex-row items-center gap-1.5 justify-center rounded-(--radius-control) checked:bg-brand checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            class="min-h-7 pointer-coarse:min-h-10 flex-row items-center gap-1.5 justify-center rounded-(--radius-segment) checked:bg-segment-on checked:shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             classList={{
-              "min-h-8 min-w-20 flex-1 px-1": !!props.fullWidth,
-              "min-h-7 px-3": !props.fullWidth,
+              "min-w-20 flex-1 px-1": !!props.fullWidth,
+              "px-3": !props.fullWidth,
               "hover:bg-border": props.value !== option().value,
             }}
           >
             <If when={option().mark}>{(mark) => <BrandMark source={mark()} selected={props.value === option().value} />}</If>
             <If when={option().icon}>
               {(source) => <View class={props.iconOnly ? "" : "hidden sm:flex"}>
-                <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "brand-foreground" : "muted-foreground")} />
+                <Icon source={source()} size={props.iconOnly ? 16 : 14} color={token(props.value === option().value ? "segment-on-foreground" : "muted-foreground")} />
               </View>}
             </If>
             <If when={!props.iconOnly}>
-              <Text class="text-sm text-muted-foreground" classList={{ "text-brand-foreground": props.value === option().value }}>{option().label}</Text>
+              <Text class="text-sm text-muted-foreground" classList={{ "text-segment-on-foreground": props.value === option().value }}>{option().label}</Text>
             </If>
           </Radio>
         )}
       </Each>
     </RadioGroup>
   );
+}
+
+/** The field that opens a list, as high and as white as the fields beside it. */
+export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-card px-3 hover:bg-control-hover`;
+
+/** The list of a select, which looks as a `Menu` does: a popup at its field, or a sheet from the bottom on phones. */
+export const PICKER_LIST = {
+  offset: 4,
+  popupClass: "rounded-(--radius-popup) border border-border bg-popover pb-[env(safe-area-inset-bottom)] shadow-lg",
+  backdropClass: "bg-neutral-950/40",
+  searchClass: `${CONTROL} ${CONTROL_TEXT} border-b border-border px-3 text-popover-foreground placeholder:text-muted-foreground`,
+  listClass: "p-1",
+  itemClass: "group min-h-(--height-item) pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-1.5 hover:bg-accent focus:bg-accent",
+} as const;
+
+/** One choice, with a check at its end as in a `Menu`. */
+export function PickerItem(props: { title: string; mark?: JSX.Element }): JSX.Element {
+  return <View class="w-full flex-row items-center gap-2">
+    {props.mark}
+    <Text class="min-w-0 flex-auto truncate text-sm text-popover-foreground">{props.title}</Text>
+    <View class="opacity-0 group-selected:opacity-100"><Icon source={icons.check} /></View>
+  </View>;
 }
 
 interface SelectProps extends SelectionProps<string> {
@@ -77,22 +100,18 @@ export function Select(props: SelectProps): JSX.Element {
         disabled={props.disabled}
         searchable={props.searchable ?? props.options.length > 8}
         onChange={({ value }) => props.onChange(value ?? "")}
-        offset={4}
+        {...PICKER_LIST}
+        align={props.compact ? "end" : "start"}
+        popupClass={`min-w-40 ${PICKER_LIST.popupClass}`}
         trigger={
-          <View class="h-(--height-input) flex-row items-center gap-2 rounded-(--radius-control) border px-3" classList={{
-            "border-input bg-muted hover:bg-border": !props.compact, "border-transparent hover:bg-muted": !!props.compact, "opacity-50": !!props.disabled,
-          }}>
+          // The arrow of a compact one is at the row's end, as switches and buttons are.
+          <View class={props.compact ? `${CONTROL} -mr-3 flex-row items-center gap-2 rounded-(--radius-control) px-3 hover:bg-muted` : PICKER} classList={{ "opacity-50": !!props.disabled }}>
             <If when={props.value}>{(value) => props.renderMark?.(value)}</If>
-            <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "flex-1": !props.compact }}>{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
+            <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "flex-1 pointer-coarse:text-base": !props.compact }}>{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
             <Icon source={icons.chevronDown} muted />
           </View>
         }
-        popupClass="rounded-lg border border-border bg-popover shadow-lg"
-        renderItem={props.renderMark ? (item) => <View class="flex-row items-center gap-2">
-          <If when={item.value}>{props.renderMark?.(() => item.value)}</If>
-          <Text class="min-w-0 flex-1 truncate text-sm text-popover-foreground">{item.title}</Text>
-        </View> : undefined}
-        itemClass="px-3 py-1.5 text-sm text-popover-foreground hover:bg-accent focus:bg-accent"
+        renderItem={(item) => <PickerItem title={item.title} mark={item.value ? props.renderMark?.(() => item.value) : undefined} />}
       />
     </View>
   );

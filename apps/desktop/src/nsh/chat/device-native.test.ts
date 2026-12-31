@@ -68,4 +68,12 @@ test("signing out leaves nothing of the account: no key, copy or draft, and no l
   expect([copies.size, [...saved.keys()], await device.readKey("alice")]).toEqual([0, ["vault.bob"], undefined]);
   expect(await copy.setItem("cursor/", "3").then(() => true, () => false)).toBe(false);
   expect(copies.size).toBe(0);
+
+  // A key whose writing began before is not left behind either.
+  const { set } = files;
+  files.set = async (...item) => { await new Promise((resolve) => setTimeout(resolve, 10)); await set(...item); };
+  const writing = device.writeKey("alice", await holdKey(raw, { vault: "v", version: 1 }), raw);
+  await device.forget("alice");
+  await writing;
+  expect([[...saved.keys()], await device.readKey("alice")]).toEqual([["vault.bob"], undefined]);
 });

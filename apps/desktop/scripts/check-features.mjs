@@ -2,7 +2,7 @@
 // listed in features.json. The source map of a bundle names every module in it.
 // "desktop" is also the web UI that the desktop app's service hosts.
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -10,18 +10,21 @@ const targets = JSON.parse(await readFile(path.join(import.meta.dirname, "featur
 const nsh = process.env.NSH_BIN || "nsh";
 
 /** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
-const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
+const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/(contracts(\.generated)?|lib\/intl)\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
-  : /^(src\/nsh\/chat|node_modules\/pdfjs-dist)\//.test(module) ? "chat" : "proxy";
-const STAGED = /^\.nsh\/(chat|phone)\//;
+  : /^(src\/nsh\/chat|node_modules\/(pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
+const STAGED = /^\.nsh\/(chat|phone|share)\//;
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 
 execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: "ignore" });
+const sample = path.join(root, ".nsh/share.json");
+await writeFile(sample, JSON.stringify({ services: ["https://chat.example.com"] }));
+execFileSync(process.execPath, ["scripts/stage-share.mjs", sample], { cwd: root, stdio: "ignore" });
 const failures = [];
 const { entry: released } = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"));
 if (released !== targets.desktop.entry) failures.push(`releases build ${released}, not the entry checked here`);
-for (const [target, { entry, features }] of Object.entries(targets)) {
+for (const [target, { entry, features, without }] of Object.entries(targets)) {
   const out = await mkdtemp(path.join(root, ".nsh/features-"));
   try {
     execFileSync(nsh, ["build", entry, "--out", out], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
@@ -32,6 +35,8 @@ for (const [target, { entry, features }] of Object.entries(targets)) {
       const feature = featureOf(module);
       if (feature && !features.includes(feature)) failures.push(`${target}: ${module} belongs to "${feature}"`);
     }
+    // Releases have no sample data, and the page for strangers has nothing of an account.
+    if (without) for (const module of modules) if (new RegExp(without).test(module)) failures.push(`${target}: ${module} has no place here`);
     for (const feature of features) {
       if (!modules.some((module) => featureOf(module) === feature)) failures.push(`${target}: nothing of "${feature}" is bundled`);
     }

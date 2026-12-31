@@ -44,6 +44,8 @@ permissions:
 
 env:
   CARGO_BUILD_JOBS: 2
+  # As in desktop-native.yml: faster to build, and a smaller cache entry.
+  CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/target
 
 concurrency:
@@ -61,16 +63,18 @@ jobs:
       - uses: ./.github/actions/desktop-rust-toolchain
         with:
           components: clippy
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Rust dependencies
+        id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &verify-cache-paths |
             ~/.cargo/registry
             ~/.cargo/git
             ${{ env.CARGO_TARGET_DIR }}/*/.fingerprint
             ${{ env.CARGO_TARGET_DIR }}/*/deps
             ${{ env.CARGO_TARGET_DIR }}/*/build
-          key: pap-mas-verify-v3-${{ runner.os }}-${{ hashFiles('apps/desktop/package-lock.json', 'apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml') }}
-          restore-keys: pap-mas-verify-v3-${{ runner.os }}-
+          key: pap-mas-verify-v4-${{ runner.os }}-${{ hashFiles('apps/desktop/package-lock.json', 'apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml') }}
+          restore-keys: pap-mas-verify-v4-${{ runner.os }}-
       - run: xcodebuild -version
       - uses: ./.github/actions/desktop-node # zizmor: ignore[ self-repository ]
       # Desktop verification (desktop-native.yml) runs `npm run check`, the release
@@ -101,6 +105,13 @@ jobs:
           cargo test --locked --package private-ai-proxy-runtime --features mac-app-store
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml --features mac-app-store -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml --features mac-app-store
+      - name: Save Rust dependencies
+        # Pull requests only read, as in desktop-native.yml.
+        if: github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *verify-cache-paths
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
   # A manual run's build number, 99999.<run number>, is above every release
   # build (200 + <Desktop release run number>), since ASC may compare a new

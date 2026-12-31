@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { fakeService } from "./fake-service";
 import { withAnswer } from "./memory";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { textOf } from "./tree";
@@ -13,19 +13,10 @@ const texts = (memories: readonly Memory[] = []) => memories.map(({ text }) => t
 /** The service answers every unstored question with `answer`. */
 async function device(storage: ChatStorage, answer: () => string) {
   const sent: Turn[] = [];
-  const transport = idleService({
-    async start(turn) {
-      sent.push(turn);
-      for (const record of turn.store?.records ?? []) await storage.write(record);
-      return { startedAt: 1, created: true };
-    },
-    async *follow(id) {
-      const asked = !sent.find((turn) => turn.id === id)?.store;
-      yield { cursor: 1, at: 1, event: { type: "text", text: asked ? answer() : "Reply" } };
-      yield { cursor: 2, at: 1, event: { type: "finish", truncated: false } };
-      yield { cursor: 3, at: 1, event: { type: "end", state: "done" } };
-    },
-  });
+  const { transport } = fakeService({ chats: storage, answer: (turn) => {
+    sent.push(turn);
+    return { text: turn.store ? "Reply" : answer() };
+  } });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
   await Promise.all([engine.verify(), engine.load()]);
   return {

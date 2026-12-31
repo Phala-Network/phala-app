@@ -1,8 +1,9 @@
 import { Text, View, type JSX } from "nsh";
 import { Button, createRows, IconButton, icons, Muted, PressTarget, Sheet } from "../ui";
-import { binDate, deleteForGood, emptyBin, restore } from "./dialogs";
+import { labels } from "../ui/labels";
+import { binDate, deleteForGood, emptyBin, endOffer, restore } from "./dialogs";
 import type { Conversation } from "./engine/types";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import type { ChatStore } from "./store";
 
 interface ShelfProps {
@@ -15,10 +16,13 @@ interface ShelfProps {
 export function BinSheet(props: ShelfProps) {
   const { store } = props;
   return (
-    <Shelf {...props} title={t("bin.title")} about={`${t("bin.about")} ${t("delete.how")}`} none={t("bin.none")} chats={store.bin()}
+    <Shelf {...props} title={t("bin.title")} about={sentences(t("bin.about"), t("delete.how"))} none={t("bin.none")} chats={store.bin()}
       detail={(chat) => t("bin.until", { date: binDate(chat) })} back={t("bin.restore")} backLabel={({ title }) => t("bin.restoreChat", { title })} onBack={({ id }) => void restore(store, id)}
       action={(chat, onLeave) => <IconButton ghost label={t("bin.deleteChat", { title: chat.title })} icon={icons.trash} onPress={() => void deleteForGood(store, chat, onLeave)} />}
-      footer={<Button variant="danger" label={t("bin.empty")} disabled={!store.bin().length} onPress={() => void emptyBin(store)} />} />
+      footer={<>
+        <View class="mr-auto"><Button variant="danger" label={t("bin.empty")} disabled={!store.bin().length} onPress={() => void emptyBin(store)} /></View>
+        <Button label={labels.done()} onPress={props.onClose} />
+      </>} />
   );
 }
 
@@ -54,12 +58,12 @@ function Shelf(props: ShelfProps & {
         <View role="group" accessibilityLabel={props.title}>
           <Each of={props.chats} key={({ id }) => id}>
             {(chat) => (
-              <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5">
+              <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5 last:border-b-0">
                 <PressTarget ref={rows.ref(() => chat().id)} accessibilityLabel={t("bin.read", { title: chat().title })} onPress={() => open(chat())} class="min-h-9 min-w-0 flex-1 justify-center gap-0.5 rounded-lg py-1">
                   <Text class="truncate text-sm text-foreground">{chat().title}</Text>
-                  <If when={props.detail}>{(detail) => <Text class="text-xs leading-4 text-muted-foreground">{detail()(chat())}</Text>}</If>
+                  <If when={props.detail}>{(detail) => <Text class="text-sm text-muted-foreground">{detail()(chat())}</Text>}</If>
                 </PressTarget>
-                <Button size="sm" label={props.back} accessibilityLabel={props.backLabel(chat())} onPress={() => { rows.hold(chat().id); props.onBack(chat()); }} />
+                <Button size="sm" label={props.back} accessibilityLabel={props.backLabel(chat())} onPress={() => { rows.hold(chat().id); endOffer(chat().id); props.onBack(chat()); }} />
                 {props.action?.(chat(), () => rows.hold(chat().id))}
               </View>
             )}

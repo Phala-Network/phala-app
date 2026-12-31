@@ -106,7 +106,16 @@ function android(app) {
     /** The app's files that have this text. */
     readable: (text) => shell(`grep -rl '${text}' /data/data/${app} || true`).split("\n").filter(Boolean),
     nodes() {
-      const tree = shell("uiautomator dump /data/local/tmp/screen.xml > /dev/null && cat /data/local/tmp/screen.xml");
+      const dump = () => shell("uiautomator dump /data/local/tmp/screen.xml > /dev/null && cat /data/local/tmp/screen.xml");
+      let tree;
+      try {
+        tree = dump();
+      } catch (error) {
+        // The emulator may end the tool itself, as seen when the app's first web view starts.
+        if (!/^Killed/m.test(error.message)) throw error;
+        console.log("  uiautomator was killed, and is asked once more");
+        tree = dump();
+      }
       const value = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
       return [...tree.matchAll(/<node [^>]*>/g)].map(([node]) => {
         const [left, top, right, bottom] = value(node, "bounds").match(/-?\d+/g).map(Number);

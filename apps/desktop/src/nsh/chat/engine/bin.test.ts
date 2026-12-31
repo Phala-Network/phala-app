@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { idleService } from "./fake-service";
 import { type ChatStorage, type KeyValues, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
 import { ChatError, type Conversation } from "./types";
@@ -50,6 +50,16 @@ test("a chat in the bin comes back whole on any device, and is really gone after
   expect([(await start()).find("one"), await keysOf(values, "one")]).toEqual([undefined, []]);
   expect(await other.engine.restore("one")).toBe("gone");
   expect(other.find("one")).toBe(undefined);
+});
+
+test("who puts a chat into the bin learns whether it is there", async () => {
+  const { storage, start } = await saved();
+  const { engine, find } = await start({ ...storage, bin: async (chat) => {
+    if (chat === "two") throw new ChatError("network", "No connection.");
+    return storage.bin(chat);
+  } });
+  expect(await Promise.all(["one", "two"].map((id) => engine.bin(id)))).toEqual([true, false]);
+  expect(find("two")!.binnedUntil).toBe(undefined);
 });
 
 test("emptying the bin deletes only what is in it", async () => {

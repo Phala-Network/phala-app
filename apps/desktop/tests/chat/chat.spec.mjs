@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { composer, declinePasskey, encrypted, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
+import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
@@ -117,6 +117,8 @@ test("a reply goes on while the page is closed, and another device follows it on
     await other.reload();
     await other.getByRole("button", { name: "A title from the model" }).first().click();
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+    // Leaving while a proof is read would make the verifier try another address.
+    await expect(encrypted(other)).toBeVisible();
   }
   await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(other, "Encrypted")).toHaveCount(2);
@@ -162,6 +164,9 @@ test("the build says what its server has to send", async ({ page }) => {
   expect(headers["content-security-policy"]).toContain("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self';");
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["permissions-policy"]).toContain("camera=()");
+  // Files of the app are framed for previews. The page for shared chats frames nothing.
+  expect(headers["content-security-policy"]).toContain("frame-src 'self' blob:;");
+  expect((await page.request.get(SHARE_PAGE)).headers()["content-security-policy"]).toContain("frame-src 'none';");
   const list = await page.request.get("/list/metadata/timestamp.json");
   expect(list.headers()["cache-control"]).toBe("no-store");
 });
@@ -248,8 +253,13 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   const old = await setUp(page, user);
   await send(page, "Before");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  const before = await newDevice(browser);
+  await signIn(before, user);
+  await unlock(before, old);
+  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(before.getByText("You said: Before")).toBeVisible();
   await page.getByRole("button", { name: `Account: ${user}` }).click();
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   const code = await recoveryCode(page);
@@ -261,6 +271,25 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(page.getByText("You said: Before")).toBeVisible();
   await send(page, "After");
   await expect(reply(page, "Encrypted")).toHaveCount(2);
+
+  // A device with the old key can still read its own copy, and gets nothing new.
+  await before.getByRole("button", { name: "Read the copy on this device" }).click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(before.getByText("You said: Before")).toBeVisible();
+  await expect(before.getByText("You are reading the copy on this device.")).toBeVisible();
+  await expect(before.getByText("You said: After")).toHaveCount(0);
+  await before.getByRole("button", { name: "Back", exact: true }).click();
+  // Other chats would take the place of its key: it asks, and nothing happens without a yes.
+  await before.getByRole("button", { name: "I cannot open these chats" }).click();
+  await withCode(before).click();
+  await expect(before.getByText("Give up the copy on this device?")).toBeVisible();
+  await before.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(before.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await before.getByRole("button", { name: "Back", exact: true }).click();
+  await unlock(before, code);
+  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(before.getByText("You said: After")).toBeVisible();
+
   const other = await newDevice(browser);
   await signIn(other, user);
   await other.getByRole("textbox", { name: "Recovery code" }).fill(old);
@@ -285,6 +314,8 @@ test("a project's file reaches the model, and is there again after a reload", as
   await expect(page.getByRole("navigation").getByText("Shed")).toBeVisible();
   await send(page, "First");
   await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
+  // Leaving while a proof is read would make the verifier try another address.
+  await expect(reply(page, "Encrypted")).toBeVisible();
   await page.reload();
   await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
   await send(page, "Second");
@@ -329,7 +360,7 @@ test("imported chats are saved, each once, and open on another device", async ({
       ({ uuid: randomUUID(), sender, text, content: [{ type: "text", text }], created_at: "2026-01-02T03:04:05Z", attachments: [], files: [] })),
   }));
   await page.getByRole("button", { name: `Account: ${user}` }).click();
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Import chats" }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Choose file" }).click();
@@ -351,7 +382,7 @@ test("a changed export proves nothing, and its instructions count only when the 
   await expect(reply(page, "Encrypted")).toBeVisible();
   const settings = async (on) => {
     await on.getByRole("button", { name: /^Account: / }).click();
-    await on.getByText("Settings", { exact: true }).click();
+    await on.getByRole("menuitem", { name: "Settings" }).click();
   };
   await settings(page);
   const saved = page.waitForEvent("download");
@@ -523,12 +554,18 @@ test("a long chat is summarised, and the next question carries the summary", asy
     await expect(read("Question 1")).toHaveCount(number);
     await expect(reply(page, "Encrypted")).toHaveCount(number);
   }
-  await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();
+  const summaries = page.getByRole("button", { name: "Earlier messages summarised" });
+  await expect(summaries).toHaveCount(1);
   await send(page, "Question 5: and now?");
   await expect(read("Summary of the earlier conversation")).toBeVisible();
+  // The chat is still long, so the next part is summarised too. Leaving while a proof
+  // is read would make the verifier try another address, and a summary has one as well.
+  await expect(summaries).toHaveCount(2);
+  await summaries.last().click();
+  await expect(reply(page, "Encrypted")).toHaveCount(6);
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();
+  await expect(summaries).toHaveCount(2);
   await expect(read("Summary of the earlier conversation")).toBeVisible();
 });
 
@@ -545,6 +582,36 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   await expect(page.getByText(notReleased)).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
+});
+
+test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {
+  await setUp(page, newUser());
+  await page.goto("about:blank");
+  const asked = [];
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request.method()); });
+  const proofs = () => asked.filter((method) => method === "GET").length;
+  await page.goto("/");
+  await expect(encrypted(page)).toBeVisible();
+  await send(page, "One");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  expect([asked[0], proofs()]).toEqual(["GET", 1]);
+  // What follows the reply is over once only the long question for changes is open.
+  await expect.poll(async () => {
+    const before = asked.length;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return asked.length - before;
+  }).toBe(0);
+
+  const takesKey = await standIn(page, "**/ohttp-gateway", (route) => route.request().method() === "GET" ? route.continue() : route.fulfill({
+    status: 400, contentType: "application/problem+json", headers: { "access-control-allow-origin": "*" },
+    json: { type: "https://iana.org/assignments/http-problem-types#ohttp-key", title: "ohttp-key" },
+  }));
+  const before = asked.length;
+  await send(page, "Two");
+  await expect.poll(proofs).toBeGreaterThan(1);
+  // One request met the refusal. What came next was the question for the new proof.
+  expect(asked.slice(before, before + 2)).toEqual(["POST", "GET"]);
+  takesKey();
 });
 
 test("nothing is sent while the list names no release of the service", async ({ page }) => {
@@ -625,6 +692,250 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   await expect(composer(page)).toHaveValue("");
   await page.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(page.getByText("You said: Before")).toBeVisible();
+});
+
+test("a device whose chats were deleted on another one keeps nothing of them", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  await send(page, "Soon gone");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await expect(encrypted(other)).toBeVisible();
+
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Delete: Chats since/ }).click();
+  await page.getByRole("button", { name: "Delete everything" }).click();
+  for (const each of [page, other]) await expect(withCode(each)).toBeVisible();
+  // Both were told of the deletion: neither keeps a key to chats that it cannot find.
+  await other.reload();
+  await expect(withCode(other)).toBeVisible();
+  await expect(other.getByText("Your chats are not available now")).toHaveCount(0);
+});
+
+const accountMenu = (page, user) => page.getByRole("button", { name: `Account: ${user}` }).click();
+/** Opens the list. The row tells what pays now. */
+async function paidBy(page, user, workspace) {
+  await accountMenu(page, user);
+  await page.getByRole("menuitem", { name: `Paid by, ${workspace}` }).click();
+  await expect(page.getByRole("dialog", { name: "Paid by" })).toBeVisible();
+}
+const closeSheet = (page) => page.keyboard.press("Escape");
+
+/** Signs in with RedPill's plan. The app asks what RedPill's page does not. */
+async function withPlan(page, user) {
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Studio · Plan" }).click();
+  await firstChats(page);
+}
+/** Adds the balance, which pays from then on. */
+async function addBalance(page, user) {
+  await paidBy(page, user, "Studio");
+  await expect(page.getByRole("radio")).toHaveCount(1);
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, user);
+  await expect(page.getByRole("button", { name: "Studio · Plan" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Default · Balance" }).click();
+  await expect(encrypted(page)).toBeVisible();
+}
+
+/** Two clicks from the account's menu. */
+async function switchToPlan(page, user) {
+  await paidBy(page, user, "Default");
+  await expect(page.getByRole("radio", { name: "Default, Balance $12.40" })).toBeChecked();
+  await page.getByRole("radio", { name: /^Studio, / }).click();
+  await expect(page.getByRole("radio", { name: /^Studio, / })).toBeChecked();
+  await closeSheet(page);
+}
+
+test("RedPill: switching what pays takes two clicks and counts from the next message", async ({ page }) => {
+  const user = newUser("team");
+  await withPlan(page, user);
+  await addBalance(page, user);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 1 credits")).toBeVisible();
+  await switchToPlan(page, user);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 2 subscription")).toBeVisible();
+});
+
+test("RedPill: a reply that runs while what pays is switched finishes, and no key ends", async ({ page }) => {
+  const user = newUser("team");
+  await withPlan(page, user);
+  await addBalance(page, user);
+  const ended = [];
+  page.on("request", (request) => { if (request.method() === "DELETE") ended.push(request.url()); });
+  await useModel(page, "Slow");
+  await send(page, "Take your time");
+  await expect(page.getByText(/n1 /)).toBeVisible();
+  await switchToPlan(page, user);
+  await expect(page.getByText(/n59 n60/)).toHaveCount(0);
+  await expect(reply(page, "Encrypted")).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByText(/n59 n60/).first()).toBeVisible();
+  expect(ended).toEqual([]);
+});
+
+test("RedPill: leaving the provider's page changes nothing, and signing out also ends the key that was removed", async ({ page }) => {
+  const user = newUser("team");
+  await withPlan(page, user);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 2 subscription")).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
+
+  await paidBy(page, user, "Studio");
+  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await expect(page.getByLabel("User", { exact: true })).toBeVisible();
+  await page.goto("/");
+  await expect(encrypted(page)).toBeVisible();
+
+  await addBalance(page, user);
+  await paidBy(page, user, "Default");
+  await page.getByRole("button", { name: "Remove: Studio, Plan" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("radio")).toHaveCount(1);
+  await closeSheet(page);
+  const answers = [];
+  page.on("response", (response) => { if (response.request().method() === "DELETE") answers.push(response.status()); });
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect.poll(() => answers).toEqual([204, 204]);
+});
+
+test("Phala: a way to pay is chosen on its page, and signing out ends every key", async ({ page }) => {
+  const user = newUser("team");
+  await setUp(page, user, "Phala", { workspace: "studio", funding: "subscription" });
+  await paidBy(page, user, "Studio");
+  await expect(page.getByRole("radio", { name: /^Studio, Pro plan · 62% used · resets / })).toBeChecked();
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, user, { workspace: "workspace", funding: "credits" });
+  await expect(encrypted(page)).toBeVisible();
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: workspace credits")).toBeVisible();
+  await paidBy(page, user, "Workspace");
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await page.getByRole("radio", { name: /^Studio, / }).click();
+  await closeSheet(page);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: studio subscription")).toBeVisible();
+
+  const answers = [];
+  page.on("response", (response) => { if (response.url().endsWith("/phala/revoke") && response.request().method() === "POST") answers.push(response.status()); });
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect.poll(() => answers).toEqual([200, 200]);
+});
+
+test("RedPill: a key that the provider gives again stays in use, and ends once", async ({ page }) => {
+  const [first, second] = [newUser(), newUser()];
+  const given = [];
+  const ended = [];
+  page.on("response", async (response) => {
+    const request = response.request();
+    if (!response.url().endsWith("/redpill/key")) return;
+    if (request.method() === "POST") given.push((await response.json()).api_key);
+    if (request.method() === "DELETE") ended.push(request.headers().authorization.replace("Bearer ", ""));
+  });
+  const switchTo = async (from, to) => {
+    await accountMenu(page, from);
+    await page.getByText("Switch account").click();
+    await page.getByRole("button", { name: "Continue with RedPill" }).click();
+    await agree(page, to);
+  };
+  await setUp(page, first);
+  await switchTo(first, second);
+  await firstChats(page);
+  await switchTo(second, first);
+  await expect(encrypted(page)).toBeVisible();
+  await expect.poll(() => given.length).toBe(3);
+  expect(given[2]).toBe(given[0]);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 1 credits")).toBeVisible();
+  // It was given up with the first account, and is in use again: nothing else of it is left to end.
+  await askToSignOut(page, first);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await expect.poll(() => [...ended].sort()).toEqual([given[0], given[1]].sort());
+});
+
+test("RedPill: a plan that cannot be read is no reason to take the balance", async ({ page }) => {
+  await standIn(page, "**/redpill/balance", (route) => route.fulfill({ status: 503, json: {}, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
+  await signIn(page, newUser("team"));
+  await expect(page.getByRole("button", { name: "Default · Balance" })).toBeVisible();
+  await page.getByRole("button", { name: "Default · Plan" }).click();
+  await firstChats(page);
+  await send(page, "Who pays?");
+  await expect(page.getByText("You said: 1 subscription")).toBeVisible();
+});
+
+test("another tab pays with the new choice and shows it, also while the provider does not answer", async ({ page, context }) => {
+  const user = newUser("team");
+  await setUp(page, user, "Phala", { workspace: "studio", funding: "subscription" });
+  await paidBy(page, user, "Studio");
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, user, { workspace: "workspace", funding: "credits" });
+  await expect(encrypted(page)).toBeVisible();
+  const tab = await context.newPage();
+  await tab.goto("/");
+  await expect(encrypted(tab)).toBeVisible();
+  await standIn(tab, "**/phala/self", () => {});
+
+  await paidBy(page, user, "Workspace");
+  await page.getByRole("radio", { name: /^Studio, / }).click();
+  await page.getByRole("button", { name: "Remove: Workspace, Balance" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("radio")).toHaveCount(1);
+
+  await paidBy(tab, user, "Studio");
+  await expect(tab.getByRole("radio")).toHaveCount(1);
+  await closeSheet(tab);
+  await send(tab, "Who pays?");
+  await expect(tab.getByText("You said: studio subscription")).toBeVisible();
+});
+
+test("a key that the provider does not delete is told, with the way to its keys page, and the user is out", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user, "Phala");
+  await standIn(page, "**/phala/revoke", (route) => route.fulfill({ status: 503, json: {}, headers: { "access-control-allow-origin": "*" } }));
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
+  await expect(page.getByText(/^The key could not be deleted at Phala/).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open keys" })).toBeVisible();
+});
+
+for (const provider of ["RedPill", "Phala"]) {
+  test(`${provider}: with the plan used up, the balance pays only after a yes`, async ({ page }) => {
+    const user = newUser("spent");
+    await signIn(page, user, provider, provider === "Phala" ? { funding: "subscription" } : undefined);
+    if (provider === "RedPill") await page.getByRole("button", { name: "Default · Plan" }).click();
+    await firstChats(page);
+    await expect(page.getByText(/^Your plan is used up until /)).toBeVisible();
+    await send(page, "Who pays?");
+    await expect(page.getByText(/^You said: \w+ subscription$/)).toBeVisible();
+    // Leaving while a proof is read would make the verifier try another address.
+    await expect(reply(page, "Encrypted")).toBeVisible();
+    await page.getByRole("button", { name: "Use your balance ($12.40)" }).click();
+    // The balance of the same workspace is filled in.
+    await agree(page, user);
+    await expect(encrypted(page)).toBeVisible();
+    await expect(page.getByText(/^Your plan is used up/)).toHaveCount(0);
+    await send(page, "Who pays?");
+    await expect(page.getByText(/^You said: \w+ credits$/)).toBeVisible();
+  });
+}
+
+test("another person who comes back from adding is a change of account", async ({ page }) => {
+  const [first, second] = [newUser("team"), newUser("team")];
+  await setUp(page, first, "Phala");
+  await paidBy(page, first, "Workspace");
+  await page.getByRole("button", { name: "Add another…" }).click();
+  await agree(page, second, { workspace: "studio" });
+  await firstChats(page);
+  await paidBy(page, second, "Studio");
+  await expect(page.getByRole("radio")).toHaveCount(1);
 });
 
 test("signing out with a passkey alone offers the recovery code first", async ({ page, browserName }) => {
@@ -721,8 +1032,20 @@ test("an account that the provider does not identify is told that chat is not av
   await expect(page.getByRole("heading", { name: "Chat is not available for this account yet" })).toBeVisible();
   // The way to another account.
   await signOut(page).click();
-  await signOut(page).last().click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
+});
+
+test("Tab goes through the settings", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  const out = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Sign out" });
+  await expect(out).toBeVisible();
+  // Close, and what scrolls, come first.
+  for (const _ of [1, 2, 3]) if (!await out.evaluate((button) => button.matches(":focus"))) await page.keyboard.press("Tab");
+  await expect(out).toBeFocused();
 });
 
 test("an expired sign-in takes nothing from the device, and the same account goes on", async ({ page }) => {
@@ -754,4 +1077,158 @@ test("an expired sign-in takes nothing from the device, and the same account goe
   await expect(composer(page)).toHaveValue("Half a thought");
   await send(page, "After");
   await expect(page.getByText("You said: After")).toBeVisible();
+});
+
+const SHARE_PAGE = "http://localhost:8124";
+
+/** Makes a link to the open chat, with what the sheet offers at first. */
+async function shareChat(page) {
+  await page.getByRole("button", { name: "Share…" }).click();
+  await page.getByRole("button", { name: "Create link" }).click();
+  await expect(page.getByRole("dialog").getByText("The link is ready.")).toBeVisible();
+  // It may be on two lines, each an element of its own.
+  return /http:\/\/localhost:8124\/#1[\w-]{43}/.exec(await page.getByRole("dialog").textContent())[0];
+}
+
+test("whoever has the link reads the copy without an account, until it is turned off", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  await expect(page.getByRole("button", { name: "Share…" })).toHaveCount(0);
+  await send(page, "Shared **words**");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const link = await shareChat(page);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await send(page, "Written later");
+  await expect(reply(page, "Encrypted")).toHaveCount(2);
+
+  const reader = await newDevice(browser);
+  const asked = [];
+  reader.on("request", (request) => asked.push(request));
+  const opened = await reader.goto(link);
+  expect(opened.headers()["x-robots-tag"]).toContain("noindex");
+  await expect(reader).toHaveTitle("Shared chat · Phala");
+  await expect(reader.getByText("Someone shared this copy. It is encrypted, and the key is only in the link. Nobody has checked that the text is unchanged.")).toBeVisible();
+  await expect(reader.getByText("You said: Shared words")).toBeVisible();
+  await expect(reader.getByText("Written later")).toHaveCount(0);
+  await expect(reader.getByText("Encrypted.", { exact: false })).toHaveCount(0);
+  // The network gets the id alone: neither the key nor a word of the chat.
+  const secret = new URL(link).hash.slice(2);
+  const outside = asked.filter((request) => !request.url().startsWith(SHARE_PAGE) && /^https?:/.test(request.url()));
+  expect(outside.map((request) => [request.method(), new URL(request.url()).pathname.replace(/[0-9a-f-]{36}/, "id")])).toEqual([["GET", "/v1/shares/id/content"]]);
+  for (const request of asked) expect(`${request.url().split("#")[0]} ${JSON.stringify(await request.allHeaders())} ${request.postData() ?? ""}`).not.toContain(secret);
+  await reader.reload();
+  await expect(reader.getByText("You said: Shared words")).toBeVisible();
+
+  // Another of the owner's devices has the link too, and ends it.
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: `Account: ${user}` }).click();
+  await other.getByRole("menuitem", { name: "Settings" }).click();
+  await other.getByRole("button", { name: "Open: Shared links" }).click();
+  await expect(other.getByRole("button", { name: "Copy the link to A title from the model" })).toBeVisible();
+  await other.getByRole("button", { name: "Turn off: A title from the model" }).click();
+  await other.getByRole("button", { name: "Turn off", exact: true }).click();
+  await expect(other.getByText("No links are active.")).toBeVisible();
+  await reader.reload();
+  await expect(reader.getByText("This link does not work. It may have expired or been turned off.")).toBeVisible();
+  // The same tab takes another link.
+  await reader.goto(link.slice(0, -1));
+  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+});
+
+test("a chat that goes takes its links with it, and signing out offers to end them", async ({ page, browser }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await send(page, "First");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const reader = await newDevice(browser);
+  const ended = async (link) => {
+    await reader.goto("about:blank");
+    await reader.goto(link);
+    await expect(reader.getByText("This link does not work. It may have expired or been turned off.")).toBeVisible();
+  };
+  const first = await shareChat(page);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Options for A title from the model" }).last().click();
+  await page.getByText("Move to the bin", { exact: true }).click();
+  await expect(page.getByText("Shared links that stop working for good: 1.")).toBeVisible();
+  await page.getByRole("button", { name: "Move to the bin", exact: true }).click();
+  await expect(page.getByRole("status", { name: /is in the bin/ })).toBeVisible();
+  await ended(first);
+
+  await send(page, "Second");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const second = await shareChat(page);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Sign out", { exact: true }).click();
+  await expect(page.getByText("Shared links that stay active: 1.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Turn off links and sign out" }).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await ended(second);
+});
+
+test("a chat that changed is looked at again before it is shared, and its links say where they lead", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  await send(page, "Better forgotten");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await send(page, "See [phala.com](https://phala.com@example.org/other)");
+  await expect(reply(page, "Encrypted")).toHaveCount(2);
+  await page.getByRole("button", { name: "Options for A title from the model" }).last().click();
+  await page.getByRole("menuitem", { name: "Share…" }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText("Better forgotten", { exact: true })).toBeVisible();
+
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  // The chats are closed here, and the service offers links.
+  await expect(other.getByText("Unlock your chats", { exact: true })).toBeVisible();
+  await other.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(other.getByText("This device could not check your shared links.", { exact: false })).toBeVisible();
+  await other.getByRole("button", { name: "Cancel", exact: true }).click();
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
+  await other.getByRole("button", { name: "More actions" }).first().click();
+  await other.getByRole("menuitem", { name: "Delete…" }).click();
+  await other.getByRole("button", { name: "Delete only this message" }).click();
+  await expect(other.getByText("Message deleted")).toBeVisible();
+
+  await sheet.getByRole("button", { name: "Create link" }).click();
+  await expect(sheet.getByText("The chat has changed. Look at the new preview, then create the link.")).toBeVisible();
+  await expect(sheet.getByText("Better forgotten", { exact: true })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Create link" }).click();
+  await expect(sheet.getByText("The link is ready.")).toBeVisible();
+  const link = /http:\/\/localhost:8124\/#1[\w-]{43}/.exec(await sheet.textContent())[0];
+
+  const reader = await newDevice(browser);
+  await reader.setViewportSize({ width: 390, height: 420 });
+  await reader.context().route(/example\.org/, (route) => route.fulfill({ body: "Elsewhere", contentType: "text/plain" }));
+  await reader.goto(link);
+  const leads = reader.getByRole("link", { name: "phala.com" });
+  await leads.scrollIntoViewIfNeeded();
+  await expect(reader.getByText("Someone shared this copy.", { exact: false })).toBeInViewport({ ratio: 1 });
+  await leads.click();
+  const question = reader.getByRole("alertdialog", { name: "Open this link?" });
+  await expect(question).toContainText("A link in this copy leads to example.org.");
+  await expect(question).toContainText("https://phala.com@example.org/other");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toHaveCount(0);
+  // Not even for a tab of its own.
+  await leads.click({ button: "middle" });
+  await expect(question).toBeVisible();
+  expect(reader.context().pages()).toHaveLength(1);
+  const opened = reader.context().waitForEvent("page");
+  await question.getByRole("button", { name: "Open link" }).click();
+  await expect((await opened).getByText("Elsewhere")).toBeVisible();
+
+  // Without a connection nobody can say which links there are.
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.context().setOffline(true);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByText("Sign out", { exact: true }).click();
+  await expect(page.getByText("This device could not check your shared links.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeEnabled();
 });

@@ -1,6 +1,5 @@
 // Recorded chats for the preview. Nothing here came from a real account.
 import type { Source } from "../engine/types";
-import { t } from "../i18n";
 
 export interface Sample {
   prompt: string;
@@ -71,35 +70,59 @@ The part under the root, $b^2 - 4ac$, tells how many solutions there are:
 - negative: no real ones
 `;
 
-const quadraticZh = `二次公式用来求解 $ax^2 + bx + c = 0$：
+/** What is wider than a phone: a table, code and a formula. The figures are made up. */
+const database = String.raw`Start with **one machine**. It carries nearly every shop below 50,000 orders a day, and the other ways cost more before they help.
 
-$$
-x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
-$$
+## What was compared
 
-**例子：** $x^2 - 5x + 6 = 0$ 中，$a = 1$，$b = -5$，$c = 6$：
+| Criterion | One machine | Three regions at once | Hosted, paid by request | One machine with two read copies |
+|---|---:|---:|---:|---:|
+| Median write latency | 1.8 ms | 42 ms | 6.1 ms | 2.0 ms |
+| 99th percentile write latency under a sale's peak load | 14 ms | 210 ms | 28 ms | 19 ms |
+| Monthly cost at 10 million orders | $410 | $3,950 | $1,870 | $520 |
 
-$$x = \\frac{5 \\pm \\sqrt{25 - 24}}{2} = \\frac{5 \\pm 1}{2}$$
+## The query to watch
 
-所以 $x = 3$ 或 $x = 2$。检验：$3 \\cdot 2 = 6$，$3 + 2 = 5$。
-`;
+${"```"}sql
+EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM orders WHERE created_at >= now() - interval '30 days';
+${"```"}
 
-const FOCUS = ["easy running", "short hills", "steady pace", "recovery"];
-const week = (n: number) => `### Week ${n}
+## What a month costs
 
-The focus this week is **${FOCUS[(n - 1) % 4]}**. Keep the easy days easy: you should be able to talk in full sentences the whole way.
+$$\text{cost}_{\text{month}} = \sum_{r=1}^{n} \left( c_{\text{cpu}}(r) \cdot h_r + c_{\text{storage}}(r) \cdot g_r + c_{\text{network}}(r) \cdot t_r \right) + c_{\text{support}}$$
 
-- Tuesday: ${5 + Math.floor(n / 3)} km easy
-- Thursday: ${4 + Math.floor(n / 4)} km with ${3 + (n % 4)} faster stretches of 3 minutes
-- Sunday: long run, ${n % 4 === 0 ? 10 + Math.floor(n / 2) : 12 + n} km
+## Before the next sale
 
-`;
+- [x] Measure the load of the *orders* table
+- [ ] Rehearse a restore from last night's backup`;
 
-const marathon: Sample = {
-  prompt: "Plan 24 weeks of marathon training",
-  title: "24-week marathon plan",
-  text: Array.from({ length: 24 }, (_, at) => week(at + 1)).join(""),
-};
+const tip = (title: string, extra = "") => `\`\`\`html
+<!doctype html>
+<html lang="en">
+<head>
+<title>${title}</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 22rem; margin: 2rem auto; padding: 0 1rem; color: #1c1c1c; }
+  label { display: block; margin: 1rem 0; }
+  input { font: inherit; width: 100%; padding: .5rem; box-sizing: border-box; border: 1px solid #999; border-radius: .5rem; }
+  output { display: block; font-size: 2rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>${title}</h1>
+<label>Bill <input id="bill" type="number" value="48"></label>
+<label>Tip in percent <input id="tip" type="number" value="15"></label>${extra}
+<p>To pay</p>
+<output id="total">–</output>
+<script>
+  const field = (id) => Number(document.getElementById(id)?.value || 1);
+  const show = () => { document.getElementById("total").textContent = (field("bill") * (1 + field("tip") / 100) / field("people")).toFixed(2); };
+  addEventListener("input", show);
+  show();
+</script>
+</body>
+</html>
+\`\`\``;
 
 export const samples = {
   sql: {
@@ -115,7 +138,6 @@ export const samples = {
     text: kyoto,
   },
   quadratic: { prompt: "Show me the quadratic formula with an example", title: "The quadratic formula", text: quadratic },
-  quadraticZh: { prompt: "用一个例子讲讲二次公式", title: "二次公式", text: quadraticZh },
   announcement: {
     prompt: "Write a two-sentence announcement for our January product launch. Friendly, no buzzwords.",
     title: "Launch announcement",
@@ -131,6 +153,7 @@ export const samples = {
     title: "Launch announcement",
     text: "We rebuilt our booking page so that your next appointment is three taps away, starting January 20.",
   },
+  database: { prompt: "Which kind of database fits a growing online shop? Compare cost and speed.", title: "Database for an online shop", text: database },
   notes: {
     prompt: "Turn these notes into action items",
     title: "Action items from Monday's meeting",
@@ -140,11 +163,6 @@ export const samples = {
     prompt: "Why does my sourdough come out flat?",
     title: "Flat sourdough",
     text: "Look at the **bulk rise** first: a flat, dense loaf is most often under-fermented.\n\n- Aim for the dough to grow by about half, with bubbles on the side of the bowl.\n- At 21 °C that can take 8 to 10 hours, not the 4 many recipes give.\n- Use the starter when it is at its peak, usually 4 to 6 hours after feeding.\n\nChange only this in the next loaf, so you can tell whether it helped.",
-  },
-  sourdoughZh: {
-    prompt: "为什么我的酸面包总是扁的？",
-    title: "扁平的酸面包",
-    text: "先看**主发酵**：又扁又实的面包，多半是发酵不足。\n\n- 让面团长大约一半，碗边能看到气泡。\n- 21 °C 时可能需要 8 到 10 小时，而不是很多配方写的 4 小时。\n- 在酵种最活跃时使用，通常是喂养后 4 到 6 小时。\n\n下次只改这一点，才能看出是否有效。",
   },
   report: {
     prompt: "帮我把这段周报改得简洁一点：本周主要围绕新版登录页开展了一系列相关工作，目前整体进展较为顺利，预计下周可以上线。",
@@ -160,6 +178,21 @@ export const samples = {
     title: "Heat pump or gas boiler",
     reasoning: "It depends on insulation, radiator size and local prices. I do not know those, so I should give the deciding factors rather than one answer.",
     text: "It depends mostly on **how well the house holds heat**.\n\n| | Heat pump | Gas boiler |\n| --- | --- | --- |\n| Up-front cost | Higher | Lower |\n| Running cost | Lower in an insulated house | Depends on gas prices |\n| Works best with | Large radiators, 35–45 °C water | Any radiators |\n\nBefore asking for quotes, find out your yearly heating use in kWh and whether the loft and walls are insulated. With those two numbers an installer can size either one properly.",
+  },
+  page: {
+    prompt: "Make a small web page that works out a tip",
+    title: "Tip calculator",
+    text: `Here is a page with two fields. It counts again as you type.\n\n${tip("Tip calculator")}`,
+  },
+  pageAgain: {
+    prompt: "Let me split it between people",
+    title: "Tip calculator",
+    text: `Now it also asks how many people share the bill.\n\n${tip("Tip calculator", `\n<label>People <input id="people" type="number" value="2"></label>`)}`,
+  },
+  diagram: {
+    prompt: "Draw how a letter gets to its reader",
+    title: "Tip calculator",
+    text: "From the writer to the reader:\n\n```mermaid\nflowchart TD\n  A[Write the letter] --> B{Stamp on it?}\n  B -- yes --> C[Letter box]\n  B -- no --> D[Buy a stamp]\n  D --> C\n  C --> E[Sorting office]\n  E --> F[Reader]\n```\n\nAnd its stamp:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 80\"><title>A stamp</title><rect x=\"4\" y=\"4\" width=\"112\" height=\"72\" rx=\"6\" fill=\"#cdfa50\" stroke=\"#1c1c1c\" stroke-dasharray=\"4 3\"/><circle cx=\"60\" cy=\"40\" r=\"20\" fill=\"#1c1c1c\"/></svg>\n```",
   },
   picture: {
     prompt: "Find me a diagram of the water cycle",
@@ -182,16 +215,12 @@ export const searchSample: Sample & { search: { query: string; sources: readonly
   },
 };
 
-/** In the language of the app. */
-export const suggestions = () => (t("language.tag") === "zh-CN"
-  ? [samples.quadraticZh, samples.kyoto, samples.sourdoughZh] : [samples.quadratic, samples.heatPump, marathon, samples.sourdough]).map(({ prompt }) => prompt);
-
-const known: readonly Sample[] = [...Object.values(samples), marathon];
+const known: readonly Sample[] = Object.values(samples);
 
 const fallback: Sample = {
   prompt: "",
   title: "",
-  text: "This is a sample reply. No model read your message, and nothing left this device.\n\nTry one of the suggestions in a new chat to see tables, code, math and a long reply.",
+  text: "This is a sample reply. No model read your message, and nothing left this device.\n\nOpen one of the chats in the list to see tables, code and math.",
 };
 
 export function sampleFor(text: string, attachments: readonly string[]): Sample {

@@ -15,6 +15,8 @@ const FOLD_OVER = 40;
 const FOLDED = 20;
 const BEFORE = 5;
 const COLORED = 200;
+/** The least width of a table's column. NSH takes half of the longest text, so that one column can fill a phone. */
+const COLUMN = 136;
 
 /**
  * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
@@ -78,18 +80,29 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
       streamingCaret={props.streaming ? <Caret /> : undefined}
       codeBlockActions={[{ id: "copy", label: t("message.copyCode") }]}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
-      class="gap-3 text-[15px] leading-6 text-foreground"
+      class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{
         heading1: "text-xl leading-7",
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
+        // The code ends before the button that lies over it.
+        codeBlockScroll: CODE_SCROLL,
+        codeBlock: "rounded-(--radius-code) border border-border",
         codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
+        // A done task is ticked and dim, not struck out as if it were deleted.
+        listItemContent: "no-underline",
+        // Without columns of its own the grid makes all alike. The head's look is on its cells, as its row reaches only over the grid's own.
+        tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-t-0`,
+        tableHead: "bg-transparent",
+        tableHeaderCell: "border-t border-border bg-muted",
         table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
       }}
     />
   );
 }
+
+const CODE_SCROLL = "mr-10 pointer-coarse:mr-(--touch)";
 
 function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
   const { code } = props.block;
@@ -120,6 +133,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
           language: !colored() || (lines.length > COLORED && open()) ? undefined : props.block.language,
         }] }}
         codeBlockActions={[{ id: "copyAll", label: t("message.copyCode") }]}
+        classes={{ codeBlock: "rounded-(--radius-code) border border-border", codeBlockScroll: CODE_SCROLL }}
         renderCodeBlockAction={() => <Icon source={copied() ? icons.check : icons.copy} size={14} />}
         onCodeBlockAction={() => void copy()}
       />
@@ -141,9 +155,12 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
       notify(t("export.failed"), "danger");
     }
   };
+  const width = signal(Infinity);
+  const wide = () => props.table.head.length * COLUMN > width();
   return (
-    <View class="flex-row justify-end">
-      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+    <View class="flex-row items-center justify-end" onLayout={({ bounds }) => width.set(bounds.size.width)}>
+      <If when={wide()}><Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("table.wide")}</Text></If>
+      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
         sections={[{ actions: [
           { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },
           ...(props.saveFile ? [{ label: t("table.save"), icon: icons.download, symbol: "square.and.arrow.down", onSelect: () => void save(props.saveFile!) }]

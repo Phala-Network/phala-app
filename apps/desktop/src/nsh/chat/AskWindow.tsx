@@ -8,7 +8,8 @@ import { AskSetting } from "./AskSetting";
 import { activePath, textOf } from "./engine/tree";
 import { t } from "./i18n";
 import { MessageInput } from "./MessageInput";
-import { createUnfolded, makingRoom, modelName, Reply } from "./Messages";
+import { createUnfolded, makingRoom, Reply } from "./Messages";
+import { modelName } from "./models";
 import type { ChatStore } from "./store";
 
 const ID = "ask";
@@ -105,7 +106,7 @@ function Ask(props: Page & { show: () => void }) {
   };
   return (
     // Clear room around it: Linux has the window manager place windows, some of them in a corner.
-    <View class="p-3"><View class="rounded-3xl border border-input bg-card p-1.5">
+    <View class="p-3"><View class="rounded-(--radius-composer) border border-input bg-card p-1.5">
       <View class="flex-row items-end gap-1">
         <View class="min-w-0 flex-1">
           <MessageInput autoFocus label={t(conversation() ? "ask.more" : "ask.title")} value={question()} onChange={(text) => { question.set(text); refused.set(false); }} onSubmit={send} />

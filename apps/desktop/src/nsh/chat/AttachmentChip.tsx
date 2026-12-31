@@ -1,4 +1,4 @@
-import { Image, Text, View } from "nsh";
+import { Image, Text, View, windowSize } from "nsh";
 import { Icon, IconButton, icons, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
@@ -15,12 +15,15 @@ function extentOf(file: FilePart): string {
   return incomplete(file) ? t(`extent.${unit}.first`, { read, of }) : unit === "percent" ? formatBytes(size) : t(`extent.${unit}`, { count: of });
 }
 
+/** Files are wide in the composer of a narrow window, so that the next one is always cut: the row scrolls. */
+const narrow = () => windowSize().width < 480;
+
 /** A file on its way into the composer. */
 export function ReadingChip(props: { reading: Reading }) {
   return (
-    <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-xl border border-border bg-card pl-3 pr-1.5">
+    <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3 pr-1.5" classList={{ "min-w-56": narrow() }}>
       <View class="animate-spin motion-reduce:animate-none"><Icon source={icons.loaderCircle} size={20} muted /></View>
-      <View class="min-w-0 shrink gap-0.5 py-1.5">
+      <View class="min-w-0 shrink grow gap-0.5 py-1.5">
         <Text class="truncate text-sm font-medium text-foreground">{props.reading.name}</Text>
         <Text class="text-xs text-muted-foreground">{props.reading.pages ? t("attach.readingPage", props.reading.pages) : t("attach.reading")}</Text>
       </View>
@@ -36,20 +39,20 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
   return (
     <If when={file()} else={
       <View>
-        <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
+        <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} role="image" accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
         <If when={props.onRemove}>{(remove) => (
           // Small to the eye, so that the picture is seen, and with room for a finger.
           <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={t("attach.remove", { name: props.attachment.name })} onPress={() => remove()()}
-            class="group absolute right-0 top-0 size-8 pointer-coarse:size-(--touch) items-end rounded-xl p-1">
+            class="group absolute right-0 top-0 size-8 pointer-coarse:size-(--touch) items-end rounded-(--radius-chip) p-1">
             <View class="size-[22px] items-center justify-center rounded-full border border-border bg-card group-hover:bg-accent"><Icon source={icons.x} size={12} /></View>
           </PressTarget>
         )}</If>
       </View>
     }>
       {(item) => (
-        <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-xl border border-border bg-card pl-3" classList={{ "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove }}>
+        <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3" classList={{ "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove, "min-w-56": Boolean(props.onRemove) && narrow() }}>
           <Icon source={icons.fileText} size={20} muted />
-          <View class="min-w-0 shrink gap-0.5 py-1.5">
+          <View class="min-w-0 shrink grow gap-0.5 py-1.5">
             <Text class="truncate text-sm font-medium text-foreground">{item().name}</Text>
             <If when={props.onInsert && item().mediaType === "text/plain" && !item().extent} else={
               <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(item()), "text-warning": incomplete(item()) }}>{extentOf(item())}</Text>

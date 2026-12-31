@@ -19,7 +19,7 @@ export function Summary(props: { compaction: AssistantMessage; modelName: string
         <Line />
         <If when={props.compaction.status !== "streaming"} else={<Text role="status" class="text-xs text-muted-foreground">{t("compact.running")}</Text>}>
           <PressTarget accessibilityLabel={t("compact.done")} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-            class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 rounded-full">
+            class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 rounded-(--radius-control)">
             <Text class="text-xs text-muted-foreground">{t("compact.done")}</Text>
             <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
           </PressTarget>
@@ -35,7 +35,7 @@ export function Summary(props: { compaction: AssistantMessage; modelName: string
             <If when={proofOf(props.compaction)}>
               {(verification) => <ReplyLock message={props.compaction} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
             </If>
-            <If when={tokens()}><Text class="text-xs text-muted-foreground">{t("compact.cost", { count: tokens().toLocaleString(t("language.tag")) })}</Text></If>
+            <If when={tokens()}><Text class="text-xs text-muted-foreground">{t("compact.cost", { count: tokens() })}</Text></If>
           </View>
         </View>
       </If>

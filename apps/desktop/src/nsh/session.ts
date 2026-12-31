@@ -8,18 +8,26 @@ import { unavailableState } from "../shared/lib/protection";
 import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
 import { errorText, serviceText, t } from "./i18n";
+import { deviceChoice } from "./device-choice";
 
 export { notify };
 export const isWeb = platform.os === "web";
 const appPages = ["overview", "agents", "usage", "models", "settings"] as const;
 export type Page = "chat" | typeof appPages[number];
 /** The pages of this build. It opens with the first one, at the address "/". */
-export let pages: readonly Page[] = appPages;
-/** Puts Chat before the other pages. Called by the entry, before the app is mounted. */
+export const pages: readonly Page[] = appPages;
+/** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. */
+export const lastPage = deviceChoice("page", ["", "chat", "overview", "agents", "usage", "models", "settings"]);
+/** Whether the sidebar shows the pages of Protection. At first the chats have the room. */
+export const protectionPages = deviceChoice("protection-pages", ["hidden", "shown"]);
+/** Where the user was. The entry calls it before the app is mounted. */
+export const restorePlace = () => Promise.all([lastPage.restore(), protectionPages.restore()]);
+/** Chat is in this build: it opens with a new chat, and the overview is the page of Protection. Called by the entry, before the app is mounted. */
 export function addChat() {
-  pages = ["chat", ...appPages];
-  currentPage.set({ name: "chat" });
+  besideChat = true;
+  currentPage.set({ name: lastPage.value() || "chat" });
 }
+let besideChat = false;
 export type Destination = Exclude<NavigationTarget, "confirm-stop-all" | "confirm-codex-service-stop">;
 export type Panel = "profiles" | "profile-setup" | "local-api" | "web-ui" | "notifications" | "privacy";
 const currentPage = signal<{ name: Page; usageFilters?: UsageFilters }>({ name: "overview" });
@@ -35,7 +43,7 @@ export const state = () => appState();
 export const backendConnected = computed(() => state().backendConnected !== false);
 export const backendUnavailable = () => !backendConnected() && state().protection.phase !== "starting";
 export const status = () => connectionStatus();
-export const titleOf = (page: Page) => t(`page.${page}`);
+export const titleOf = (page: Page) => t(besideChat && page === "overview" ? "page.protection" : `page.${page}`);
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;
@@ -79,20 +87,21 @@ export function setPanel(panel: Panel | "") {
   currentSection.set(panel);
 }
 
-export function navigate(next: Page, usageFilters?: UsageFilters) {
-  if (next === page()) {
+export function navigate(target: Page, usageFilters?: UsageFilters) {
+  if (target === page()) {
     setPanel("");
     return;
   }
   if (isWeb) {
-    const path = next === pages[0] ? "/" : "/" + next;
+    const path = target === pages[0] ? "/" : "/" + target;
     // Closing a Dialog already pops its own entry. Keep the originating page behind the new one.
-    const search = next === "usage" && usageFilters ? formatUsageSearch(usageFilters) : "";
+    const search = target === "usage" && usageFilters ? formatUsageSearch(usageFilters) : "";
     UrlScheme.setUrl(path + search, { history: "push" });
   }
+  if (besideChat) lastPage.set(target);
   batch(() => {
     currentSection.set("");
-    currentPage.set({ name: next, usageFilters: isWeb ? undefined : usageFilters });
+    currentPage.set({ name: target, usageFilters: isWeb ? undefined : usageFilters });
     notify("");
   });
 }
@@ -258,12 +267,11 @@ export function initialize() {
   let disposed = false;
   let removeHistory: (() => void) | undefined;
   async function load() {
-    const backend = isWeb ? await import("./web") : await import("./native");
-    if (disposed) return;
     if (isWeb) {
       readLocation();
       removeHistory = UrlScheme.on("change", readLocation);
     }
+    const backend = isWeb ? await import("./web") : await import("./native");
     const instance = await backend.createBackend();
     if (disposed) {
       instance.dispose?.();

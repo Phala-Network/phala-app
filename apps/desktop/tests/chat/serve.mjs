@@ -12,7 +12,18 @@ const rules = text.split("\n\n").filter(Boolean).map((rule) => {
   const [place, ...lines] = rule.trimEnd().split("\n");
   return { place, headers: lines.map((line) => line.trim().split(/: (.*)/, 2)) };
 });
-const headersFor = (pathname) => Object.fromEntries(rules.filter(({ place }) => place === "/*" || place === pathname).flatMap(({ headers }) => headers));
+/** As Cloudflare Pages does it: all rules for a place count, in their order. A header set twice is joined, `! Name` takes it back. */
+function headersFor(pathname) {
+  const sent = {};
+  for (const { place, headers } of rules) {
+    if (place.endsWith("*") ? !pathname.startsWith(place.slice(0, -1)) : place !== pathname) continue;
+    for (const [name, value] of headers) {
+      if (name.startsWith("! ")) delete sent[name.slice(2).toLowerCase()];
+      else sent[name.toLowerCase()] = [sent[name.toLowerCase()], value].filter(Boolean).join(", ");
+    }
+  }
+  return sent;
+}
 // Without a limit for idle connections: a browser may use one just as it is closed, and then lacks a file.
 createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   const { pathname } = new URL(request.url, "http://localhost");

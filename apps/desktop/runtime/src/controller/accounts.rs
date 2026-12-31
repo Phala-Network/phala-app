@@ -1,6 +1,7 @@
 use desktop_core::contracts::{
     AccountBalance, AccountBalanceTarget, AccountFunding, AccountLoginDetails, AccountSaveResult,
 };
+use desktop_core::protocol::ChatKey;
 use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
 use super::*;
@@ -25,10 +26,30 @@ impl DesktopRuntime {
             .map_err(|_| "Account sign-in is no longer active.".into())
     }
 
-    pub(super) async fn cancel_pending(&self, pending: &mut PendingLogin) -> Result<(), Error> {
+    /// Gives up the sign-in in progress, and ends the key that was made for it.
+    async fn cancel_pending(
+        self: &Arc<Self>,
+        slot: &mut Option<PendingLogin>,
+    ) -> Result<(), Error> {
+        let Some(pending) = slot.as_mut() else {
+            return Ok(());
+        };
         let key = self.load_profile_key(pending.profile_id())?;
         pending.protect_saved_key(key.as_deref()).await;
-        pending.cancel().await
+        pending.cancel().await?;
+        if let Some(pending) = slot.take() {
+            let runtime = self.clone();
+            // The key may still be on its way. Nobody waits for that.
+            tokio::spawn(async move {
+                let phala = pending.phala.clone();
+                if let Some((provider, key)) = pending.unused_key().await {
+                    if runtime.end_key(provider, &key, &phala).await.is_err() {
+                        tracing::warn!("The key of a cancelled sign-in could not be ended");
+                    }
+                }
+            });
+        }
+        Ok(())
     }
 
     pub async fn begin_account_login(
@@ -40,15 +61,15 @@ impl DesktopRuntime {
                 "Account: An account operation is in progress. Finish it before signing in again.",
             )
         })?;
-        if let Some(pending) = slot.as_mut() {
-            if pending.is_active() && pending.profile_id() != profile.id {
-                return Err(Error::account(
-                    "Account: Another sign-in is open. Finish or cancel it in the other window.",
-                ));
-            }
-            self.cancel_pending(pending).await?;
+        if slot
+            .as_ref()
+            .is_some_and(|pending| pending.is_active() && pending.profile_id() != profile.id)
+        {
+            return Err(Error::account(
+                "Account: Another sign-in is open. Finish or cancel it in the other window.",
+            ));
         }
-        *slot = None;
+        self.cancel_pending(&mut slot).await?;
         let pending = crate::account_login::begin(profile).await?;
         let presentation = pending.presentation.clone();
         *slot = Some(pending);
@@ -135,7 +156,14 @@ impl DesktopRuntime {
         let credential = slot
             .as_mut()
             .ok_or("Account sign-in is no longer active.")?
-            .credential(&id, &profile, workspace_id, funding, overflow_to_credits)
+            .credential(
+                &id,
+                &profile,
+                &profile.id,
+                workspace_id,
+                funding,
+                overflow_to_credits,
+            )
             .await?;
         let saved = self
             .persist_configuration(
@@ -158,18 +186,59 @@ impl DesktopRuntime {
         id: String,
         profile: ConfidentialProfileInput,
         workspace_id: Option<i64>,
-    ) -> Result<String, Error> {
+        funding: Option<AccountFunding>,
+    ) -> Result<ChatKey, Error> {
         let mut slot = self.account_login.lock().await;
         let pending = slot
             .as_mut()
             .ok_or("Account sign-in is no longer active.")?;
-        let credential = pending
-            .credential(&id, &profile, workspace_id, None, None)
-            .await?;
-        crate::account_login::keep_key(profile.provider, &credential.key).await?;
-        pending.mark_saved();
+        let details = pending.poll(&id).await?.ok_or("Finish signing in first.")?;
+        let ProfileAuth::OAuth { account_id, .. } = details.auth else {
+            return Err("The sign-in gave no account.".into());
+        };
+        let made = pending.credential(
+            &id,
+            &profile,
+            crate::account_login::CHAT_INSTALLATION,
+            workspace_id,
+            funding,
+            None,
+        );
+        // Signing out waits for it. RedPill ends a key by itself that nobody activates.
+        let key = tokio::time::timeout(std::time::Duration::from_secs(10), made)
+            .await
+            .map_err(|_| "The provider did not answer in time.")??
+            .key;
+        // From here on the chat has it, and ends it if it is of no use.
         *slot = None;
-        Ok(credential.key)
+        let active = crate::account_login::keep_key(profile.provider, &key).await;
+        Ok(ChatKey {
+            key,
+            account_id,
+            active: active.is_ok(),
+        })
+    }
+
+    pub async fn cancel_chat_login(&self, id: &str) -> Option<(ServiceProvider, String)> {
+        let mut slot = self.account_login.lock().await;
+        let pending = slot.take_if(|pending| pending.presentation.id == id)?;
+        drop(slot);
+        pending.unused_key().await
+    }
+
+    /// Ends a key at its provider, unless a profile uses it.
+    pub async fn end_key(
+        &self,
+        provider: ServiceProvider,
+        key: &str,
+        phala: &str,
+    ) -> Result<(), Error> {
+        let snapshot = self.settings.cleanup_snapshot()?;
+        let snapshot = snapshot.ok_or("The profiles cannot be read now.")?;
+        if snapshot.holds_key(key) {
+            return Ok(());
+        }
+        crate::account_login::end_key(provider, key, phala).await
     }
 
     pub async fn account_details(&self, profile_id: String) -> Result<AccountLoginDetails, Error> {
@@ -246,14 +315,13 @@ impl DesktopRuntime {
         }
     }
 
-    pub async fn cancel_account_login(&self, id: String) -> Result<(), Error> {
+    pub async fn cancel_account_login(self: &Arc<Self>, id: String) -> Result<(), Error> {
         let mut slot = self.account_login.lock().await;
-        if let Some(pending) = slot
-            .as_mut()
-            .filter(|pending| pending.presentation.id == id)
+        if slot
+            .as_ref()
+            .is_some_and(|pending| pending.presentation.id == id)
         {
-            self.cancel_pending(pending).await?;
-            *slot = None;
+            self.cancel_pending(&mut slot).await?;
         }
         Ok(())
     }

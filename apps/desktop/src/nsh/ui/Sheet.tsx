@@ -23,7 +23,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
   if (platform.os === "ios") {
     return (
       <Dialog open={props.open} presentation="pageSheet" detents={["medium", "large"]} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
-        class="flex-1 bg-card pt-3 pb-[env(safe-area-inset-bottom)]">
+        class="flex-1 bg-popover pt-3 pb-[env(safe-area-inset-bottom)]">
         {props.children}
       </Dialog>
     );
@@ -32,7 +32,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
     return (
       <BottomSheet open={props.open} closeOnSwipe grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
         grabberClass="mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"
-        popupClass="max-h-[92%] rounded-t-[28px] bg-card pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
+        popupClass="max-h-[92%] rounded-t-(--radius-sheet) bg-popover pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
         {props.children}
       </BottomSheet>
     );
@@ -43,7 +43,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
       presentation="formSheet"
       accessibilityLabel={props.title}
       onOpenChange={onOpenChange}
-      class="m-auto max-h-[88%] w-[94%] max-w-xl shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-card shadow-md"
+      class="m-auto max-h-[88%] w-[94%] max-w-xl shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md"
       backdropClass="bg-neutral-950/40"
     >
       {props.children}
@@ -60,7 +60,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
       <View class="gap-1 border-b border-border px-4 py-3 md:px-5">
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
-          <Text role="header" class="min-w-0 flex-1 text-base font-semibold text-foreground">{props.title}</Text>
+          <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground">{props.title}</Text>
           <IconButton ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} />
         </View>
         <If when={props.description}>
@@ -73,9 +73,14 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   );
 }
 
-export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element }): JSX.Element {
+/** How far a sheet is scrolled, for one that comes back where it was. */
+type Place = { offset: number };
+
+export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; title?: string; place?: Place }): JSX.Element {
+  const { place } = props;
   return <>
-    <Scroll class="min-h-0 shrink">
+    {/* A Tab stop for all: Firefox makes it one anyway, and from one that NSH 0.10.0 does not know, Tab goes back to the first control. */}
+    <Scroll focusable role="group" accessibilityLabel={props.title} class="min-h-0 shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
       <View class="px-4 py-4 md:px-5">{props.children}</View>
     </Scroll>
     <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
@@ -84,9 +89,9 @@ export function SheetContent(props: { children?: JSX.Element; footer: JSX.Elemen
   </>;
 }
 
-export function Sheet(props: FrameProps & { footer?: JSX.Element }): JSX.Element {
+export function Sheet(props: FrameProps & { footer?: JSX.Element; place?: Place }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
-    <SheetContent footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
+    <SheetContent title={props.title} place={props.place} footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

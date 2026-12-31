@@ -1,16 +1,20 @@
-import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
+import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox } from "nsh/base";
+import { inLanguage } from "../../shared/lib/intl";
 import { ActionArea, ActionMenu, Button, createRows, Icon, IconButton, icons, Muted, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
-import { archiveConversations, binConversations } from "./dialogs";
+import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
 import type { Conversation, Project } from "./engine/types";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import { projectActions } from "./Projects";
 import type { ChatStore } from "./store";
 
 /** A row's menu, where the pointer shows it. */
 const REVEALED = "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100";
+
+/** The list says only what is newer, so the time itself shows under the pointer. */
+const exactly = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }));
 
 function toggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(ids);
@@ -22,9 +26,14 @@ export function ConversationList(props: {
   store: ChatStore;
   /** Beside the chat, where the pointer reveals each row's menu. */
   wide: boolean;
+  /** Another page shows in place of the chat, so none of these is where the user is. */
+  elsewhere?: boolean;
+  /** Other places of the app, under New chat and Search. */
+  places?: () => JSX.Element;
   onSearch: () => void;
   onRename: (conversation: Conversation) => void;
   onMove: (conversation: Conversation) => void;
+  onShare: (conversation: Conversation) => void;
   /** Opens a project to change it, or a new one. */
   onProject: (project?: Project) => void;
   onChosen?: () => void;
@@ -34,7 +43,7 @@ export function ConversationList(props: {
   const inProject = ({ id }: Project) => listed().filter(({ project }) => project === id).sort((a, b) => b.updatedAt - a.updatedAt);
   const groups = computed(() => {
     const projects = new Set(store.projects().map(({ id }) => id));
-    return groupConversations(listed().filter(({ project }) => !project || !projects.has(project)), Date.now());
+    return groupConversations(listed().filter(({ project }) => !project || !projects.has(project)));
   });
   /** The projects whose chats show, the one of the open chat at first. */
   const opened = signal<ReadonlySet<string>>(new Set());
@@ -47,23 +56,25 @@ export function ConversationList(props: {
   const chosen = signal<ReadonlySet<string> | undefined>(undefined);
   const chosenChats = () => listed().filter(({ id }) => chosen()?.has(id));
   const toggle = (id: string) => chosen.update((ids) => toggled(ids ?? new Set(), id));
-  const rows = createRows(() => [...store.projects().flatMap((project) => chosen() || opened().has(project.id) ? inProject(project) : []), ...groups().flatMap(({ conversations }) => conversations)].map(({ id }) => id));
+  const rows = createRows(() => [...store.projects().flatMap((project) => chosen() || opened().has(project.id) ? inProject(project) : []), ...groups().pinned, ...groups().recent].map(({ id }) => id));
   const endChoice = () => {
     const [first] = chosenChats();
     if (first) rows.hold(first.id);
     chosen.set(undefined);
   };
-  const act = (action: typeof binConversations) => {
+  const archive = () => {
     const chats = chosenChats();
     endChoice();
-    action(store, chats);
+    archiveConversations(store, chats);
   };
   effect(() => { if (chosen()) keymap.bind("escape", endChoice, { when: "always" }); });
   const history = () => store.history();
+  /** The chat that is open has no message yet, which is what New chat opens. */
+  const starting = () => props.wide && !props.elsewhere && !store.project() && !store.selected().temporary && !store.selected().title && !store.messages().length;
   const create = (project?: string) => { store.engine.create({ project }); props.onChosen?.(); };
   const entry = (conversation: () => Conversation) => (
     <If when={!chosen()} else={<Choice ref={rows.ref(() => conversation().id)} title={conversation().title} chosen={Boolean(chosen()?.has(conversation().id))} onToggle={() => toggle(conversation().id)} />}>
-      <Row ref={rows.ref(() => conversation().id)} store={store} conversation={conversation()} wide={props.wide} onRename={props.onRename} onMove={props.onMove} onChosen={props.onChosen}
+      <Row ref={rows.ref(() => conversation().id)} store={store} conversation={conversation()} wide={props.wide} elsewhere={props.elsewhere} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onChosen={props.onChosen}
         onLeave={() => rows.hold(conversation().id)}
         onSelect={() => { rows.hold(conversation().id); chosen.set(new Set([conversation().id])); announce(t("select.count", { count: 1 })); }} />
     </If>
@@ -71,6 +82,11 @@ export function ConversationList(props: {
   /** Only those near the screen are drawn: there can be thousands. */
   const chats = (of: () => readonly Conversation[]) => (
     <List viewport="parent" each={of()} keyExtractor={({ id }) => id} estimatedItemSize={token("height-nav")} contentClass="gap-0.5">{entry}</List>
+  );
+  const Group = (group: { title: string; chats: readonly Conversation[] }) => (
+    <If when={group.chats.length}>
+      <View class="gap-0.5"><Heading text={group.title} />{chats(() => group.chats)}</View>
+    </If>
   );
   return (
     <View class="min-h-0 flex-1">
@@ -81,18 +97,18 @@ export function ConversationList(props: {
             <IconButton ghost size="sm" label={t("common.cancel")} icon={icons.x} onPress={endChoice} />
           </View>
           <View class="flex-row flex-wrap gap-1.5 px-1">
-            <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => act(archiveConversations)} />
-            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} disabled={!chosenChats().length} onPress={() => act(binConversations)} />
+            <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => archive()} />
+            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} loading={binning()} disabled={!chosenChats().length} onPress={() => void binConversations(store, chosenChats(), endChoice)} />
             <Button size="sm" variant="ghost" label={t("select.all")} disabled={chosenChats().length === listed().length} onPress={() => chosen.set(new Set(listed().map(({ id }) => id)))} />
           </View>
         </View>
       }>
-      <View class="gap-0.5 px-2 pb-2 pt-3">
-        <Entry label={t("page.newChat")} icon={icons.squarePen} onPress={() => create()} />
+      <View class="gap-0.5 px-2 pb-2 pt-1">
+        <Entry label={t("page.newChat")} icon={icons.squarePen} selected={starting()} onPress={() => create()} />
         {/* It is in no list, so the way back to it is here. */}
         <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
         <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
-        <If when={history().state === "ready"}><Entry label={t("project.new")} icon={icons.folderPlus} onPress={() => props.onProject()} /></If>
+        {props.places?.()}
       </View>
       </If>
       <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3">
@@ -103,13 +119,17 @@ export function ConversationList(props: {
             <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.engine.load()} />
           </View>
         </If>
-        <If when={history().state === "ready" && !groups().length && !store.projects().length}>
+        <If when={history().state === "ready" && !listed().length}>
           <View class="px-3 py-2"><Muted text={t("list.empty")} /></View>
         </If>
         <View class="gap-3">
-          <If when={store.projects().length}>
+          <Group title={t("list.pinned")} chats={groups().pinned} />
+          <If when={history().state === "ready"}>
             <View class="gap-0.5">
-              <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t("project.title")}</Text>
+              <View class="flex-row items-center justify-between pr-0.5">
+                <Heading text={t("project.title")} />
+                <View class="pt-1"><IconButton ghost size="sm" label={t("project.new")} icon={icons.plus} onPress={() => props.onProject()} /></View>
+              </View>
               <Each of={store.projects()} key={({ id }) => id}>
                 {(project) => {
                   const open = () => Boolean(chosen()) || opened().has(project().id);
@@ -127,17 +147,10 @@ export function ConversationList(props: {
               </Each>
             </View>
           </If>
-          <Each of={groups()} key={({ id }) => id}>
-            {(group) => (
-              <View class="gap-0.5">
-                <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t(`list.${group().id}`)}</Text>
-                {chats(() => group().conversations)}
-              </View>
-            )}
-          </Each>
+          <Group title={t("list.recent")} chats={groups().recent} />
         </View>
         <If when={history().unreadable}>
-          {(count) => <View class="px-3 pt-3"><Muted text={count() === 1 ? t("list.unreadableOne") : t("list.unreadable", { count: count() })} /></View>}
+          {(count) => <View class="px-3 pt-3"><Muted text={countText("list.unreadable", count())} /></View>}
         </If>
       </Scroll>
       <If when={history().unsaved}>
@@ -147,12 +160,18 @@ export function ConversationList(props: {
   );
 }
 
-function Entry(props: { label: string; icon: IconSource; hint?: string; onPress: () => void }) {
+function Heading(props: { text: string }) {
+  return <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{props.text}</Text>;
+}
+
+/** One of the places at the top of the sidebar, or without an icon a page of the one above. `accessibilityLabel` may say more than the text. */
+export function Entry(props: { label: string; accessibilityLabel?: string; icon?: IconSource; selected?: boolean; hint?: string; onPress: () => void; children?: JSX.Element }) {
   return (
-    <PressTarget onPress={props.onPress}
-      class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted active:bg-muted">
-      <Icon source={props.icon} />
-      <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.label}</Text>
+    <PressTarget accessibilityLabel={props.accessibilityLabel} accessibilityState={{ current: props.selected ? "page" : undefined }} onPress={props.onPress}
+      class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 active:bg-muted" classList={{ "bg-accent": !!props.selected, "hover:bg-muted": !props.selected }}>
+      <If when={props.icon}>{(icon) => <Icon source={icon()} />}</If>
+      <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": !!props.selected }}>{props.label}</Text>
+      {props.children}
       <If when={props.hint}><Text class="text-xs text-muted-foreground">{props.hint}</Text></If>
     </PressTarget>
   );
@@ -177,18 +196,18 @@ function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; 
   );
 }
 
-function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversation: Conversation; wide: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onChosen?: () => void; onLeave: () => void; onSelect: () => void }) {
+function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversation: Conversation; wide: boolean; elsewhere?: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onShare: (conversation: Conversation) => void; onChosen?: () => void; onLeave: () => void; onSelect: () => void }) {
   // On a page of its own the list shows where to go, not where the user is.
-  const selected = () => props.wide && props.store.selected().id === props.conversation.id;
+  const selected = () => props.wide && !props.elsewhere && props.store.selected().id === props.conversation.id;
   return (
     <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
-      <PressTarget ref={props.ref} accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
+      <PressTarget ref={props.ref} tooltip={<Text class="text-xs">{exactly().format(props.conversation.updatedAt)}</Text>} accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
         class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>
       </PressTarget>
-      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onLeave={props.onLeave} onSelect={props.onSelect}
+      <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onLeave={props.onLeave} onSelect={props.onSelect}
         class={props.wide && !selected() ? REVEALED : ""} />
     </View></ActionArea>
   );
@@ -199,7 +218,7 @@ function Choice(props: { ref: (row: ViewRef) => void; title: string; chosen: boo
   return (
     <Checkbox ref={props.ref} checked={props.chosen} onChange={props.onToggle} accessibilityLabel={props.title}
       class="h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 hover:bg-muted checked:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-      indicatorClass="size-4 shrink-0 items-center justify-center rounded border border-muted-foreground checked:border-brand checked:bg-brand"
+      indicatorClass="size-4 shrink-0 items-center justify-center rounded border border-muted-foreground checked:border-signal checked:bg-signal"
       indicator={<If when={props.chosen}><Icon source={icons.check} size={12} color={token("brand-foreground")} /></If>}>
       <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.title}</Text>
     </Checkbox>
@@ -208,13 +227,13 @@ function Choice(props: { ref: (row: ViewRef) => void; title: string; chosen: boo
 
 /** A reply ended while another chat was open. The label beside it says so in words. */
 export function UnreadDot(props: { class?: string }) {
-  return <View class={`size-2 shrink-0 rounded-full bg-brand ${props.class ?? ""}`} style={{ pointerEvents: "none" }} />;
+  return <View class={`size-2 shrink-0 rounded-full bg-signal ${props.class ?? ""}`} style={{ pointerEvents: "none" }} />;
 }
 
 function Skeleton() {
   return (
     <View role="status" accessibilityLabel={t("list.loading")} class="animate-pulse gap-4 px-3 py-3 motion-reduce:animate-none">
-      <Each of={["w-24", "w-40", "w-32", "w-44", "w-28"]}>{(width) => <View class={`h-3.5 rounded-full bg-muted ${width()}`} />}</Each>
+      <Each of={["w-24", "w-40", "w-32", "w-44", "w-28"]}>{(width) => <View class={`h-3.5 rounded-(--radius-tag) bg-muted ${width()}`} />}</Each>
     </View>
   );
 }

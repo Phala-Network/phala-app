@@ -332,6 +332,11 @@ pub struct AccountBalance {
     pub plan_name: Option<String>,
     #[serde(default)]
     pub subscription_inactive: bool,
+    /// What the key pays with, where the provider says it.
+    #[serde(default)]
+    pub funding: Option<AccountFunding>,
+    #[serde(default)]
+    pub overflow_to_credits: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]

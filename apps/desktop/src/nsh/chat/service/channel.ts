@@ -23,7 +23,7 @@ export interface SealedReply {
  * other ones of `network` or `interrupted` when the outcome is not known.
  */
 export interface SealedChannel {
-  /** Checks the instance now. `report` gets the results, those of a failed check too. */
+  /** Checks the instance, unless its key was checked and may still be used. `report` gets the results with the time they were made, those of a failed check too. */
   confirm(signal: AbortSignal, report: (proof: ChannelProof) => void): Promise<void>;
   /** Sends with the account's credential, which this module never sees. */
   send(request: SealedRequest, signal: AbortSignal): Promise<SealedReply>;
@@ -89,6 +89,16 @@ export class Unanswered extends ChatError {
 export const answerTime = (sent = 0) => 15_000 + sent / SLOWEST;
 /** Bytes a millisecond. */
 const SLOWEST = 100;
+
+/** Adds the time to what `confirm` gives, which is the same object as long as the proof is. */
+export function dated<Proof>(confirm: () => Promise<Proof>, clock = Date.now): () => Promise<{ proof: Proof; at: number }> {
+  let last: { proof: Proof; at: number } | undefined;
+  return async () => {
+    const proof = await confirm();
+    if (last?.proof !== proof) last = { proof, at: clock() };
+    return last;
+  };
+}
 
 /** The service could not be verified, so nothing was sent. */
 export class NotVerified extends ChatError {

@@ -85,10 +85,10 @@ pub async fn count(State(app): State<App>, mut request: Request, next: Next) -> 
 
 /// Passes a body on in pieces and gives its room back at the end, which comes
 /// early if the reader is too slow.
-fn slowly(mut body: Body, asker: Asker) -> Body {
+pub fn slowly(mut body: Body, room: impl Send + 'static) -> Body {
     let until = Instant::now() + SEND_TIME;
     Body::from_stream(async_stream::stream! {
-        let _asker = asker;
+        let _room = room;
         while let Some(frame) = body.frame().await {
             let mut data = match frame.map(Frame::into_data) {
                 Ok(Ok(data)) => data,

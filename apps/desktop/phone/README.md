@@ -29,6 +29,7 @@ workflows. Nothing was tested on a real phone yet.
 | Sealed samples and the encrypted channel, against the mock service | yes | yes | no |
 | A reply goes on after the app was away or was killed | yes | yes | no |
 | Export by the share sheet | yes | yes | no |
+| Preview of a page, a drawing and a diagram, without scripts | yes | open | no |
 | Share text, links and files into Phala | yes, handed over readable by the system | file yes, sealed; link open | no |
 | Picture from the photo library, photo from the camera | yes | picture yes, no camera in a simulator | no |
 | PDF and Office files | yes | yes | no |

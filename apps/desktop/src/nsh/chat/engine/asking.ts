@@ -1,0 +1,162 @@
+// Asks for replies: what a model reads, what is kept of it, and room for more.
+import { isUsable, nextToCover, shortened } from "./compaction";
+import { uuidv7 } from "./ids";
+import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
+import type { Records } from "./records";
+import { beginRun } from "./reply";
+import type { Start } from "./runs";
+import type { Chats } from "./state";
+import { activePath, append, textOf, versionsOf } from "./tree";
+import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, FilePart, Memory, Turn } from "./types";
+
+export interface AskingOptions {
+  transport: ChatTransport;
+  /** Tokens a model reads, when the catalog says so. Without it a chat is not summarised. */
+  contextLength?: (model: string) => number | undefined;
+  /** Whether this model can search the web now. Without it none can. */
+  searches?: (model: string) => boolean;
+  /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
+  thinking?: (model: string, conversation: Conversation) => string | undefined;
+  chats: Chats;
+  records: Records;
+  now: () => number;
+  newId: () => string;
+  answered: <T>(task: Promise<T>) => Promise<T>;
+  follow: (id: string, replyId: string, begin: Start) => Promise<void>;
+  reconnect: () => void;
+}
+
+/** A reply to write again: the messages down to it, and what should be different. */
+type Again = Required<Pick<Turn, "messages" | "wish">>;
+
+export function createAsking(options: AskingOptions) {
+  const { transport, records, now, newId, answered, follow, reconnect } = options;
+  const { lifetime, state, publish, find, change, updateReply, replyOf, open, streaming } = options.chats;
+  /** How replies were asked for that are written in place of another. */
+  const wishes = new Map<string, Again>();
+  /** Replies that a model refused as too long, by the compaction that makes room for them. */
+  const waiting = new Map<string, string>();
+  /** Texts of the projects' files, by file. */
+  const texts = new Map<string, Promise<string>>();
+
+  const projectOf = ({ project }: Conversation) => state().projects.find(({ id }) => id === project);
+  /** The documents every reply of this chat reads. */
+  const filesFor = (conversation: Conversation | undefined): Promise<FilePart[]> | undefined => {
+    const project = conversation && projectOf(conversation);
+    return project?.files.length ? Promise.all(project.files.map(async ({ textSize: _, ...file }) => {
+      const text = texts.get(file.id) ?? records.projectFile(project.id, file.id);
+      texts.set(file.id, text);
+      text.catch(() => texts.delete(file.id));
+      return { ...file, type: "file" as const, text: await text };
+    })) : undefined;
+  };
+  const instructionsFor = (conversation: Conversation) =>
+    [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
+
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">) => {
+    publish({ ...state(), settings: { ...state().settings, ...change } });
+    records.saveSettings(change, ({ memories }) => { if (change.memories && change.memories === state().settings.memories) publish({ ...state(), settings: { ...state().settings, memories } }); });
+  };
+
+  /** Asks what to keep of the question, once for each. Nobody waits for it, and a failure keeps nothing. */
+  const remember = async (id: string, replyId: string) => {
+    const conversation = find(id);
+    const reply = replyOf(id, replyId);
+    const question = conversation?.messages.find((message) => message.id === reply?.parentId);
+    if (!conversation || !reply || reply.compaction || conversation.temporary || !state().settings.remember || question?.role !== "user" || versionsOf(conversation, reply).length > 1) return;
+    const text = ownWords(textOf(question));
+    if (!text) return;
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(state().settings.memories ?? []), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    let answer = "";
+    try {
+      await answered(transport.start(turn, lifetime.signal));
+      for await (const item of transport.follow(turn.id, 0, lifetime.signal)) {
+        if (item === "alive") continue;
+        const { event } = item;
+        if (event.type === "snapshot") answer = textOf(event);
+        else if (event.type === "text") answer += event.text;
+        else if (event.type === "end" && event.state !== "done") return;
+      }
+    } catch {
+      return;
+    }
+    const { remember: on, memories = [] } = state().settings;
+    const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }));
+    if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
+  };
+
+  /** Starts a run that writes a reply already in the conversation. */
+  const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
+    const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
+    updateReply(id, before.id, () => ({ ...begun, verification: before.verification?.state === "failed" ? before.verification : { state: "verifying" } }));
+    const conversation = find(id)!;
+    const path = activePath(conversation);
+    const { temporary } = conversation;
+    const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
+    void follow(id, before.id, { before, turn: {
+      id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
+      messages, summary: compaction && textOf(compaction), wish: again?.wish,
+      search: (conversation.search && options.searches?.(before.model)) || undefined,
+      thinking: options.thinking?.(before.model, conversation) || undefined,
+      title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
+    } });
+  };
+
+  /** Has the earlier messages summarised when the chat gets long, so that the next question does not have to wait, or once a model refused it. */
+  const makeRoom = (id: string, { id: replyId, model, error }: AssistantMessage) => {
+    const conversation = find(id);
+    const refused = error?.kind === "contextTooLong";
+    if (!conversation || conversation.binnedUntil || activePath(conversation).at(-1)?.id !== replyId) return;
+    let compaction = conversation.compactions?.find(({ status }) => status === "streaming");
+    if (!compaction) {
+      const parentId = nextToCover(conversation, options.contextLength?.(model), refused);
+      if (!parentId) return;
+      const path = activePath(conversation);
+      const { messages, compaction: earlier } = shortened(conversation, path.slice(0, path.findIndex((message) => message.id === parentId) + 1));
+      const before: AssistantMessage = {
+        role: "assistant", compaction: true, id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
+        run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
+      };
+      compaction = beginRun(before, { id: before.run.id, startedAt: now() });
+      change(id, (current) => ({ ...current, compactions: [...current.compactions ?? [], compaction!] }));
+      void follow(id, compaction.id, { before: compaction, turn: {
+        id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: instructionsFor(conversation),
+      } });
+    }
+    if (refused) waiting.set(compaction.id, replyId);
+  };
+
+  /** Asks again for the reply that waited for this compaction, unless the user went on meanwhile. */
+  const goOn = (id: string, compaction: AssistantMessage) => {
+    const reply = replyOf(id, waiting.get(compaction.id) ?? "");
+    waiting.delete(compaction.id);
+    if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
+    run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
+  };
+
+  /** Asks for a reply to the message shown last. */
+  const answer = (id: string, parentId: string, model: string, again?: Again) => {
+    const reply: AssistantMessage = {
+      role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
+      run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
+    };
+    // Kept with the chat, so that it goes on in the same way later and on other devices.
+    const level = options.thinking?.(model, find(id)!);
+    if (level !== undefined && find(id)!.thinking?.[model] === undefined) change(id, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
+    change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
+    if (again) wishes.set(reply.id, again);
+    run(id, reply, { again });
+  };
+
+  /** Whether a new run may start here. While one is still open, its stream is tried again instead. */
+  const free = (id: string) => {
+    if (find(id)?.binnedUntil) return false;
+    if (streaming(id)) {
+      reconnect();
+      return false;
+    }
+    return open();
+  };
+
+  return { wishes, filesFor, setMemory, remember, makeRoom, goOn, answer, run, free };
+}

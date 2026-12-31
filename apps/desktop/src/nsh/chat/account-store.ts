@@ -1,9 +1,30 @@
 // The signed-in account, as the chat needs it. The host app owns the sign-in.
 import { batch, cleanup, signal } from "nsh";
 import type { ServiceProvider } from "../../shared/contracts";
-import { t, type TextKey } from "./i18n";
+import type { TextKey } from "./i18n";
 
 export type AccountProvider = Exclude<ServiceProvider, "custom">;
+
+/** The plan, or the balance. */
+export type Funding = "subscription" | "credits";
+
+/** What an approval lets the chat pay with: one workspace, and its plan or its balance. */
+export interface PayerPlace {
+  /** The same after another sign-in for the same. */
+  id: string;
+  /** The workspace's name. */
+  workspace: string;
+  /** Absent where the provider does not say. */
+  funding?: Funding;
+}
+
+/** What the provider says of it now. What it does not say is absent. */
+export interface PayerFacts {
+  plan?: { name?: string; usedPercent?: number; resetsAt?: Date; /** Goes on with the balance by itself, as the user chose at the provider. */ overflows?: boolean };
+  balance?: { amount: number; currency: string };
+}
+
+export interface Payer extends PayerPlace, PayerFacts {}
 
 export interface Account {
   /** Unique over both providers. Chats are kept per account. */
@@ -11,31 +32,71 @@ export interface Account {
   provider: AccountProvider;
   name: string;
   email?: string;
-  /** The name of the one that pays. A sign-in is for one: another takes another sign-in. */
-  workspace: string;
-  plan?: { name: string; usedPercent: number; resets: string };
-  balanceUsd?: number;
+  /** Those the user approved on this device, each with a key of its own. Never empty. */
+  payers: readonly Payer[];
+  /** The id of the one that pays. */
+  paying: string;
+}
+
+export const payerOf = ({ payers, paying }: Account): Payer => {
+  const payer = payers.find(({ id }) => id === paying) ?? payers[0];
+  if (!payer) throw new Error("The account has nothing to pay with.");
+  return payer;
+};
+
+/** Asks which one to add. With none to choose from it only says so. */
+export type ChoosePayer = (options: readonly PayerPlace[]) => Promise<string | undefined>;
+
+/** Adding a way to pay to the account in use. With `funding` it is for the workspace that pays now. */
+export interface Adding {
+  funding?: Funding;
 }
 
 export interface AccountService {
   /** The account of the last session, if it is still signed in. */
   restore(): Promise<Account | undefined>;
-  /** Signs in in the browser. */
-  signIn(provider: AccountProvider, signal: AbortSignal): Promise<Account>;
-  /** Forgets the sign-in here, then ends it at the provider. */
-  signOut(): Promise<void>;
+  /** Ends a sign-in for which the page went away. */
+  comeBack?(choose: ChoosePayer): Promise<Account | undefined>;
+  /** Signs in in the browser. Another person than before is a change of account, also while adding.
+      An account comes back exactly when the new sign-in is in use, also after an abort that came too late. */
+  signIn(provider: AccountProvider, signal: AbortSignal, choose: ChoosePayer, adding?: Adding): Promise<Account | undefined>;
+  /** Calls back when another tab changed the sign-in, with what it is now. Returns how to end it. */
+  onChange?(notice: (account: Account | undefined) => void): () => void;
+  /** Absent where an account has one way to pay. */
+  payers?: {
+    /** From the next message on. */
+    use(id: string): Promise<Account>;
+    /** Not the one that pays. */
+    remove(id: string): Promise<Account>;
+    /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is tried again
+        with the next start, and its provider comes back the first time. */
+    end(): Promise<readonly AccountProvider[]>;
+    /** Asks the provider what is left. */
+    refresh(): Promise<Account | undefined>;
+  };
+  /** Forgets the sign-in here, then ends it at the providers: those come back where a key may still work. */
+  signOut(): Promise<readonly AccountProvider[]>;
   /** Another tab signed out: forgets it here too, and nothing else. */
   leave?(): void;
   /** Opens the provider's page for adding credit. */
   openBilling(): Promise<void>;
+  /** Opens the provider's page that lists and deletes keys. */
+  openKeys(provider: AccountProvider): Promise<void>;
 }
+
+/** Longer than any reply takes: SPEC.md in services/chat. */
+export const LAST_REPLY = 31 * 60_000;
 
 /** What a device keeps for an account, as far as signing out needs it. */
 export interface AccountDevice {
   /** Deletes everything of the account. */
   forget(account: string): Promise<void>;
+  /** `forget` deletes the copies of the other accounts' chats too. They are read from the service again. */
+  clearsAllCopies?: boolean;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
+  /** These could not delete a key that this device gave up. There is at least one. */
+  onKeysLeft?(providers: readonly AccountProvider[]): void;
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;
@@ -55,28 +116,70 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     service.leave?.();
     account.set(undefined);
   }) ?? (() => {}));
+  cleanup(service.onChange?.((next) => { if (!leaving()) account.set(next); }) ?? (() => {}));
 
-  void service.restore().then((restored) => account.set(restored), () => error.set("signIn.unread"))
-    .finally(() => loading.set(false));
+  /** The question which way to pay to add, and how to answer it. */
+  const choosing = signal<{ options: readonly PayerPlace[]; answer: (id?: string) => void } | undefined>(undefined);
+  const choose: ChoosePayer = (options) => new Promise((resolve) => batch(() => {
+    loading.set(false);
+    choosing.set({ options, answer: (id) => { choosing.set(undefined); resolve(id); } });
+  }));
+  /** What an answer is about may have changed while it was on its way. */
+  const update = (next: Account | undefined) => { if (next && next.id === account()?.id && !leaving()) account.set(next); };
+  const refresh = async () => update(await service.payers?.refresh().catch(() => undefined));
+
+  const endKeys = async () => {
+    const left = await service.payers?.end().catch((failure) => { console.error(failure); return undefined; });
+    if (left?.length) device.onKeysLeft?.(left);
+  };
+  let ending: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(ending));
+  /** One that has just paid ends later. */
+  const gaveUpKeys = () => {
+    clearTimeout(ending);
+    ending = setTimeout(() => void endKeys(), LAST_REPLY + 1_000);
+    void endKeys();
+  };
+
+  void (async () => {
+    try {
+      account.set(await service.restore());
+    } catch {
+      error.set("signIn.unread");
+    }
+    try {
+      const next = await service.comeBack?.(choose);
+      if (next) account.set(next);
+    } catch (failure) {
+      console.error(failure);
+      error.set("signIn.failed");
+    }
+    loading.set(false);
+    gaveUpKeys();
+    await refresh();
+  })();
 
   const cancel = () => {
     attempt?.abort();
+    choosing()?.answer();
     waiting.set(undefined);
   };
   return {
-    account, loading, waiting, error, leaving, cancel,
+    account, loading, waiting, error, leaving, cancel, choosing, refresh,
+    clearsAllCopies: device.clearsAllCopies ?? false,
 
     /** Resolves to whether it signed in. The account in use stays until the new one is ready. */
-    async signIn(provider: AccountProvider): Promise<boolean> {
+    async signIn(provider: AccountProvider, adding?: Adding): Promise<boolean> {
       attempt?.abort();
       const { signal } = (attempt = new AbortController());
       error.set(undefined);
       waiting.set(provider);
       try {
-        const next = await service.signIn(provider, signal);
-        if (signal.aborted) return false;
+        const next = await service.signIn(provider, signal, choose, adding);
+        if (!signal.aborted) waiting.set(undefined);
+        if (!next) return false;
         account.set(next);
-        waiting.set(undefined);
+        void refresh();
         return true;
       } catch {
         if (!signal.aborted) {
@@ -84,18 +187,30 @@ export function createAccountStore(service: AccountService, device: AccountDevic
           error.set("signIn.failed");
         }
         return false;
+      } finally {
+        // A key that was made for nothing is one too.
+        gaveUpKeys();
       }
+    },
+
+    /** Whether other ways to pay can be kept beside the one in use. */
+    severalPayers: Boolean(service.payers),
+    async usePayer(id: string) { update(await service.payers?.use(id)); },
+    async removePayer(id: string) {
+      update(await service.payers?.remove(id));
+      gaveUpKeys();
     },
 
     /** An expired sign-in is none: only this deletes what the device keeps. */
     async signOut() {
       const left = account();
       if (!left || leaving()) return;
+      cancel();
       // Takes the chats off the page first, so that nothing is written meanwhile.
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
       const kept = await device.forget(left.id).then(() => false, failed);
-      const signedIn = await service.signOut().then(() => false, failed);
+      const signedIn = await service.signOut().then((providers) => { if (providers.length) device.onKeysLeft?.(providers); return false; }, failed);
       batch(() => {
         account.set(undefined);
         leaving.set(false);
@@ -104,11 +219,6 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     },
 
     openBilling: () => service.openBilling(),
+    openKeys: (provider: AccountProvider) => service.openKeys(provider),
   };
-}
-
-/** What is left, in the words of the app's account page. */
-export function allowance(account: Account): string {
-  if (account.plan) return t("account.plan", { plan: account.plan.name, percent: account.plan.usedPercent });
-  return account.balanceUsd === undefined ? "" : t("account.balance", { amount: `$${account.balanceUsd.toFixed(2)}` });
 }

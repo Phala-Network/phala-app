@@ -9,10 +9,14 @@ import { noticeReply } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
+import type { Shares } from "./service/shares";
+import { createSharedLinks } from "./share/links";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent } from "./unsent";
-import { ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
+import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
+import { defaultModel } from "./models";
+import { createThinking, startThinking } from "./thinking";
 import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
@@ -64,6 +68,7 @@ export interface ChatHost {
 interface ChatStoreOptions {
   transport: ChatTransport;
   storage: ChatStorage;
+  shares?: Shares;
   /** The account's id at the service. */
   account: string;
   /** This device's own storage. It holds no content. */
@@ -85,13 +90,17 @@ export function createChatStore(options: ChatStoreOptions) {
   const online = computed(options.online ?? (() => network().online));
   let publish = (_state: ChatState) => {};
   const engine: ChatEngine = createChatEngine({
-    transport: options.transport,
+    transport: {
+      ...options.transport,
+      start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "neutral")),
+    },
     storage: options.storage,
     account: options.account,
     device: options.device,
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
+    thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     // Text that arrives within one frame renders once.
@@ -101,9 +110,11 @@ export function createChatStore(options: ChatStoreOptions) {
   publish = state.set;
 
   const models = signal<readonly ChatModel[]>([]);
-  const features = signal<Features>({});
+  /** Unset until the service has said it. */
+  const features = signal<Features | undefined>(undefined);
   /** The service does not take the sign-in any more. */
   const expired = signal(false);
+  const links = createSharedLinks(options.shares, () => features()?.shares);
   const lifetime = new AbortController();
   cleanup(() => {
     lifetime.abort();
@@ -111,16 +122,29 @@ export function createChatStore(options: ChatStoreOptions) {
     void unsent.flush();
   });
 
+  const askFeatures = async () => {
+    // A message may wait for it.
+    const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
+    if (!answer || lifetime.signal.aborted) return;
+    features.set(answer);
+    // Known in time for the question before a chat goes.
+    if (answer.shares) void links.refresh().catch(() => {});
+  };
+  /** How many times the models are being read now. */
+  const listings = signal(0);
   /** Proves the channel, then reads the models over it. */
-  const connect = async () => {
-    await engine.verify();
+  const connect = async (again = true) => {
+    await engine.verify(again);
     if (engine.state().channel.state !== "verified") return;
+    listings.update((count) => count + 1);
     try {
-      const [listed, offered] = await Promise.all([options.transport.listModels(lifetime.signal), options.transport.features(lifetime.signal).catch((): Features => ({}))]);
-      batch(() => { models.set(listed); features.set(offered); expired.set(false); });
+      const [listed] = await Promise.all([options.transport.listModels(lifetime.signal), askFeatures()]);
+      batch(() => { models.set(listed); expired.set(false); });
     } catch (error) {
       expired.set(error instanceof ChatError && error.kind === "unauthorized");
       // The picker keeps what it had; checking again reads them again.
+    } finally {
+      listings.update((count) => count - 1);
     }
   };
   const loaded = engine.load().then(() => {
@@ -129,12 +153,17 @@ export function createChatStore(options: ChatStoreOptions) {
     // What was written meanwhile stays in view.
     if (options.selected && untouched && !unsent.written()) engine.select(options.selected);
   });
-  // At the start, and when the connection comes back.
+  // At the start, and when the connection comes back. Only at the start the proof counts that opened the chats.
+  let again = false;
   effect(() => {
-    if (!online()) return;
+    if (!online()) {
+      again = true;
+      return;
+    }
     untracked(() => {
       if (engine.state().channel.state === "verified") engine.reconnect();
-      else void connect();
+      else void connect(again);
+      again = true;
     });
   });
 
@@ -149,7 +178,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const picked = signal<Readonly<Record<string, string>>>({});
   const newModel = computed(() => {
     const listed = models();
-    return listed.some(({ id }) => id === preferred()) ? preferred() : listed[0]?.id ?? "";
+    return listed.some(({ id }) => id === preferred()) ? preferred() : defaultModel(listed);
   });
   const modelOf = (chat: Conversation) => {
     const own = picked()[chat.id];
@@ -164,7 +193,9 @@ export function createChatStore(options: ChatStoreOptions) {
 
   const open = () => online() && state().channel.state === "verified";
   /** Whether this model can search the web, and the service does it. */
-  const searches = (id: string) => Boolean(features().search && models().find((listed) => listed.id === id)?.takesTools);
+  const searches = (id: string) => Boolean(features()?.search && models().find((listed) => listed.id === id)?.takesTools);
+
+  const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
 
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
@@ -175,7 +206,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const dictation = createDictation({
     speech: options.host?.speech,
     language: () => t("language.tag"),
-    model: () => open() ? features().transcription?.model : undefined,
+    model: () => open() ? features()?.transcription?.model : undefined,
     transcribe: options.transport.transcribe,
     check: options.transport.check,
   });
@@ -209,6 +240,8 @@ export function createChatStore(options: ChatStoreOptions) {
     /** The chats in the bin, the last one put there first. */
     bin: computed(() => state().conversations.filter(({ binnedUntil }) => binnedUntil).sort((a, b) => b.binnedUntil! - a.binnedUntil!)),
     channel: () => state().channel,
+    /** Whether the models are being read. */
+    listing: () => listings() > 0,
     settings: () => state().settings,
     history: () => state().history,
     chooseModel(id: string) {
@@ -217,6 +250,15 @@ export function createChatStore(options: ChatStoreOptions) {
         preferred.set(id);
       });
       options.onModelChange?.(id);
+    },
+    /** Whether the model of the open chat cannot read them. */
+    unreadable: (attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && selectedModel()?.acceptsImages === false,
+    thinking: computed(() => thinking.of(selected(), model())),
+    /** For the open chat and its model, and for later chats with that model. */
+    chooseThinking(value: string) {
+      const level = value === thinking.of(selected(), model())?.usual ? "" : value;
+      engine.setThinking(model(), level);
+      thinking.note(model(), level);
     },
     copySecret: options.host?.copySecret,
     readPdf: options.host?.readPdf,
@@ -233,7 +275,7 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictation, aloud, features, searches,
+    unsent, dictation, aloud, features: () => features() ?? {}, searches, links,
     sendDraft: () => unsent.sendDraft(model()),
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {

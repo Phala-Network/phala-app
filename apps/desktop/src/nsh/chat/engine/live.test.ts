@@ -1,26 +1,11 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { fakeService } from "./fake-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
-import { encodeMessage, recordsOf } from "./stored";
+import { recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
-import type { Conversation, Message } from "./types";
+import type { Conversation } from "./types";
 
-/** Stores what comes with a run, and a reply of one word with it, as the service does. */
-const answering = (storage: ChatStorage) => idleService({
-  async start({ id, model, store }) {
-    const { chat, records, reply } = store!;
-    const over: Message = {
-      role: "assistant", id: reply.id, parentId: reply.parentId, createdAt: reply.createdAt, model, status: "done", responses: [],
-      parts: [{ type: "text", text: "Yes" }], run: { id, cursor: 2, at: 1, state: "over" },
-    };
-    for (const record of [...records, { chat, id: reply.id, revision: reply.baseRevision + 1, data: encodeMessage(over) }]) await storage.write(record);
-    return { created: true, startedAt: 1 };
-  },
-  async *follow() {
-    yield { cursor: 2, at: 1, event: { type: "end", state: "done" } };
-  },
-});
 const chat: Conversation = {
   id: "chat", title: "First", createdAt: 1, updatedAt: 1, chosen: {},
   messages: [{ role: "user", id: "q1", parentId: null, createdAt: 1, parts: [{ type: "text", text: "Question" }] }],
@@ -54,7 +39,7 @@ async function devices(count: number) {
   };
   return Promise.all(Array.from({ length: count }, async () => {
     const storage = connect();
-    const engine = createChatEngine({ transport: answering(storage), storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
+    const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
     await engine.verify();
     await engine.load();
     return { engine, now: (id = "chat") => engine.state().conversations.find((each) => each.id === id), id: () => engine.state().selectedId };
@@ -84,6 +69,22 @@ test("what one device writes shows in the chat that is open on another", async (
   expect(texts(there!.now())).toEqual(["Question", "More", "Yes"]);
   await here!.engine.erase(activePath(here!.now()!)[1]!.id, false);
   await until(() => Boolean(there!.now()!.messages.find(({ erased }) => erased)));
+  for (const { engine } of [here!, there!]) engine.dispose();
+});
+
+test("a chat that is read again has nothing of a message that another device deleted", async () => {
+  const [here, there] = await devices(2);
+  await there!.engine.refresh("chat");
+  expect(texts(there!.now())).toEqual(["Question"]);
+  here!.engine.select("chat");
+  await here!.engine.readAll(["chat"]);
+  here!.engine.send({ text: "More" }, "m");
+  await until(() => texts(here!.now()).join() === "Question,More,Yes");
+  await here!.engine.saved();
+  await here!.engine.erase(activePath(here!.now()!)[1]!.id, false);
+  // Without waiting for the news of it.
+  await there!.engine.refresh("chat");
+  expect(there!.now()!.messages.map(({ erased }) => Boolean(erased))).toEqual([false, true, false]);
   for (const { engine } of [here!, there!]) engine.dispose();
 });
 

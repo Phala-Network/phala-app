@@ -9,24 +9,30 @@ const TIME_LIMIT = 60_000;
 
 const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
   "quota", "rateLimit", "unauthorized", "forbidden", "accountUnsupported", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
-  "modelUnavailable", "contextTooLong", "verification", "notFound", "service",
+  "modelUnavailable", "reasoningUnsupported", "contextTooLong", "verification", "notFound", "service",
 ]);
+
+/** The access secret opens nothing: the key was replaced, or the vault deleted. */
+const SHUT_OUT: ReadonlySet<string> = new Set(["locked", "vaultDeleted"]);
 
 /** The service refused. */
 class ServiceError extends ChatError {
-  /** The service's own word, also where the chat has no kind for it: `locked`, `resync`, `wrongInstance`. */
+  /** The service's own word, also where the chat has no kind for it: `locked`, `vaultDeleted`, `resync`, `wrongInstance`. */
   readonly code: string;
   readonly answer: Readonly<Record<string, any>>;
 
   constructor(answer: Readonly<Record<string, any>>) {
     const { kind, message, retry_after } = answer.error ?? {};
-    super(KINDS.has(kind) ? kind : kind === "locked" ? "unauthorized" : "service", message ?? "The service could not answer.", retry_after && retry_after * 1000);
+    super(KINDS.has(kind) ? kind : SHUT_OUT.has(kind) ? "unauthorized" : "service", message ?? "The service could not answer.", retry_after && retry_after * 1000);
     this.code = kind;
     this.answer = answer;
   }
 }
 
 export const refusedWith = (error: unknown, code: string): error is ServiceError => error instanceof ServiceError && error.code === code;
+
+/** The service does not take the access secret any more. */
+export const shutOut = (error: unknown) => error instanceof ServiceError && SHUT_OUT.has(error.code);
 
 /** Once more when no answer came, as from a connection that hangs. Only for what does nothing more when it arrives twice: reading, and writing that names what it writes. */
 const twice = <T>(attempt: () => Promise<T>, signal?: AbortSignal): Promise<T> => attempt().catch((error) => {
@@ -55,6 +61,8 @@ export type Service = ReturnType<typeof createService>;
 export function createService(platform: ServicePlatform, address: string, account: string) {
   const channels = new Map<string, SealedChannel>();
   let home: Promise<string> | undefined;
+  /** A machine did not answer, or could not be verified, since the last check. */
+  let lost = false;
 
   /** The list is not trusted: whichever instance is used proves itself first. */
   const list = (origin: string): Promise<{ url: string; accepting: boolean }[]> => twice(async () => {
@@ -97,6 +105,7 @@ export function createService(platform: ServicePlatform, address: string, accoun
         body: content,
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {
+      if (error instanceof ChatError && ["network", "verification"].includes(error.kind)) lost = true;
       // The next request may find another instance.
       if (!other && error instanceof ChatError && error.kind === "network") home = undefined;
       throw error;
@@ -129,12 +138,15 @@ export function createService(platform: ServicePlatform, address: string, accoun
       if (next) home = Promise.resolve(next);
       return Boolean(next);
     },
-    /** Checks the service anew, even if it passed before. */
-    async verify(signal: AbortSignal, report: (proof: ChannelProof) => void) {
+    /** Checks the service, with `again` even if it passed before. Else the channel in use says whether its proof still holds. */
+    async verify(signal: AbortSignal, report: (proof: ChannelProof) => void, again: boolean) {
+      let anew = again || lost;
+      lost = false;
       await twice(async () => {
-        home = undefined;
+        if (anew) home = undefined;
         const origin = await instance();
-        channels.delete(origin);
+        if (anew) channels.delete(origin);
+        anew = true;
         await channelTo(origin).confirm(signal, report);
       }, signal);
     },
@@ -148,10 +160,14 @@ export interface VaultService {
   ask<T>(ask: Omit<Ask, "secret">): Promise<T>;
 }
 
-/** `onLocked`: the service does not take the secret any more, as after the key was replaced or the vault deleted. */
-export function inVault(service: Service, secret: Promise<string>, onLocked: () => void): VaultService {
+const unasked = () => Promise.reject(new Unanswered());
+/** For chats that are read from the device's copy alone: nothing is asked. */
+export const copyOnly: Service = { open: unasked, send: unasked, ask: unasked, leaveDraining: unasked, verify: unasked };
+
+/** Calls `onShutOut` when the service does not take the secret any more. */
+export function inVault(service: Service, secret: Promise<string>, onShutOut: () => void): VaultService {
   const noticed = (error: unknown): never => {
-    if (refusedWith(error, "locked")) onLocked();
+    if (shutOut(error)) onShutOut();
     throw error;
   };
   return {

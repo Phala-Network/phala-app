@@ -7,7 +7,7 @@ import summaries from "../../../../../../services/chat/fixtures/summaries.json" 
 import { fromBase64 } from "../service/bytes";
 import { accessSecret, holdKey } from "../service/keys";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { idleService } from "./fake-service";
 import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, decodeMessage, encode } from "./stored";
@@ -76,10 +76,7 @@ test("contract: records are read, and written back without losing what this vers
   }
   const [image] = records[0]!.content.value.parts!;
   await storage.writeBlob(records[0]!.chat, (image as { id: string }).id, "data:image/png;base64,AAAA");
-  const transport = idleService({
-    start: async () => ({ startedAt: 0, created: true }),
-    follow: async function* () {},
-  });
+  const transport = idleService();
   const engine = createChatEngine({ transport, storage, account, device: memoryValues(), onChange: () => {} });
   await Promise.all([engine.verify(), engine.load()]);
   engine.setInstructions("Answer in French.");

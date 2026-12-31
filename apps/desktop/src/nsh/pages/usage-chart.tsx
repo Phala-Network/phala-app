@@ -3,10 +3,10 @@
 import { computed, signal, Text, token, View, windowSize, type JSX } from "nsh";
 import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
 import type { UsagePage } from "../../shared/contracts";
-import { formatCompact } from "./format";
 import { modelChartData, parseDay, type ChartRow } from "./usage-data";
 import { t } from "../i18n";
-import { formatUsageValue, inLanguage, type UsageMetric } from "../../shared/lib/format";
+import { formatUsageValue, type UsageMetric } from "../../shared/lib/format";
+import { formatCompact, formatCompactMoney, inLanguage } from "../../shared/lib/intl";
 
 const shortDay = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }));
 const shortMonth = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", year: "numeric" }));
@@ -32,7 +32,7 @@ export function UsageChart(props: { page: UsagePage; metric: UsageMetric; bounds
   const chart = computed(() => modelChartData(props.page, props.metric, props.bounds));
   const total = (row: ChartRow) => chart().series.reduce((sum, entry) => sum + Number(row[entry.key] ?? 0), 0);
   const shown = () => chart().rows[hover() ?? chart().rows.length - 1];
-  const yLabel = (value: number) => props.metric === "cost" ? `$${formatCompact(value)}` : formatCompact(value);
+  const yLabel = (value: number) => props.metric === "cost" ? formatCompactMoney(value) : formatCompact(value);
   const summary = () => {
     const row = shown();
     if (!row) return "";

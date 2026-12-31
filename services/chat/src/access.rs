@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use axum::http::HeaderMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use hkdf::Hkdf;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub const HEADER: &str = "x-access-secret";
@@ -28,6 +30,20 @@ impl AccessSecret {
 
     pub fn verifier(&self) -> [u8; 32] {
         Sha256::digest(&self.0[..]).into()
+    }
+
+    /// What is stored when its holder deletes this vault. Nobody else can make it,
+    /// not even with the database.
+    pub fn deletion_mark(&self, vault: Uuid) -> [u8; 32] {
+        let mut mark = [0; 32];
+        Hkdf::<Sha256>::from_prk(&self.0[..])
+            .expect("the secret is long enough")
+            .expand(
+                format!("phala-chat deleted v1|{vault}").as_bytes(),
+                &mut mark,
+            )
+            .expect("the mark is short enough");
+        mark
     }
 }
 

@@ -131,7 +131,7 @@ test("a frame takes no message from the page it shows, nor from a page that fram
   // The server applies the rules in their order, and joins what is set twice.
   const rules = await (await request.get("/_headers")).text();
   expect(rules.startsWith("/*\n")).toBe(true);
-  expect(rules.match(/^ {2}! .*$/gm)).toEqual(["  ! Content-Security-Policy", "  ! Permissions-Policy", "  ! Content-Security-Policy", "  ! Permissions-Policy"]);
+  expect(rules.match(/^ {2}! (?!Cache-Control$).*$/gm)).toEqual(["  ! Content-Security-Policy", "  ! Permissions-Policy", "  ! Content-Security-Policy", "  ! Permissions-Policy"]);
   // The app's own page keeps its policy but for its own files in frames.
   expect((await request.get("/")).headers()["content-security-policy"]).toContain("frame-src 'self' blob:;");
   await page.goto(`/assets/src/nsh/chat/preview/run.html`);

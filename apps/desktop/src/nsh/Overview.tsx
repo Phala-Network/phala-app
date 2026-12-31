@@ -6,7 +6,7 @@ import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
-import { followBalance, showsPlan, weeklyUsage } from "./pages/account-balance";
+import { followBalance, showsPlan, usedUpPlan, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { LocalApiExamples } from "./pages/local-api-examples";
@@ -185,8 +185,10 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
     key, value: await api.getAccountBalance({ kind: "profile", profileId: props.profile.id }),
   }));
   const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
+  const usedUp = () => { const value = balance(); return value && usedUpPlan(props.profile, value); };
   followBalance(() => props.enabled, balances);
   const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
+  const billingLink = (value: AccountBalance) => capabilities.accountPortalLinks && value.canTopUp && Boolean(scopeSlug(value));
   const openBilling = async (value: AccountBalance) => {
     const slug = scopeSlug(value);
     if (!slug || !value.canTopUp) return;
@@ -201,19 +203,39 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
       {(value) => (
         <If when={showsPlan(props.profile, value())} else={
           <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? <Hint label={t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) })} /> : undefined}>
-            <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
+            <If when={billingLink(value())} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
             }>
               <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => void openBilling(value())} />
             </If>
           </View>
         }>
-          <If when={value().subscriptionInactive || value().usedPercent != null}>
-            <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{weeklyUsage(value()) ?? ""}</Text>
+          <If when={usedUp()} else={
+            <If when={value().subscriptionInactive || value().usedPercent != null}>
+              <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{weeklyUsage(value()) ?? ""}</Text>
+            </If>
+          }>
+            {(plan) => (
+              <If when={plan().paysOn} else={
+                <ProfileProblem text={plan().text} onBilling={plan().empty && billingLink(value()) ? () => void openBilling(value()) : undefined} />
+              }>
+                <Text class="w-full text-xs text-muted-foreground">{plan().text}</Text>
+              </If>
+            )}
           </If>
         </If>
       )}
     </If>
+  );
+}
+
+/** What keeps the requests of the active profile from being answered, with the way out: its billing page or its settings. */
+function ProfileProblem(props: { text: string; onBilling?: () => void }): JSX.Element {
+  return (
+    <View role="status" class="w-full flex-row flex-wrap items-center justify-between gap-2">
+      <Text class="min-w-48 flex-1 text-xs text-warning">{props.text}</Text>
+      <Button label={props.onBilling ? t("profile.billing") : t("overview.openProfile")} onPress={() => props.onBilling ? props.onBilling() : setPanel("profile-setup")} />
+    </View>
   );
 }
 

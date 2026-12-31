@@ -886,6 +886,23 @@ test("RedPill accounts show the reset time and can manage the saved organization
   expect((await request).postDataJSON()).toEqual({ organizationSlug: "team" });
 });
 
+test("a used-up plan is said on Protection, which stays on, and leads to the profile that it belongs to", async ({ page }) => {
+  const auth = { kind: "oauth", accountId: "work", scope: { organization: "Team" }, funding: "subscription" };
+  const profile = { id: "work", name: "Work", provider: "redpill", remoteUrl: "https://example.test", credentialSaved: true, auth };
+  const protection = { phase: "protected", title: "Protected", tone: "success", action: { operation: "stop", label: "Stop Protection", enabled: true } };
+  await serveApp(page, { profiles: [profile], activeProfileId: profile.id, apiKeySaved: true, status: "verified", protection });
+  const balance = { scope: {}, canTopUp: true, balanceUsd: "7", usedPercent: 100, resetsAt: "2027-01-03T12:00:00Z", funding: "subscription", overflowToCredits: false };
+  await page.route("**/api/rpc/get_account_balance", (route) => route.fulfill({ json: { result: balance } }));
+  await page.goto("https://pap.test/");
+  const status = page.getByRole("region", { name: "Protection status" });
+  await expect(status).toContainText("Protected");
+  await expect(status).toContainText(/Your plan is used up until Jan 3.*Requests are refused, and your balance is not used\./s);
+  await status.getByRole("button", { name: "Open Profile" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("Edit profile");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Profile name" })).toHaveValue("Work");
+  await expect(page.getByRole("dialog")).toContainText("press Switch and sign in again");
+});
+
 test("a delayed profile switch cannot close the next sheet", async ({ page }) => {
   const profiles = ["Work", "Home"].map((name) => ({
     id: name, name, provider: "phala", remoteUrl: "https://example.test", auth: { kind: "apiKey" }, credentialSaved: true,

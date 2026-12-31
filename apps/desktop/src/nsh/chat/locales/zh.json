@@ -125,6 +125,7 @@
   "project.none": "不属于任何项目",
   "project.moved": "已移到%{name}",
   "project.empty": "还没有聊天",
+  "project.chats": "%{name} 中的聊天",
   "project.label": "项目：%{name}",
   "project.aboutEmpty": "可以添加这里每个聊天都应了解的指令或文件。",
   "project.aboutInstructions": "这里的每条回复都会遵守项目的指令。",

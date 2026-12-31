@@ -125,6 +125,7 @@
   "project.none": "No project",
   "project.moved": "Moved to %{name}",
   "project.empty": "No chats yet",
+  "project.chats": "Chats of %{name}",
   "project.label": "Project: %{name}",
   "project.aboutEmpty": "Add instructions or files that every chat here should know.",
   "project.aboutInstructions": "Every reply here follows this project's instructions.",

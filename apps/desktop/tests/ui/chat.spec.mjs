@@ -690,6 +690,43 @@ test("a picture and a file open as a whole, in the box and above the sent messag
   expect(await page.title()).not.toBe("ran");
 });
 
+for (const width of [1280, 360]) {
+  test(`the name of a project opens its page and only its arrow folds its chats, at a width of ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    const list = width < 768 ? page.getByRole("dialog", { name: "Chats" }) : page.getByRole("navigation").first();
+    const show = async () => { if (width < 768) await page.getByRole("button", { name: "Open sidebar", exact: true }).click(); };
+    await show();
+    const arrow = page.getByRole("button", { name: "Chats of Home renovation" });
+    const name = list.getByText("Home renovation", { exact: true });
+    const chat = list.getByText("Heat pump or gas boiler", { exact: true });
+    await expect(chat).toHaveCount(0);
+    await arrow.click();
+    await expect(chat).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home renovation" })).toHaveCount(0);
+    await arrow.click();
+    await expect(chat).toHaveCount(0);
+    await name.click();
+    const title = page.getByRole("heading", { name: "Home renovation", level: 2 });
+    await expect(title).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home renovation", level: 1 })).toBeVisible();
+    await show();
+    await expect(arrow).toHaveAttribute("aria-expanded", "true");
+    await name.click();
+    await show();
+    await expect(chat).toBeVisible();
+    if (width < 768) await page.keyboard.press("Escape");
+    await expect(page.getByText("We are renovating a flat from 1965.")).toBeVisible();
+    await expectAccessible(page, "a project");
+    await page.getByRole("button", { name: "Open floor-plan.pdf" }).click({ force: true });
+    await expect(page.getByRole("dialog", { name: "floor-plan.pdf" }).getByText("The text the model gets · Pages: 3")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Heat pump or gas boiler" }).last().click();
+    await expect(page.getByRole("heading", { name: "Heat pump or gas boiler", level: 1 })).toBeVisible();
+    await expect(title).toHaveCount(0);
+  });
+}
+
 test("the details beside the models are all of the model that the pointer or the keys rest on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

@@ -19,6 +19,7 @@ import { t } from "./i18n";
 import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
+import { ProjectPage } from "./ProjectPage";
 import type { PreviewItem } from "./preview/find";
 import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
@@ -82,7 +83,7 @@ export function ChatPage(props: {
   const dropping = signal(false);
   const selected = () => store.selected();
   const written = () => store.messages().length > 0 || Boolean(selected().body);
-  const title = () => selected().temporary ? t("page.temporary") : selected().title || t("page.newChat");
+  const title = () => selected().temporary ? t("page.temporary") : selected().title || (written() ? undefined : store.project()?.name) || t("page.newChat");
 
   const queued = () => store.unsent.queue().find(({ id }) => id === store.unsent.editing());
   /** What is written in the field instead of the draft, for the message, reply or queued message with this id. */
@@ -217,9 +218,9 @@ export function ChatPage(props: {
   const heading = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-1.5 pl-2">
       <If when={selected().temporary}><Icon source={icons.messageCircleDashed} muted /></If>
-      <If when={written() ? store.project() : undefined}>{(current) => <>
+      <If when={store.project()}>{(current) => <>
         <View role="image" accessibilityLabel={t("project.label", { name: current().name })}><Icon source={icons.folder} muted /></View>
-        <If when={wide()}><Text class="max-w-40 shrink-0 truncate text-sm text-muted-foreground">{current().name}</Text><Icon source={icons.chevronRight} size={12} muted /></If>
+        <If when={wide() && written()}><Text class="max-w-40 shrink-0 truncate text-sm text-muted-foreground">{current().name}</Text><Icon source={icons.chevronRight} size={12} muted /></If>
       </>}</If>
       <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
       {isMobileApp && !wide() ? undefined : options()}
@@ -261,7 +262,14 @@ export function ChatPage(props: {
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onProject={(current) => project.set({ project: current })} />}>
+          <If when={written()} else={
+            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} />}>
+              {(current) => (
+                <ProjectPage store={store} project={current()} composer={atFoot() ? undefined : composer} onEdit={() => project.set({ project: current() })} onOpenFile={attachment.set}
+                  onChosen={({ id }) => { endEditing(); store.engine.select(id); navigation.openChat(); }} />
+              )}
+            </If>
+          }>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,

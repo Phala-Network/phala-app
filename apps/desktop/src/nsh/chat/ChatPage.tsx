@@ -1,5 +1,5 @@
 import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
@@ -101,6 +101,14 @@ export function ChatPage(props: {
     const item = queued();
     return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
+
+  // Once the start is over, which ends with the models.
+  let started = false;
+  effect(() => {
+    if (started || !store.models().length) return;
+    started = true;
+    void fetchIcons();
+  });
 
   // What is being changed belongs to the open chat. It stays while another page of the app shows.
   const open = computed(() => selected().id);

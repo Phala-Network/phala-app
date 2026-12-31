@@ -122,8 +122,8 @@ export function ChatLayout(props: {
     </View>
   );
   let region: ViewRef | undefined;
-  /** The page takes the focus, and is no stop of its own. */
-  const landed = signal(false);
+  /** The page takes the focus, and is no stop of its own. Not `false` then: NSH leaves the focus in a text field when what is pressed is in a view that says so. */
+  const landed = signal<true | undefined>(undefined);
   const skip = () => {
     if (!props.page) return props.onSkip();
     landed.set(true);
@@ -165,7 +165,7 @@ export function ChatLayout(props: {
             </SidebarTop>
             {props.list()}
           </View>
-          <View ref={(view) => { region = view; }} focusable={landed()} onBlur={() => landed.set(false)} role="region" accessibilityLabel={title()} class="min-w-0 flex-1 bg-background">
+          <View ref={(view) => { region = view; }} focusable={landed()} onBlur={() => landed.set(undefined)} role="region" accessibilityLabel={title()} class="min-w-0 flex-1 bg-background">
             <Bar edge={away()}>
               <If when={away()}>{toggle("page")}<IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={() => props.onCreate()} /></If>
               {heading()}{trailing()}

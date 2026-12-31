@@ -814,7 +814,7 @@ test("a missing file of the PDF reader or the preview is named as that, and is t
   back[0]();
   await add();
   await expect(page.getByRole("button", { name: "Remove contract.pdf" })).toBeVisible();
-  await expect(page.getByText("Reading…")).toHaveCount(0);
+  await expect(page.getByText("Reading…").filter({ visible: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Remove contract.pdf" }).click();
 
   await send(page, `An offer\n\`\`\`html\n<!doctype html>\n<title>Offer</title>\n<h1>Our offer</h1>\n<p>One</p>\n</html>\n\`\`\``);

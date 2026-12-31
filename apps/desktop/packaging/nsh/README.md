@@ -1,6 +1,6 @@
 # Native Shell desktop packaging
 
-Run from apps/desktop with NSH 0.10.0 on PATH or set NSH_BIN to the executable. Keep the existing package version, product identity, installer assets and signing configuration in src-tauri. The script passes the release version to NSH and the host and sidecars share PAP_BUILD_VERSION, including the App Store build number.
+Run from apps/desktop with NSH 0.12.0 on PATH or set NSH_BIN to the executable. Keep the existing package version, product identity, installer assets and signing configuration in src-tauri. The script passes the release version to NSH and the host and sidecars share PAP_BUILD_VERSION, including the App Store build number.
 
 The installer CLI reads Cargo metadata from `src-tauri`. Its dependency-free library target lets the CLI resolve the package name without creating a desktop binary. On macOS and Windows, `scripts/nsh-package.mjs` stages the NSH runner under that name in a distribution-specific target directory before calling `tauri bundle --no-binary-patching`. Linux packages the runner directly. CI checks the separate `ext/pap-host` workspace and generates the host SBOM from its manifest.
 
@@ -15,6 +15,6 @@ Direct releases use Phala's channel-specific desktop feeds and updater signature
 
 ## References
 
-- [NSH packaging and processor selection](https://github.com/longbridge/nsh/blob/v0.10.0/website/docs/packaging.md) and [Linux layout](https://github.com/longbridge/nsh/blob/v0.10.0/crates/nsh-cli/src/linux_store.rs)
+- [NSH packaging and processor selection](https://github.com/longbridge/nsh/blob/v0.12.0/website/docs/packaging.md) and [Linux layout](https://github.com/longbridge/nsh/blob/v0.12.0/crates/nsh-cli/src/linux_store.rs)
 - [Tauri CLI binary discovery](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-cli/src/interface/rust.rs) and [standalone bundling and updater signatures](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-cli/src/bundle.rs)
 - [electron-builder prepackaged apps](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/src/platformPackager.ts) and [Zed Linux executable and desktop integration](https://github.com/zed-industries/zed/blob/main/script/bundle-linux)

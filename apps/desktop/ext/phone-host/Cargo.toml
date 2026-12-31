@@ -13,11 +13,11 @@ publish = false
 mock-service = ["chat-host/test-root"]
 
 [dependencies]
-nsh-core = "=0.10.0"
+nsh-core = "=0.12.0"
 chat-channel = { path = "../../chat-channel" }
 chat-host = { path = "../chat-host" }
 keyring-core = "1"
-nsh-extra = { version = "=0.10.0", default-features = false, features = ["share"] }
+nsh-extra = { version = "=0.12.0", default-features = false, features = ["share"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync"] }
@@ -28,27 +28,27 @@ uuid = { version = "1", features = ["v4"] }
 android-native-keyring-store = "2"
 futures-util = "0.3"
 ndk-context = "0.1"
-nsh-platform-android = "=0.10.0"
+nsh-platform-android = "=0.12.0"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["protected"] }
 block2 = "0.6"
 hpke = { version = "0.14", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
-nsh-platform-ios = "=0.10.0"
+nsh-platform-ios = "=0.12.0"
 private-fs = { path = "../../private-fs" }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
 objc2-ui-kit = "0.3"
 
-# Not built from here. NSH asks for any 0.10 of these, and a newer one beside
+# Not built from here. NSH asks for any 0.12 of these, and a newer one beside
 # its other crates does not fit. This holds them at one version in the workspace
 # that `nsh` generates, which has no lock of ours.
 [target.'cfg(any())'.dependencies]
-nsh-dev = "=0.10.0"
-nsh-i18n = "=0.10.0"
-nsh-macros = "=0.10.0"
-nsh-package = "=0.10.0"
+nsh-dev = "=0.12.0"
+nsh-i18n = "=0.12.0"
+nsh-macros = "=0.12.0"
+nsh-package = "=0.12.0"
 
 [dev-dependencies]
 aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }

@@ -28,7 +28,7 @@ const PATCHES = ["verifier.patch", "verifier-transcript.patch", "verifier-paddin
 const TUF = "@freedomofpress/tuf-browser@0.3.0";
 const INSTALLED_BEFORE = "2026-12-29";
 /** The version whose rules, kinds of code and colors `chat-colors` and the app have. */
-const COLORS_OF = "0.10.0";
+const COLORS_OF = "0.12.0";
 
 const here = import.meta.dirname;
 const root = path.resolve(here, "..");

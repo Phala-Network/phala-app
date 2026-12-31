@@ -72,7 +72,7 @@ try {
   if (info.id !== identifier || info.version !== version || !(await stat(path.join(resources, "bundle.nshc"))).size) {
     throw new Error("Incomplete NSH package or mismatched release metadata");
   }
-  // NSH 0.10 strips punctuation from Unix executable names and keeps spaces on Windows.
+  // NSH 0.12 strips punctuation from Unix executable names and keeps spaces on Windows.
   const executable = name.replace(/[^a-zA-Z0-9]/g, "");
   const runnerName = platform === "windows" ? name + ".exe" : executable;
   const runner = path.join(directory, mac ? "MacOS" : "", runnerName);

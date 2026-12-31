@@ -32,7 +32,7 @@ test("keyboard, form values and modal dismissal at narrow width", async ({ page 
   await expect(toggle).not.toBeChecked();
   await page.getByRole("textbox", { name: "Profile name" }).fill("Work");
   await page.getByRole("combobox", { name: "Provider" }).click();
-  await page.getByText("Phala", { exact: true }).click();
+  await page.getByRole("option", { name: "Phala", exact: true }).click();
   await page.getByRole("button", { name: "Open dialog" }).press("Enter");
   const dialog = page.getByRole("dialog", { name: "Connection details" });
   await expect(dialog.getByText("Work")).toBeInViewport();

@@ -16,11 +16,13 @@ export const createHost = (player) => {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
       if (name === "page.address") return location.href;
-      // Starts the mail program, and the page stays.
-      if (name === "page.open" && typeof value === "string" && /^mailto:/i.test(value)) return location.assign(value);
-      // As in the web app's host: in a task of its own.
-      if (name === "page.open" && typeof value === "string" && /^https?:/i.test(value)) return void setTimeout(() => window.open(value, "_blank", "noopener"));
       throw new Error(`No host function ${name}`);
+    },
+    // Starts the mail program, and the page stays. The browser opens the rest in a new tab.
+    openUrl(url) {
+      if (!/^mailto:/i.test(url)) return false;
+      location.assign(url);
+      return true;
     },
   };
 };

@@ -16,7 +16,7 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 here=$root/tests/chat/native
 app=$root/.nsh/desktop
 scratch=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$scratch"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$scratch"' EXIT
 
 cd "$scratch"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -subj "/CN=Test" -days 2 2>/dev/null

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use aci_verify::dstack::{dstack_app_id, VerifiedEventLog};
-use dcap_qvl::quote::Report;
+use hardware_check::dcap_qvl::quote::Report;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

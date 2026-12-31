@@ -9,6 +9,7 @@ on:
       - apps/desktop/chat-channel/**
       - apps/desktop/chat-recorder/**
       - apps/desktop/chat-records/**
+      - apps/desktop/hardware-check/**
       - apps/desktop/ext/chat-host/**
       - apps/desktop/ext/pdf-reader/**
       - apps/desktop/ext/phone-host/**

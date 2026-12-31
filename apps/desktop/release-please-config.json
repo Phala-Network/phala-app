@@ -45,6 +45,11 @@
         {
           "type": "toml",
           "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'hardware-check')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'private-ai-proxy')].version"
         },
         {
@@ -124,6 +129,11 @@
         },
         {
           "type": "toml",
+          "path": "/services/chat/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'hardware-check')].version"
+        },
+        {
+          "type": "toml",
           "path": "Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'chat-channel')].version"
         },
@@ -150,6 +160,11 @@
         {
           "type": "toml",
           "path": "ext/chat-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'hardware-check')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/chat-host/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'chat-channel')].version"
         },
         {
@@ -165,6 +180,11 @@
         {
           "type": "toml",
           "path": "ext/pap-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'hardware-check')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/pap-host/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'chat-channel')].version"
         },
         {
@@ -180,12 +200,22 @@
         {
           "type": "toml",
           "path": "tests/chat/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'hardware-check')].version"
+        },
+        {
+          "type": "toml",
+          "path": "tests/chat/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'test-hardware')].version"
         },
         {
           "type": "toml",
           "path": "ext/phone-host/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'aci-client')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/phone-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'hardware-check')].version"
         },
         {
           "type": "toml",

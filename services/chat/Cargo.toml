@@ -25,9 +25,10 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 base64 = "0.22"
 bytes = "1"
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
-dcap-qvl = { version = "0.7", default-features = false, features = ["std"] }
 futures-util = "0.3"
 getrandom = "0.4"
+# Reads its own proof with the library that `aci-client` checks the gateway's with.
+hardware-check = { path = "../../apps/desktop/hardware-check" }
 hex = { version = "0.4", features = ["serde"] }
 hkdf = "0.12"
 http-body-util = "0.1"

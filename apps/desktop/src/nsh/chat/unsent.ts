@@ -147,6 +147,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     } catch (error) {
       for (const [key, messages] of before) sending = { ...sending, [key]: [...messages, ...sending[key] ?? []] };
       returned.set({ ...back, ...returned() });
+      // With a picture gone from it, the place was cleared before it could not be written.
+      for (const [key] of before) keep(key);
       throw error;
     }
     for (const [key, messages] of Object.entries(joined)) for (const message of messages.filter(isGone)) changeDraft(key, (draft) => withoutDraft(draft, message));

@@ -75,10 +75,7 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
     images.delete(place);
   };
 
-  const write = async (place: string) => {
-    const kept = waiting.get(place);
-    if (!kept) return;
-    waiting.delete(place);
+  const write = async (place: string, kept: Kept) => {
     if (isEmpty(kept)) return clear(place);
     const used = attachmentsIn(kept).filter((part) => part.type === "image");
     // A picture that was taken off must not stay behind.
@@ -106,13 +103,17 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
     }
   };
 
-  const writeInTurn = (place: string) => {
-    const written = writes.then(() => write(place));
+  const inTurn = (task: () => Promise<void>) => {
+    const written = writes.then(task);
     // Without room or a working storage, a draft lasts as long as the app is open.
     writes = written.catch(() => {});
     return written;
   };
-  const enqueue = (place: string) => void writeInTurn(place).catch(() => {});
+  const enqueue = (place: string) => void inTurn(async () => {
+    const kept = waiting.get(place);
+    waiting.delete(place);
+    if (kept) await write(place, kept);
+  }).catch(() => {});
 
   /** With its pictures. One that is gone is left out. */
   const fill = async (place: string, attachments: readonly Attachment[]) => (await Promise.all(attachments.map(async (part) => {
@@ -172,8 +173,8 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
 
     /** Writes this now. Rejects when it could not be written. */
     replace(place: string, kept: Kept): Promise<void> {
-      waiting.set(place, kept);
-      return writeInTurn(place);
+      waiting.delete(place);
+      return inTurn(() => write(place, kept));
     },
 
     /** Writes now all that waits, and resolves when that is done. */

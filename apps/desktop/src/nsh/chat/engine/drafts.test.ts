@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { createDrafts, type Kept } from "./drafts";
 import { sealedStorage } from "./sealed";
-import { type KeyValues, memoryValues, plainStorage } from "./storage";
+import { type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
 import type { Attachment } from "./types";
 
 const key = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -111,4 +111,24 @@ test("sealed data cannot stand in for another record or an older revision", asyn
   await values.setItem("a/a", second!);
   await values.setItem("b/b", first!.replace("1 ", "2 "));
   expect(await storage.heads()).toEqual([]);
+});
+
+test("a replacement right behind a write that fails is not taken for written", async () => {
+  const disk = memoryStorage();
+  let full = false;
+  const write = async (record: Parameters<typeof disk.write>[0]) => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (full) throw new Error("No room.");
+    return disk.write(record);
+  };
+  const drafts = createDrafts({ storage: { ...disk, write }, isStored: async () => false, isThere: async () => false, pause: 1 });
+  drafts.keep("chat", kept("secret plan"));
+  await drafts.flush();
+  full = true;
+  drafts.keep("chat", kept("secret plan, longer"));
+  void drafts.flush();
+  expect(await drafts.replace("chat", kept("plan")).then(() => "written", () => "failed")).toBe("failed");
+  full = false;
+  await drafts.replace("chat", kept("plan"));
+  expect((await drafts.load()).get("chat")?.text).toBe("plan");
 });

@@ -756,6 +756,59 @@ test("a project's file reaches the model, and is there again after a reload and 
   await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
 });
 
+test("an entry of the memory list reaches the model until it is deleted, on every device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const openList = async (on) => {
+    await on.getByRole("button", { name: /^Account: / }).click();
+    await on.getByRole("menuitem", { name: "Settings" }).click();
+    await on.getByRole("tab", { name: "Chat", exact: true }).click();
+  };
+  const openEntries = (on) => on.getByRole("button", { name: "Open: What is remembered" }).click();
+  const close = async (on) => {
+    await on.getByRole("button", { name: "Done", exact: true }).click();
+    await on.keyboard.press("Escape");
+    await expect(on.getByRole("dialog")).toHaveCount(0);
+  };
+  const entry = (on) => on.getByRole("button", { name: "Delete: The code word is lantern." });
+
+  await openList(page);
+  await page.getByRole("switch", { name: "Remember things across chats" }).click();
+  await openEntries(page);
+  await page.getByRole("textbox", { name: "Add to the list" }).fill("The code word is lantern.");
+  await page.getByRole("button", { name: "Add", exact: true }).last().click();
+  await expect(entry(page)).toBeVisible();
+  await close(page);
+  await send(page, "First");
+  await expect(page.getByText("You said: First I know the word lantern", { exact: true })).toBeVisible();
+
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await openList(other);
+  await openEntries(other);
+  await expect(entry(other)).toBeVisible();
+  await close(other);
+  await send(other, "Second");
+  await expect(other.getByText("You said: Second I know the word lantern", { exact: true })).toBeVisible();
+
+  await openList(page);
+  await openEntries(page);
+  await entry(page).click();
+  await expect(entry(page)).toHaveCount(0);
+  await close(page);
+  await send(page, "Third");
+  await expect(page.getByText("You said: Third", { exact: true })).toBeVisible();
+
+  await openList(other);
+  await openEntries(other);
+  await expect(entry(other)).toHaveCount(0);
+  await expect(other.getByText("Nothing yet.").last()).toBeVisible();
+  await close(other);
+  await send(other, "Fourth");
+  await expect(other.getByText("You said: Fourth", { exact: true })).toBeVisible();
+});
+
 test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Curious");
@@ -2071,10 +2124,10 @@ test("whoever has the link reads the copy without an account, until it is turned
   await other.getByRole("button", { name: "Turn off", exact: true }).click();
   await expect(other.getByText("No links are active.")).toBeVisible();
   await reader.reload();
-  await expect(reader.getByText("This link does not work. It may have expired or been turned off.")).toBeVisible();
+  await expect(reader.getByRole("heading", { name: "This link does not work" })).toBeVisible();
   // The same tab takes another link.
   await reader.goto(link.slice(0, -1));
-  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+  await expect(reader.getByRole("heading", { name: "This link is not complete" })).toBeVisible();
 });
 
 /** A chat with one message, its link, and what the service opened from the moment of sharing on. The device was recorded from its start. */
@@ -2117,7 +2170,7 @@ test("the page that opens a link sends the id alone", async ({ page, context, br
   await expect(reader.getByText("You said: About a pelican")).toBeVisible();
   // Half a link is told from a whole one without a question.
   await reader.goto(link.slice(0, -1));
-  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+  await expect(reader.getByRole("heading", { name: "This link is not complete" })).toBeVisible();
 
   const toNetwork = asked.filter((one) => /^https?:/.test(one.url()));
   const parts = toNetwork.map((one) => ({ method: one.method(), address: one.url().split("#")[0], body: one.postData() }));
@@ -2140,7 +2193,7 @@ test("a chat that goes takes its links with it, and signing out offers to end th
   const ended = async (link) => {
     await reader.goto("about:blank");
     await reader.goto(link);
-    await expect(reader.getByText("This link does not work. It may have expired or been turned off.")).toBeVisible();
+    await expect(reader.getByRole("heading", { name: "This link does not work" })).toBeVisible();
   };
   const first = await shareChat(page);
   await page.getByRole("button", { name: "Close", exact: true }).click();

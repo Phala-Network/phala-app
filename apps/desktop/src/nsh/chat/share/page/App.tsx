@@ -1,15 +1,17 @@
 // The page that a link to a shared chat opens: a build of its own on a host of its
 // own, without the sign-in, the user's keys or anything else of the chat app.
 // scripts/stage-share.mjs writes the entry that calls it with its settings.
-import { host, mount, Scroll, signal, Text, View } from "nsh";
+import { host, Image, mount, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Window } from "nsh/desktop";
 import { Head } from "nsh/web";
 import { applyPlatform, Button, Icon, icons } from "../../../ui";
 import { choose } from "../../../ui/alert";
 import { Choices } from "../../../ui/Choices";
 import { Notifications } from "../../../ui/Notifications";
+import phala from "../../../assets/service-phala.svg";
 import { t } from "../../i18n";
 import { askBeforeOpening, openNow } from "../../open-link";
+import { PictureSheet } from "../../Picture";
 import type { SharedChat } from "../copy";
 import { SharedChatView } from "../SharedChatView";
 import { type Reading, readLink, textOfTrouble, type Trouble } from "./read";
@@ -53,17 +55,21 @@ export async function startShare({ services, report }: ShareConfig) {
     const now = reading();
     return now && "trouble" in now ? now.trouble : undefined;
   };
+  /** The one that is shown as a whole. */
+  const picture = signal<string | undefined>(undefined);
   mount(() => (
     <Window id="main">
       {() => (
         <View class="flex-1 bg-background">
           <Head lang={t("language.tag")} meta={[{ name: "robots", content: "noindex, nofollow" }, { name: "referrer", content: "no-referrer" }]} />
+          <Top>{chat() && report ? <Report id={reading()?.id} to={report} /> : undefined}</Top>
           <If when={chat()} else={<Without trouble={trouble()} onRetry={() => void read()} />}>
             {(shared) => <>
-              <Note id={reading()?.id} report={report} />
-              <SharedChatView messages={shared().messages} header={<About chat={shared()} />} />
+              <Note />
+              <SharedChatView messages={shared().messages} onPicture={picture.set} header={<About chat={shared()} />} />
             </>}
           </If>
+          <If when={picture()}>{(source) => <PictureSheet source={source()} name={t("message.image")} onClose={() => picture.set(undefined)} />}</If>
           <Notifications noField />
           <Choices />
         </View>
@@ -72,10 +78,30 @@ export async function startShare({ services, report }: ShareConfig) {
   ));
 }
 
+/** Whose page it is, whatever the link holds. */
+function Top(props: { children?: JSX.Element }) {
+  return (
+    <View class="h-12 shrink-0 border-b border-border">
+      <View class="w-full max-w-3xl flex-1 flex-row items-center gap-2 self-center px-4">
+        <Image src={phala} accessibilityElementsHidden class="size-5" />
+        <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">Phala</Text>
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
 function Without(props: { trouble?: Trouble; onRetry: () => void }) {
   return (
-    <Scroll class="flex-1" contentClass="min-h-full items-center justify-center gap-3 px-4 py-6">
-      <Text role={props.trouble ? "alert" : "status"} class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t(props.trouble ? textOfTrouble(props.trouble) : "share.page.opening")}</Text>
+    <Scroll class="flex-1" contentClass="min-h-full items-center justify-center gap-5 px-4 pb-24 pt-6">
+      <If when={props.trouble} else={<Text role="status" class="text-center text-sm leading-5 text-muted-foreground">{t("share.page.opening")}</Text>}>
+        {(trouble) => (
+          <View role="alert" class="max-w-md items-center gap-2">
+            <Text role="header" accessibilityLevel={1} class="text-pretty text-center text-2xl font-semibold text-foreground">{t(textOfTrouble(trouble()).title)}</Text>
+            <Text class="text-pretty text-center text-base leading-6 text-muted-foreground">{t(textOfTrouble(trouble()).about)}</Text>
+          </View>
+        )}
+      </If>
       <If when={props.trouble === "unreachable" || props.trouble === "busy"}><Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} /></If>
     </Scroll>
   );
@@ -86,26 +112,27 @@ function About(props: { chat: SharedChat }) {
   return (
     <View class="w-full max-w-3xl gap-1 self-center px-4 pb-3 pt-4">
       <Text role="header" accessibilityLevel={1} class="select-text text-xl font-semibold leading-7 text-foreground">{props.chat.title}</Text>
-      <Text class="text-xs leading-4 text-muted-foreground">{t("share.page.dates", { made: dayOf(props.chat.sharedAt), until: dayOf(props.chat.expiresAt) })}</Text>
+      <Text class="text-sm leading-5 text-muted-foreground">{t("share.page.dates", { made: dayOf(props.chat.sharedAt), until: dayOf(props.chat.expiresAt) })}</Text>
     </View>
   );
 }
 
 /** What is known of the copy. It stays in view, however far one reads. */
-function Note(props: { id?: string; report?: string }) {
-  const report = async (to: string) => {
-    const answer = await choose({ title: t("share.page.report"), description: t("share.page.reportAbout"), cancel: t("common.cancel"), answers: [{ id: "open", label: t("share.page.reportOpen") }] });
-    if (answer) openNow(`mailto:${to}?subject=${encodeURIComponent(t("share.page.reportSubject"))}&body=${encodeURIComponent(t("share.page.reportBody", { id: props.id ?? "" }))}`);
-  };
+function Note() {
   return (
     <View class="border-b border-border bg-card">
-      <View class="w-full max-w-3xl flex-row flex-wrap items-center gap-x-3 gap-y-2 self-center px-4 py-2.5">
-        <View class="min-w-64 flex-1 flex-row items-start gap-2.5">
-          <View class="pt-0.5"><Icon source={icons.info} muted /></View>
-          <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">{t("share.page.about")}</Text>
-        </View>
-        <If when={props.report}>{(to) => <Button size="xs" label={t("share.page.report")} onPress={() => void report(to())} />}</If>
+      <View class="w-full max-w-3xl flex-row items-start gap-2.5 self-center px-4 py-2.5">
+        <View class="pt-0.5"><Icon source={icons.info} muted /></View>
+        <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">{t("share.page.about")}</Text>
       </View>
     </View>
   );
+}
+
+function Report(props: { id?: string; to: string }) {
+  const report = async () => {
+    const answer = await choose({ title: t("share.page.report"), description: t("share.page.reportAbout"), cancel: t("common.cancel"), answers: [{ id: "open", label: t("share.page.reportOpen") }] });
+    if (answer) openNow(`mailto:${props.to}?subject=${encodeURIComponent(t("share.page.reportSubject"))}&body=${encodeURIComponent(t("share.page.reportBody", { id: props.id ?? "" }))}`);
+  };
+  return <View class="-mr-3"><Button size="sm" variant="ghost" label={t("share.page.reportShort")} accessibilityLabel={t("share.page.report")} onPress={() => void report()} /></View>;
 }

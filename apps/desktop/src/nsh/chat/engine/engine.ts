@@ -346,6 +346,9 @@ export function createChatEngine(options: EngineOptions) {
       save(state().selectedId);
     },
 
+    /** The text of a file of a project. Rejects when it cannot be read. */
+    projectFile: (project: string, file: string) => records.projectFile(project, file),
+
     /** The projects with the texts of their files, for an export. Rejects when one cannot be read. */
     wholeProjects: (): Promise<WholeProject[]> => Promise.all(state().projects.map(async (project) => ({
       ...project, files: await Promise.all(project.files.map(async (file) => ({ ...file, text: await records.projectFile(project.id, file.id) }))),

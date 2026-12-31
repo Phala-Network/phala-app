@@ -145,6 +145,16 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
     await page.mouse.move(width / 2, height / 2);
     await page.mouse.wheel(0, -5000);
     await expect(page.getByText("Make a small web page that works out a tip")).toBeInViewport();
+    // Its card is there in place of its code, which only a search in the chat brings back.
+    const code = page.getByTestId("transcript").getByText("<!doctype html>");
+    await expect(code).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+f");
+    const find = page.getByRole("textbox", { name: "Find in this chat" });
+    await find.fill("doctype");
+    await expect(code.first()).toBeVisible();
+    await find.press("Escape");
+    await expect(code).toHaveCount(0);
+    await page.mouse.wheel(0, -5000);
     // The list uses its elements again, so their order is not that of the messages.
     const cards = page.getByRole("button", { name: "Open Tip calculator" });
     const tops = await cards.evaluateAll((all) => all.map((card) => card.getBoundingClientRect().top));
@@ -325,6 +335,24 @@ test("the keyboard keeps its place when a chat leaves the list", async ({ page }
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
+
+for (const [action, sheet, notice, back] of [["Move to the bin", "Bin", /is in the bin/, "Restore Flat sourdough"], ["Archive", "Archived chats", /is archived/, "Move Flat sourdough back to the list"]]) {
+  test(`${sheet} has its chats alone, without the notice that offers to undo`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(page);
+    await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+    await page.getByRole("menuitem", { name: action }).click();
+    await expect(page.getByRole("status", { name: notice })).toBeVisible();
+    await page.keyboard.press("Control+,");
+    await page.getByRole("tab", { name: "Data", exact: true }).click();
+    await page.getByRole("button", { name: `Open: ${sheet}` }).click();
+    const shelf = page.getByRole("dialog", { name: sheet });
+    await expect(shelf.getByRole("button", { name: back })).toBeVisible();
+    await expect(page.getByRole("status", { name: notice })).toHaveCount(0);
+    await shelf.getByRole("button", { name: back }).click();
+    await expect(shelf.getByRole("button", { name: back })).toHaveCount(0);
+  });
+}
 
 for (const width of [390, 1280]) {
   test(`a reply tells whether it is proven once it has ended, beside what can be done with it, at a width of ${width}`, async ({ page }) => {
@@ -761,6 +789,108 @@ test("a sent picture rests in view above its reply, and an empty rest of the pag
   await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(0);
 });
 
+test("a picture and a file open as a whole, in the box and above the sent message, and a file's text only as text", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const elsewhere = [];
+  page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
+  const add = async (item, file) => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: item }).click();
+    await (await chooser).setFiles(file);
+    await expect(page.getByRole("button", { name: `Remove ${file.name}` })).toBeVisible();
+  };
+  const text = "<img src=\"https://example.com/a.png\" onerror=\"document.title='ran'\">\n  **two** [link](https://example.com)";
+  await add("Add images", { name: "Photo.png", mimeType: "image/png", buffer: await page.screenshot() });
+  await add("Add files", { name: "page.html", mimeType: "text/html", buffer: Buffer.from(text) });
+  const look = async () => {
+    await page.getByRole("button", { name: "Open Photo.png" }).click();
+    const picture = page.getByRole("dialog", { name: "Photo.png" });
+    // Whole: the page's own picture, higher than wide, in the room that the sheet has.
+    await expect.poll(async () => (await picture.getByRole("img", { name: "Photo.png" }).boundingBox())?.height ?? 0).toBeGreaterThan(400);
+    await page.keyboard.press("Escape");
+    await expect(picture).toHaveCount(0);
+    await page.getByRole("button", { name: "Open page.html" }).click({ force: true });
+    const file = page.getByRole("dialog", { name: "page.html" });
+    for (const line of text.split("\n")) await expect(file.getByText(line)).toBeVisible();
+    await expect(file.getByRole("link")).toHaveCount(0);
+    await expect(file.getByRole("img")).toHaveCount(0);
+  };
+  await look();
+  await expectAccessible(page, "a file's text", POPUP);
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible({ timeout: 20_000 });
+  await look();
+  expect(elsewhere).toEqual([]);
+  expect(await page.title()).not.toBe("ran");
+});
+
+for (const width of [1280, 360]) {
+  test(`the name of a project opens its page and only its arrow folds its chats, at a width of ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    const list = width < 768 ? page.getByRole("dialog", { name: "Chats" }) : page.getByRole("navigation").first();
+    const show = async () => { if (width < 768) await page.getByRole("button", { name: "Open sidebar", exact: true }).click(); };
+    await show();
+    const arrow = page.getByRole("button", { name: "Chats of Home renovation" });
+    const name = list.getByText("Home renovation", { exact: true });
+    const chat = list.getByText("Heat pump or gas boiler", { exact: true });
+    await expect(chat).toHaveCount(0);
+    await arrow.click();
+    await expect(chat).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home renovation" })).toHaveCount(0);
+    await arrow.click();
+    await expect(chat).toHaveCount(0);
+    await name.click();
+    const title = page.getByRole("heading", { name: "Home renovation", level: 2 });
+    await expect(title).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home renovation", level: 1 })).toBeVisible();
+    await show();
+    await expect(arrow).toHaveAttribute("aria-expanded", "true");
+    await name.click();
+    await show();
+    await expect(chat).toBeVisible();
+    if (width < 768) await page.keyboard.press("Escape");
+    await expect(page.getByText("We are renovating a flat from 1965.")).toBeVisible();
+    await expectAccessible(page, "a project");
+    await page.getByRole("button", { name: "Open floor-plan.pdf" }).click({ force: true });
+    await expect(page.getByRole("dialog", { name: "floor-plan.pdf" }).getByText("The text the model gets · Pages: 3")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Heat pump or gas boiler" }).last().click();
+    await expect(page.getByRole("heading", { name: "Heat pump or gas boiler", level: 1 })).toBeVisible();
+    await expect(title).toHaveCount(0);
+  });
+}
+
+for (const width of [1280, 360]) {
+  test(`long instructions of a project leave its chats in reach, at a width of ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    if (width < 768) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+    const list = width < 768 ? page.getByRole("dialog", { name: "Chats" }) : page.getByRole("navigation").first();
+    await list.getByText("Home renovation", { exact: true }).click();
+    await expect(page.getByRole("button", { name: "Show all", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Edit project" }).last().click();
+    await page.getByRole("textbox", { name: "Instructions" }).fill(`${"We are renovating a flat from 1965. ".repeat(150)}The end.`);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const chat = page.getByRole("button", { name: "Heat pump or gas boiler" }).last();
+    await expect(page.getByRole("button", { name: /^Show all \(/ })).toHaveCount(0);
+    const top = async () => (await chat.boundingBox()).y;
+    const all = page.getByRole("button", { name: "Show all", exact: true });
+    await expect(all).toBeVisible();
+    const folded = await top();
+    expect(folded).toBeLessThan(800);
+    await all.click();
+    const less = page.getByRole("button", { name: "Show less", exact: true });
+    // A row far below the screen is not drawn, so the button tells how far the text reaches.
+    await expect.poll(async () => (await less.boundingBox()).y).toBeGreaterThan(folded + 100);
+    await less.click();
+    await expect.poll(top).toBe(folded);
+  });
+}
+
 test("the details beside the models are all of the model that the pointer or the keys rest on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -1110,34 +1240,55 @@ for (const width of [360, 1280]) {
   });
 }
 
-test("a memory that a reply adds while the list is being edited is still there after saving", async ({ page }) => {
+test("what is remembered is a list: entries are added, changed, deleted and brought back, beside what a reply adds", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   const openSettings = async () => {
     await page.getByRole("button", { name: /^Account: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
+    await page.getByRole("tab", { name: "Chat", exact: true }).click();
   };
-  const openList = () => page.getByRole("button", { name: "Open: What is remembered" }).click();
-  const list = page.getByRole("textbox", { name: "What is remembered" });
+  const sheet = page.getByRole("dialog", { name: "What is remembered" });
+  const entries = () => sheet.getByRole("button", { name: /^Edit: / }).evaluateAll((all) => all.map((button) => button.getAttribute("aria-label").slice(6)));
   await openSettings();
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
   await page.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
   await page.keyboard.press("Enter");
   await openSettings();
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await openList();
-  await expect(list).toHaveValue("");
-  await list.fill("Has a dog.");
-  // Below the reply, behind the sheet.
-  await expect(page.getByText("Remembered: Lives in Lisbon.")).toBeAttached({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  // The sheet that closes is there for a moment more, with what was written in it.
-  await expect(list).toHaveCount(0);
-  await openList();
-  await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
+  await page.getByRole("button", { name: "Open: What is remembered" }).click();
+  const field = sheet.getByRole("textbox", { name: "Add to the list" });
+  await field.fill("Has a  dog.");
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  // The reply adds its own meanwhile.
+  await expect.poll(entries, { timeout: 30_000 }).toEqual(["Lives in Lisbon.", "Has a dog."]);
+  await field.fill("Has a dog.");
+  await expect(sheet.getByRole("alert")).toHaveText("This is already in the list.");
+  await expect(sheet.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+  await field.fill("");
+  await expectAccessible(page, "what is remembered");
+
+  await sheet.getByRole("button", { name: "Edit: Has a dog." }).click();
+  const entry = sheet.getByRole("textbox", { name: "Edit: Has a dog." });
+  await expect(entry).toBeFocused();
+  await entry.fill("Has two dogs.");
+  await sheet.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(entries).toEqual(["Has two dogs.", "Lives in Lisbon."]);
+  await expect(sheet.getByRole("button", { name: "Edit: Has two dogs." })).toBeFocused();
+
+  await sheet.getByRole("button", { name: "Delete: Lives in Lisbon." }).click();
+  await expect.poll(entries).toEqual(["Has two dogs."]);
+  await sheet.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(entries).toEqual(["Lives in Lisbon.", "Has two dogs."]);
+
+  // Written, but not added yet.
+  await field.fill("Likes tea.");
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole("button", { name: "Open: What is remembered" }).click();
+  await expect.poll(entries).toEqual(["Likes tea.", "Lives in Lisbon.", "Has two dogs."]);
 });
 
 test("the message box keeps its size while somebody dictates, and the keys discard, stop and send", async ({ page }) => {

@@ -104,6 +104,8 @@ interface MarkdownProps {
   folds?: CodeFolds;
   saveFile?: SaveFile;
   found?: Found;
+  /** What stands in the finished text in place of this code, if anything does. */
+  instead?: (code: string) => (() => JSX.Element) | undefined;
 }
 
 function Written(props: MarkdownProps & { caret: boolean }) {
@@ -114,7 +116,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       found={props.found}
       selectable
       onLayout={({ bounds }) => width.set(bounds.size.width)}
-      renderCodeBlock={(block) => <CodeBlock block={block} flowing={props.streaming} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
+      renderCodeBlock={(block) => <CodeBlock block={block} flowing={props.streaming} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} instead={props.instead} />}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
@@ -177,7 +179,11 @@ function OpenCode(props: { language: string; fence: string; code: string }) {
   );
 }
 
-function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is being written. */ flowing: boolean; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
+function CodeBlock(props: Parameters<typeof WrittenCode>[0] & Pick<MarkdownProps, "instead">) {
+  return <If when={props.flowing ? undefined : props.instead?.(props.block.code)} else={<WrittenCode {...props} />}>{(other) => other()()}</If>;
+}
+
+function WrittenCode(props: { block: TextViewCodeBlock; /** Whether its reply is being written. */ flowing: boolean; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
   const { code, language } = props.block;
   const lines = code.split("\n");
   const long = Boolean(props.folds) && lines.length > FOLD_OVER;

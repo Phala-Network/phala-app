@@ -9,7 +9,7 @@ const PATIENCE = 5 * 60_000;
 
 /** Why there is nothing to read. */
 export type Trouble = "incomplete" | "gone" | "damaged" | "newer" | "busy" | "unreachable";
-export const textOfTrouble = (trouble: Trouble): TextKey => `share.page.${trouble}`;
+export const textOfTrouble = (trouble: Trouble): { title: TextKey; about: TextKey } => ({ title: `share.page.${trouble}`, about: `share.page.${trouble}About` });
 
 export type Reading = { id?: string } & ({ chat: SharedChat } | { trouble: Trouble });
 

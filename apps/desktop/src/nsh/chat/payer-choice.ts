@@ -5,7 +5,7 @@ export const payerId = (place: string, funding?: Funding) => `${place}/${funding
 /** Two workspaces can have one name. */
 export const placeOf = (payer: string) => payer.slice(0, payer.lastIndexOf("/"));
 
-export interface Choice extends PayerPlace {
+interface Choice extends PayerPlace {
   /** The workspace, as the provider names it. */
   place: string;
   funding: Funding;

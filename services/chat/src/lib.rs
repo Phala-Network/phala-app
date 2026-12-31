@@ -51,6 +51,7 @@ use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use guest::GuestError;
@@ -172,7 +173,7 @@ struct State {
     share_page: Option<HeaderValue>,
     readers: shares::Readers,
     /// Vaults that changed, on any instance.
-    changed: broadcast::Sender<store::Change>,
+    changed: broadcast::Sender<Uuid>,
     stage: Mutex<Stage>,
 }
 
@@ -320,16 +321,16 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
     loop {
         match listener.recv().await {
             Ok(note) => {
-                let change = store::Change::heard(note.payload());
-                let mut held = app.registry.held();
-                held.retain(|(vault, _)| change.is_of(*vault));
-                // Nobody may be waiting.
-                let _ = app.changed.send(change);
-                if !held.is_empty() {
-                    let app = app.clone();
-                    // A failure is logged where it happens. The next
-                    // renewal of the leases looks again.
-                    tokio::spawn(async move { runs::drop_deleted(&app, &held).await });
+                if let Ok(vault) = note.payload().parse() {
+                    // Nobody may be waiting.
+                    let _ = app.changed.send(vault);
+                    let held = app.registry.held_by(vault);
+                    if !held.is_empty() {
+                        let app = app.clone();
+                        // A failure is logged where it happens. The next
+                        // renewal of the leases looks again.
+                        tokio::spawn(async move { runs::drop_deleted(&app, &held).await });
+                    }
                 }
             }
             // The listener connects again by itself. Who waits looks again soon.

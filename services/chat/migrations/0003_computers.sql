@@ -7,6 +7,5 @@ create table computers (
   -- Who took it. It is never blank again, so nothing sets this back.
   vault_id uuid unique references vaults on delete cascade,
   -- The last run that took it, which has it for as long as it is running.
-  run_id uuid,
-  used_at timestamptz
+  run_id uuid
 );

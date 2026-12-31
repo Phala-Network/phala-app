@@ -113,41 +113,6 @@ async fn moved_or_edited_ciphertext_fails(pool: PgPool) {
     assert_eq!(replies(&upstream), 1);
 }
 
-/// Of an older instance, for one.
-#[sqlx::test(migrations = false)]
-async fn a_change_whose_notice_says_nothing_is_still_seen(pool: PgPool) {
-    let (_upstream, _home, laptop) = setup(&pool).await;
-    let chat = ChatOnDevice::new(&laptop);
-    let path = format!("/v1/chats/{}", chat.id);
-    assert_eq!(laptop.put(&path, &chat.created()).await.status, 204);
-    let seen = laptop.changes("").await["cursor"].clone();
-    let waiting = {
-        let (device, seen) = (laptop.clone(), seen.clone());
-        tokio::spawn(async move { device.changes(&format!("after={seen}&wait=2")).await })
-    };
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let mut change = pool.begin().await.unwrap();
-    for change_of in [
-        "vaults set seq = seq + 1 where id",
-        "chats set seq = seq + 1 where vault_id",
-    ] {
-        let sql = sqlx::AssertSqlSafe(format!("update {change_of} = $1"));
-        let done = sqlx::query(sql).bind(laptop.vault).execute(&mut *change);
-        assert_eq!(done.await.unwrap().rows_affected(), 1);
-    }
-    sqlx::query("select pg_notify('chat_vault_changed', $1)")
-        .bind(laptop.vault.to_string())
-        .execute(&mut *change)
-        .await
-        .unwrap();
-    change.commit().await.unwrap();
-    // Who asks now sees it at once, and who waits when the wait is over.
-    let now = laptop.changes(&format!("after={seen}")).await;
-    assert_eq!(now["chats"][0]["id"], chat.id.to_string());
-    assert!(!waiting.is_finished());
-    assert_eq!(waiting.await.unwrap(), now);
-}
-
 #[sqlx::test(migrations = false)]
 async fn two_devices_converge(pool: PgPool) {
     let (upstream, _home, laptop) = setup(&pool).await;

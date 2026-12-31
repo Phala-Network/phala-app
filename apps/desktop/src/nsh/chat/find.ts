@@ -5,7 +5,7 @@ import { textOf } from "./engine/tree";
 import type { Message, MessagePart } from "./engine/types";
 import { readMarkdown } from "./markdown-document";
 
-export interface Match {
+interface Match {
   messageId: string;
   /** Which part of a reply, or passage of a sent message. */
   place: number;
@@ -37,7 +37,7 @@ export function lineIn(code: string, { place, range }: Match, message: Message):
 const placesOf = (message: Message) => message.role === "user" ? passagesOf(textOf(message)).map(({ text }) => text) : message.parts.map(plainOf);
 
 /** What to look for. Any space also finds a line break. */
-export function pattern(query: string): RegExp | undefined {
+function pattern(query: string): RegExp | undefined {
   const words = query.trim().split(/\s+/).filter(Boolean).map((word) => word.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"));
   // Unlike a comparison in lower case, this keeps the places right in every script.
   return words.length ? new RegExp(words.join("\\s+"), "gi") : undefined;

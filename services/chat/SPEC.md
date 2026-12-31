@@ -216,11 +216,10 @@ shares   (id, vault_id, chat_id, sealed_link, ciphertext, created_at, expires_at
 share_ids(id)
 runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 draining (instance, unfinished, seen_at)
-computers(address, vault_id, run_id, used_at)
-pool_machines, pool_days (of the program that makes the computers)
+computers(address, vault_id, run_id)
 ```
 
-Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine, and since when.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor. Each answer is one consistent state of the database, and its cursor belongs to that state.
 - **No vault waits for another.** A transaction locks one vault, or one person to make a vault or count a search, and whoever waits for either holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
@@ -268,7 +267,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - The compose keeps dstack's `secure_time` on, with dstack OS 0.6.7 or later. The machine then gets no keys before time servers that authenticate themselves (NTS) agree on the time, and the clock runs on a counter that the host cannot move.
 - The compose has no pre-launch script, no init script and no SSH access, and runs on the production OS.
 - **Who signs a release reads its settings first.** `test_machine` is not there. `gateway_releases` is the `list` of this section, with the root that the holders made. `gateway` is the TEE-only hostname, `origins` has only our own pages, `share_page` is the origin of our page for shared chats and not among them, and `source` names the commit from which the holder built the same image digest. No other container of the machine can reach the guest agent's socket. The rules of the list's README that do not name the gateway hold too.
-- `computer` in the settings names the one release of the machines for agents. [services/computer-pool](../computer-pool/README.md) makes blank machines and deletes them. It runs apart from the service, which has neither its key nor any trust in what it makes.
+- `computer` in the settings names the one release of the machines for agents. The service neither makes machines nor deletes them: whoever runs it adds blank ones, and it trusts none that does not prove itself.
 - Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins. Another gives the hours that the release list has left; the alert levels are in its README.
 
 **Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `sigstore-tuf` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other. A computer for agents has `computer-measurements/v1`: without TLS keys too, it matches only a report with one TLS key that belongs to no name, and no other key. It is in the settings, not yet in the list.
@@ -361,7 +360,7 @@ Needed from outside:
 - The hosts of the web app and of the page for shared chats send what the build says: `_headers` and `404.html` in the served folder. No setting of the zone may change `Cache-Control` ("Browser Cache TTL" respects existing headers). To check at the real address: `/` has `no-cache`; `/app.<hash>.js` has `immutable`; `/nsh.<hash>.wasm` (10 MB) comes compressed (`content-encoding`), or else with a `content-length`, as tabs opened together in a private window of Chromium can fail to load it otherwise; `/list/metadata/timestamp.json` and the preview's frames have `no-store`; a name that does not exist answers 404 with `no-store`; three tabs opened at once all load, also in a private window of Chromium. The host of the release list, whichever it is, must answer 404 for a missing `<n>.root.json`: with a page instead, the web app cannot read the list and nobody can sign in.
 - Privacy and terms text.
 
-For computers, before `computer` is set in production: every client in use at least one that leaves entries of an unknown `kind` alone (an older one shows the computer as an empty chat); a run of the program that makes and removes machines under real load, with a spending alert or a quota on its workspace, as its own limit does not stop somebody who has its key; addresses that only the service can reach; and terms and privacy text.
+For computers, before `computer` is set in production: every client in use at least one that leaves entries of an unknown `kind` alone (an older one shows the computer as an empty chat); a program that makes and removes the machines, which is not part of this repository now, tried under real load, with a spending alert or a quota on its workspace; addresses that only the service can reach; and terms and privacy text.
 
 For sharing, before `share_page` is set in production:
 
@@ -373,7 +372,7 @@ For sharing, before `share_page` is set in production:
 Rollout and rollback:
 
 - Set `share_page` only when every instance runs a version with sharing. Instances of an older one do not have the routes.
-- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for migration 0003, with `computer`. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
+- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for migration 0003, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
 
 Open: whether and how one person can be kept from sharing. This version removes single copies.
 

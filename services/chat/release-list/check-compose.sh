@@ -24,6 +24,10 @@ jq -e '
 ' <<<"$compose" >/dev/null ||
     fail "$2" "has a value of the operator outside environment"
 
+# A name can lead to another program tomorrow, under the same compose hash.
+jq -e 'all(.services[]; (has("build") | not) and (.image // "" | test("@sha256:[0-9a-f]{64}$")))' <<<"$compose" >/dev/null ||
+    fail "$2" "has an image without its digest"
+
 case ${1##*/} in chat-*)
     jq -e '.manifest_version == "3" and .requirements.ephemeral_data_disk == true' "$2" >/dev/null ||
         fail "$2" "lets a release inherit the disk of an earlier one"

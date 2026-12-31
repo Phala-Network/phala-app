@@ -107,7 +107,7 @@ If the hash differs, something else changed too: compare the two files with `jq 
 - `allowed_envs` names only secrets, and nothing that decides where text goes or what is logged. Their values are **not** measured: the operator can set them to anything;
 - `pre_launch_script` and `init_script` are empty or the same as before, nothing gives a shell, and `local_key_provider_enabled` is false.
 
-`check-compose.sh targets/gateway-<name>.json composes/gateway-<name>.json` tests the hash, the first rule and the third. The others need a reader.
+`check-compose.sh targets/gateway-<name>.json composes/gateway-<name>.json` tests the hash, the first rule, the third, and that every image has a digest. The others need a reader.
 
 The first two rules are for the gateway alone, and the script knows an entry of the chat service by its name. For that one, what its compose must hold to is in SPEC §6.
 

@@ -149,7 +149,7 @@ compose_is() {
     sed "${3:-}" <<'END' | jq -Rs '{docker_compose_file: .}' >"$work/app_compose.json"
 services:
   gateway:
-    image: gateway
+    image: gateway@sha256:0000000000000000000000000000000000000000000000000000000000000000
     environment:
       - PRIVATE_AI_GATEWAY_CONFIG_PATH=/etc/gateway.json
       - TOKEN=${TOKEN}
@@ -175,7 +175,7 @@ chat_compose_is() {
     jq -n '{
         manifest_version: "3",
         requirements: {ephemeral_data_disk: true},
-        docker_compose_file: "services: {chat: {image: chat}}\nconfigs: {settings: {content: text}}"
+        docker_compose_file: "services: {chat: {image: \"chat@sha256:0000000000000000000000000000000000000000000000000000000000000000\"}}\nconfigs: {settings: {content: text}}"
     } | '"${3:-.}" >"$work/app_compose.json"
     passes "$1" "$2" chat-entry
 }
@@ -185,13 +185,17 @@ compose_is yes "one that keeps the rules"
 compose_is no "another list of models" 's/confidential-models/other/'
 compose_is no "no list of models" 's/accepted_releases/other/'
 compose_is no "a value of the operator in a config" 's/"price": .*/"price": "${TOKEN}",/'
-compose_is no "a value of the operator in an image name" 's/image: .*/image: ${TOKEN}/'
+compose_is no "a value of the operator in an image name" 's/image: .*/image: ${TOKEN}@sha256:'"$(printf %064d 0)/"
+compose_is no "an image by its name alone" 's/@sha256:.*/:v1/'
+compose_is no "one more container without a digest" 's/^services:/&\n  other: {image: other}/'
 
 step "What it can tell of the chat service's"
 chat_compose_is yes "one that starts with an empty disk"
 chat_compose_is no "one that keeps the disk" 'del(.requirements)'
 chat_compose_is no "one that says so" '.requirements.ephemeral_data_disk = false'
 chat_compose_is no "an older manifest version" '.manifest_version = 2'
+chat_compose_is no "an image by its name alone" '.docker_compose_file |= sub("@sha256:0+"; ":v1")'
+chat_compose_is no "an image that is built there" '.docker_compose_file |= sub("image: [^}]+"; "build: .")'
 
 step "Three holders, two of whom must sign"
 git init -q --bare --initial-branch=main "$work/origin"

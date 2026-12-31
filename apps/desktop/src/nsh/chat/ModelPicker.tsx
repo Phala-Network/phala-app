@@ -195,7 +195,7 @@ export function ModelList(props: {
         separator={false}
         groupClass="px-3 pt-2 pb-1 text-xs text-muted-foreground"
         // The highlight follows the pointer and the keys, so there is one.
-        itemClass="group min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center rounded-(--radius-nav) px-3 py-1 focus:bg-accent"
+        itemClass="group min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center rounded-(--radius-nav) px-3 py-1 focus:bg-popover-accent"
         renderItem={(entry) => {
           const item = () => byId(entry.id);
           const choice = () => item() && choiceOf(item()!);

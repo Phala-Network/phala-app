@@ -23,7 +23,7 @@ async function opened(awaited?: () => boolean) {
     storage: {
       ...storage,
       write: (record) => { written++; return storage.write(record); },
-      changes: () => { asked.changes++; return new Promise((resolve) => { tell = resolve; }); },
+      changes: () => { asked.changes++; return new Promise((resolve) => { tell = (changes) => resolve({ changes, heard: true }); }); },
       deliver: async () => { asked.delivered++; },
     },
     transport: {

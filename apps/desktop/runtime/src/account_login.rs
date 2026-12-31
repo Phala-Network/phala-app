@@ -391,7 +391,8 @@ pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(),
     }
 }
 
-/// Ends a key of the chat at its provider, or fails. One that is gone already is fine.
+/// Ends a key at its provider, or fails: one of the chat, or of a cancelled sign-in to a
+/// profile. One that is gone already is fine.
 pub(crate) async fn end_key(
     provider: ServiceProvider,
     key: &str,

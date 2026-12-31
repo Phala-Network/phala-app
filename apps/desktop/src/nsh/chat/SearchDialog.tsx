@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
-import { Command, Dialog } from "nsh/base";
-import { Icon, IconButton, icons } from "../ui";
+import { Command } from "nsh/base";
+import { Dialog, Icon, IconButton, icons } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
 import type { Message } from "./engine/types";
 import { t } from "./i18n";
@@ -30,9 +30,8 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
     return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, RECENT).map((conversation): SearchResult => ({ conversation }));
   });
   return (
-    <Dialog open animation="fade" accessibilityLabel={t("list.search")} onOpenChange={({ open }) => { if (!open) props.onClose(); }}
-      class="mx-auto mt-12 md:mt-24 w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg"
-      backdropClass="bg-neutral-950/40">
+    <Dialog open accessibilityLabel={t("list.search")} onOpenChange={({ open }) => { if (!open) props.onClose(); }}
+      class="mx-auto mt-12 md:mt-24 w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg">
       <Command
         autoFocus
         filterable={false}

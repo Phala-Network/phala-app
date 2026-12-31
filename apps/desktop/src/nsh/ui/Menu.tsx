@@ -3,6 +3,7 @@ import { Menu as BaseMenu, MenuItem as BaseItem, MenuSeparator as BaseSeparator 
 import { toneColor } from "./Display";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
+import { popup } from "./motion";
 
 /** A list of actions: a popup at its trigger, or a sheet from the bottom on phones. */
 export function Menu(props: {
@@ -19,7 +20,7 @@ export function Menu(props: {
       align={props.align}
       offset={4}
       margin={8}
-      popupClass="max-h-[80%] min-w-52 max-w-full gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg"
+      {...popup("max-h-[80%] min-w-52 max-w-full gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg")}
       backdropClass="bg-neutral-950/40"
     >
       {props.children}

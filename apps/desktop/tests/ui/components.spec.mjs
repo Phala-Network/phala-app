@@ -42,6 +42,27 @@ test("keyboard, form values and modal dismissal at narrow width", async ({ page 
   await expect(dialog).toBeHidden();
 });
 
+test("a dialog comes in and goes where it stands", async ({ page }) => {
+  await page.evaluate(() => {
+    const tops = (globalThis.dialogTops = []);
+    const look = () => {
+      const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+      if (box) tops.push(box.top + box.height / 2);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.getByRole("button", { name: "Open dialog" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connection details" });
+  await expect(dialog.getByRole("button").first()).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  const tops = await page.evaluate(() => globalThis.dialogTops);
+  expect(tops.length).toBeGreaterThan(5);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(2);
+});
+
 test("model copy stays separate from price clicks and keyboard activation", async ({ page }) => {
   const table = page.getByRole("table", { name: "Chat models" });
   await expect(table.getByRole("row")).toHaveCount(2);

@@ -245,7 +245,7 @@ export function createChatStore(options: ChatStoreOptions) {
 
   const sendDraft = (id = selected().id): "sent" | "queued" | "waits" | undefined => {
     const chat = state().conversations.find((conversation) => conversation.id === id);
-    if (!chat || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
+    if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
     const queues = unsent.writing(id);
     if (!queues && !readyIn(chat)) return undefined;
     if (unsent.draft(id).reading.length) {

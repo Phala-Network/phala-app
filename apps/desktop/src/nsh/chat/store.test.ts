@@ -99,12 +99,12 @@ test("what is written for a chat goes with it when another device deletes it", a
 });
 
 /** A store with a chat that has one message, and how to put a draft with a file being read into the open chat. */
-async function withFiles() {
+async function withFiles(answers = true) {
   const turns: Turn[] = [];
   const storage = memoryStorage();
   const store = createChatStore({
     account: "account", storage, device: memoryValues(), online: () => true,
-    transport: { ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport, listModels: async () => models, features: async () => ({}) },
+    transport: { ...fakeService({ chats: storage, answer: answers ? (turn) => { turns.push(turn); return {}; } : undefined }).transport, listModels: async () => models, features: async () => ({}) },
   });
   await settle();
   store.engine.send({ text: "Hi" }, "m");
@@ -152,6 +152,16 @@ test("a message that waits for its file stays when the file is taken off, the us
     expect(store.unsent.draft().text).toContain("Sum it up");
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: [] }));
   }
+});
+
+test("a message goes nowhere from a chat in the bin whose reply is still written", async () => {
+  const { store, write, first } = await withFiles(false);
+  const file = write("Sum it up");
+  expect(store.sendDraft()).toBe("waits");
+  await store.engine.bin(first);
+  file.end();
+  await settle();
+  expect([store.unsent.writing(first), store.unsent.waiting(first), store.unsent.draft(first).text]).toEqual([true, false, "Sum it up"]);
 });
 
 test("a message that waits in a new chat goes nowhere once the user leaves that chat", async () => {

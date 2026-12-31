@@ -8,7 +8,10 @@ use std::net::{IpAddr, SocketAddr, TcpListener};
 
 use url::{Host, Url};
 
-use crate::contracts::ListenConfig;
+use crate::{
+    contracts::ListenConfig,
+    text::{Message, Text},
+};
 
 #[derive(Clone, Debug)]
 pub struct ResolvedListen {
@@ -41,18 +44,18 @@ impl ResolvedListen {
 }
 
 /// Validates the address, confirmation and client host. Port ranges are the caller's policy.
-pub fn resolve(mut config: ListenConfig) -> Result<ResolvedListen, String> {
+pub fn resolve(mut config: ListenConfig) -> Result<ResolvedListen, Message> {
     config.listen_address = config.listen_address.trim().to_string();
     let address = config
         .listen_address
         .parse::<IpAddr>()
-        .map_err(|_| "Listen address must be an IPv4 or IPv6 address".to_string())?;
+        .map_err(|_| "Listen address must be an IPv4 or IPv6 address")?;
     if !config.allow_network_access && !address.is_loopback() {
-        return Err("Network listening requires explicit confirmation".to_string());
+        return Err("Network listening requires explicit confirmation".into());
     }
     config.client_host = normalize_client_host(config.client_host.as_deref())?;
     if address.is_unspecified() && config.client_host.is_none() {
-        return Err("Client host is required when listening on every interface".to_string());
+        return Err("Client host is required when listening on every interface".into());
     }
     let host = config
         .client_host
@@ -83,7 +86,7 @@ pub fn url_host(host: &str) -> String {
     }
 }
 
-fn normalize_client_host(value: Option<&str>) -> Result<Option<String>, String> {
+fn normalize_client_host(value: Option<&str>) -> Result<Option<String>, Message> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
@@ -106,9 +109,7 @@ fn normalize_client_host(value: Option<&str>) -> Result<Option<String>, String> 
                     .all(|character| character.is_ascii_alphanumeric() || character == '-')
         })
     {
-        return Err(
-            "Client host must be a hostname or IP address without a scheme or path".to_string(),
-        );
+        return Err(Text::ClientHostInvalid.into());
     }
     Ok(Some(value.to_ascii_lowercase()))
 }
@@ -147,9 +148,10 @@ mod tests {
         let resolved = resolve(config("::", true, Some("[fd00::2]"))).unwrap();
         assert_eq!(resolved.config.client_host.as_deref(), Some("fd00::2"));
         assert_eq!(resolved.endpoint, "http://[fd00::2]:4182");
-        assert!(resolve(config("0.0.0.0", true, Some("https://host/")))
-            .unwrap_err()
-            .contains("without a scheme"));
+        assert_eq!(
+            resolve(config("0.0.0.0", true, Some("https://host/"))).unwrap_err(),
+            Message::from(Text::ClientHostInvalid)
+        );
         assert!(resolve(config("localhost", true, None))
             .unwrap_err()
             .contains("IPv4 or IPv6"));

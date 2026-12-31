@@ -23,7 +23,7 @@ impl DesktopRuntime {
     /// The sign-in in progress.
     async fn pending_login(&self) -> Result<MappedMutexGuard<'_, PendingLogin>, Error> {
         AsyncMutexGuard::try_map(self.account_login.lock().await, Option::as_mut)
-            .map_err(|_| "Account sign-in is no longer active.".into())
+            .map_err(|_| Error::refused(Text::AccountSignInEnded))
     }
 
     /// Gives up the sign-in in progress, and ends the key that was made for it.
@@ -150,7 +150,7 @@ impl DesktopRuntime {
         let mut slot = self.account_login.lock().await;
         let credential = slot
             .as_mut()
-            .ok_or("Account sign-in is no longer active.")?
+            .ok_or(Error::refused(Text::AccountSignInEnded))?
             .credential(
                 &id,
                 &profile,
@@ -186,8 +186,11 @@ impl DesktopRuntime {
         let mut slot = self.account_login.lock().await;
         let pending = slot
             .as_mut()
-            .ok_or("Account sign-in is no longer active.")?;
-        let details = pending.poll(&id).await?.ok_or("Finish signing in first.")?;
+            .ok_or(Error::refused(Text::AccountSignInEnded))?;
+        let details = pending
+            .poll(&id)
+            .await?
+            .ok_or(Error::refused(Text::AccountSignInUnfinished))?;
         let ProfileAuth::OAuth { account_id, .. } = details.auth else {
             return Err("The sign-in gave no account.".into());
         };
@@ -202,7 +205,7 @@ impl DesktopRuntime {
         // Signing out waits for it. RedPill ends a key by itself that nobody activates.
         let key = tokio::time::timeout(std::time::Duration::from_secs(10), made)
             .await
-            .map_err(|_| "The provider did not answer in time.")??
+            .map_err(|_| Error::refused(Text::AccountTimedOut))??
             .key;
         // From here on the chat has it, and ends it if it is of no use.
         *slot = None;
@@ -242,13 +245,13 @@ impl DesktopRuntime {
             .config
             .profiles
             .get(&profile_id)
-            .ok_or("Profile not found")?;
+            .ok_or(Error::refused(Text::ProfileGone))?;
         if !account_key(profile.provider, &profile.auth) {
             return Err("Connect RedPill to select a workspace".into());
         }
         let key = snapshot
             .profile_key(&profile_id)
-            .ok_or("This profile has no saved credential")?;
+            .ok_or(Error::refused(Text::ProfileSignedOut))?;
         crate::account_login::account_details(key).await
     }
 
@@ -273,7 +276,7 @@ impl DesktopRuntime {
                     .profile_views(&snapshot)
                     .into_iter()
                     .find(|profile| profile.id == profile_id)
-                    .ok_or("Profile not found")?;
+                    .ok_or(Error::refused(Text::ProfileGone))?;
                 let key = snapshot.profile_key(&profile_id);
                 let credential = profile.credential_ref.as_deref().unwrap_or_default();
                 if profile.auth.is_api_key() {
@@ -299,7 +302,7 @@ impl DesktopRuntime {
                     }
                     return result;
                 }
-                let key = key.ok_or("Connect the account to view its balance")?;
+                let key = key.ok_or(Error::refused(Text::ProfileSignedOut))?;
                 self.balances
                     .get(
                         format!("profile:{profile_id}:{credential}"),

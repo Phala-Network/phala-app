@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ServiceError } from "../src/shared/lib/error-message.ts";
 import { agentIntegrationsLocked, completeAgentStatuses, readAgentIntegrations, supportedAgentStatuses } from "../src/shared/lib/agent-integrations.ts";
 
 function fixture(status, enabledStatus = status) {
@@ -51,6 +52,14 @@ test("permission loss during a scan returns to inactive without a global failure
   api.listAgents = async () => { throw new Error("Access lost"); };
   assert.deepEqual(await readAgentIntegrations(api, true), { accessStatus: "reauthorizationRequired", agents: supportedAgentStatuses() });
   assert.deepEqual(calls, []);
+});
+
+test("access that only the service lost can be given again, and a failure to do so is said", async () => {
+  const { api, calls } = fixture("authorized");
+  api.listAgents = async () => { throw new ServiceError("No access", { code: "agentHomeNeeded" }); };
+  assert.deepEqual(await readAgentIntegrations(api, true), { accessStatus: "reauthorizationRequired", agents: supportedAgentStatuses() });
+  await assert.rejects(readAgentIntegrations(api, true, true), /No access/);
+  assert.equal(calls.filter((call) => call === "enable").length, 1);
 });
 
 test("Direct and non-macOS scan without calling authorization APIs", async () => {

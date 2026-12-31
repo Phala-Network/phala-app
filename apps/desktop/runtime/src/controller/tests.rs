@@ -275,9 +275,8 @@ fn completed_authorization_is_staged_until_explicit_save_and_bound_to_its_provid
             runtime
                 .save_account_login("login-test".into(), different_provider, None, None, None)
                 .await
-                .unwrap_err()
-                .to_string(),
-            "Sign in to the selected provider again."
+                .unwrap_err(),
+            Error::refused(Text::AccountServiceChanged)
         );
         // A different editor must not replace the active authorization.
         let other = ConfidentialProfileInput {
@@ -1697,12 +1696,13 @@ fn occupied_listener_preserves_previous_endpoint_and_serializes_mutations() {
             ..config.clone()
         };
         // A secondary instance cannot touch the listener or persisted config.
-        assert!(runtime
-            .save_local_api_config(candidate.clone())
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("primary"));
+        assert_eq!(
+            runtime
+                .save_local_api_config(candidate.clone())
+                .await
+                .unwrap_err(),
+            Error::refused(Text::OtherInstance)
+        );
         assert!(std::net::TcpStream::connect(original.bind).is_ok());
         // A failed reservation keeps the existing listener alive.
         assert!(runtime
@@ -1797,9 +1797,10 @@ fn inactive_agent_integrations_reject_configuration_and_withdraw_tokens() {
     runtime.proxy.set_tokens(tokens);
     runtime.agent_access_error = Some("bookmark cannot be resolved".into());
 
-    let error = runtime.list_agents().unwrap_err().to_string();
-    assert!(error.contains("bookmark cannot be resolved"));
-    assert!(error.contains("Re-enable Agent integrations"));
+    assert_eq!(
+        runtime.list_agents().unwrap_err(),
+        Error::refused(Text::AgentHomeNeeded)
+    );
     assert!(runtime
         .proxy
         .tokens()
@@ -2764,18 +2765,21 @@ auth = { kind = "oauth", account-id = "first", scope = { organization-id = "org"
         executor.block_on(runtime.apply_settings_files());
         assert!(!runtime.proxy.session().verified);
         assert!(!runtime.state().api_key_saved);
-        assert!(executor
-            .block_on(runtime.account_details("work".into()))
-            .unwrap_err()
-            .to_string()
-            .contains("no saved credential"));
-        assert!(executor
-            .block_on(runtime.account_balance(AccountBalanceTarget::Profile {
-                profile_id: "work".into()
-            }))
-            .unwrap_err()
-            .to_string()
-            .contains("Connect the account"));
+        let signed_out = Error::refused(Text::ProfileSignedOut);
+        assert_eq!(
+            executor
+                .block_on(runtime.account_details("work".into()))
+                .unwrap_err(),
+            signed_out
+        );
+        assert_eq!(
+            executor
+                .block_on(runtime.account_balance(AccountBalanceTarget::Profile {
+                    profile_id: "work".into()
+                }))
+                .unwrap_err(),
+            signed_out
+        );
         executor.block_on(runtime.cleanup_retired()).unwrap();
         assert_eq!(runtime.local_state.read().unwrap().account_cleanup.len(), 1);
     }
@@ -2870,4 +2874,92 @@ fn a_failed_profile_save_changes_nothing() {
         queued,
         [("revoke".to_string(), "old-key".to_string(), false)]
     );
+}
+
+#[test]
+fn a_refusal_says_why_and_an_internal_failure_does_not() {
+    use desktop_core::protocol::{self, ErrorCode};
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut runtime = test_runtime(&executor, directory.path());
+    Arc::get_mut(&mut runtime).unwrap().instance = lock::instance(directory.path()).unwrap();
+    let profile = |name: &str, url: &str| ConfidentialProfileInput {
+        id: "work".into(),
+        name: name.into(),
+        provider: ServiceProvider::Custom,
+        remote_url: url.into(),
+    };
+    let save = |name: &str, url: &str| {
+        executor
+            .block_on(runtime.save_configuration(profile(name, url), Some("key".into())))
+            .unwrap_err()
+    };
+    let network = ListenConfig {
+        client_host: Some("http://name".into()),
+        ..ListenConfig::default()
+    };
+    let web_ui = desktop_core::config::WebUiConfig {
+        client_host: Some("http://name".into()),
+        ..Default::default()
+    };
+    let https = "https://example.com";
+    // The kinds are those of the released versions.
+    let (state, failed) = (ErrorCode::InvalidState, ErrorCode::OperationFailed);
+    for (error, kind, reason) in [
+        (
+            save(&"n".repeat(81), https),
+            failed,
+            Text::ProfileNameInvalid,
+        ),
+        (
+            save("Work", "http://example.com"),
+            failed,
+            Text::EndpointNotHttps,
+        ),
+        (save("Work", "example.com"), failed, Text::EndpointNotHttps),
+        (
+            save("Work", "https://me:secret@example.com"),
+            failed,
+            Text::EndpointWithCredentials,
+        ),
+        (
+            save("Work", "https://example.com?a=b"),
+            failed,
+            Text::EndpointWithQuery,
+        ),
+        (
+            executor
+                .block_on(runtime.save_local_api_config(network))
+                .unwrap_err(),
+            failed,
+            Text::ClientHostInvalid,
+        ),
+        (
+            executor.block_on(runtime.save_web_ui(web_ui)).unwrap_err(),
+            state,
+            Text::ClientHostInvalid,
+        ),
+        (
+            runtime.set_web_ui_password("a".repeat(257)).unwrap_err(),
+            state,
+            Text::WebUiPasswordTooLong { max: "256".into() },
+        ),
+        (
+            executor
+                .block_on(runtime.poll_account_login("gone".into()))
+                .unwrap_err(),
+            failed,
+            Text::AccountSignInEnded,
+        ),
+        // Never the detail of a failure that the user cannot act on.
+        (
+            Error::refused("Cannot read /private/file"),
+            failed,
+            Text::OperationFailed,
+        ),
+    ] {
+        let answer = protocol::Error::from(error);
+        assert_eq!(answer.code, kind, "{reason:?}");
+        assert!(Message::from(answer) == reason, "{reason:?}");
+    }
 }

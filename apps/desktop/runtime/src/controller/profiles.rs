@@ -50,7 +50,8 @@ impl DesktopRuntime {
         let saved = self.settings.snapshot()?;
         let existing = saved.config.profiles.get(&profile.id).cloned();
         let resolved =
-            settings_config::resolve_profile(profile, verify.then(desktop_core::now_secs))?;
+            settings_config::resolve_profile(profile, verify.then(desktop_core::now_secs))
+                .map_err(Error::refused)?;
         let id = resolved.id;
         let mut candidate = settings_config::Profile {
             name: resolved.name,
@@ -95,7 +96,7 @@ impl DesktopRuntime {
                 Reverified::Kept => {
                     candidate.verified_at = Some(desktop_core::now_secs());
                     self.update_config(|settings| {
-                        settings.upsert(id.clone(), candidate)?;
+                        settings.upsert(id.clone(), candidate).map_err(Error::refused)?;
                         Ok(())
                     })?;
                     self.publish_profiles()?;
@@ -212,7 +213,9 @@ impl DesktopRuntime {
             }
         }
         let saved = self.update_config(|settings| {
-            settings.upsert(id.clone(), candidate)?;
+            settings
+                .upsert(id.clone(), candidate)
+                .map_err(Error::refused)?;
             settings.active_profile = id.clone();
             Ok(())
         });
@@ -242,7 +245,7 @@ impl DesktopRuntime {
         }
         let reconnect = self.restart_needed(&previous)?;
         if !self.settings.config()?.profiles.contains_key(&profile_id) {
-            return Err(Error::invalid_state("Confidential AI profile not found"));
+            return Err(Error::invalid_state(Text::ProfileGone));
         }
         // Protection restarts on the new profile, which could not start
         // without a credential: refuse before anything changes. The app opens
@@ -282,7 +285,7 @@ impl DesktopRuntime {
             .config
             .profiles
             .get(&profile_id)
-            .ok_or_else(|| Error::invalid_state("Confidential AI profile not found"))?;
+            .ok_or_else(|| Error::invalid_state(Text::ProfileGone))?;
         self.retire_removed_key(
             &profile_id,
             removed.provider,
@@ -373,7 +376,7 @@ impl DesktopRuntime {
         let _operation = self.configuration_change()?;
         let mut result = None;
         self.update_config(|settings| {
-            result = Some(backup.merge(settings)?);
+            result = Some(backup.merge(settings).map_err(Error::refused)?);
             Ok(())
         })?;
         let result = result.ok_or("The profile import did not run")?;

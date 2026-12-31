@@ -2,9 +2,6 @@ use super::*;
 use crate::web_ui::password::{self, Secret};
 use desktop_core::{config::WebUiConfig, contracts::WebUiStatus};
 
-const PRIMARY_ONLY: &str =
-    "Web UI settings can change only in the primary background service instance";
-
 impl DesktopRuntime {
     pub(crate) fn admission(&self) -> Arc<crate::server::Admission> {
         self.admission.clone()
@@ -13,7 +10,7 @@ impl DesktopRuntime {
     pub async fn save_web_ui(self: &Arc<Self>, config: WebUiConfig) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err(Error::invalid_state(PRIMARY_ONLY));
+            return Err(Error::invalid_state(Text::OtherInstance));
         }
         let listen = settings_config::validate_web_ui(&config, self.state().local_api.port)
             .map_err(Error::invalid_state)?;
@@ -78,7 +75,7 @@ impl DesktopRuntime {
     pub fn rotate_web_ui_password(&self) -> Result<String, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err(Error::invalid_state(PRIMARY_ONLY));
+            return Err(Error::invalid_state(Text::OtherInstance));
         }
         let password = password::generate();
         self.save_web_ui_password(password.clone())?;
@@ -89,7 +86,7 @@ impl DesktopRuntime {
     pub fn set_web_ui_password(&self, password: String) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err(Error::invalid_state(PRIMARY_ONLY));
+            return Err(Error::invalid_state(Text::OtherInstance));
         }
         password::validate(&password).map_err(Error::invalid_state)?;
         self.save_web_ui_password(password)?;

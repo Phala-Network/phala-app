@@ -759,7 +759,7 @@ pub fn parse_credentials(text: &str) -> Result<Parsed<Credentials>, String> {
     }
     if let Some(password) = &credentials.web_ui.password {
         crate::web_ui::password::validate(password)
-            .map_err(|message| invalid(vec!["web-ui", "password"], message))?;
+            .map_err(|message| invalid(vec!["web-ui", "password"], message.text))?;
     }
     if let Some(hash) = &credentials.web_ui.password_hash {
         if !crate::web_ui::password::is_hash(hash) {

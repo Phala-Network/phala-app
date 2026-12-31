@@ -2,6 +2,7 @@ use crate::{
     config::{self, Config, Profile},
     contracts::{AppState, ConfidentialProfile, ConfidentialProfileInput, ServiceProvider},
     private_fs::{self, Publish},
+    text::{Message, Text},
 };
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::Path};
@@ -43,9 +44,9 @@ impl ProfileBackup {
         }
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), Text> {
         if self.version != 1 || self.profiles.len() > 50 {
-            return Err("Unsupported or oversized profile configuration file".into());
+            return Err(Text::ImportFileInvalid);
         }
         for profile in &self.profiles {
             resolve(profile)?;
@@ -53,29 +54,25 @@ impl ProfileBackup {
         Ok(())
     }
 
-    pub fn read(path: &Path) -> Result<Self, String> {
-        let metadata = std::fs::metadata(path)
-            .map_err(|_| "Could not inspect the profile configuration file")?;
+    pub fn read(path: &Path) -> Result<Self, Text> {
+        let metadata = std::fs::metadata(path).map_err(|_| Text::ImportFileUnreadable)?;
         if !metadata.is_file() {
-            return Err("Select a regular JSON file".into());
+            return Err(Text::ImportFileInvalid);
         }
-        if metadata.len() > MAX_BACKUP_BYTES as u64 {
-            return Err("Profile configuration file is too large".into());
-        }
-        let file = File::open(path).map_err(|_| "Could not open the profile configuration file")?;
+        let file = File::open(path).map_err(|_| Text::ImportFileUnreadable)?;
         let mut bytes = Vec::new();
         file.take((MAX_BACKUP_BYTES + 1) as u64)
             .read_to_end(&mut bytes)
-            .map_err(|_| "Could not read the profile configuration file")?;
+            .map_err(|_| Text::ImportFileUnreadable)?;
         if bytes.len() > MAX_BACKUP_BYTES {
-            return Err("Profile configuration file is too large".into());
+            return Err(Text::ImportFileInvalid);
         }
-        let backup: Self = serde_json::from_slice(&bytes).map_err(|_| "Invalid profile configuration file. Credentials and verification state must not be included.")?;
+        let backup: Self = serde_json::from_slice(&bytes).map_err(|_| Text::ImportFileInvalid)?;
         backup.validate()?;
         Ok(backup)
     }
 
-    pub fn merge(&self, settings: &mut Config) -> Result<ImportResult, String> {
+    pub fn merge(&self, settings: &mut Config) -> Result<ImportResult, Message> {
         self.validate()?;
         let mut candidate = settings.clone();
         let mut result = ImportResult {
@@ -113,7 +110,7 @@ impl ProfileBackup {
     }
 }
 
-fn resolve(profile: &ProfileConfiguration) -> Result<ConfidentialProfile, String> {
+fn resolve(profile: &ProfileConfiguration) -> Result<ConfidentialProfile, Text> {
     config::resolve_profile(
         ConfidentialProfileInput {
             id: "import-validation".into(),
@@ -125,6 +122,7 @@ fn resolve(profile: &ProfileConfiguration) -> Result<ConfidentialProfile, String
         },
         None,
     )
+    .map_err(|_| Text::ImportFileInvalid)
 }
 
 /// Exports to a path given on the command line (`--output`): only the
@@ -251,9 +249,10 @@ mod tests {
         assert!(ProfileBackup::read(directory.path()).is_err());
         let path = directory.path().join("profiles.json");
         std::fs::write(&path, vec![b' '; MAX_BACKUP_BYTES + 1]).unwrap();
-        assert!(ProfileBackup::read(&path)
-            .unwrap_err()
-            .contains("too large"));
+        assert_eq!(
+            ProfileBackup::read(&path).unwrap_err(),
+            Text::ImportFileInvalid
+        );
         let exported = ProfileBackup::from_profiles(&settings.profile_views(|_| None));
         let text = serde_json::to_string(&exported).unwrap();
         for excluded in ["credential", "verified", "auth", "activeProfileId"] {

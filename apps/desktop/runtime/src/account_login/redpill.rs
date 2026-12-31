@@ -83,9 +83,7 @@ pub(super) fn issued_funding(
         .transpose()
         .map_err(|_| "Invalid funding in the account response")?;
     if requested.is_some_and(|requested| funding.unwrap_or(AccountFunding::Credits) != requested) {
-        return Err(
-            "RedPill returned a key with an unexpected billing method. Sign in again.".into(),
-        );
+        return Err(Error::refused(Text::AccountBillingMismatch));
     }
     Ok(funding)
 }
@@ -308,7 +306,7 @@ pub(super) fn parse_workspaces(account: &Value) -> Result<Vec<AccountWorkspace>,
 pub(super) fn validate_workspaces(workspaces: &[AccountWorkspace]) -> Result<(), Error> {
     let mut ids = std::collections::HashSet::new();
     if workspaces.is_empty() {
-        return Err("No accessible workspace is available".into());
+        return Err(Error::refused(Text::AccountWithoutWorkspace));
     }
     for workspace in workspaces {
         if workspace.id <= 0

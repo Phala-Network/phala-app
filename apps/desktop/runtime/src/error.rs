@@ -19,6 +19,18 @@ pub enum Error {
 }
 
 impl Error {
+    /// A refusal that the user can act on. Only a text of the list says why;
+    /// any other detail stays inside. The kind is `operation_failed` either
+    /// way, as in the releases that hid these reasons: scripts read it.
+    pub fn refused(message: impl Into<Message>) -> Self {
+        let message = message.into();
+        if message.code.is_some() {
+            Self::Api(protocol::Error::new(ErrorCode::OperationFailed, message))
+        } else {
+            Self::Internal(message)
+        }
+    }
+
     pub fn invalid_state(message: impl Into<Message>) -> Self {
         Self::Api(protocol::Error::invalid_state(message))
     }

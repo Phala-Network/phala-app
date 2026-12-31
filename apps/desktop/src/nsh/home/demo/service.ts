@@ -89,7 +89,7 @@ function stateOf(chosen: Scene): AppState {
   const profiles = fresh ? [] : chosen === "old" ? OLD : [ACCOUNT];
   const protection = fresh ? NEW : chosen === "off" || chosen === "idle" ? STOPPED : chosen === "fault" ? FAILED : PROTECTED;
   return withProtection({
-    ...LOADING_STATE, backendConnected: true, backendInstance: "sample", sequence: 1, clientKeyAvailable: true, profiles, activeProfileId: profiles[0]?.id ?? "",
+    ...LOADING_STATE, backendConnected: true, backendInstance: "sample", sequence: 1, clientKeyAvailable: true, apiKeySaved: !fresh, profiles, activeProfileId: profiles[0]?.id ?? "",
     catalog: fresh ? undefined : { revision: "sample", fetchedAt: now(), models: MODELS, removed: [] },
     configFiles: { ...LOADING_STATE.configFiles, configPath: "~/Library/Application Support/phala/config.toml" },
   }, protection);

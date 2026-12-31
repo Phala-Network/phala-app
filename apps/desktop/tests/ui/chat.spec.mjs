@@ -230,6 +230,17 @@ test("what can be done with an older message shows with the pointer or the keybo
   expect(await opacity(older)).toBe(1);
 });
 
+test("code stands under its language and a button that copies it", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  await expect(page.getByTestId("transcript").getByText("sql", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Copy code" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("SELECT id, total");
+});
+
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
@@ -358,14 +369,15 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
     while (node && getComputedStyle(node).overflowX !== "auto") node = node.parentElement;
     return node;
   });
-  const box = (handle) => handle.evaluate((node) => ({ right: node.getBoundingClientRect().right, scrolls: node.scrollWidth > node.clientWidth }));
+  const box = (handle) => handle.evaluate((node) => ({ top: node.getBoundingClientRect().top, scrolls: node.scrollWidth > node.clientWidth }));
   await expect(page.getByText("Scroll sideways for more →")).toBeVisible();
   expect((await box(await scroller(page.getByText("Median write latency")))).scrolls).toBe(true);
   // The third column begins on the page: the first two leave room for it.
   expect((await page.getByText("Three regions at once").boundingBox()).x).toBeLessThan(340);
   const code = await box(await scroller(page.getByText("EXPLAIN")));
   expect(code.scrolls).toBe(true);
-  expect(code.right).toBeLessThanOrEqual((await page.getByRole("button", { name: "Copy code" }).boundingBox()).x);
+  const copy = await page.getByRole("button", { name: "Copy code" }).boundingBox();
+  expect(code.top).toBeGreaterThanOrEqual(copy.y + copy.height);
   const formula = await scroller(page.getByLabel(/text\{cost\}/));
   expect(await formula.evaluate((node) => { node.scrollLeft = 9999; return node.scrollLeft; })).toBeGreaterThan(0);
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");

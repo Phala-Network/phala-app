@@ -61,7 +61,7 @@ export type Service = ReturnType<typeof createService>;
 export function createService(platform: ServicePlatform, address: string, account: string) {
   const channels = new Map<string, SealedChannel>();
   let home: Promise<string> | undefined;
-  /** A machine did not answer since the last check. */
+  /** A machine did not answer, or could not be verified, since the last check. */
   let lost = false;
 
   /** The list is not trusted: whichever instance is used proves itself first. */
@@ -105,11 +105,9 @@ export function createService(platform: ServicePlatform, address: string, accoun
         body: content,
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {
+      if (error instanceof ChatError && ["network", "verification"].includes(error.kind)) lost = true;
       // The next request may find another instance.
-      if (error instanceof ChatError && error.kind === "network") {
-        lost = true;
-        if (!other) home = undefined;
-      }
+      if (!other && error instanceof ChatError && error.kind === "network") home = undefined;
       throw error;
     }
     if (reply.status < 400) return reply;

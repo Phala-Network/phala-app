@@ -1,7 +1,7 @@
 // Which requests go out again, and that every answer is read to its end.
 import { expect, test } from "nsh/test";
 import { ChatError } from "../engine/types";
-import { dated, type SealedReply, type ServicePlatform, Unanswered } from "./channel";
+import { dated, NotVerified, type SealedReply, type ServicePlatform, Unanswered } from "./channel";
 import type { VaultChats } from "./chats";
 import { newAccountKey, holdKey } from "./keys";
 import { createService, inVault, type Service, type VaultService } from "./service";
@@ -29,12 +29,12 @@ function answering(...answers: (SealedReply | ChatError)[]) {
 
 /** Machines whose channels keep a proof as the real ones do: for its key, until it is too old. */
 function machines(...listed: string[]) {
-  const world = { now: 0, key: 1, silent: false, accepting: listed, proofs: [] as string[] };
+  const world = { now: 0, key: 1, fault: undefined as ChatError | undefined, accepting: listed, proofs: [] as string[] };
   const platform = {
     openChannel: (origin: string) => {
       let held: { key: number; until: number } | undefined;
       const proven = dated(async () => {
-        if (world.silent) throw new Unanswered();
+        if (world.fault) throw world.fault;
         if (!held || held.key !== world.key || world.now >= held.until) {
           held = { key: world.key, until: world.now + 100 };
           world.proofs.push(new URL(origin).hostname);
@@ -100,7 +100,7 @@ test("the start takes the proof that opened the chats, with its own time", async
   end();
 });
 
-test("the service proves itself anew when asked to, for another key or machine, after silence and when the proof is too old", async () => {
+test("the service proves itself anew when asked to, for another key or machine, after silence or a failed proof, and when the proof is too old", async () => {
   const [a, b] = ["https://a.example", "https://b.example"];
   const anew = async (change: (setting: ReturnType<typeof machines>) => unknown, again = false) => {
     const setting = machines(a);
@@ -114,11 +114,13 @@ test("the service proves itself anew when asked to, for another key or machine, 
   const fresh = { at: 5, proofs: 2 };
   expect(await anew(() => {}, true)).toEqual(fresh);
   expect(await anew(({ world }) => { world.key++; })).toEqual(fresh);
-  expect(await anew(async ({ world, ask }) => {
-    world.silent = true;
-    await expect(ask()).rejects.toThrow("could not be reached");
-    world.silent = false;
-  })).toEqual(fresh);
+  for (const fault of [new Unanswered(), new NotVerified("another release")]) {
+    expect(await anew(async ({ world, ask }) => {
+      world.fault = fault;
+      await expect(ask()).rejects.toThrow(fault.message);
+      world.fault = undefined;
+    })).toEqual(fresh);
+  }
   expect(await anew(({ world }) => { world.now = 100; })).toEqual({ at: 100, proofs: 2 });
 
   const { world, service, check, ask, end } = machines(a, b);

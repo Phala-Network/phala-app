@@ -3,6 +3,7 @@
 export const createHost = (player) => {
   const microphone = createMicrophone(player);
   const voices = createVoices(player);
+  keepFieldInView();
   return {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
@@ -25,6 +26,30 @@ export const createHost = (player) => {
     },
   };
 };
+
+/**
+ * The app lays itself out above a keyboard. A phone's browser also moves the page to where the
+ * field was before that, and leaves it there: the head of a sheet is out of sight then. So the
+ * page goes back, and the field scrolls into the room that is left. React Aria does so for
+ * Safari in `usePreventScroll`.
+ */
+function keepFieldInView() {
+  const view = window.visualViewport;
+  let settled;
+  const settle = () => {
+    clearTimeout(settled);
+    settled = setTimeout(() => {
+      const field = document.activeElement;
+      // Without a keyboard nothing is covered, and whoever has zoomed in moves the page alone.
+      if (view.height >= innerHeight || view.scale > 1.01 || !field?.matches("input, textarea, [contenteditable]")) return;
+      if (view.offsetTop) document.getElementById("app").scrollIntoView();
+      // The app hears of it first, and has the new room a frame later.
+      requestAnimationFrame(() => requestAnimationFrame(() => field.scrollIntoView({ block: "nearest" })));
+    }, 150);
+  };
+  view?.addEventListener("resize", settle);
+  document.addEventListener("focusin", settle);
+}
 
 /**
  * Whether a model's page may run in the frame at this address without a way out. Of the

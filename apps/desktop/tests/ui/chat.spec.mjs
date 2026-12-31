@@ -749,6 +749,35 @@ test("on a phone held sideways the chats scroll with what stands above them, and
   await expect(fold).toHaveAttribute("aria-expanded", "true");
 });
 
+test("a phone's browser that moved the page for its keyboard brings the head of a sheet back, and keeps the field in view when it is turned", async ({ page }) => {
+  // As measured in Chrome on Android: the page keeps its height, and what is seen of it is `height` high and stands `top` below its start.
+  await page.addInitScript(() => {
+    let [covered, top] = [0, 0];
+    const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height").get;
+    Object.defineProperties(visualViewport, { height: { get: () => height.call(visualViewport) - covered }, offsetTop: { get: () => top } });
+    window.keyboard = (next) => { [covered, top] = next; ["resize", "scroll"].forEach((name) => visualViewport.dispatchEvent(new Event(name))); };
+    const into = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (this.id !== "app") return into.call(this, options);
+      window.keyboard([covered, 0]);
+    };
+  });
+  await page.setViewportSize({ width: 866, height: 308 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: "New project" }).click();
+  const sheet = page.getByRole("dialog", { name: "New project" });
+  const field = sheet.getByRole("textbox", { name: "Instructions" });
+  await field.click();
+  const inSight = async (target, seen) => expect.poll(async () => { const { y, height } = await target.boundingBox(); return y >= 0 && y + Math.min(height, 40) <= seen; }).toBe(true);
+  await page.evaluate(() => window.keyboard([170, 40]));
+  for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 138);
+  await page.setViewportSize({ width: 412, height: 786 });
+  await page.evaluate(() => window.keyboard([312, 40]));
+  for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 474);
+  expect(await page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+});
+
 test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

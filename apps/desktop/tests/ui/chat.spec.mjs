@@ -650,6 +650,22 @@ test("shared links offer to end them all only while there are some", async ({ pa
   await expect(links).toHaveCount(0);
 });
 
+for (const [width, lines] of [[1280, [4]], [250, [2, 2]]]) {
+  test(`the four steps of thinking stand in ${lines.length} line(s) at ${width} px, none alone`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    await page.getByRole("button", { name: /^Model: / }).click();
+    const steps = page.getByRole("radio", { name: /^(Off|Quick|Standard|Longest)$/ });
+    await expect(steps).toHaveCount(4);
+    await expect.poll(() => steps.evaluateAll((radios) => Object.values(Object.groupBy(radios, (radio) => Math.round(radio.getBoundingClientRect().top))).map((line) => line.length))).toEqual(lines);
+    const cut = await steps.evaluateAll((radios) => radios.filter((radio) => { const [box, text] = [radio, radio.firstElementChild].map((node) => node.getBoundingClientRect()); return text.left < box.left + 6 || text.right > box.right - 6; }).length);
+    expect(cut).toBe(0);
+    await page.getByRole("radio", { name: "Standard" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("radio", { name: "Longest" })).toBeChecked();
+  });
+}
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.

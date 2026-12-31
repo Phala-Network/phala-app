@@ -121,7 +121,8 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
       // Who has been in Chat stays there when they sign out.
       if (!untracked(lastPage.value)) lastPage.set("chat");
       chat.set(open);
-      return () => chat.set(undefined);
+      // The page of a session that takes the place of another opens before the other one goes.
+      return () => { if (untracked(chat) === open) chat.set(undefined); };
     },
   };
 

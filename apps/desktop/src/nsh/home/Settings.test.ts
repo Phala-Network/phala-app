@@ -64,6 +64,25 @@ test("a dialog of the settings shows in their window once, and goes with it", as
   await app.waitFor("text:Listener and client access");
 }, 90_000);
 
+test("the question before signing out shows in the window that asked, once, and goes with it", async () => {
+  const app = await start("macos");
+  // With an active link there is something to tick, which the system's alert cannot hold.
+  await app.press("text:The quadratic formula");
+  await app.press("role:button[Share…]");
+  await app.press("role:button[Create link]");
+  await app.waitFor("text:The link is ready.");
+  await app.keyboard.press("Escape");
+  await app.keyboard.press("mod+,");
+  await inSettings(app);
+  await app.press("text:Account");
+  await app.press("role:button[Sign out]");
+  await app.waitFor("text:Sign out?");
+  expect(app.count("text:Sign out?")).toBe(1);
+  await app.window("settings").pressClose();
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(app.shows("text:Sign out?")).toBe(false);
+}, 90_000);
+
 /** The sheets of Chat's settings: the part, the button, and the sheet's own title. */
 const SHEETS = [
   ["Account", "role:button[Change]", "Paid by"],
@@ -73,6 +92,7 @@ const SHEETS = [
   ["Data", "label:Open: Shared links", "Shared links"],
   ["Data", "label:Open: Archived chats", "Archived chats"],
   ["Data", "label:Open: Bin", "Bin"],
+  ["Account", "role:button[Sign out]", "Sign out?"],
 ] as const;
 
 test("every sheet opens from the settings of Chat, in their window, and stays until it is closed", async () => {
@@ -105,6 +125,66 @@ test("every sheet opens from the settings of Chat, in their window, and stays un
     }
     if (system) await app.window("settings").pressClose();
   }
+}, 90_000);
+
+test("the settings stay with the open chats when these are opened anew", async () => {
+  const signedIn = async (app: App) => { await app.press("role:button[Continue with Phala]"); await app.waitFor("text:· Alex's workspace", { timeout: 10_000 }); };
+  const WAYS: Record<string, (app: App, choose: (item: string) => Promise<unknown>) => Promise<unknown>> = {
+    "a new recovery code": async (app) => {
+      await app.press("role:button[Replace]");
+      if (!app.dialogs().length) await app.press("role:button[Make a new code]");
+      await app.press("role:button[I wrote it down]");
+    },
+    "another account": async (app, choose) => {
+      await app.press("role:tab[Chat]");
+      await app.type("label:Custom instructions", "Of the first account");
+      await app.press("label:/^Account: /");
+      await choose("Switch account");
+      await signedIn(app);
+      // The part that is open is that of the other account, too.
+      if (!app.shows("role:tab[Chat]")) await app.keyboard.press("mod+,");
+      await app.waitUntil(() => app.value("label:Custom instructions") === "");
+      await app.press("role:tab[Account]");
+    },
+    "signing in again": async (app) => {
+      await app.press("role:button[Sign out]");
+      if (!app.dialogs().length) await app.press("role:dialog >> role:button[Sign out]");
+      await app.waitFor("text:Sign in to Chat to change its settings.");
+      if (app.shows("role:button[Sign In]")) await app.press("role:button[Sign In]");
+      await signedIn(app);
+    },
+  };
+  for (const platform of ["macos", "windows"] as const) for (const [way, replace] of Object.entries(WAYS)) {
+    const app = await start(platform);
+    const system = platform === "macos";
+    app.onDialog(({ buttons }) => buttons.at(-1)!);
+    await app.keyboard.press("mod+,");
+    await app.press("role:tab[Account]");
+    await replace(app, (item) => system ? app.chooseMenuItem(item) : app.press(`text:${item}`));
+    await app.waitUntil(() => app.count("role:dialog") === 0);
+    if (!app.shows("role:tab[Account]")) await app.keyboard.press("mod+,");
+    await app.waitFor("role:tab[Account]");
+    const account = way === "a new recovery code" ? "RedPill" : "Phala";
+    expect([platform, way, app.shows("text:Open your chats to change their settings."), app.shows(`text:${account} · alex@example.com`)]).toEqual([platform, way, false, true]);
+    await app.press("role:button[Change]");
+    await app.waitFor("role:dialog[Paid by]");
+  }
+}, 90_000);
+
+test("a notice that is closed gives the focus to the message field, also after the chats were opened anew", async () => {
+  const app = await start("windows");
+  await app.keyboard.press("mod+,");
+  await app.press("role:tab[Account]");
+  await app.press("role:button[Replace]");
+  await app.press("role:button[Make a new code]");
+  await app.press("role:button[I wrote it down]");
+  await app.waitUntil(() => app.count("role:dialog") === 0);
+  await app.press("text:Launch announcement");
+  await app.press("label:Options for Flat sourdough");
+  await app.press("text:Archive");
+  await app.press("label:Dismiss");
+  await app.keyboard.press("a");
+  expect(app.value("id:composer")).toBe("a");
 }, 90_000);
 
 test("an editor in one window keeps what is written when another opens in the other window", async () => {

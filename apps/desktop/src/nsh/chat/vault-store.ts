@@ -33,7 +33,7 @@ export interface VaultDevice {
   forget(account: string, everyone?: boolean): Promise<void>;
   /** `forget` deletes the copies of all accounts, not only of this one. */
   clearsAllCopies?: boolean;
-  keepsOthers?(account: string): Promise<boolean>;
+  otherAccounts?(account: string): Promise<number>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
 }

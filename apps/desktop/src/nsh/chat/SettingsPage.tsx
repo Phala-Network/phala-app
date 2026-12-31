@@ -8,6 +8,7 @@ import { RecoveryCodeSheet } from "./RecoveryCode";
 import { ChatSettings, type ChatSettingsProps, type SettingsPart } from "./SettingsSheet";
 import { LinksSheet } from "./share/LinksSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
+import { type Leaving, SignOutSheet } from "./sign-out";
 import type { ChatStore } from "./store";
 import type { VaultStore } from "./vault-store";
 
@@ -25,12 +26,14 @@ export function SettingsPartSheet(props: { part: SettingsPart | undefined; store
   </>;
 }
 
-/** The settings where they stay behind their sheets. */
-export function SettingsPage(props: Omit<ChatSettingsProps, "onOpen" | "onSignOut" | "list"> & { onSignOut: (saveCode: () => void) => void; onChosen: () => void }) {
+/** The settings where they stay behind their sheets. All of these, and the question before signing out, show in the window of the settings. */
+export function SettingsPage(props: Omit<ChatSettingsProps, "onOpen" | "onSignOut" | "list"> & { askLeaving: (onSaveCode: () => void) => Promise<Leaving | undefined>; onChosen: () => void }) {
   const part = signal<SettingsPart | undefined>(undefined);
+  const leaving = signal<Leaving | undefined>(undefined);
   return <>
     <ChatSettings store={props.store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={props.inApp} pane={props.pane}
-      onOpen={part.set} onSignOut={() => props.onSignOut(() => part.set("code"))} />
+      onOpen={part.set} onSignOut={() => void props.askLeaving(() => part.set("code")).then(leaving.set)} />
     <SettingsPartSheet part={part()} store={props.store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={props.onChosen} onClose={() => part.set(undefined)} />
+    <If when={leaving()}>{(question) => <SignOutSheet leaving={question()} onClose={() => leaving.set(undefined)} />}</If>
   </>;
 }

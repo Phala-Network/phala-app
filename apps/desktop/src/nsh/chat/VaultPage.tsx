@@ -7,7 +7,7 @@ import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
 import { sentences, t } from "./i18n";
 import { choose } from "../ui/alert";
-import { askSignOut } from "./sign-out";
+import { askSignOut, type Leaving, SignOutSheet } from "./sign-out";
 import { StartPage, Step } from "./StartPage";
 import { downloadFile } from "./save-file";
 import type { ChatHost } from "./store";
@@ -26,6 +26,7 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
     return state.state === name ? state as Shown<State> : undefined;
   };
   const signingIn = signal(false);
+  const leaving = signal<Leaving | undefined>(undefined);
   /** Kept here, as a code for new chats is shown in between. */
   const place = signal<Place>("ways");
   const trail: Trail = {};
@@ -80,10 +81,11 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
         {(account) => (
           <View class="max-w-full items-center gap-1">
             <Text class="max-w-full truncate text-sm text-muted-foreground">{t("vault.signedIn", { name: account().email ?? account().name })}</Text>
-            <Button variant="ghost" label={t("common.signOut")} onPress={() => void askSignOut({ accounts: props.accounts, vault })} />
+            <Button variant="ghost" label={t("common.signOut")} onPress={() => void askSignOut({ accounts: props.accounts, vault }).then(leaving.set)} />
           </View>
         )}
       </If>
+      <If when={leaving()}>{(question) => <SignOutSheet leaving={question()} onClose={() => leaving.set(undefined)} />}</If>
     </StartPage>
   );
 }

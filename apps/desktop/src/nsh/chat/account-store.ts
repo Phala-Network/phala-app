@@ -104,8 +104,8 @@ export interface AccountDevice {
   forget(account: string, everyone?: boolean): Promise<void>;
   /** `forget` deletes the copies of the other accounts' chats too. They are read from the service again. */
   clearsAllCopies?: boolean;
-  /** Whether chats and keys of other accounts are kept here, where `forget` leaves them unless told otherwise. */
-  keepsOthers?(account: string): Promise<boolean>;
+  /** How many other accounts have chats and keys here, where `forget` leaves them unless told otherwise. */
+  otherAccounts?(account: string): Promise<number>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
   /** Keys that this device gave up and the providers could not delete. There is at least one. */
@@ -212,8 +212,8 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       gaveUpKeys();
     },
 
-    /** Whether chats of other accounts stay here when this one signs out. */
-    async keepsOthers() { const id = account()?.id; return Boolean(id && await device.keepsOthers?.(id).catch(() => false)); },
+    /** Of how many other accounts the chats stay here when this one signs out. */
+    async otherAccounts() { const id = account()?.id; return (id && await device.otherAccounts?.(id).catch(() => 0)) || 0; },
 
     /** An expired sign-in is none: only this deletes what the device keeps. With `everyone` that of all accounts. */
     async signOut(everyone = false) {

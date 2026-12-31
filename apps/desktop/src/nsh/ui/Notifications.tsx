@@ -1,4 +1,4 @@
-import { cleanup, context, effect, Overlay, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, context, effect, Overlay, platform, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { toneColor } from "./Display";
@@ -47,6 +47,7 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
   const dismiss = () => notify("");
   /** By one of its buttons, which has the focus. */
   const close = () => { dismiss(); if (!props.inSheet && place === "main") noticeField.focus?.(); };
+  const Act = (own: { action?: NoticeAction }) => <If when={own.action}>{(action) => <Button size="sm" label={action().label} onPress={() => { close(); action().onPress(); }} />}</If>;
   const current = () => windowInUse() === place && sheets().findLast((open) => open.place === place) === sheet ? notice() : undefined;
   effect(() => {
     const shown = current();
@@ -55,6 +56,8 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
     const timer = setTimeout(dismiss, shown.action ? 10_000 : 4000);
     return () => clearTimeout(timer);
   });
+  /** On a phone the text would be a narrow column beside the button. A short one to undo something stays beside it. */
+  const isBelow = () => current()?.tone === "danger" && windowSize().width < 480;
   const stack = () => (
     <ToastStack class={props.inSheet ? "w-full" : "w-80 max-w-full"} placement="bottomRight" closeOnEscape={false} onExpandedChange={({ expanded: open }) => expanded.set(open)}>
       <If when={current()}>
@@ -63,13 +66,14 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
             // On iPhone the label would make it one element, which hides its buttons.
             accessible={platform.os === "ios" ? false : undefined}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
-            class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${props.inSheet ? "bg-muted" : "bg-popover shadow-lg"}`}>
+            class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${isBelow() ? "flex-wrap" : ""} ${props.inSheet ? "bg-muted" : "bg-popover shadow-lg"}`}>
             <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
             <Scroll class="min-w-0 flex-1 max-h-40">
               <Text class="text-sm text-foreground">{item().message}</Text>
             </Scroll>
-            <If when={item().action}>{(action) => <Button size="sm" label={action().label} onPress={() => { close(); action().onPress(); }} />}</If>
+            <If when={!isBelow()}><Act action={item().action} /></If>
             <IconButton ghost size="sm" icon={icons.x} label={labels.dismiss()} onPress={close} />
+            <If when={isBelow() && item().action}><View class="w-full items-start pb-1 pl-6"><Act action={item().action} /></View></If>
           </Toast>
         ); }}
       </If>

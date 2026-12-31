@@ -119,6 +119,22 @@ test("a model's row is one press area with one highlight, up to its edges", asyn
   }
 });
 
+test("the pages of the usage count what the summary counts", async ({ page }) => {
+  await open(page);
+  await place(page).click();
+  await button(page, "Usage").click();
+  const foot = page.getByRole("status").filter({ hasText: /^\d+–\d+ of \d+$/ });
+  const receipts = page.getByRole("button", { name: /View receipt/ });
+  await expect(foot).toHaveText(/^1–20 of /);
+  const total = (await foot.textContent()).split(" of ")[1];
+  await expect(page.getByText(`${total} records`)).toBeVisible();
+  await expect(receipts).toHaveCount(20);
+  await expect(button(page, "Previous usage page")).toBeDisabled();
+  await button(page, "Next usage page").click();
+  await expect(foot).toHaveText(`21–40 of ${total}`);
+  await expect(receipts).toHaveCount(20);
+});
+
 test("the switch in the sidebar turns Protection off and on, and leaves the page and the menu as they are", async ({ page }) => {
   await open(page);
   await expect(beside(page)).toBeChecked();

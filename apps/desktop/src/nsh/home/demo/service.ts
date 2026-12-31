@@ -6,6 +6,7 @@ import {
   type AccountBalance, type AgentStatus, type AppState, type ConfidentialProfile, type ModelSummary, type Protection, type RequestActivity, type UiMethod, type UiRequests, type UiResponses,
 } from "../../../shared/contracts";
 import { AuthoredError } from "../../../shared/lib/error-message";
+import { dayKey } from "../../pages/usage-data";
 
 export const SCENES = ["home", "off", "fault", "tool", "stopped", "idle", "chat", "first", "old"] as const;
 /** `idle`: an account, and no tool yet. `chat`: somebody who only chats. `old`: who used the proxy before there was Chat. `first`: nobody and nothing yet. */
@@ -78,11 +79,26 @@ const toolsOf = (chosen: Scene): AgentStatus[] => AGENTS.map(({ id, name }) => {
   };
 });
 
-const requests = (count: number): RequestActivity[] => Array.from({ length: count }, (_, index) => ({
-  id: `request-${index}`, sessionId: "sample", method: "POST", path: "/v1/chat/completions", model: pick(MODELS, index % 3).id, status: 200, streamed: true, receiptId: `rcpt-sample-${index}`,
-  verified: true, detail: "", at: now() - 90 - index * 1370, agent: index % 3 === 2 ? "codex" : "claude-code", leftDevice: true,
-  inputTokens: 4200 + index * 713, outputTokens: 380 + index * 57, costUsd: 0.012 + index * 0.003,
-}));
+/** In the session that is on, and before it. */
+const IN_SESSION = 42;
+const opened = now();
+const SESSION = 4320;
+/** All requests, the newest first. The pages, the totals and the chart count these. */
+const HISTORY: RequestActivity[] = Array.from({ length: 372 }, (_, index) => {
+  const { id: model, inputPricePerMillion = 0, outputPricePerMillion = 0 } = pick(MODELS, [0, 1, 0, 2, 1][index % 5] ?? 0);
+  const inputTokens = 1800 + (index * 713) % 7400;
+  const outputTokens = 240 + (index * 157) % 900;
+  return {
+    id: `request-${index}`, sessionId: "sample", method: "POST", path: "/v1/chat/completions", model, status: 200, streamed: true, receiptId: `rcpt-sample-${index}`,
+    verified: true, detail: "", at: opened - 90 - (index < IN_SESSION ? index * 100 : SESSION + (index - IN_SESSION) * 6900), agent: index % 3 === 2 ? "codex" : "claude-code", leftDevice: true,
+    inputTokens, outputTokens, costUsd: (inputTokens * inputPricePerMillion + outputTokens * outputPricePerMillion) / 1e6,
+  };
+});
+const sum = (items: readonly RequestActivity[], of: (item: RequestActivity) => number | undefined) => items.reduce((total, item) => total + (of(item) ?? 0), 0);
+const summaryOf = (items: readonly RequestActivity[]) => ({
+  ...LOADING_STATE.sessionUsage, requests: items.length, protected: items.length,
+  inputTokens: sum(items, (item) => item.inputTokens), outputTokens: sum(items, (item) => item.outputTokens), costUsd: sum(items, (item) => item.costUsd),
+});
 
 function stateOf(chosen: Scene): AppState {
   const fresh = isNew(chosen);
@@ -102,9 +118,9 @@ function withProtection(state: AppState, protection: Protection): AppState {
   return {
     ...state, protection, sequence: state.sequence + 1, sessionActive: on || failed, verificationFailed: failed,
     status: on ? "verified" : failed ? "error" : protection.phase === "verifying" ? "verifying" : "stopped",
-    protectedSince: on ? now() - 4320 : undefined, proxyUrl: on || failed ? "http://127.0.0.1:4180/v1" : undefined,
-    activity: on ? requests(12) : [],
-    sessionUsage: on ? { ...LOADING_STATE.sessionUsage, requests: 42, inputTokens: 184_000, outputTokens: 23_400, costUsd: 0.84, protected: 42 } : LOADING_STATE.sessionUsage,
+    protectedSince: on ? opened - SESSION : undefined, proxyUrl: on || failed ? "http://127.0.0.1:4180/v1" : undefined,
+    activity: on ? HISTORY.slice(0, 12) : [],
+    sessionUsage: on ? summaryOf(HISTORY.slice(0, IN_SESSION)) : LOADING_STATE.sessionUsage,
     checks: on ? CHECKS : failed ? [{ ...pick(CHECKS, 0), status: "fail" }] : [],
     identity: on ? { teeType: "tdx", trustLevel: "hardware_verified", keysetDigest: "sha256:sample", keysetNotAfter: now() + 86_400, source: { repoCommit: "sample" }, serving: "proxy", supportedE2eeVersions: [] } : undefined,
   };
@@ -142,8 +158,6 @@ function stop() {
   return publish(withProtection(state, STOPPED));
 }
 
-const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
-
 const answers: { [M in UiMethod]?: (params: UiRequests[M]) => UiResponses[M] } = {
   get_state: () => state,
   start_backend_service: () => publish(stateOf("home")),
@@ -175,14 +189,25 @@ const answers: { [M in UiMethod]?: (params: UiRequests[M]) => UiResponses[M] } =
   list_listen_addresses: () => [{ address: "127.0.0.1", name: "localhost" }],
   get_account_balance: () => BALANCE,
   get_account_details: () => ({ auth: ACCOUNT.auth, workspaces: [{ id: 1, name: "Personal", isDefault: true }] }),
-  get_usage_record: ({ recordId }) => requests(12).find(({ id }) => id === recordId) ?? pick(requests(1), 0),
+  get_usage_record: ({ recordId }) => HISTORY.find(({ id }) => id === recordId) ?? pick(HISTORY, 0),
   query_usage: ({ query }) => {
-    const items = isNew(scene) ? [] : requests(12).filter((item) => (!query.agent || item.agent === query.agent) && (!query.model || item.model === query.model));
-    const total = items.length * 31;
+    const history = isNew(scene) ? [] : HISTORY;
+    const found = history.filter(({ agent, model: used, at }) => (!query.agent || agent === query.agent) && (!query.model || used === query.model) && at >= (query.since ?? 0) && at < (query.until ?? Infinity));
+    const first = Number(query.cursor ?? 0);
+    const next = first + (query.limit ?? 20);
+    const days = new Map<string, RequestActivity[]>();
+    for (const item of found) {
+      const key = `${dayKey(new Date(item.at * 1000))} ${item.model}`;
+      days.set(key, [...days.get(key) ?? [], item]);
+    }
     return {
-      items, nextCursor: null, agents: ["claude-code", "codex"], models: MODELS.slice(0, 3).map(({ id }) => id), series: [],
-      summary: { ...LOADING_STATE.sessionUsage, requests: total, inputTokens: total * 6100, outputTokens: total * 720, costUsd: total * 0.021, protected: total },
-      modelSeries: items.length ? Array.from({ length: 21 }, (_, index) => ({ day: day(index % 7), model: pick(MODELS, index % 3).id, requests: 12 + index % 5, tokens: 60_000 + (index * 37_000) % 190_000, costUsd: 0.2 + (index % 6) * 0.11 })) : [],
+      items: found.slice(first, next), nextCursor: next < found.length ? String(next) : null, summary: summaryOf(found), series: [],
+      agents: [...new Set(history.map(({ agent }) => agent))].flatMap((agent) => agent ?? []), models: [...new Set(history.map(({ model: used }) => used))].flatMap((used) => used ?? []),
+      modelSeries: [...days.values()].map((items) => {
+        const { requests, inputTokens, outputTokens, costUsd } = summaryOf(items);
+        const { at, model: used } = pick(items, 0);
+        return { day: dayKey(new Date(at * 1000)), model: used ?? null, requests, tokens: inputTokens + outputTokens, costUsd };
+      }),
     };
   },
 };

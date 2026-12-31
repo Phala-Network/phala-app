@@ -1,4 +1,4 @@
-import { cleanup, keymap, platform, signal, untracked, View } from "nsh";
+import { cleanup, keymap, platform, signal, untracked, View, type ViewRef } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Muted, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, payerOf } from "./account-store";
@@ -25,6 +25,11 @@ export interface AppearanceSetting {
   set: (value: Appearance) => void;
 }
 
+/** The lists that take the place of the settings while they are open. */
+export type SettingsList = "memory" | "links" | "archive" | "bin";
+/** How far the settings are scrolled, and the list opened last. */
+export interface SettingsPlace { offset: number; list?: SettingsList }
+
 const isWeb = platform.os === "web";
 const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
 const LOCK_AFTER = [1, 5, 15, 60];
@@ -41,10 +46,9 @@ export function SettingsSheet(props: {
   onSaveCode: () => void;
   onPayer: () => void;
   onSignOut: () => void;
-  onMemory: () => void;
-  onLinks: () => void;
-  onArchive: () => void;
-  onBin: () => void;
+  /** Opens a list in place of the settings. */
+  onOpen: (list: SettingsList) => void;
+  place: SettingsPlace;
   onClose: () => void;
 }) {
   const { store } = props;
@@ -66,8 +70,13 @@ export function SettingsSheet(props: {
     return dates.length ? { date: dayOf(first), count: dates.filter((date) => date === first).length } : undefined;
   };
   const empty = () => !store.conversations().length;
+  /** A button that opens a list, and has the focus again when the settings come back from it. */
+  const opens = (list: SettingsList) => ({
+    ref: (button: ViewRef) => { if (props.place.list === list) requestAnimationFrame(() => button.focus()); },
+    onPress: () => props.onOpen(list),
+  });
   return (
-    <Sheet open title={t("common.settings")} onClose={props.onClose}>
+    <Sheet open place={props.place} title={t("common.settings")} onClose={props.onClose}>
       <View class="gap-6">
         <Section title={t("settings.account")}>
           <SettingRow title={props.account.name} description={[SERVICE_PROVIDERS[props.account.provider].label, props.account.email].filter(Boolean).join(" · ")}
@@ -91,7 +100,7 @@ export function SettingsSheet(props: {
             <Switch label={t("memory.use")} checked={Boolean(store.settings().remember)} onToggle={(on) => store.engine.setMemory({ remember: on || undefined })} />
           </SettingRow>
           <SettingRow title={t("memory.list")} description={memories() ? t("memory.count", { count: memories() }) : t("memory.none")} last>
-            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} onPress={props.onMemory} />
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("memory.list") })} {...opens("memory")} />
           </SettingRow>
         </Section>
         <Section title={t("settings.general")}>
@@ -153,14 +162,14 @@ export function SettingsSheet(props: {
           </SettingRow>
           <If when={store.links.offer()}>
             <SettingRow title={t("share.links")} description={store.links.active().length ? t("share.count", { count: store.links.active().length }) : t("share.none")}>
-              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} onPress={props.onLinks} />
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} {...opens("links")} />
             </SettingRow>
           </If>
           <SettingRow title={t("archive.title")} description={store.archived().length ? t("archive.count", { count: store.archived().length }) : t("archive.none")}>
-            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} onPress={props.onArchive} />
+            <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("archive.title") })} disabled={!store.archived().length} {...opens("archive")} />
           </SettingRow>
           <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : t("bin.none")}>
-            <Button label={t("common.open")} disabled={!store.bin().length} onPress={props.onBin} />
+            <Button label={t("common.open")} disabled={!store.bin().length} {...opens("bin")} />
           </SettingRow>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
             <Button variant="danger" label={t("common.delete")} disabled={empty()} onPress={() => void binAll(store)} />

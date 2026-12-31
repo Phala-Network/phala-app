@@ -139,6 +139,24 @@ test("the keyboard keeps its place when a chat leaves the list", async ({ page }
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
+test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const opener = settings.getByRole("button", { name: "Open: What is remembered" });
+  await opener.scrollIntoViewIfNeeded();
+  const { y } = await opener.boundingBox();
+  await opener.press("Enter");
+  await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
+  await expect(settings).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await expect.poll(async () => Math.round((await opener.boundingBox()).y - y)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("of 2,000 chats only those near the screen are drawn, and a search reads them all", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -288,6 +306,34 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
     expect(await list.boundingBox()).toEqual(before);
   });
 }
+
+test("a sent picture rests in view above its reply, and an empty rest of the page is nothing to go to", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add images" }).click();
+  await (await chooser).setFiles({ name: "Photo.png", mimeType: "image/png", buffer: await page.screenshot() });
+  await expect(page.getByRole("button", { name: "Remove Photo.png" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Message" }).fill("What is this?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("img", { name: "Photo.png" })).toBeInViewport({ ratio: 0.95 });
+  await page.getByRole("textbox", { name: "Message" }).fill("And this?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(2, { timeout: 20_000 });
+  await page.getByRole("button", { name: "Edit message" }).last().click();
+  await page.getByRole("textbox", { name: "Edit message" }).fill("And now?");
+  await page.getByRole("button", { name: "Send", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(2, { timeout: 20_000 });
+  await page.getByRole("button", { name: "Earlier version" }).click();
+  await expect(page.getByText("And this?", { exact: true }).last()).toBeVisible();
+  await page.getByRole("button", { name: "Later version" }).click();
+  await expect(page.getByText("And now?", { exact: true }).last()).toBeVisible();
+  // It would come with the next frames.
+  await page.waitForTimeout(300);
+  await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(0);
+});
 
 test("how long a model thinks is chosen below the models, and remembered for that model only", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

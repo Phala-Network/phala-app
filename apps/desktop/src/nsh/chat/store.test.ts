@@ -65,3 +65,21 @@ test("only the start takes a proof that was just made: not a user who asks, nor 
   // Both stores: neither had a connection until now.
   expect(checks.slice(3)).toEqual([true, true]);
 });
+
+test("the models are still loading when an earlier reading of them ends first", async () => {
+  const answers: ((listed: typeof models) => void)[] = [];
+  const store = createChatStore({
+    account: "account", storage: memoryStorage(), device: memoryValues(), online: () => true,
+    transport: { ...idleService({}), listModels: () => new Promise((resolve) => { answers.push(resolve); }), features: async () => ({}) },
+  });
+  await settle();
+  void store.connect();
+  await settle();
+  expect([answers.length, store.listing()]).toEqual([2, true]);
+  answers[0]!([]);
+  await settle();
+  expect(store.listing()).toBe(true);
+  answers[1]!(models);
+  await settle();
+  expect([store.listing(), store.models().length]).toEqual([false, 1]);
+});

@@ -1,7 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Button, createRows, IconButton, icons, Muted, PressTarget, Sheet } from "../ui";
 import { labels } from "../ui/labels";
-import { binDate, deleteForGood, emptyBin, restore } from "./dialogs";
+import { binDate, deleteForGood, emptyBin, endOffer, restore } from "./dialogs";
 import type { Conversation } from "./engine/types";
 import { sentences, t } from "./i18n";
 import type { ChatStore } from "./store";
@@ -63,7 +63,7 @@ function Shelf(props: ShelfProps & {
                   <Text class="truncate text-sm text-foreground">{chat().title}</Text>
                   <If when={props.detail}>{(detail) => <Text class="text-sm text-muted-foreground">{detail()(chat())}</Text>}</If>
                 </PressTarget>
-                <Button size="sm" label={props.back} accessibilityLabel={props.backLabel(chat())} onPress={() => { rows.hold(chat().id); props.onBack(chat()); }} />
+                <Button size="sm" label={props.back} accessibilityLabel={props.backLabel(chat())} onPress={() => { rows.hold(chat().id); endOffer(chat().id); props.onBack(chat()); }} />
                 {props.action?.(chat(), () => rows.hold(chat().id))}
               </View>
             )}

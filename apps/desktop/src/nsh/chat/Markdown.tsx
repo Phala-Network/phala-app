@@ -89,10 +89,10 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         listMarker: "mr-1.5",
         // A done task is ticked and dim, not struck out as if it were deleted.
         listItemContent: "ml-1.5 no-underline",
-        // Without columns of its own the grid makes all alike. The head's look is on its cells, as its row reaches only over the grid's own.
-        tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-t-0`,
+        // Without columns of its own the grid makes all alike. Only lines between the rows.
+        tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-l-0 border-t-0`,
         tableHead: "bg-transparent",
-        tableHeaderCell: "border-t border-border bg-muted",
+        tableCell: "border-r-0",
         table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
       }}
     />

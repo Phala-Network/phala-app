@@ -248,6 +248,11 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   const old = await setUp(page, user);
   await send(page, "Before");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  const before = await newDevice(browser);
+  await signIn(before, user);
+  await unlock(before, old);
+  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(before.getByText("You said: Before")).toBeVisible();
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByText("Settings", { exact: true }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
@@ -261,6 +266,18 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(page.getByText("You said: Before")).toBeVisible();
   await send(page, "After");
   await expect(reply(page, "Encrypted")).toHaveCount(2);
+
+  // A device with the old key can still read its own copy, and gets nothing new.
+  await before.getByRole("button", { name: "Read the copy on this device" }).click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(before.getByText("You said: Before")).toBeVisible();
+  await expect(before.getByText("You are reading the copy on this device.")).toBeVisible();
+  await expect(before.getByText("You said: After")).toHaveCount(0);
+  await before.getByRole("button", { name: "Back", exact: true }).click();
+  await unlock(before, code);
+  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(before.getByText("You said: After")).toBeVisible();
+
   const other = await newDevice(browser);
   await signIn(other, user);
   await other.getByRole("textbox", { name: "Recovery code" }).fill(old);

@@ -93,7 +93,7 @@ export interface MessageField {
 }
 
 /** Writes a new message, or changes `editing`. */
-export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
+export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   cleanup(() => problems.set([]));
   const edited = signal(props.editing?.text ?? "");
@@ -178,7 +178,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pt-1" classList={{ "pb-3": !cramped() }}>
       <If when={!cramped()}>
-        <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onDone={refocus} />
+        <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} onDone={refocus} />
         <Queue store={store} />
       </If>
       <View class="gap-1 rounded-3xl border border-input bg-card shadow-xs" classList={{ "p-1": cramped(), "p-1.5": !cramped(), "border-dashed": Boolean(store.selected().temporary) }}>
@@ -257,7 +257,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
 }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
-function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onDone: () => void }) {
+function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; onDone: () => void }) {
   const { store } = props;
   // Said until it was read once on this device, and always in the settings.
   const told = signal(true);
@@ -266,6 +266,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
   const reason = (): { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void } | undefined => {
     const { state } = store.channel();
     const selected = store.selected();
+    if (props.onUnlock) return { tone: "warning", icon: icons.lock, text: t("composer.reading"), retry: t("vault.back"), act: props.onUnlock };
     if (selected.binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(selected) }), retry: t("bin.restore"), act: () => void restore(store, selected.id) };
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
     if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t("composer.failed"), retry: t("composer.checkAgain") };

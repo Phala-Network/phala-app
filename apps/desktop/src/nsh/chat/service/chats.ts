@@ -116,12 +116,16 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. */
   const pull = async (chat?: string) => {
     let after = await readTo(chat);
-    /** Began at 0. The service then has nothing to tell of what was deleted before. */
+    /**
+     * This read began at 0, so what was deleted before does not matter to it. Only while
+     * its pages follow each other: after a lost answer the database may be another state
+     * of itself, and the next read starts from the kept cursor without this.
+     */
     let whole = !after;
     for (;;) {
       let page: Changes;
       try {
-        page = await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${whole && after ? "&whole=true" : ""}` });
+        page = await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${whole && after ? "&whole=true" : ""}`, once: whole && after > 0 });
       } catch (error) {
         if (!after || !refusedWith(error, "resync")) throw error;
         // What was deleted meanwhile is not told any more.

@@ -15,7 +15,7 @@ export async function askSignOut({ accounts, vault, unsent, onSaveCode }: { acco
   const lacksCode = onSaveCode && (way === "passkey" || way === "none");
   const answer = await choose({
     title: t("signOut.title"),
-    description: [t("signOut.about"), t(`signOut.way.${way}`), ...unsent === false ? [] : [t(unsent ? "signOut.unsent" : "signOut.maybeUnsent")], ...accounts.clearsAllCopies ? [t("signOut.others")] : []].join("\n\n"),
+    description: [t("signOut.about"), t(`signOut.way.${way}`), ...vault?.onlyHere() ? [t("signOut.onlyHere")] : [], ...unsent === false ? [] : [t(unsent ? "signOut.unsent" : "signOut.maybeUnsent")], ...accounts.clearsAllCopies ? [t("signOut.others")] : []].join("\n\n"),
     cancel: t("common.cancel"),
     answers: [...lacksCode ? [{ id: "code" as const, label: t("vault.code") }] : [], { id: "out", label: t("common.signOut"), destructive: true }],
   });

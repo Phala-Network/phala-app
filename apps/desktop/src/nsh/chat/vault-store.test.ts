@@ -133,7 +133,7 @@ async function byHand() {
   };
   const list = (...ids: string[]) => ({ more: false, vaults: ids.map((id) => ({ id, created_on: "2026-12-30", used_on: "2026-12-30", key_version: 1, wraps: [] })) });
   return {
-    store, leave, until, next, list, opened, vault: () => kept?.vault,
+    store, leave, until, next, list, opened, asked, vault: () => kept?.vault,
     write: async (vault: string) => { kept = await keyOf(vault); },
     end: () => { leave(); globalThis.fetch = real; },
   };
@@ -183,13 +183,33 @@ test("a check under way at sign-out opens and deletes nothing any more", async (
   }
 });
 
+test("while the chats are locked their copy can be read, and the service is not asked", async () => {
+  const { store, next, list, vault, until, asked, end } = await byHand();
+  (await next("/v1/vaults"))(200, list());
+  (await next("/v1/vault"))(403, LOCKED);
+  await until(() => store.state().state === "locked");
+  await store.readCopy();
+  const state = store.state();
+  if (state.state !== "open") throw new Error("The copy is not open.");
+  expect([state.reading, state.session.vault, store.onlyHere()]).toEqual([true, FIRST, true]);
+  await expect(state.session.transport.verify(new AbortController().signal, () => {})).rejects.toThrow("could not be reached");
+  await expect(state.session.storage.write({ chat: SECOND, id: SECOND, revision: 1, data: "{}" })).rejects.toThrow();
+  expect([asked.length, vault()]).toEqual([0, FIRST]);
+  store.retry();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  expect(store.onlyHere()).toBe(false);
+  end();
+});
+
 test("a key goes only when the service says that its own vault was deleted", async () => {
   const { store, next, list, vault, until, opened, end } = await byHand();
   for (const [status, value] of [[403, LOCKED], [410, deleted(SECOND)]] as const) {
     (await next("/v1/vaults"))(200, list());
     (await next("/v1/vault"))(status, value);
     await until(() => store.state().state !== "checking");
-    expect([store.state(), vault(), opened]).toEqual([{ state: "locked", vaults: [] }, FIRST, []]);
+    expect([store.state(), vault(), opened]).toEqual([{ state: "locked", vaults: [], hasCopy: true }, FIRST, []]);
     store.retry();
   }
   (await next("/v1/vaults"))(200, list());

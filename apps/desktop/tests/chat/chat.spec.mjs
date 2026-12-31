@@ -1162,6 +1162,37 @@ test("a changed export proves nothing, and its instructions count only when the 
   await expect(reply(other, "Imported, not proven")).toBeVisible();
 });
 
+test("an imported picture that is too large to open is a card, which nothing opens", async ({ page }) => {
+  await setUp(page, newUser());
+  const small = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  // The same file, which says 60000 by 60000.
+  const huge = Buffer.from(small);
+  huge.writeUInt32BE(60_000, 16);
+  huge.writeUInt32BE(60_000, 20);
+  const pictures = Object.entries({ small, huge }).map(([name, file]) => ({ type: "image", id: name, name: `${name}.png`, dataUrl: `data:image/png;base64,${file.toString("base64")}` }));
+  const chat = { id: "c", title: "Old pictures", createdAt: 1, updatedAt: 1, messages: [{ id: "m", role: "user", parentId: null, createdAt: 1, parts: [...pictures, { type: "text", text: "Two pictures" }] }] };
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("button", { name: "Import chats" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Choose file" }).click();
+  await (await chooser).setFiles({ name: "chats.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ version: 1, conversations: [chat] })) });
+  await page.getByRole("button", { name: "Import (1)" }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Old pictures" }).first().click({ force: true });
+  await expect(page.getByText("Too large to show")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await expect(page.getByRole("img", { name: "small.png" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "huge.png" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /huge\.png/ })).toHaveCount(0);
+  await page.getByText("huge.png", { exact: true }).click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: /small\.png/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
 test("a message deleted on one device is gone on the other at once", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);

@@ -85,8 +85,10 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
+        // The gap after a bullet or number is as in other chats: NSH's own is half of it.
+        listMarker: "mr-1.5",
         // A done task is ticked and dim, not struck out as if it were deleted.
-        listItemContent: "no-underline",
+        listItemContent: "ml-1.5 no-underline",
         // Without columns of its own the grid makes all alike. The head's look is on its cells, as its row reaches only over the grid's own.
         tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-t-0`,
         tableHead: "bg-transparent",

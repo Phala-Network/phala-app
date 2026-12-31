@@ -567,6 +567,8 @@ test("a memory that a reply adds while the list is being edited is still there a
   // Below the reply, behind the sheet.
   await expect(page.getByText("Remembered: Lives in Lisbon.")).toBeAttached({ timeout: 30_000 });
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  // The sheet that closes is there for a moment more, with what was written in it.
+  await expect(list).toHaveCount(0);
   await openList();
   await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
 });

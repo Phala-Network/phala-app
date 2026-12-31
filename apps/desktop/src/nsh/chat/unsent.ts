@@ -65,7 +65,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const drafts = signal<ByPlace<ComposerDraft>>({});
   let written = false;
   const queues = signal<ByPlace<readonly Queued[]>>({});
-  /** Sent, and not known to be stored in the chat, by the place they were written in. */
+  /** Sent or about to be, and not known to be stored in the chat, by the place they were written in. */
   let sending: ByPlace<readonly Sending[]> = {};
 
   const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
@@ -90,7 +90,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const keep = (key: string) => untracked(() => {
     if (conversationOf(key)?.temporary) return;
     const { text, attachments } = drafts()[key] ?? NO_DRAFT;
-    const value: Kept = { text, attachments, sending: sending[key] ?? [], queue: queues()[key] ?? [] };
+    const away = sending[key] ?? [];
+    const value: Kept = { text, attachments, sending: away, queue: (queues()[key] ?? []).filter(({ id }) => !away.some((message) => message.id === id)) };
     void kept.then((records) => records?.keep(key, value));
   });
   const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft) => {
@@ -121,9 +122,11 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const running = new Set<string>();
   /**
    * The messages that may go by themselves, each with its chat. This is never kept, so after a reload nothing goes
-   * by itself. It also ends when a proof fails and while a reply is written: then the end of that reply decides.
+   * by itself, unless a reply still being written ends whole. It also ends when a proof fails and while a reply is written: then the end of that reply decides.
    */
   const due = signal<ReadonlyMap<string, string>>(new Map());
+  /** The messages that are being noted as on their way. */
+  const leaving = signal<ReadonlySet<string>>(new Set());
   /** Chats whose reply is stopped to make way for the next message. */
   const hurried = new Set<string>();
   /** The queued message being changed. It is not sent meanwhile. */
@@ -144,6 +147,45 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   /** The service still works on a reply whose text is complete, and takes one run for each chat. */
   const isOpen = (reply: AssistantMessage | undefined) => Boolean(reply && reply.run.state !== "over" && reply.status !== "error");
+  /** The model that this message can go to now, if it can. */
+  const mayGo = (key: string, chat: string, message: Queued) => {
+    const conversation = conversationOf(chat);
+    if (!open() || due().get(message.id) !== chat || !queues()[key]?.includes(message) || editing() === message.id) return undefined;
+    // The engine takes none for these, nor while a reply is written.
+    if (!conversation || conversation.body || conversation.behind || conversation.binnedUntil || isOpen(lastReply(chat))) return undefined;
+    if (key === NEW && place(chat) !== NEW) return undefined;
+    return message.model || modelFor(chat);
+  };
+  /** Notes on this device that the message is on its way, and only then sends it: so one that has gone is not in the queue again after a reload. */
+  const leave = async (key: string, chat: string, message: Queued) => {
+    const { id, text, attachments } = message;
+    leaving.update((all) => new Set(all).add(id));
+    if (!conversationOf(chat)?.temporary) sending = { ...sending, [key]: [...sending[key] ?? [], { id, text, attachments, chat }] };
+    keep(key);
+    await kept.then((records) => records?.flush());
+    // The app was closed: next time it is back in the message field, as its chat does not have it.
+    if (lifetime.aborted) return;
+    batch(() => {
+      leaving.update((all) => new Set([...all].filter((other) => other !== id)));
+      // Meanwhile the user may have taken it back, or the proof may be lost.
+      const model = mayGo(key, chat, message);
+      if (!model || !engine.send({ id, text, attachments }, model, chat)) {
+        if (model) disallow([message]);
+        sending = { ...sending, [key]: (sending[key] ?? []).filter((other) => other.id !== id) };
+        return keep(key);
+      }
+      running.add(chat);
+      const rest = queues()[key]!.filter((other) => other !== message);
+      if (key === chat) return changeQueue(key, () => rest);
+      // What else was written on the page of the new chat goes on in it.
+      const { [key]: _queue, ...queued } = queues();
+      const { [key]: draft = NO_DRAFT, ...written } = drafts();
+      queues.set({ ...queued, [chat]: rest });
+      drafts.set({ ...written, [chat]: draft });
+      keep(chat);
+      keep(key);
+    });
+  };
   effect(() => {
     const waiting = Object.entries(queues()).filter(([, queue]) => queue.length);
     for (const [key, queue] of waiting) {
@@ -167,25 +209,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
         untracked(() => { disallow(queue); if (left) onLeft(); });
         continue;
       }
-      const model = next.model || modelFor(chat);
-      if (!open() || !model || editing() === next.id) continue;
-      untracked(() => batch(() => {
-        if (!send(key, chat, next, model)) return;
-        running.add(chat);
-        const rest = queue.filter((message) => message !== next);
-        if (key === chat) changeQueue(key, () => rest);
-        else {
-          // What else was written on the page of the new chat goes on in it.
-          const { [key]: _queue, ...queued } = queues();
-          const { [key]: draft = NO_DRAFT, ...written } = drafts();
-          queues.set({ ...queued, [chat]: rest });
-          drafts.set({ ...written, [chat]: draft });
-          keep(chat);
-          keep(key);
-        }
-        // At once: after a reload it would be in the queue again, and go twice.
-        void kept.then((records) => records?.flush());
-      }));
+      if (!leaving().has(next.id) && mayGo(key, chat, next)) untracked(() => void leave(key, chat, next));
     }
   });
   effect(() => {
@@ -298,6 +322,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
 
     /** Whether the chat takes no message yet, so the next one waits. */
     writing: (chat?: string) => isOpen(lastReply(place(chat))),
+    /** Whether a message to the chat is being noted, and goes in a moment. */
+    going: (chat?: string) => Boolean(queues()[place(chat)]?.some(({ id }) => leaving().has(id))),
     /** The messages that wait for the reply of the open chat. */
     queue, editing,
     /** Why they do not go on by themselves, if they do not. */
@@ -321,7 +347,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       changeDraft(to, () => NO_DRAFT);
       return true;
     }),
-    /** Keeps the draft on this device until the connection is proven and the models are known. Then it goes by itself, before those that were held. */
+    /** Keeps the draft on this device until the connection is proven, the models are known and those sent before it have gone. Then it goes by itself, before those that were held. */
     sendWhenProven: (chat = state().selectedId) => batch(() => {
       const key = place(chat);
       const { text, attachments } = drafts()[key] ?? NO_DRAFT;

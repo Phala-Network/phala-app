@@ -206,7 +206,9 @@ once per backend version.
   model shown by then. Until that nothing of it leaves the device. This permission belongs to
   the single message and is never stored. It ends when a proof fails, when a reply is stopped,
   at a reload, when its chat goes into the bin, or when the user leaves the new chat it was
-  written in. Then the message waits for the user. One written while a reply runs is different:
+  written in. Then the message waits for the user, or for the end of a reply that is still
+  being written. Before a message goes, the device notes that it is on its way, so that it does
+  not go twice when the app closes in that moment. One written while a reply runs is different:
   if a proof fails and a later one passes before that reply ends, it goes after the reply
   without being asked for again, but never without a proof that passed.
 - Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can

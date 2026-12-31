@@ -18,7 +18,7 @@ export function Queue(props: { store: ChatStore }) {
   const shown = signal(false);
   effect(() => {
     if (!unsent.queue().length) return untracked(() => shown.set(false));
-    const left = unsent.hold() || unsent.writing() || !props.store.proving() ? 0 : SOON - unsent.waited();
+    const left = unsent.hold() || unsent.writing() || !(props.store.proving() || unsent.going()) ? 0 : SOON - unsent.waited();
     if (left <= 0) return untracked(() => shown.set(true));
     const timer = setTimeout(() => shown.set(true), left);
     return () => clearTimeout(timer);

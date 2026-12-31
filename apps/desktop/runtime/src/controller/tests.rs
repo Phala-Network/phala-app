@@ -378,6 +378,7 @@ impl StandInPhala {
 /// Every sign-in makes a new key of Phala, and only this app knows it.
 #[test]
 fn cancelling_a_sign_in_ends_its_key_and_no_key_of_a_profile() {
+    use crate::account_login::tests;
     use desktop_core::contracts::{ProfileAuth, ServiceProvider};
     let executor = tokio::runtime::Runtime::new().unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -409,8 +410,7 @@ fn cancelling_a_sign_in_ends_its_key_and_no_key_of_a_profile() {
         let runtime = &runtime;
         async move {
             let (base, _server) = phala.serve().await;
-            *runtime.account_login.lock().await =
-                Some(crate::account_login::tests::phala_login(base));
+            *runtime.account_login.lock().await = Some(tests::phala_login(base, tests::valid()));
             phala.asked.notified().await;
             let users = Arc::strong_count(runtime);
             // It does not wait for the answer, which only comes afterwards.
@@ -713,12 +713,12 @@ fn account_save_rejects_concurrent_work_and_recovers_after_interruption() {
     };
     assert!(matches!(begin(&first), AccountSaveResult::Running));
     assert!(
-        matches!(begin(&next), AccountSaveResult::Failed { error } if error.contains("Another save"))
+        matches!(begin(&next), AccountSaveResult::Failed { error } if error.as_deref().unwrap().contains("Another save"))
     );
     drop(sender);
     for result in [runtime.account_save_result(&first).unwrap(), begin(&first)] {
         assert!(
-            matches!(result, AccountSaveResult::Failed { error } if error.contains("interrupted"))
+            matches!(result, AccountSaveResult::Failed { error } if error.as_deref().unwrap().contains("interrupted"))
         );
     }
     let _entered = executor.enter();
@@ -1744,7 +1744,7 @@ fn only_live_protection_allows_agent_projection() {
     state.api_key_saved = false;
     assert!(!state.is_protected());
     state.api_key_saved = true;
-    state.endpoint_error = Some("Listener unavailable".to_string());
+    state.endpoint_error = "Listener unavailable".into();
     assert!(!state.is_protected());
 }
 
@@ -2453,7 +2453,7 @@ fn web_settings_apply_even_if_rebinding_or_restarting_protection_fails() {
     .unwrap();
     executor.block_on(runtime.apply_settings_files());
     let state = runtime.state();
-    assert!(state.error.unwrap().contains("Add a credential"));
+    assert!(state.error.as_deref().unwrap().contains("Add a credential"));
     assert!(!state.web_ui.enabled && state.web_ui.url.is_none());
 }
 

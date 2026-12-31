@@ -54,22 +54,22 @@ export function ProtectionStatus(props: { card?: boolean }) {
         <View class={props.card ? "min-h-8 flex-row items-center gap-2" : "flex-row items-center gap-1.5"}>
           <Icon source={statusIcon()} size={props.card ? 18 : 14} color={toneColor(protection().tone)} />
           <If when={props.card} else={
-            <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
+            <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title, protection().titleCode)}</Text>
           }>
             <Text class="text-base font-semibold text-foreground">{t("common.status")}</Text>
           </If>
         </View>
         <If when={props.card}>
-          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold tracking-tight ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
+          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold tracking-tight ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title, protection().titleCode)}</Text>
         </If>
         <If when={props.card && protection().phase === "verificationFailed" && state().reconnecting}><Muted text={t("protection.retrying")} /></If>
-        <If when={props.card && verifying() && state().progress}><Muted text={`${serviceText(state().progress ?? "")}…`} /></If>
+        <If when={props.card && verifying() && state().progress}><Muted text={`${serviceText(state().progress ?? "", state().progressCode)}…`} /></If>
         <If when={!props.card && active() ? state().protectedSince : undefined}>
           {(since) => <SessionTime since={since()} />}
         </If>
       </View>
       <If when={!props.card && setup()}>
-        <Button label={serviceText(protection().action.label)} disabled={protectionPending()} onPress={toggle} />
+        <Button label={serviceText(protection().action.label, protection().action.labelCode)} disabled={protectionPending()} onPress={toggle} />
       </If>
       <If when={!setup() && (!props.card || state().backendConnected !== false)}>
         <View class="min-h-8 justify-center" classList={{ "self-start": !!props.card }}>

@@ -58,6 +58,7 @@ use desktop_core::{
     lock,
     paths::{app_data_dir, env_path, home_dir, HOME_OVERRIDE_ENV},
     private_fs::{self, write_atomic},
+    text::{AttentionField, Message, Text},
 };
 
 use crate::{
@@ -69,9 +70,6 @@ use crate::{
 
 const STORE_FILE: &str = "agent-connections.json";
 const CODEX_CATALOG_FILE: &str = "codex-model-catalog.json";
-const HELPER_MISSING: &str =
-    "The credential helper is missing or invalid in this installation, so \
-                              agents cannot be connected";
 const RESTORE_PATH_MISSING: &str = "The connection record has no valid absolute config path. \
     Access is disabled. Automatic restoration is unsafe; the recovery record is retained.";
 
@@ -126,10 +124,6 @@ impl ConnectFailure {
             Self::Conflict(message) | Self::Unavailable(message) => message,
         }
     }
-
-    fn message(self) -> String {
-        self.error().to_string()
-    }
 }
 
 /// What a connection wrote, kept so a disconnect can restore exactly that.
@@ -148,8 +142,8 @@ struct Connection {
     /// User intent survives protection sessions; suspended links retain only provider definitions.
     suspended: bool,
     options: ConnectOptions,
-    #[serde(default)]
-    attention: Option<String>,
+    #[serde(flatten)]
+    attention: AttentionField,
     /// The Local API endpoint the fields name. Reconcile projects a record
     /// that names another one again, so an interrupted address change heals;
     /// a record from before this field is taken to match.

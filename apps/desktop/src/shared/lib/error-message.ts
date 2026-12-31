@@ -1,20 +1,17 @@
-/**
- * A failure whose message was written for the user: an API error the backend
- * answered, or a check the window made. Transports create it only for the
- * backend's `{code, message}` answers.
- */
+import type { TextCode } from "../contracts";
+
+/** A failure whose message was written for the user, such as a check the window made. */
 export class AuthoredError extends Error {}
+
+/** An API error the backend answered: its English, and its code where it has one. Only transports create it. */
+export class ServiceError extends AuthoredError {
+  readonly code: TextCode | undefined;
+
+  constructor(message: string, code?: TextCode) {
+    super(message);
+    this.code = code;
+  }
+}
 
 /** A web UI request refused because the session ended; the window returns to sign-in. */
 export class SessionEndedError extends AuthoredError {}
-
-/**
- * What an unexplained failure says: what to try, and where to go when it
- * persists, as the page error notice (`route-error.tsx`) does.
- */
-const FALLBACK_MESSAGE = "The operation could not complete. Try again. If it keeps happening, export diagnostics from Settings and report the problem.";
-
-/** The message of a failed call; only an authored message is shown as it is. */
-export function errorMessage(error: unknown): string {
-  return error instanceof AuthoredError && error.message ? error.message : FALLBACK_MESSAGE;
-}

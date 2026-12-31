@@ -3,11 +3,11 @@ import type { JSX } from "nsh";
 import { navigate, state } from "../session";
 import { Button, Icon, icons, Section } from "../ui";
 import type { AppState, VerificationCheck } from "../../shared/contracts";
-import { checkTitle, detailWithoutWarning, hasLiveVerification } from "../../shared/lib/protection";
-import { hardwareName, shorten, trustName } from "../../shared/lib/format";
+import { detailWithoutWarning, hasLiveVerification } from "../../shared/lib/protection";
+import { hardwareName, shorten } from "../../shared/lib/format";
 import { formatTimestamp } from "../../shared/lib/intl";
 import { Notice, Row } from "./controls";
-import { serviceText, t } from "../i18n";
+import { isKey, serviceText, t } from "../i18n";
 
 const STATUS_CLASS = {
   success: "text-success",
@@ -41,7 +41,7 @@ function facts(current: AppState): Array<{ ok: boolean; title: string; detail: s
       detail: verified && identity
         ? t("privacy.identityText", {
             hardware: hardwareName(identity.teeType),
-            trust: serviceText(trustName(identity.trustLevel).toLowerCase()),
+            trust: trustText(identity.trustLevel).toLowerCase(),
             commit: identity.source.repoCommit ? shorten(identity.source.repoCommit, 11) : t("privacy.unknownCommit"),
           })
         : t("privacy.noIdentity"),
@@ -56,6 +56,17 @@ function facts(current: AppState): Array<{ ok: boolean; title: string; detail: s
   ];
 }
 
+/** What the service attests about itself, by its own names where the app has no text. */
+const trustText = (level: string): string => {
+  const key = `privacy.trust.${level}`;
+  return isKey(key) ? t(key) : level.replaceAll("_", " ");
+};
+
+const checkTitle = (check: VerificationCheck): string => {
+  const key = `privacy.check.${check.id}`;
+  return isKey(key) ? t(key) : check.title;
+};
+
 /** What protection proves about the service and this connection, and the checks behind it. */
 export function Privacy(): JSX.Element {
   const verified = () => hasLiveVerification(state());
@@ -64,8 +75,8 @@ export function Privacy(): JSX.Element {
     const current = state();
     const failure = current.protection.tone === "danger" ? current.endpointError ?? current.error : undefined;
     if (!failure) return undefined;
-    const cause = current.backendConnected === false && current.error !== failure ? `\n${t("overview.details", { text: serviceText(current.error ?? "") })}` : "";
-    return t("privacy.failure", { title: serviceText(current.protection.title), reason: serviceText(failure) }) + cause;
+    const cause = current.backendConnected === false && current.error !== failure ? `\n${t("overview.details", { text: serviceText(current.error ?? "", current.errorCode) })}` : "";
+    return t("privacy.failure", { title: serviceText(current.protection.title, current.protection.titleCode), reason: serviceText(failure, current.endpointError ? current.endpointErrorCode : current.errorCode) }) + cause;
   };
   const identity = () => state().identity;
   const passed = (id: string) => state().checks.some((check) => check.id === id && check.status === "pass");
@@ -93,7 +104,7 @@ export function Privacy(): JSX.Element {
       {(current) => <View class="mt-4">
         <Section plain title={verified() ? t("privacy.current") : t("privacy.last")}>
           <Row title={t("privacy.hardware")} description={hardwareName(current().teeType)} />
-          <Row title={t("privacy.trust")} description={serviceText(trustName(current().trustLevel))} />
+          <Row title={t("privacy.trust")} description={trustText(current().trustLevel)} />
           <Row title={t("privacy.commit")} description={current().source.repoCommit ?? t("privacy.unknown")} />
           <Row title={t("privacy.validUntil")} description={formatTimestamp(current().keysetNotAfter * 1_000, true)} />
           <Row title={t("privacy.serving")} description={current().serving} />
@@ -110,7 +121,7 @@ export function Privacy(): JSX.Element {
         <Section plain title={t("privacy.checks")} detail={t("privacy.passedCount", { passed: state().checks.filter((check) => check.status === "pass").length, total: state().checks.length })}>
           <Each of={state().checks} key={(check) => check.id}>
             {(check) => <Row
-              title={serviceText(checkTitle(check()))}
+              title={checkTitle(check())}
               description={[
                 check().status === "pass" && check().warning ? t("overview.warning", { text: check().warning ?? "" }) : "",
                 check().status === "pass" && check().warning ? detailWithoutWarning(check().detail, check().warning ?? "") : check().detail,

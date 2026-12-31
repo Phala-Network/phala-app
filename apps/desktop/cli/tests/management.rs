@@ -926,11 +926,11 @@ fn outdated_app_fixture() {
         client.disable_login_service(),
         install(),
     ];
-    report(&json!({ "refused": refused.map(Result::unwrap_err) }).to_string());
+    report(&json!({ "refused": refused.map(|result| result.unwrap_err().text) }).to_string());
     // Stopping stays allowed; quitting after it must not install either.
     std::io::stdin().read_exact(&mut [0]).unwrap();
     client.shutdown().unwrap();
-    report(&json!({ "refusedAfterStop": install().unwrap_err() }).to_string());
+    report(&json!({ "refusedAfterStop": install().unwrap_err().text }).to_string());
 }
 
 #[cfg(unix)]

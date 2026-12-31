@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 pub async fn account_details(key: &str) -> Result<AccountLoginDetails, Error> {
     let account = response(client()?.get(ACCOUNT_URL).bearer_auth(key)).await?;
-    redpill_details(&account).map_err(|_| {
-        Error::account("Account: Could not refresh account details. Try again, or sign in again.")
-    })
+    redpill_details(&account).map_err(|_| Error::account(Text::AccountDetailsUnavailable))
 }
 
 pub(super) fn amount(value: &Value, field: &str) -> Result<String, Error> {

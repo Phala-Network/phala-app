@@ -9,35 +9,61 @@ pub(super) fn client() -> Result<Client, Error> {
         .map_err(|_| "Cannot initialize account sign-in".into())
 }
 
-pub(super) async fn request_json(
+pub(super) enum RequestError {
+    /// A timeout or broken connection: the server may have acted on the request.
+    Unanswered(&'static str),
+    Rejected(Error),
+}
+
+impl From<RequestError> for Error {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Unanswered(message) => message.into(),
+            RequestError::Rejected(error) => error,
+        }
+    }
+}
+
+pub(super) async fn receive(
     request: reqwest::RequestBuilder,
-) -> Result<(StatusCode, Value), Error> {
-    let result = request
+) -> Result<(StatusCode, HeaderMap, Vec<u8>), RequestError> {
+    let response = request
         .send()
         .await
-        .map_err(|_| "Account service could not be reached")?;
-    let status = result.status();
-    let bytes = body(result).await?;
-    let data = serde_json::from_slice(&bytes).map_err(|_| {
+        .map_err(|_| RequestError::Unanswered("Account service could not be reached"))?;
+    let (status, headers) = (response.status(), response.headers().clone());
+    Ok((status, headers, body(response).await?))
+}
+
+pub(super) fn decode(status: StatusCode, bytes: &[u8]) -> Result<Value, Error> {
+    serde_json::from_slice(bytes).map_err(|_| {
         if status.is_success() {
             "Invalid account response".into()
         } else {
             rejected(status)
         }
-    })?;
-    Ok((status, data))
+    })
+}
+
+pub(super) async fn request_json(
+    request: reqwest::RequestBuilder,
+) -> Result<(StatusCode, Value), Error> {
+    let (status, _, bytes) = receive(request).await?;
+    Ok((status, decode(status, &bytes)?))
 }
 
 /// Bound untrusted account responses and never include bodies, tokens or URLs in errors.
-async fn body(mut response: reqwest::Response) -> Result<Vec<u8>, Error> {
+async fn body(mut response: reqwest::Response) -> Result<Vec<u8>, RequestError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "Account response interrupted")?
+        .map_err(|_| RequestError::Unanswered("Account response interrupted"))?
     {
         if bytes.len() + chunk.len() > 65536 {
-            return Err("Account response is too large".into());
+            return Err(RequestError::Rejected(
+                "Account response is too large".into(),
+            ));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -61,8 +87,12 @@ pub(super) async fn oauth_http(
     if let Some(headers) = http.headers_mut() {
         *headers = response.headers().clone();
     }
-    http.body(body(response).await.map_err(std::io::Error::other)?)
-        .map_err(|_| std::io::Error::other("Invalid account response"))
+    http.body(
+        body(response)
+            .await
+            .map_err(|error| std::io::Error::other(Error::from(error)))?,
+    )
+    .map_err(|_| std::io::Error::other("Invalid account response"))
 }
 
 pub(super) fn protocol_error(data: &Value) -> Option<&str> {
@@ -74,37 +104,49 @@ pub(super) fn protocol_error(data: &Value) -> Option<&str> {
 }
 
 pub(super) fn account_error(status: StatusCode, data: &Value) -> Error {
-    let message = match protocol_error(data) {
-        Some("org_required") => "Select an organization on the sign-in page and try again.",
-        Some("keys_permission_required" | "organization_permission_required") => "Your organization must grant key-management permission before you can sign in.",
-        Some("rate_limited") => "Balance refresh is temporarily limited. Try again in a minute.",
-        Some("balance_unavailable") => "Balance is temporarily unavailable. Try refreshing later.",
-        Some("billing_permission_required") => "Your account does not have permission to view this balance.",
-        Some("account_mapping_conflict") => "Account setup conflicts with an existing account. Contact RedPill support.",
-        Some("account_setup_unavailable" | "account_service_unavailable" | "organization_unavailable" | "authorization_unavailable") => "Account setup is temporarily unavailable. Try signing in again.",
-        Some("device_disabled") => "This device key was disabled. Manage it in RedPill Keys before signing in again.",
-        Some("subscription_keys_disabled") => "Subscription keys are currently unavailable. Choose Balance to continue.",
-        Some("subscription_personal_org_only") => "Subscriptions work only in your personal organization. Choose Balance or switch to your personal organization.",
-        Some("no_active_subscription") => "This account has no active API subscription. Choose Balance or renew your subscription.",
-        Some("subscription_key_limit_reached") => "This subscription has reached its key limit. Free a key slot in RedPill Keys or choose Balance.",
-        Some("device_migration_required" | "device_credential_mismatch") => "This device credential needs repair in RedPill Keys.",
-        Some("invalid_authorization" | "invalid_identity" | "credentials_required" | "device_unavailable") => "Your authorization is no longer valid. Sign in again.",
-        Some("key_store_unavailable") => "The credential service is unavailable. Retry saving; your previous credential is unchanged.",
-        Some("account_unavailable") => "This account is unavailable. Contact your organization administrator.",
-        Some("not_available") => "Account sign-in is not enabled for this provider.",
-        Some("access_denied") => "Authorization was declined.",
-        Some("expired_token") => "Authorization expired; sign in again.",
+    Error::account(match protocol_error(data) {
+        Some("org_required") => Text::AccountOrganizationRequired,
+        Some("keys_permission_required" | "organization_permission_required") => {
+            Text::AccountKeysPermissionRequired
+        }
+        Some("rate_limited") => Text::AccountBalanceLimited,
+        Some("balance_unavailable") => Text::AccountBalanceUnavailable,
+        Some("billing_permission_required") => Text::AccountBalanceForbidden,
+        Some("account_mapping_conflict") => Text::AccountConflict,
+        Some(
+            "account_setup_unavailable"
+            | "account_service_unavailable"
+            | "organization_unavailable"
+            | "authorization_unavailable",
+        ) => Text::AccountSetupUnavailable,
+        Some("device_disabled") => Text::AccountDeviceDisabled,
+        Some("subscription_keys_disabled") => Text::AccountSubscriptionKeysUnavailable,
+        Some("subscription_personal_org_only") => Text::AccountSubscriptionPersonalOnly,
+        Some("no_active_subscription") => Text::AccountNoSubscription,
+        Some("subscription_key_limit_reached") => Text::AccountSubscriptionKeyLimit,
+        Some("device_migration_required" | "device_credential_mismatch") => {
+            Text::AccountDeviceCredentialBroken
+        }
+        Some(
+            "invalid_authorization"
+            | "invalid_identity"
+            | "credentials_required"
+            | "device_unavailable",
+        ) => Text::AccountAuthorizationInvalid,
+        Some("key_store_unavailable") => Text::AccountCredentialServiceUnavailable,
+        Some("account_unavailable") => Text::AccountUnavailable,
+        Some("not_available") => Text::AccountSignInUnavailable,
+        Some("access_denied") => Text::AccountDeclined,
+        Some("expired_token") => Text::AccountExpired,
         _ => return rejected(status),
-    };
-    Error::account(format!("Account: {message}"))
+    })
 }
 
 /// A refusal the account service did not explain.
 fn rejected(status: StatusCode) -> Error {
-    Error::account(format!(
-        "Account: Service rejected the request (HTTP {}). Retry or contact support.",
-        status.as_u16()
-    ))
+    Error::account(Text::AccountRejected {
+        status: status.as_u16().to_string(),
+    })
 }
 
 pub(super) async fn response(request: reqwest::RequestBuilder) -> Result<Value, Error> {

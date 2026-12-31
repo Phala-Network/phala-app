@@ -265,9 +265,9 @@ mod tests {
     #[test]
     fn diagnostic_allowlist_omits_untrusted_strings() {
         let mut state = AppState {
-            error: Some("SECRET".into()),
+            error: "SECRET".into(),
             remote_url: Some("https://SECRET".into()),
-            endpoint_error: Some("/home/SECRET".into()),
+            endpoint_error: "/home/SECRET".into(),
             ..Default::default()
         };
         state.config.remote_url = "https://SECRET".into();

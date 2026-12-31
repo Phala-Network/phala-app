@@ -4,7 +4,7 @@ import { standing } from "../pages/protection";
 import { backendUnavailable, state } from "../session";
 import { serviceText, t } from "../i18n";
 
-const title = () => serviceText(backendUnavailable() ? "Background service stopped" : state().protection.title);
+const title = () => backendUnavailable() ? t("service.serviceStoppedTitle") : serviceText(state().protection.title, state().protection.titleCode);
 
 /** What the row says under its name: every state but the two that the switch shows by itself. */
 export const protectionState = () => standing() === "protected" || standing() === "off" ? undefined : title();

@@ -195,7 +195,7 @@ async fn a_refresh_of_a_verified_session_changes_only_its_catalog() {
     let (manager, server) = catalog_session(app).await;
     let proxy = &manager.proxy;
     manager.refresh_catalog().await.unwrap();
-    manager.report_error("agents failed".into());
+    manager.report_error("agents failed");
 
     manager.refresh_catalog().await.unwrap_err();
     let kept = manager.snapshot();
@@ -1016,9 +1016,7 @@ fn a_lost_verification_keeps_the_session_until_stopped() {
             )
             .unwrap();
         manager.terminated(generation, None).unwrap();
-        manager
-            .fail(generation, "event sink failed".into())
-            .unwrap();
+        manager.fail(generation, "event sink failed").unwrap();
         let state = manager.snapshot();
         assert_eq!(state.status, VerificationStatus::Error);
         assert_eq!(state.configuration_verification, verification_only);
@@ -1062,7 +1060,7 @@ fn reconnection_preserves_session_history_but_requires_fresh_verification() {
     manager.terminated(retired_generation, None).unwrap();
     assert_eq!(manager.snapshot().status, VerificationStatus::Verifying);
     manager
-        .fail(proxy.session().generation, "Transport interrupted".into())
+        .fail(proxy.session().generation, "Transport interrupted")
         .unwrap();
     let recovered = SessionManager::new(
         proxy.clone(),
@@ -1490,17 +1488,13 @@ fn termination_and_failure_revoke_the_session_under_a_new_epoch() {
 
     manager.start(config).unwrap();
     let generation = proxy.session().generation;
-    manager
-        .fail(generation, "The verifier failed".into())
-        .unwrap();
+    manager.fail(generation, "The verifier failed").unwrap();
     assert_eq!(proxy.session().generation, generation);
     let state = revoked(2);
     assert_eq!(state.error.as_deref(), Some("The verifier failed"));
     assert!(stopped.load(Ordering::SeqCst));
 
-    manager
-        .fail(generation - 1, "Stale failure".into())
-        .unwrap();
+    manager.fail(generation - 1, "Stale failure").unwrap();
     assert_eq!(manager.subscribe().borrow().error, state.error);
     assert_eq!(proxy.session().epoch, 2);
 }
@@ -1521,10 +1515,10 @@ fn a_stop_keeps_the_session_and_settings_but_not_the_verification() {
         wake_monitor_available: Some(true),
         status: VerificationStatus::Verified,
         configuration_verification: true,
-        progress: Some("Reading the verified model list".into()),
+        progress: Text::ReadingModels.into(),
         remote_url: Some("https://tee.example".into()),
         proxy_url: Some("http://127.0.0.1:4180".into()),
-        endpoint_error: Some("Port in use".into()),
+        endpoint_error: "Port in use".into(),
         identity: Some(parse_identity(&identity_event(json!({
             "tee_type": "tdx",
             "trust_level": "hardware_verified",
@@ -1554,7 +1548,7 @@ fn a_stop_keeps_the_session_and_settings_but_not_the_verification() {
             ..UsageSummary::default()
         },
         usage_revision: 4,
-        error: Some("Verification failed".into()),
+        error: Text::ProtectionNeeded.into(),
         config: StartConfig {
             remote_url: "https://tee.example".into(),
         },
@@ -1596,6 +1590,7 @@ fn a_stop_keeps_the_session_and_settings_but_not_the_verification() {
         "status",
         "configurationVerification",
         "progress",
+        "progressCode",
         "remoteUrl",
         "identity",
         "checks",
@@ -1603,6 +1598,7 @@ fn a_stop_keeps_the_session_and_settings_but_not_the_verification() {
         "reconnecting",
         "verificationFailed",
         "error",
+        "errorCode",
     ];
     let json = |state: &AppState| serde_json::to_value(state).unwrap();
     let (fixture, carried, defaults) = (
@@ -1610,7 +1606,7 @@ fn a_stop_keeps_the_session_and_settings_but_not_the_verification() {
         json(&SessionManager::carried(&previous)),
         json(&AppState::default()),
     );
-    assert_eq!(fixture.as_object().unwrap().len(), 32);
+    assert_eq!(fixture.as_object().unwrap().len(), 34);
     for (field, value) in fixture.as_object().unwrap() {
         // Differs from its default, so keeping it is observable.
         assert_ne!(Some(value), defaults.get(field), "{field}");

@@ -13,7 +13,7 @@ fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResul
     let outcome = result.borrow();
     if matches!(*outcome, AccountSaveResult::Running) && result.has_changed().is_err() {
         return AccountSaveResult::Failed {
-            error: "Account: Save was interrupted. Check the saved profile before retrying.".into(),
+            error: Text::AccountSaveInterrupted.into(),
         };
     }
     outcome.clone()
@@ -56,18 +56,15 @@ impl DesktopRuntime {
         self: &Arc<Self>,
         profile: ConfidentialProfileInput,
     ) -> Result<desktop_core::account::LoginPresentation, Error> {
-        let mut slot = self.account_login.try_lock().map_err(|_| {
-            Error::account(
-                "Account: An account operation is in progress. Finish it before signing in again.",
-            )
-        })?;
+        let mut slot = self
+            .account_login
+            .try_lock()
+            .map_err(|_| Error::account(Text::AccountBusy))?;
         if slot
             .as_ref()
             .is_some_and(|pending| pending.is_active() && pending.profile_id() != profile.id)
         {
-            return Err(Error::account(
-                "Account: Another sign-in is open. Finish or cancel it in the other window.",
-            ));
+            return Err(Error::account(Text::AccountSignInOpen));
         }
         self.cancel_pending(&mut slot).await?;
         let pending = crate::account_login::begin(profile).await?;
@@ -104,7 +101,7 @@ impl DesktopRuntime {
             }
             if matches!(outcome, AccountSaveResult::Running) {
                 return Ok(AccountSaveResult::Failed {
-                    error: "Account: Another save is in progress. Wait for it to finish.".into(),
+                    error: Text::AccountSaveBusy.into(),
                 });
             }
         }
@@ -122,7 +119,7 @@ impl DesktopRuntime {
                     state: Box::new(state.into()),
                 },
                 Err(error) => AccountSaveResult::Failed {
-                    error: desktop_core::protocol::Error::from(error).message,
+                    error: Message::from(desktop_core::protocol::Error::from(error)).into(),
                 },
             };
             sender.send_replace(result);
@@ -138,9 +135,7 @@ impl DesktopRuntime {
         let (_, result) = operation
             .as_ref()
             .filter(|(id, _)| id == operation_id)
-            .ok_or(Error::account(
-                "Account: Save outcome is unavailable. Check the saved profile before retrying.",
-            ))?;
+            .ok_or(Error::account(Text::AccountSaveUnknown))?;
         Ok(save_outcome(result))
     }
 

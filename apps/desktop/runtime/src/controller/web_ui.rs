@@ -45,7 +45,7 @@ impl DesktopRuntime {
         let mut status = WebUiStatus::from(config);
         if config.enabled {
             let started = generated
-                .map_err(|error| error.to_string())
+                .map_err(Message::from)
                 .and_then(|()| {
                     settings_config::validate_web_ui(config, self.state().local_api.port)
                 })
@@ -55,7 +55,7 @@ impl DesktopRuntime {
                     status.port = bound.bind.port();
                     status.url = Some(bound.endpoint);
                 }
-                Err(error) => status.error = Some(error),
+                Err(error) => status.error = error.into(),
             }
         }
         self.manager.set_web_ui(status);
@@ -69,11 +69,8 @@ impl DesktopRuntime {
             return Ok(saved.password);
         }
         Err(Error::invalid_state(match self.settings.files().error {
-            Some(error) => format!("The web UI password is unavailable: {error}"),
-            None => {
-                "No web UI password is saved. Run `phala-ai web-ui password rotate` to create one."
-                    .into()
-            }
+            Some(error) => format!("The web UI password is unavailable: {error}").into(),
+            None => Message::from(Text::WebUiPasswordMissing),
         }))
     }
 

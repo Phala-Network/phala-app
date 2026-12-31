@@ -14,10 +14,10 @@ use redpill::*;
 
 use std::{
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use reqwest::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -38,6 +38,7 @@ use desktop_core::contracts::{
     AccountBalance, AccountFunding, AccountImages, AccountLoginDetails, AccountScope,
     AccountWorkspace, ConfidentialProfileInput, ProfileAuth, ServiceProvider,
 };
+use desktop_core::text::Text;
 
 const REDPILL_CLIENT_ID: &str = "cGrHCOWG3S91oa0A";
 const ISSUER: &str = "https://clerk.redpill.ai";
@@ -202,6 +203,15 @@ struct Making {
     key: Arc<OnceLock<String>>,
     /// Asks no more. A request on its way still gets its answer, which can be the key.
     stop: CancellationToken,
+}
+
+impl Making {
+    async fn pause(&self, pause: Duration) -> Result<(), Error> {
+        tokio::select! {
+            () = self.stop.cancelled() => Err("The sign-in was cancelled.".into()),
+            () = tokio::time::sleep(pause) => Ok(()),
+        }
+    }
 }
 
 pub(crate) struct PendingLogin {
@@ -443,6 +453,7 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
     let making = Making::default();
     let (url, user_code, worker) = match profile.provider {
         ServiceProvider::Phala => {
+            let requested = SystemTime::now();
             let data = response(
                 client
                     .post(desktop_core::endpoint(
@@ -460,17 +471,13 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
                 .or_else(|| data.get("verification_uri").and_then(Value::as_str))
                 .ok_or("Missing verification URL")?;
             let url = trusted_url(url, "https://cloud.phala.com")?.to_string();
-            let expires = seconds(&data, "expires_in", 900)?;
+            let expires = requested + Duration::from_secs(seconds(&data, "expires_in", 900)?);
             let interval = seconds(&data, "interval", 30)?;
             let making = making.clone();
             let worker = tokio::spawn(async move {
-                timeout(
-                    Duration::from_secs(expires),
-                    phala(client, device, interval, &making),
-                )
-                .await
-                .map_err(|_| "Authorization expired; sign in again.".to_string())?
-                .map(Authorization::Inference)
+                phala(client, device, interval, expires, &making, PHALA_API)
+                    .await
+                    .map(Authorization::Inference)
             });
             (url, Some(code), worker)
         }

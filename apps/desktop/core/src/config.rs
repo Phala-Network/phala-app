@@ -27,6 +27,7 @@ use crate::{
         ListenConfig, ProfileAuth, ServiceProvider, StartConfig,
     },
     listen::{self, ResolvedListen},
+    text::{Message, Text},
 };
 
 pub const CONFIG_FILE: &str = "config.toml";
@@ -620,17 +621,18 @@ pub fn resolve_local_api(config: ListenConfig) -> Result<ResolvedListen, String>
 pub fn validate_web_ui(
     config: &WebUiConfig,
     local_api_port: u16,
-) -> Result<ResolvedListen, String> {
+) -> Result<ResolvedListen, Message> {
     let port = config.port;
     if port == 0 && !cfg!(feature = "test-ephemeral-ports") {
         return Err("Web UI port must be between 1 and 65535".into());
     }
     if port != 0 && port == local_api_port {
-        return Err(format!(
-            "Web UI port {port} is used by the Local API; choose another port"
-        ));
+        return Err(Text::WebUiPortTaken {
+            port: port.to_string(),
+        }
+        .into());
     }
-    listen::resolve(config.listen()).map_err(|error| format!("Web UI: {error}"))
+    listen::resolve(config.listen()).map_err(|error| format!("Web UI: {error}").into())
 }
 
 pub fn resolve_profile(

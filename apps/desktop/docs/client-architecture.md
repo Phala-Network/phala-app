@@ -171,6 +171,43 @@ once per backend version.
   excluded; authorization, recovery, ownership, accounting and cache isolation
   remain covered. Self-spawned tests retain explicit, checked test selectors.
 
+## Texts and languages
+
+Every text on a screen comes from a locale file: `src/nsh/locales/` for the
+proxy pages, `src/nsh/chat/locales/` for Chat, which phones carry alone. Names
+such as Phala and GitHub are the only exception.
+
+To add a text:
+
+1. Look for a text that already says it. If there is none, add the key to
+   `en.json` and `zh.json` of that part, at the same place.
+2. Write whole sentences with places for values, `"Resets %{date}"`. Never join
+   translated pieces: other languages order and space them differently. A part
+   in the foreground color is marked `**so**` and shown with `LeadText`.
+3. Give a text with a count the keys `name.one` and `name.other`, and show it
+   with `countText("name", count)`.
+4. Write dates, figures, money and lists with `src/shared/lib/intl.ts`, which
+   follows the shown language.
+
+`npm run check` fails for a text written into the code
+(`scripts/screen-texts.test.mjs`), and the locale tests for a key or a value
+that one language lacks. `tests/ui/languages.spec.mjs` opens the main pages in a
+made-up language with longer texts; the preview shows it with `?lang=en-XA`.
+
+To add a language:
+
+1. Copy both `en.json` files to the language's tag, such as `pl.json`, and
+   translate them. Besides `one` and `other`, a count may have the forms the
+   language needs, such as `name.few` and `name.many`.
+2. Add the file to `addTranslations` and to the test in both `i18n.ts` and
+   `i18n.test.ts`; the test then has to allow the extra count forms.
+3. Add the language to `src/nsh/language.ts`, under its own name, and to
+   `locales` in every `nsh.json`, so that the native app carries its dates.
+
+The native app's engine has no `Intl.PluralRules` (NSH 0.10) and knows only
+`one` and `other` there, which is enough for English and Chinese. A language
+with more forms needs them added in `pluralForm` first; the web has them all.
+
 ## Lifecycle
 
 - `status`, `doctor`, and help/version do not launch the backend. `service start`

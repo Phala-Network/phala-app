@@ -22,22 +22,22 @@ workflows. Nothing was tested on a real phone yet.
 | Feature | Android emulator | iPhone simulator | Real phone |
 | --- | --- | --- | --- |
 | Starts, light and dark, large text, on its side | yes | yes | no |
-| Keyboard: the message and Send stay in sight | yes | open | no |
-| Sample chat, reply, list, menu, bin and undo, back by the system's gesture | yes | open | no |
-| Sign-in and sign-out in the sample app | yes | open | no |
+| Keyboard: the message and Send stay in sight | yes | upright yes, on its side open | no |
+| Sample chat, reply, list, menu, bin and undo, back by the system's gesture | yes | yes | no |
+| Sign-in and sign-out in the sample app | yes | yes | no |
 | Draft and sign-in survive a restart, sealed; gone after a new install | yes | restart yes, install open | no |
 | Sealed samples and the encrypted channel, against the mock service | yes | yes | no |
 | A reply goes on after the app was away or was killed | yes | yes | no |
-| Export by the share sheet | yes | open | no |
+| Export by the share sheet | yes | yes | no |
 | Share text, links and files into Phala | yes, handed over readable by the system | open | no |
-| Picture from the photo library, photo from the camera | yes | open, no camera in a simulator | no |
-| PDF and Office files | yes | open | no |
-| Dictation: recording and its permission | yes | open | no |
+| Picture from the photo library, photo from the camera | yes | picture yes, no camera in a simulator | no |
+| PDF and Office files | yes | yes | no |
+| Dictation: recording and its permission, with sample text | yes | yes | no |
 | Writing down speech on the phone itself | not offered | needs iOS 26 and a real iPhone | no |
-| Reading a reply aloud | not offered: no engine is proven to stay on the phone | open | no |
-| App lock, and nothing in the app switcher | yes | open | no |
-| Notification that opens its chat, by the app itself | yes | open | no |
-| Copying the recovery code past the clipboard history | open | open | no |
+| Reading a reply aloud | not offered: no engine is proven to stay on the phone | yes, and on a Mac | no |
+| App lock, and nothing in the app switcher | yes | yes, turning it off again open | no |
+| Notification that opens its chat, by the app itself | yes | yes | no |
+| Copying the recovery code; that the clipboard history leaves it out is not shown | yes | yes | no |
 
 ## What the simulator cannot show
 

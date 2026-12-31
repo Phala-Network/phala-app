@@ -8,9 +8,12 @@ shots=$1
 mkdir -p "$shots"
 
 npm run build:sidecars:debug -- --with-chat
-nsh run AppWithChat.tsx &
+log=$(mktemp)
+nsh run AppWithChat.tsx > >(tee "$log") 2>&1 &
 app=$!
 trap 'kill $app' EXIT
+# The first start builds its native module.
+until grep -q "Built AppWithChat" "$log"; do kill -0 $app; sleep 5; done
 
 # The owner, layer and size of every window there is.
 windows() {
@@ -21,7 +24,7 @@ for window in CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as! [[St
 }
 SWIFT
 }
-# The app's window, once there is one. The first start builds its native module.
+# The app's window, once there is one.
 window() {
   swift - <<'SWIFT'
 import CoreGraphics
@@ -32,7 +35,7 @@ for window in windows where window["kCGWindowLayer"] as? Int == 0 {
 }
 SWIFT
 }
-for _ in {1..120}; do
+for _ in {1..12}; do
   kill -0 $app
   id=$(window)
   [ -z "$id" ] || break
@@ -42,6 +45,11 @@ if [ -z "$id" ]; then
   echo "no window of the app; all windows:"
   windows
   screencapture -x "$shots/no-window.png"
+  # What the app waits for.
+  ps -axo pid,ppid,etime,comm | grep -iE "phala|nsh" || true
+  for process in $(pgrep -if "phala|nsh"); do
+    sample "$process" 1 -file "$shots/process-$process.txt" > /dev/null 2>&1 || true
+  done
   exit 1
 fi
 

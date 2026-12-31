@@ -1,5 +1,6 @@
 // What the user wrote and the service does not have: the draft of each chat, the
-// messages on their way, and those that wait for the reply before them.
+// messages on their way, and those that wait: for the reply before them, or for
+// the proof of the connection.
 import { batch, effect, signal, untracked } from "nsh";
 import { createDrafts, joinDrafts, type Kept, type Queued, type Sending } from "./engine/drafts";
 import type { ChatEngine } from "./engine/engine";
@@ -27,8 +28,8 @@ export interface ComposerDraft {
   goesTo?: string;
 }
 
-/** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. */
-export type Hold = "stopped" | "failed" | "closed";
+/** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. `unverified`: the proof failed. `images`: the model reads none. */
+export type Hold = "stopped" | "failed" | "closed" | "unverified" | "images";
 
 const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
 /** The place of the draft for a chat that does not exist yet. */
@@ -41,6 +42,12 @@ interface UnsentOptions {
   state: () => ChatState;
   /** Whether messages can leave this device now. */
   open: () => boolean;
+  /** The model that this chat goes on with, once the service has named its models. */
+  modelFor: (chat: string) => string | undefined;
+  /** Whether that model can read these. */
+  takes: (chat: string, attachments: readonly Attachment[]) => boolean;
+  /** The user left the new chat whose message waited for the proof. It is still in the queue there. */
+  onLeft: () => void;
   /** The chats, to see what they have stored. */
   storage: ChatStorage;
   /** This device's encrypted storage. */
@@ -52,7 +59,7 @@ interface UnsentOptions {
   onForget?: (chats?: readonly string[]) => void;
 }
 
-export function createUnsent({ engine, state, open, storage, device, loaded, signal: lifetime, onForget }: UnsentOptions) {
+export function createUnsent({ engine, state, open, modelFor, takes, onLeft, storage, device, loaded, signal: lifetime, onForget }: UnsentOptions) {
   const drafts = signal<ByPlace<ComposerDraft>>({});
   let written = false;
   const queues = signal<ByPlace<readonly Queued[]>>({});
@@ -110,19 +117,25 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
 
   /** Chats whose reply was being written when last seen. */
   const running = new Set<string>();
-  /** Chats whose next message goes as soon as it can. */
+  /** Places whose next message goes as soon as it can. */
   const due = signal<ReadonlySet<string>>(new Set());
   /** Chats whose reply is stopped to make way for the next message. */
   const hurried = new Set<string>();
   /** The queued message being changed. It is not sent meanwhile. */
   const editing = signal<string | undefined>(undefined);
-  const setDue = (chat: string, value: boolean) => {
-    if (due().has(chat) === value) return;
+  const setDue = (key: string, value: boolean) => {
+    if (due().has(key) === value) return;
     const next = new Set(due());
-    if (value) next.add(chat);
-    else next.delete(chat);
+    if (value) next.add(key);
+    else next.delete(key);
     due.set(next);
   };
+  /** The chat that the messages waiting at `NEW` were sent to. Leaving it ends it. */
+  let fresh: string | undefined;
+  const chatAt = (key: string) => key !== NEW ? key : fresh && conversationOf(fresh) && place(fresh) === NEW ? fresh : undefined;
+  const failed = () => state().channel.state === "failed";
+  /** A message without a model was sent before the models were known, and goes to the one shown by then. */
+  const readable = (chat: string, { model, attachments }: Queued) => Boolean(model) || takes(chat, attachments);
   const lastReply = (chat: string) => {
     const conversation = conversationOf(chat);
     const last = conversation && activePath(conversation).at(-1);
@@ -132,22 +145,37 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
   const isOpen = (reply: AssistantMessage | undefined) => Boolean(reply && reply.run.state !== "over" && reply.status !== "error");
   effect(() => {
     const waiting = Object.entries(queues()).filter(([, queue]) => queue.length);
-    for (const [chat, [next]] of waiting) {
-      const reply = lastReply(chat);
+    for (const [key, [next]] of waiting) {
+      const reply = lastReply(key);
       if (isOpen(reply)) {
-        running.add(chat);
+        running.add(key);
         continue;
       }
-      if (reply && running.delete(chat)) {
+      if (reply && running.delete(key)) {
         const whole = reply.status === "done" && !reply.truncated;
-        if (hurried.delete(chat) || whole) untracked(() => setDue(chat, true));
+        if (hurried.delete(key) || whole) untracked(() => setDue(key, true));
       }
-      if (!due().has(chat) || !open() || editing() === next!.id) continue;
+      if (!due().has(key)) continue;
+      const chat = chatAt(key);
+      // After a failed proof nothing goes by itself, also not when a later one passes.
+      if (!chat || failed() || !readable(chat, next!)) {
+        untracked(() => { setDue(key, false); if (!chat) onLeft(); });
+        continue;
+      }
+      const model = next!.model || modelFor(chat);
+      if (!open() || !model || editing() === next!.id) continue;
       untracked(() => batch(() => {
-        if (!send(chat, chat, next!, next!.model)) return;
-        setDue(chat, false);
+        if (!send(key, chat, next!, model)) return;
+        setDue(key, false);
         running.add(chat);
-        changeQueue(chat, (queue) => queue.slice(1));
+        if (key === chat) return changeQueue(key, (queue) => queue.slice(1));
+        // What else was written on the page of the new chat goes on in it.
+        const { [key]: queue = [], ...queued } = queues();
+        const { [key]: draft = NO_DRAFT, ...written } = drafts();
+        queues.set({ ...queued, [chat]: queue.slice(1) });
+        drafts.set({ ...written, [chat]: draft });
+        keep(chat);
+        keep(key);
       }));
     }
   });
@@ -168,7 +196,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     const found = await records?.load();
     if (!found || lifetime.aborted) return;
     batch(() => found.forEach(({ queue, ...draft }, key) => {
-      queues.update((all) => ({ ...all, [key]: [...queue, ...all[key] ?? []] }));
+      // One just sent does not make those from before go first.
+      queues.update((all) => ({ ...all, [key]: due().has(key) ? [...all[key] ?? [], ...queue] : [...queue, ...all[key] ?? []] }));
       // What was typed before this was read comes after it.
       changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed), goesTo: undefined }));
     }));
@@ -257,7 +286,10 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     hold: (): Hold | undefined => {
       const chat = place();
       const reply = lastReply(chat);
-      if (!queue().length || due().has(chat) || isOpen(reply)) return undefined;
+      const [next] = queue();
+      if (!next || due().has(chat) || isOpen(reply)) return undefined;
+      if (failed()) return "unverified";
+      if (!readable(state().selectedId, next)) return "images";
       // The reply they waited for was deleted.
       if (!reply) return "closed";
       return reply.status === "stopped" ? "stopped" : reply.status === "done" && !reply.truncated ? "closed" : "failed";
@@ -271,6 +303,18 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       changeDraft(to, () => NO_DRAFT);
       return true;
     }),
+    /** Keeps the draft on this device until the connection is proven and the models are known. Then it goes by itself, before those that were held. */
+    sendWhenProven: (chat = state().selectedId) => batch(() => {
+      const key = place(chat);
+      const { text, attachments } = drafts()[key] ?? NO_DRAFT;
+      if (!text.trim() && !attachments.length) return false;
+      const message = { id: crypto.randomUUID(), text, attachments, model: "" };
+      changeQueue(key, (all) => due().has(key) ? [...all, message] : [message, ...all]);
+      changeDraft(key, () => NO_DRAFT);
+      if (key === NEW) fresh = chat;
+      setDue(key, true);
+      return true;
+    }),
     changeQueued: (id: string, text: string) => changeQueue(place(), (all) => all.map((item) => item.id === id ? { ...item, text } : item)),
     removeQueued: (id: string) => changeQueue(place(), (all) => all.filter((item) => item.id !== id)),
     moveQueued: (id: string, step: number) => changeQueue(place(), (all) => {
@@ -282,6 +326,7 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     sendQueued: (id?: string) => batch(() => {
       const chat = place();
       if (id) changeQueue(chat, (all) => [...all.filter((item) => item.id === id), ...all.filter((item) => item.id !== id)]);
+      if (chat === NEW) fresh = state().selectedId;
       if (!isOpen(lastReply(chat))) return setDue(chat, true);
       hurried.add(chat);
       engine.stop();

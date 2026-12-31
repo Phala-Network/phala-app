@@ -4,12 +4,12 @@ import type { Queued } from "./engine/drafts";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
-/** The messages that wait for the reply before them, above the message field. */
+/** The messages that wait for the reply before them or for the proof of the connection, above the message field. */
 export function Queue(props: { store: ChatStore }) {
   const { unsent } = props.store;
   const about = () => {
     const hold = unsent.hold();
-    return hold ? t(`queue.${hold}`) : unsent.writing() ? t("queue.next") : t("queue.due");
+    return hold ? t(`queue.${hold}`) : unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
   };
   return (
     <If when={unsent.queue().length}>

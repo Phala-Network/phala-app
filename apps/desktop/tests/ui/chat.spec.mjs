@@ -249,6 +249,8 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   await page.keyboard.press("ArrowRight");
   await expect(level("Longest")).toBeChecked();
   await page.keyboard.press("Escape");
+  // An open menu is a step in the browser's history. Going back from it would overtake the reload.
+  await expect.poll(() => page.evaluate(() => history.state?.nshIndex ?? 0)).toBe(0);
   await page.reload();
   const chosen = page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, thinking: Longest", exact: true });
   await chosen.click();
@@ -298,6 +300,8 @@ test("on a computer one's own message is edited in its place, and the draft belo
 
   await page.keyboard.press("Enter");
   await expect(field).toHaveValue(text);
+  // The focus comes a frame later, after which the keys go where they should.
+  await expect(field).toBeFocused();
   await field.fill("What if a is zero?");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();

@@ -139,7 +139,7 @@ export type Edits = ReturnType<typeof createEdits>;
 
 /** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is sent or given up. */
 export function createEdits(onEnd: (id: string) => void) {
-  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void }>>>({});
+  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: boolean }>>>({});
   const entered = signal<string | undefined>(undefined);
   return {
     text: (id: string) => edits()[id]?.text,
@@ -148,8 +148,11 @@ export function createEdits(onEnd: (id: string) => void) {
       edits.update((all) => ({ ...all, [id]: { ...(all[id] ?? { before: text, text }), back } }));
       entered.set(id);
     },
-    /** For an edit that was sent and never arrived. It does not take the focus. */
-    bringBack: (id: string, text: string) => edits.update((all) => all[id] ? all : { ...all, [id]: { before: "", text } }),
+    /** The edits that were sent and never arrived, by message. None takes the focus, and one that is not among them any more is closed. */
+    bringBack: (returned: Readonly<Record<string, { text: string }>>) => edits.update((all) => ({
+      ...Object.fromEntries(Object.entries(returned).map(([id, { text }]) => [id, { before: "", text, returned: true }])),
+      ...Object.fromEntries(Object.entries(all).filter(([id, edit]) => !edit.returned || returned[id])),
+    })),
     back: (id: string) => edits()[id]?.back,
     /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
     entered,

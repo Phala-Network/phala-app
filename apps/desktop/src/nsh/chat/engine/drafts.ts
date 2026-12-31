@@ -40,14 +40,24 @@ interface DraftsOptions {
 interface Unsent extends Omit<Kept, "sending"> {
   /** The edits that never arrived. */
   edits: readonly Sending[];
+  /** The messages that never arrived and are in the draft again. */
+  joined: readonly Sending[];
 }
 const isEmpty = ({ text, attachments, sending, queue }: Kept) => !text.trim() && !attachments.length && !sending.length && !queue.length;
 const attachmentsIn = ({ attachments, sending, queue }: Kept) => [attachments, ...[...sending, ...queue].map((message) => message.attachments)].flat();
 
+const GAP = "\n\n";
 /** One after the other, as when a message that was not sent comes back into a field already written in. */
 export const joinDrafts = (first: Draft, second: Draft) => ({
-  text: [first.text, second.text].filter((text) => text.trim()).join("\n\n"),
+  text: [first.text, second.text].filter((text) => text.trim()).join(GAP),
   attachments: [...first.attachments ?? [], ...second.attachments ?? []],
+});
+
+/** Takes out again what `joinDrafts` put in, unless the user changed it since. */
+export const withoutDraft = <T extends Pick<Kept, "text" | "attachments">>(from: T, { text, attachments }: Pick<Kept, "text" | "attachments">): T => ({
+  ...from,
+  text: text.trim() ? `${GAP}${from.text}${GAP}`.replace(`${GAP}${text}${GAP}`, GAP).slice(GAP.length, -GAP.length) : from.text,
+  attachments: from.attachments.filter(({ id }) => !attachments.some((part) => part.id === id)),
 });
 
 export function createDrafts({ storage, isStored, isThere, pause = 300 }: DraftsOptions) {
@@ -96,8 +106,13 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
     }
   };
 
-  /** Without room or a working storage, a draft lasts as long as the app is open. */
-  const enqueue = (place: string) => (writes = writes.then(() => write(place)).catch(() => {}));
+  const writeInTurn = (place: string) => {
+    const written = writes.then(() => write(place));
+    // Without room or a working storage, a draft lasts as long as the app is open.
+    writes = written.catch(() => {});
+    return written;
+  };
+  const enqueue = (place: string) => void writeInTurn(place).catch(() => {});
 
   /** With its pictures. One that is gone is left out. */
   const fill = async (place: string, attachments: readonly Attachment[]) => (await Promise.all(attachments.map(async (part) => {
@@ -116,16 +131,20 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
         revisions.set(place, revision);
         let draft = { text: kept.text, attachments: await fill(place, kept.attachments) };
         const edits: Sending[] = [];
+        const joined: Sending[] = [];
         for (const message of [...kept.sending].reverse()) {
           // Without an answer it comes back: a message seen twice is better than one lost.
           if (await isStored(message.chat, message.id).catch(() => false)) continue;
-          const attachments = await fill(place, message.attachments);
-          if (message.edits && await isThere(message.chat, message.edits).catch(() => true)) edits.push({ ...message, attachments });
-          else draft = joinDrafts({ text: message.text, attachments }, draft);
+          const back = { ...message, attachments: await fill(place, message.attachments) };
+          if (message.edits && await isThere(message.chat, message.edits).catch(() => true)) edits.unshift(back);
+          else {
+            joined.push(back);
+            draft = joinDrafts(back, draft);
+          }
         }
         const queue = await Promise.all(kept.queue.map(async (message) => ({ ...message, attachments: await fill(place, message.attachments) })));
         if (isEmpty({ ...draft, queue, sending: edits })) await clear(place);
-        else found.set(place, { ...draft, queue, edits });
+        else found.set(place, { ...draft, queue, edits, joined });
       } catch {
         // Written by another version: left as it is.
       }
@@ -147,15 +166,21 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
       if (timers.has(place)) return;
       timers.set(place, setTimeout(() => {
         timers.delete(place);
-        void enqueue(place);
+        enqueue(place);
       }, pause));
+    },
+
+    /** Writes this now. Rejects when it could not be written. */
+    replace(place: string, kept: Kept): Promise<void> {
+      waiting.set(place, kept);
+      return writeInTurn(place);
     },
 
     /** Writes now all that waits, and resolves when that is done. */
     flush(): Promise<void> {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
-      for (const place of waiting.keys()) void enqueue(place);
+      for (const place of waiting.keys()) enqueue(place);
       return writes;
     },
   };

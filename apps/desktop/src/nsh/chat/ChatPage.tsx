@@ -66,7 +66,7 @@ export function ChatPage(props: {
   const navigation = createChatNavigation(around?.onChat);
   const places: Places = new Map();
   const edits = createEdits(store.unsent.endEdit);
-  effect(() => { for (const [id, { text }] of Object.entries(store.unsent.returned())) untracked(() => edits.bringBack(id, text)); });
+  effect(() => { const back = store.unsent.returned(); untracked(() => edits.bringBack(back)); });
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
   /** The reply to write again with another model, or with a change the user describes. */

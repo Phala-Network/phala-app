@@ -752,6 +752,42 @@ test("an edit in the middle of a chat that never arrived comes back in its place
   await expect(edited).toHaveCount(0);
 });
 
+test("what never arrived and is deleted without a connection is gone, also after a reload and in another tab", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await said(page, "Bread");
+  const other = await page.context().newPage();
+  const openThere = async () => {
+    await other.goto("/");
+    await chatRow(other, "A title from the model").click({ force: true });
+    await expect(other.getByText("You said: Bread")).toBeVisible();
+  };
+  const edited = other.getByRole("textbox", { name: "Edit message" });
+  const rolls = page.getByRole("heading", { name: "You: Rolls", exact: true });
+
+  // Refused, so that there is nothing left to stop before it can be deleted.
+  await page.context().route("**/ohttp-gateway", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 413, headers: { "access-control-allow-origin": "*" } }) : route.continue());
+  await editMessage(page, "Bread", "Rolls");
+  await expect(rolls).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await cutOff(page);
+  await openThere();
+  await expect(edited).toHaveValue("Rolls");
+  await rolls.hover();
+  await page.getByRole("button", { name: "More actions" }).first().click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await page.getByRole("button", { name: /^Delete this and everything after/ }).click();
+  await expect(rolls).toHaveCount(0);
+  await expect(edited).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByText("You said: Bread")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
+  await openThere();
+  await expect(edited).toHaveCount(0);
+});
+
 test("an open page sends its first message although an update took the old files away", async ({ page }) => {
   await setUp(page, newUser());
   await expect(encrypted(page)).toBeVisible();

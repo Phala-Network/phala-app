@@ -1,4 +1,5 @@
 //! NSH operations run on the UI executor. Phala's client and timers run on Tokio.
+use chat_host::account;
 #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
 use desktop_core::agent_access;
 mod alerts;
@@ -551,9 +552,9 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
         }
         "chat_sign_in" => return Ok(json!(chat::finish_login(&client, &params).await?)),
         "chat_cancel_sign_in" => chat::cancel_login(&client, &params).await?,
-        "chat_payers" => return Ok(json!(chat::payers().await?)),
-        "chat_use_payer" => chat::use_payer(&params).await?,
-        "chat_remove_payer" => chat::remove_payer(&params).await?,
+        "chat_payers" => return Ok(json!(account::payers().await?)),
+        "chat_use_payer" => account::use_payer(field(&params, "payer")?).await?,
+        "chat_remove_payer" => account::remove_payer(field(&params, "payer")?).await?,
         "chat_balance" => return Ok(json!(chat::balance(&client, &params).await?)),
         "chat_end_keys" => return Ok(json!(chat::end_keys(&client).await?)),
         "chat_sign_out" => return Ok(json!(chat::sign_out(&client).await?)),

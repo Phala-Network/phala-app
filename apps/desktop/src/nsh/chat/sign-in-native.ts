@@ -1,5 +1,5 @@
 // Sign-in in the desktop app: the browser flow of its profiles, with keys of the
-// chat's own. No key ever comes here: `ext/pap-host/src/chat.rs`.
+// chat's own. No key ever comes here: `ext/chat-host/src/account.rs`.
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
 import type { Account, AccountService, Funding, PayerFacts, PayerPlace } from "./account-store";
 import type { SealedValues } from "./device-native";

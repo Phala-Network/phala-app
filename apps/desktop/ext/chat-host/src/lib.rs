@@ -2,6 +2,7 @@
 //! with the TypeScript verifier and WebAssembly. The app's own host says
 //! where secrets are kept with [`keep_values_with`]; TypeScript never sees the sign-in.
 
+pub mod account;
 mod channel;
 mod copy;
 #[cfg(feature = "microphone")]
@@ -19,10 +20,7 @@ use nsh_core::prelude::*;
 pub use chat_channel::Credential;
 pub use copy::copies;
 pub use sealed_values::{Opened, SealedValues, KEY_SERVICE};
-pub use sign_in::{
-    forget_keys, forget_sign_in, give_up_key, holds_key, keep_sign_in, key_ended, keys_to_end,
-    payer_credential, payers, remove_payer, use_payer, GivenUp,
-};
+pub use sign_in::{forget_keys, forget_sign_in, holds_key, keep_sign_in, keys_to_end, GivenUp};
 pub use values::keep_values_with;
 
 #[native_module("chat-host")]

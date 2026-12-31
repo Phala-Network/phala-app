@@ -50,6 +50,7 @@
   "page.home": "新聊天",
   "page.protection": "保护",
   "home.entry": "保护：%{state}",
+  "home.pages": "保护的页面",
   "home.sample": "示例数据",
   "home.sampleOnly": "这是使用示例数据的预览，不会更改任何内容。",
   "session.ended": "会话已结束，请重新登录。",

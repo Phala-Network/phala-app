@@ -1,5 +1,5 @@
-//! Stand-ins for the tests and the local example: a gateway with both issuers,
-//! instances of the service, and a client that seals every request.
+//! Stand-ins for the tests: a gateway with both issuers, instances of the
+//! service, and a client that seals every request.
 #![allow(dead_code, reason = "each user needs a part of it")]
 
 pub mod computer;

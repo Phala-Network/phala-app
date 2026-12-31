@@ -98,9 +98,9 @@ test("a message goes out without its level of thinking when an instance does not
     const result = await transport.start({ id: "run", model: "m", messages: [], thinking }, new AbortController().signal).catch((error: ChatError) => error.kind);
     return { result, asked };
   };
-  const started = { startedAt: 5, created: true };
+  const started = { startedAt: 5, created: true, withoutThinking: false };
   expect(await start("max", begun())).toEqual({ result: started, asked: [{ effort: "max" }] });
-  expect(await start("off", refused("invalidRequest"), begun())).toEqual({ result: started, asked: [{ enabled: false }, undefined] });
+  expect(await start("off", refused("invalidRequest"), begun())).toEqual({ result: { ...started, withoutThinking: true }, asked: [{ enabled: false }, undefined] });
   expect(await start("max", refused("reasoningUnsupported"))).toEqual({ result: "reasoningUnsupported", asked: [{ effort: "max" }] });
   expect(await start(undefined, refused("invalidRequest"))).toEqual({ result: "invalidRequest", asked: [undefined] });
 });

@@ -81,7 +81,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       instances.set(turn.id, run.instance);
       const created = reply.status === 201;
       if (created && store) await chats.keepTurn(store);
-      return { startedAt: run.started_at, created };
+      return { startedAt: run.started_at, created, withoutThinking: thinking !== turn.thinking };
     },
     async *follow(id, after, signal) {
       const { body } = await askRun(id, { method: "GET", signal }, `/events?after=${after}`);

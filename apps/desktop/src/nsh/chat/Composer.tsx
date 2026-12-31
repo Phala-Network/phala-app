@@ -366,7 +366,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           <If when={cramped()}>{blocker(() => input?.blur())}<If when={!dictation()}>{sending()}</If></If>
         </View>
         <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
-          {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
+          {(problem) => <Text role="alert" class="px-3 text-sm leading-5 text-destructive">{problem}</Text>}
         </Each>
         <If when={waits() && !cramped()}>
           <View class="flex-row items-center gap-2 pl-3 pr-1">

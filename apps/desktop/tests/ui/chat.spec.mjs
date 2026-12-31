@@ -730,6 +730,9 @@ test("Chrome for Android calls every voice local, so there is no reading", async
   await ask(page);
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Read aloud" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More actions" }).last().click();
+  await expect(page.getByRole("menuitem", { name: "New chat from here" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Read aloud" })).toHaveCount(0);
   await context.close();
 });
 

@@ -6,6 +6,7 @@ test("a reading ends with the device's, fails with it, and is over at once when 
   let stops = 0;
   const { speak } = nativeVoices({
     languages: async () => [],
+    setSpeed: () => {},
     speak: (utterances) => new Promise((resolve, reject) => calls.push({ utterances, end: resolve, fail: () => reject(new Error("a call")) })),
     stop: () => { stops++; },
   });

@@ -1,7 +1,7 @@
-import { announce, cleanup, createMotion, effect, keyboardFrame, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Hint, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -219,6 +219,12 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else own()?.leave();
   }));
 
+  const heard = () => store.aloud.isReadingIn(store.messages());
+  /** What Escape ends, one thing at a time. */
+  const ends = () => dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : waits() ? holdBack : store.streaming() && !store.stopping() ? store.engine.stop : heard() ? store.aloud.stop : undefined;
+  // It is stopped from anywhere in the chat, as its button may be out of view.
+  effect(() => { if (heard() && !isCovered()) keymap.bind("escape", () => ends()?.(), { when: "always" }); });
+
   const send = () => {
     const spoken = dictation();
     if (spoken && spoken.state().step !== "failed") return spoken.finish(!props.editing);
@@ -331,7 +337,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               value={text()}
               onChange={setText}
               onSubmit={send}
-              onEscape={dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : waits() ? holdBack : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              onEscape={ends()}
               keys={props.editing || text() || dictation() ? undefined : { [EDIT_LAST_KEYS]: props.onEditLast, [REGENERATE_KEYS]: props.onRegenerate }}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {

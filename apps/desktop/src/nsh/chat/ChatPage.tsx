@@ -151,8 +151,8 @@ export function ChatPage(props: {
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
   const opened = signal<PreviewItem | undefined>(undefined);
-  /** What is shown beside the chat, as long as its reply is. Another page in place of the chat closes it for that time, and so stops a page that runs. */
-  const preview = () => { const item = opened(); return item && !around?.page() && shown(item.messageId) ? item : undefined; };
+  /** What is shown beside the chat, as long as its reply is: another page closes it for that time, and so stops one that runs. */
+  const preview = () => { const item = opened(); return item && shown(item.messageId) ? item : undefined; };
 
   const savingCode = signal(false);
   const paying = signal(false);
@@ -202,7 +202,8 @@ export function ChatPage(props: {
     offerCodeInTime(props.vault, () => savingCode.set(true));
   }
 
-  const shown = (id: string) => store.messages().some((message) => message.id === id && !message.erased);
+  /** Whether a reply is in front of the user, and no other page of the app in its place. */
+  const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
   announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 

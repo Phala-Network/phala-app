@@ -307,6 +307,40 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
+test("a file that is added to a full row comes into view, also when it is read later", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.
+  await page.route(/pdf-thread/, () => {});
+  await open(page);
+  const card = (name) => page.getByRole("button", { name: `Remove ${name}` });
+  const add = async (item, name, mimeType, buffer = Buffer.from("Some text")) => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: item }).click();
+    await (await chooser).setFiles({ name, mimeType, buffer });
+    await expect(card(name)).toBeInViewport({ ratio: 0.95 });
+  };
+  await add("Add images", "Photo.png", "image/png", await page.screenshot());
+  await add("Add files", "slow.pdf", "application/pdf");
+  for (const name of ["first.txt", "last.txt"]) await add("Add files", name, "text/plain");
+  await expect(page.getByText("Reading…")).toHaveCount(3);
+  // The others are out of sight, and still there for a screen reader.
+  await expect(card("Photo.png")).not.toBeInViewport();
+  await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(4);
+  await card("slow.pdf").scrollIntoViewIfNeeded();
+  await expect(card("last.txt")).not.toBeInViewport();
+  await card("slow.pdf").click();
+  await expect(page.getByText("Reading…")).toHaveCount(0);
+  await expect(card("last.txt")).toBeInViewport({ ratio: 0.95 });
+  // Taking one away does not move the row to its end.
+  await card("Photo.png").scrollIntoViewIfNeeded();
+  await card("Photo.png").click();
+  await expect(card("Photo.png")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(card("first.txt")).toBeInViewport({ ratio: 0.95 });
+  await expect(card("last.txt")).not.toBeInViewport();
+});
+
 test("a sent picture rests in view above its reply, and an empty rest of the page is nothing to go to", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

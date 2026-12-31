@@ -895,7 +895,7 @@ test("a stop without a connection is said to wait for it, also after a reload, a
   await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
   const connect = await cutOff(page);
   await page.getByRole("button", { name: "Stop the reply" }).click();
-  const waits = page.getByText("This reply stops once the connection is back. It may go on until then.");
+  const waits = page.getByText("This reply will stop once the connection is back. It may go on until then.");
   const stopped = page.getByTestId("transcript").getByText("You stopped this reply.");
   await expect(waits).toBeVisible();
   await page.reload();

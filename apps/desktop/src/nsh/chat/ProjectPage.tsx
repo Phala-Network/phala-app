@@ -1,5 +1,5 @@
 // The page of a project: a chat of it before its first message, with what the project holds and the chats it has.
-import { List, Scroll, Text, View, type JSX } from "nsh";
+import { cleanup, fontScale, List, Scroll, signal, Text, View, type JSX } from "nsh";
 import { formatDay } from "../../shared/lib/intl";
 import { Button, Icon, icons, LIT, Muted, PressTarget, Section } from "../ui";
 import { notify } from "../ui/Notifications";
@@ -20,13 +20,16 @@ export function ProjectPage(props: {
   onChosen: (conversation: Conversation) => void;
 }) {
   const chats = () => chatsOf(props.store, props.project);
+  /** The file pressed last, as long as this page shows: one that comes later must not open over something else. */
+  let wanted: string | undefined;
+  cleanup(() => { wanted = undefined; });
   const open = async (file: ProjectFile) => {
-    const { id } = props.project;
+    wanted = file.id;
     try {
-      const text = await props.store.engine.projectFile(id, file.id);
-      if (props.store.project()?.id === id) props.onOpenFile({ ...file, type: "file", text });
+      const text = await props.store.engine.projectFile(props.project.id, file.id);
+      if (wanted === file.id) props.onOpenFile({ ...file, type: "file", text });
     } catch {
-      notify(t("attach.unreadName", { name: file.name }), "danger");
+      if (wanted === file.id) notify(t("attach.unreadName", { name: file.name }), "danger");
     }
   };
   return (
@@ -43,7 +46,7 @@ export function ProjectPage(props: {
       <View class="w-full max-w-3xl gap-6 self-center px-4" classList={{ "pt-6": Boolean(props.composer), "pt-1": !props.composer }}>
         <If when={props.project.instructions}>
           <Section plain title={t("project.instructions")}>
-            <Text class="select-text text-sm leading-5 text-foreground" style={{ numberOfLines: 6 }}>{props.project.instructions}</Text>
+            <Instructions text={props.project.instructions!} />
           </Section>
         </If>
         <If when={props.project.files.length}>
@@ -72,4 +75,23 @@ export function ProjectPage(props: {
       </View>
     </Scroll>
   );
+}
+
+/** How much of them shows at first: six lines. */
+const folded = () => 120 * fontScale();
+
+/** Long ones leave the chats below in reach. */
+function Instructions(props: { text: string }) {
+  const height = signal(0);
+  const all = signal(false);
+  return <>
+    <View class="overflow-hidden" style={{ maxHeight: all() ? undefined : folded() }}>
+      <View class="shrink-0" onLayout={({ bounds }) => height.set(bounds.size.height)}>
+        <Text class="select-text text-sm leading-5 text-foreground">{props.text}</Text>
+      </View>
+    </View>
+    <If when={height() > folded()}>
+      <View class="-ml-3 flex-row"><Button size="sm" variant="ghost" label={t(all() ? "common.showLess" : "common.showAll")} onPress={() => all.set(!all())} /></View>
+    </If>
+  </>;
 }

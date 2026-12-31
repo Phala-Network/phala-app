@@ -12,6 +12,8 @@
   "common.save": "Save",
   "common.tryAgain": "Try again",
   "common.export": "Export",
+  "common.showAll": "Show all",
+  "common.showLess": "Show less",
   "common.copied": "Copied",
   "common.copyFailed": "It could not be copied. Try again.",
   "common.settings": "Settings",

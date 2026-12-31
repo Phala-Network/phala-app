@@ -12,6 +12,8 @@
   "common.save": "保存",
   "common.tryAgain": "重试",
   "common.export": "导出",
+  "common.showAll": "显示全部",
+  "common.showLess": "收起",
   "common.copied": "已复制",
   "common.copyFailed": "无法复制，请重试。",
   "common.settings": "设置",

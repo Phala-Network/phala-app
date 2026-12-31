@@ -749,6 +749,32 @@ for (const width of [1280, 360]) {
   });
 }
 
+for (const width of [1280, 360]) {
+  test(`long instructions of a project leave its chats in reach, at a width of ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    if (width < 768) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+    const list = width < 768 ? page.getByRole("dialog", { name: "Chats" }) : page.getByRole("navigation").first();
+    await list.getByText("Home renovation", { exact: true }).click();
+    await expect(page.getByRole("button", { name: "Show all", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Edit project" }).last().click();
+    await page.getByRole("textbox", { name: "Instructions" }).fill(`${"We are renovating a flat from 1965. ".repeat(150)}The end.`);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const chat = page.getByRole("button", { name: "Heat pump or gas boiler" }).last();
+    const top = async () => (await chat.boundingBox()).y;
+    const all = page.getByRole("button", { name: "Show all", exact: true });
+    await expect(all).toBeVisible();
+    const folded = await top();
+    expect(folded).toBeLessThan(800);
+    await all.click();
+    const less = page.getByRole("button", { name: "Show less", exact: true });
+    // A row far below the screen is not drawn, so the button tells how far the text reaches.
+    await expect.poll(async () => (await less.boundingBox()).y).toBeGreaterThan(folded + 100);
+    await less.click();
+    await expect.poll(top).toBe(folded);
+  });
+}
+
 test("the details beside the models are all of the model that the pointer or the keys rest on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

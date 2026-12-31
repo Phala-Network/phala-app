@@ -1,6 +1,7 @@
 // Node runs `npm run test:agents` on this file as is, so a value import names its file.
 import { AGENTS } from "../contracts.generated.ts";
 import type { AgentAccessStatus, AgentStatus, DesktopApi } from "../contracts";
+import { ServiceError } from "./error-message.ts";
 
 export type AgentIntegrations = { accessStatus: AgentAccessStatus; agents: AgentStatus[] };
 type AccessApi = Pick<DesktopApi, "getAgentAccess" | "requestAgentAccess" | "listAgents">;
@@ -38,7 +39,9 @@ export async function readAgentIntegrations(api: AccessApi, requiresAuthorizatio
   } catch (error) {
     // Permission can disappear between the check and the scan.
     if (requiresAuthorization) {
-      const current = await api.getAgentAccess();
+      let current = await api.getAgentAccess();
+      // The service can lose it alone. Enable gives it the app's access again.
+      if (!enable && error instanceof ServiceError && error.code?.code === "agentHomeNeeded") current = "reauthorizationRequired";
       if (current !== "authorized") return { accessStatus: current, agents: supportedAgentStatuses() };
     }
     throw error;

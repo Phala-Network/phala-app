@@ -38,7 +38,7 @@ impl DesktopRuntime {
     ) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err("Change Local API settings in the primary app instance".into());
+            return Err(Error::refused(Text::OtherInstance));
         }
         let state = self.state();
         if state.status == VerificationStatus::Verifying {
@@ -55,7 +55,8 @@ impl DesktopRuntime {
     ) -> Result<AppState, Error> {
         let previous = self.state();
         let current = self.manager.local_api()?;
-        let resolved = settings_config::resolve_local_api(config.clone())?;
+        let resolved =
+            settings_config::resolve_local_api(config.clone()).map_err(Error::refused)?;
         if !service_changed
             && current.config == resolved.config
             && previous.endpoint_error.is_none()
@@ -211,7 +212,7 @@ impl DesktopRuntime {
     pub async fn reset_settings(self: &Arc<Self>) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err("Reset settings in the primary background service instance".into());
+            return Err(Error::refused(Text::OtherInstance));
         }
         self.recovery.cancel();
         self.stop_with_reconnect(false)?;

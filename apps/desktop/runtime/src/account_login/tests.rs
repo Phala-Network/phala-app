@@ -583,8 +583,8 @@ async fn redpill_requires_an_explicit_accessible_workspace() {
             .issue(&profile, &profile.id, selection, None, None)
             .await;
         assert_eq!(
-            result.err().unwrap().to_string(),
-            "Choose a workspace before saving"
+            result.err().unwrap(),
+            crate::Error::refused(Text::AccountWorkspaceMissing)
         );
     }
 }

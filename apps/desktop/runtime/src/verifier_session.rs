@@ -689,7 +689,7 @@ impl SessionManager {
         self.update(|state| state.web_ui = status);
     }
 
-    pub fn local_api(&self) -> Result<ResolvedListen, String> {
+    pub fn local_api(&self) -> Result<ResolvedListen, Message> {
         settings_config::resolve_local_api(self.lock()?.state.local_api.clone())
     }
 

@@ -622,7 +622,7 @@ error: Confirmation required. Pass --yes to reveal the Local API token nonintera
 
 "#]]);
     fails(1, &[&add[..], &["not a url", "--yes"]].concat()).stderr_eq(str![[r#"
-error: Gateway URL must be a valid HTTP or HTTPS URL
+error: Enter an endpoint URL that starts with https://.
 
 "#]]);
     fails(1, &["profiles", "add", "--id", "t", "--name", "T"]).stderr_eq(str![[r#"
@@ -770,7 +770,7 @@ error: Profile not found
 
 "#]]);
     fails(1, &["profiles", "use", "missing", "--yes", "--json"]).stderr_eq(str![[r#"
-{"error":{"code":"invalid_state","message":"Confidential AI profile not found"}}
+{"error":{"code":"invalid_state","message":"This profile no longer exists. Choose another one."}}
 
 "#]]);
     json(&["profiles", "remove", &profile, "--yes"]).stdout_eq(str![[r#"

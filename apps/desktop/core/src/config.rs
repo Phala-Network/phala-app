@@ -361,11 +361,12 @@ impl Config {
     }
 
     /// Adds or replaces a profile, keeping its position.
-    pub fn upsert(&mut self, id: String, profile: Profile) -> Result<(), String> {
+    pub fn upsert(&mut self, id: String, profile: Profile) -> Result<(), Message> {
         if !self.profiles.contains_key(&id) && self.profiles.len() >= MAX_PROFILES {
-            return Err(format!(
-                "At most {MAX_PROFILES} Confidential AI profiles are allowed"
-            ));
+            return Err(Text::ProfileLimit {
+                max: MAX_PROFILES.to_string(),
+            }
+            .into());
         }
         self.profiles.insert(id, profile);
         Ok(())
@@ -501,10 +502,10 @@ pub struct Invalid {
 }
 
 impl Invalid {
-    fn at(path: &[&str], message: impl Into<String>) -> Self {
+    fn at(path: &[&str], message: impl Into<Message>) -> Self {
         Self {
             path: path.iter().map(|part| part.to_string()).collect(),
-            message: message.into(),
+            message: message.into().text,
         }
     }
 
@@ -569,7 +570,7 @@ pub fn validate(config: &mut Config) -> Result<(), Invalid> {
         .map_err(|message| {
             let field = if message.starts_with("Profile ID") {
                 None
-            } else if message.starts_with("Profile name") {
+            } else if message == Text::ProfileNameInvalid {
                 Some("name")
             } else {
                 Some("remote-url")
@@ -608,9 +609,9 @@ pub fn validate(config: &mut Config) -> Result<(), Invalid> {
 }
 
 /// The Local API port range policy plus the shared listener rules.
-pub fn resolve_local_api(config: ListenConfig) -> Result<ResolvedListen, String> {
+pub fn resolve_local_api(config: ListenConfig) -> Result<ResolvedListen, Message> {
     if config.port < 1024 && !(config.port == 0 && cfg!(feature = "test-ephemeral-ports")) {
-        return Err("Port must be between 1024 and 65535".to_string());
+        return Err("Port must be between 1024 and 65535".into());
     }
     listen::resolve(config)
 }
@@ -632,25 +633,24 @@ pub fn validate_web_ui(
         }
         .into());
     }
-    listen::resolve(config.listen()).map_err(|error| format!("Web UI: {error}").into())
+    listen::resolve(config.listen())
 }
 
 pub fn resolve_profile(
     input: ConfidentialProfileInput,
     verified_at: Option<u64>,
-) -> Result<ConfidentialProfile, String> {
+) -> Result<ConfidentialProfile, Message> {
     validate_profile_id(&input.id)?;
     let name = input.name.trim();
     if name.is_empty() || name.len() > 80 || name.chars().any(char::is_control) {
-        return Err("Profile name must be between 1 and 80 characters".to_string());
+        return Err(Text::ProfileNameInvalid.into());
     }
     let remote_url = normalize_url(&input.remote_url)?;
     if let Some(expected) = input.provider.preset_url() {
         if remote_url != expected {
-            return Err(format!(
-                "The {} preset must use {expected}",
-                input.provider.label()
-            ));
+            return Err(
+                format!("The {} preset must use {expected}", input.provider.label()).into(),
+            );
         }
     }
     Ok(ConfidentialProfile {
@@ -665,7 +665,7 @@ pub fn resolve_profile(
     })
 }
 
-pub fn resolve_runtime_config(mut config: StartConfig) -> Result<StartConfig, String> {
+pub fn resolve_runtime_config(mut config: StartConfig) -> Result<StartConfig, Message> {
     config.remote_url = normalize_url(&config.remote_url)?;
     Ok(config)
 }
@@ -698,26 +698,21 @@ pub fn validate_profile_id(value: &str) -> Result<(), String> {
 
 /// A service URL in the form profiles store: HTTPS (HTTP only for loopback),
 /// no credentials, query or trailing slash.
-pub fn normalize_url(value: &str) -> Result<String, String> {
-    let mut url = Url::parse(value.trim())
-        .map_err(|_| "Gateway URL must be a valid HTTP or HTTPS URL".to_string())?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return Err(
-            "Gateway URL must use HTTPS (HTTP is allowed only for loopback development)"
-                .to_string(),
-        );
-    }
-    if url.scheme() != "https" && !is_loopback(&url) {
-        return Err(
-            "Gateway URL must use HTTPS unless it points to localhost or a loopback address"
-                .to_string(),
-        );
+pub fn normalize_url(value: &str) -> Result<String, Message> {
+    let mut url = Url::parse(value.trim()).map_err(|_| Text::EndpointNotHttps)?;
+    let allowed = match url.scheme() {
+        "https" => url.host_str().is_some(),
+        "http" => is_loopback(&url),
+        _ => false,
+    };
+    if !allowed {
+        return Err(Text::EndpointNotHttps.into());
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("Gateway URL must not contain credentials".to_string());
+        return Err(Text::EndpointWithCredentials.into());
     }
     if url.query().is_some() || url.fragment().is_some() {
-        return Err("Gateway URL must not contain a query or fragment".to_string());
+        return Err(Text::EndpointWithQuery.into());
     }
     let path = url.path().trim_end_matches('/').to_string();
     url.set_path(&path);
@@ -903,9 +898,7 @@ auth = { kind = "oauth", account-id = "user_1", scope = { organization-id = "org
         )
         .unwrap_err();
         assert!(
-            error.starts_with(
-                "config.toml:5:14: profiles.work.remote-url: Gateway URL must use HTTPS"
-            ),
+            error.starts_with("config.toml:5:14: profiles.work.remote-url: Enter an endpoint URL"),
             "{error}"
         );
         let error = parse("active-profile = \"missing\"\n").unwrap_err();

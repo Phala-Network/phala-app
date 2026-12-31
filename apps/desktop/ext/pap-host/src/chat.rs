@@ -8,7 +8,7 @@ use desktop_core::{
     client::CallError,
     contracts::{AccountBalance, ServiceProvider},
     protocol::rpc,
-    text::Message,
+    text::{Message, Text},
     ui_api::{self, blocking, Backend},
 };
 use keyring_core::CredentialStore;
@@ -71,13 +71,15 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
     let person = format!("{}-{}", credential.issuer, made.account_id);
     let used = blocking(move || {
         let used = if !made.active {
-            Err("This sign-in is no longer active. Sign in again.".to_owned())
+            Err(Text::AccountSignInEnded.into())
         } else if account != person {
-            Err("The sign-in is another person's.".to_owned())
+            Err("The sign-in is another person's.".into())
         } else if *CANCELLED.lock().unwrap_or_else(PoisonError::into_inner) == id {
             Ok(false)
         } else {
-            chat_host::keep_sign_in(account, payer, credential.clone()).map(|()| true)
+            chat_host::keep_sign_in(account, payer, credential.clone())
+                .map(|()| true)
+                .map_err(Message::from)
         };
         if used != Ok(true) {
             chat_host::give_up_key(credential)?;

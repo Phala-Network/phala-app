@@ -755,11 +755,11 @@ pub fn parse_credentials(text: &str) -> Result<Parsed<Credentials>, String> {
         config::validate_profile_id(id)
             .map_err(|message| invalid(vec!["profiles", id], message))?;
         profile.api_key = config::validate_api_key(&profile.api_key)
-            .map_err(|message| invalid(vec!["profiles", id, "api-key"], message))?;
+            .map_err(|message| invalid(vec!["profiles", id, "api-key"], message.text))?;
     }
     if let Some(password) = &credentials.web_ui.password {
         crate::web_ui::password::validate(password)
-            .map_err(|message| invalid(vec!["web-ui", "password"], message))?;
+            .map_err(|message| invalid(vec!["web-ui", "password"], message.text))?;
     }
     if let Some(hash) = &credentials.web_ui.password_hash {
         if !crate::web_ui::password::is_hash(hash) {

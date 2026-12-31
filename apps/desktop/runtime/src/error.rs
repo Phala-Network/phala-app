@@ -5,6 +5,7 @@
 
 use desktop_core::contracts::AppState;
 use desktop_core::protocol::{self, ErrorCode};
+use desktop_core::text::{Message, Text};
 
 /// It displays as the message the state and the service log show.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -14,16 +15,28 @@ pub enum Error {
     Api(protocol::Error),
     /// Its detail never leaves the service.
     #[error("{0}")]
-    Internal(String),
+    Internal(Message),
 }
 
 impl Error {
-    pub fn invalid_state(message: impl Into<String>) -> Self {
+    /// A refusal that the user can act on. Only a text of the list says why;
+    /// any other detail stays inside. The kind is `operation_failed` either
+    /// way, as in the releases that hid these reasons: scripts read it.
+    pub fn refused(message: impl Into<Message>) -> Self {
+        let message = message.into();
+        if message.code.is_some() {
+            Self::Api(protocol::Error::new(ErrorCode::OperationFailed, message))
+        } else {
+            Self::Internal(message)
+        }
+    }
+
+    pub fn invalid_state(message: impl Into<Message>) -> Self {
         Self::Api(protocol::Error::invalid_state(message))
     }
 
     /// An account operation failed; the message says why, without provider details.
-    pub fn account(message: impl Into<String>) -> Self {
+    pub fn account(message: impl Into<Message>) -> Self {
         Self::Api(protocol::Error::account(message))
     }
 
@@ -35,30 +48,25 @@ impl Error {
     /// A verification is still settling; the change can follow once it ends.
     pub fn verifying(state: &AppState) -> Self {
         let message = if state.configuration_verification {
-            "A profile is being verified; try again when it finishes.".to_owned()
+            Text::ProfileVerifying
         } else {
-            format!(
-                "Protection is starting on {}; try again when it finishes.",
-                active_profile_name(state)
-            )
+            Text::ProtectionStarting {
+                profile: active_profile_name(state),
+            }
         };
         Self::Api(protocol::Error::new(ErrorCode::Busy, message))
     }
 
     /// Protection already runs; starting it again would change nothing.
     pub fn already_running(state: &AppState) -> Self {
-        Self::invalid_state(format!(
-            "Protection is running on {}; stop it or switch profiles to restart it on another.",
-            active_profile_name(state)
-        ))
+        Self::invalid_state(Text::ProtectionRunning {
+            profile: active_profile_name(state),
+        })
     }
 
     /// The app is closing and accepts no further changes.
     pub fn closing() -> Self {
-        Self::Api(protocol::Error::new(
-            ErrorCode::Busy,
-            "The app is closing; reopen it to make changes.",
-        ))
+        Self::Api(protocol::Error::new(ErrorCode::Busy, Text::AppClosing))
     }
 
     pub fn code(&self) -> ErrorCode {
@@ -69,23 +77,45 @@ impl Error {
     }
 }
 
-fn active_profile_name(state: &AppState) -> &str {
+fn active_profile_name(state: &AppState) -> String {
     state
         .profiles
         .iter()
         .find(|profile| profile.id == state.active_profile_id)
         .map_or("the active profile", |profile| profile.name.as_str())
+        .to_owned()
 }
 
 impl From<String> for Error {
     fn from(detail: String) -> Self {
-        Self::Internal(detail)
+        Self::Internal(detail.into())
     }
 }
 
 impl From<&str> for Error {
     fn from(detail: &str) -> Self {
         Self::Internal(detail.into())
+    }
+}
+
+impl From<Message> for Error {
+    fn from(detail: Message) -> Self {
+        Self::Internal(detail)
+    }
+}
+
+impl From<Text> for Error {
+    fn from(detail: Text) -> Self {
+        Self::Internal(detail.into())
+    }
+}
+
+impl From<Error> for Message {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Api(error) => error.into(),
+            Error::Internal(detail) => detail,
+        }
     }
 }
 

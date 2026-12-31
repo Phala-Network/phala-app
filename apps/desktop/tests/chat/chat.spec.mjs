@@ -5,6 +5,8 @@ import { mkdir, readFile, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { dataOf, problems } from "./leaks.ts";
+import { record } from "./sent.mjs";
 import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
@@ -1061,6 +1063,87 @@ async function paidBy(page, user, workspace) {
   await expect(page.getByRole("dialog", { name: "Paid by" })).toBeVisible();
 }
 const closeSheet = (page) => page.keyboard.press("Escape");
+
+test("neither the account key nor the recovery code ever leaves a device", async ({ page, context, browser, browserName }) => {
+  const user = newUser();
+  const devices = [await record(context)];
+  const passkeys = browserName === "chromium";
+  if (passkeys) await addPasskeyDevice(page);
+
+  // New chats, a way back by code and by passkey, a file, and a link.
+  await signIn(page, user);
+  await withCode(page).click();
+  const code = await recoveryCode(page);
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  if (passkeys) await page.getByRole("button", { name: "Add a passkey" }).click();
+  else await declinePasskey(page);
+  await expect(encrypted(page)).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Add files").click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
+  await expect(page.getByText("notes.txt")).toBeVisible();
+  await send(page, "First");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await shareChat(page);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  // A second device by the code, and a message that comes from it.
+  const other = await newDevice(browser);
+  devices.push(await record(other.context()));
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText(/You said: .*lantern. First/)).toBeVisible();
+  await send(other, "Second");
+  await expect(reply(other, "Encrypted")).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByText(/You said: Second/)).toBeVisible();
+
+  // There signed out, and a fresh start.
+  await askToSignOut(other, user);
+  await signOut(other).click();
+  await expect(other.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await signIn(other, user);
+  await other.getByRole("button", { name: "I cannot open these chats" }).click();
+  await withCode(other).click();
+  await other.getByRole("button", { name: "I have saved it" }).click();
+  await declinePasskey(other);
+  await send(other, "Afresh");
+  await expect(reply(other, "Encrypted")).toBeVisible();
+
+  // Here a new code, with a new key behind it, and signed out and in again by passkey.
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("button", { name: "Make a new code" }).click();
+  expect(await recoveryCode(page)).not.toBe(code);
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  if (passkeys) await page.getByRole("button", { name: "Add a passkey" }).click();
+  else await declinePasskey(page);
+  // The chats open anew with the new key.
+  await expect(page.getByText(/You said: Second/)).toBeVisible();
+  await send(page, "Third");
+  await expect(reply(page, "Encrypted")).toHaveCount(3);
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  if (passkeys) {
+    await signIn(page, user);
+    await page.getByRole("button", { name: "Use passkey" }).click();
+    await expect(encrypted(page)).toBeVisible();
+  }
+
+  const keys = devices.map(({ notes }) => new Set(dataOf(notes, "secret", (use) => use.startsWith("phala-chat access v1|"))));
+  // The first one on both devices, the one behind the new code, and the fresh one.
+  expect([...keys.map(({ size }) => size), keys[0].union(keys[1]).size]).toEqual([2, 2, 3]);
+  const codes = devices.flatMap(({ notes }) => dataOf(notes, "secret", (use) => use.startsWith("phala-chat recovery v1|")));
+  expect(new Set(codes).size).toBe(3);
+  const sent = (await Promise.all(devices.map((device) => device.all()))).flat();
+  for (const { notes } of devices) expect(problems(notes, sent)).toEqual([]);
+  await other.context().close();
+});
 
 /** Signs in with RedPill's plan. The app asks what RedPill's page does not. */
 async function withPlan(page, user) {

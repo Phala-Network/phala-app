@@ -9,6 +9,7 @@ use desktop_core::{
     client::{CallError, Client},
     contracts::{CliRegistration, CommandRegistration},
     protocol::{rpc, Preference},
+    text::Message,
 };
 use tokio::io::AsyncReadExt;
 static STARTUP: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
@@ -136,12 +137,13 @@ pub async fn registration(
     })
 }
 
-async fn set_automatic(client: Arc<Client>, enabled: bool) -> Result<(), String> {
+async fn set_automatic(client: Arc<Client>, enabled: bool) -> Result<(), Message> {
     run_blocking(move || {
-        client.call(rpc::SetPreference {
-            change: Preference::AutoCliRegistration(enabled),
-        })?;
-        Ok(())
+        client
+            .call(rpc::SetPreference {
+                change: Preference::AutoCliRegistration(enabled),
+            })
+            .map(drop)
     })
     .await
 }

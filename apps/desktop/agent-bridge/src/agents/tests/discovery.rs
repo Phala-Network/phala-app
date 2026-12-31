@@ -431,7 +431,7 @@ fn audit_record_attention_is_visible_while_connected() {
     let catalog = catalog();
     apply_connect(&sandbox, Agent::ClaudeCode, &catalog, &claude_options());
     let mut store = sandbox.projector.load_store().unwrap();
-    store.get_mut(Agent::ClaudeCode.id()).unwrap().attention = Some("audit attention".into());
+    store.get_mut(Agent::ClaudeCode.id()).unwrap().attention = "audit attention".into();
     sandbox.projector.save_store(&store).unwrap();
     let (statuses, _) = sandbox.projector.scan(Some(&catalog)).unwrap();
     let status = agent_status(&statuses, Agent::ClaudeCode);

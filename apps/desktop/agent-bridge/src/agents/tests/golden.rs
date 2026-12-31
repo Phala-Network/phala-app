@@ -499,10 +499,10 @@ fn status_line(status: &AgentStatus) -> String {
     .filter(|(_, set)| *set)
     .map(|(name, _)| name.to_string())
     .collect();
-    if let Some(attention) = &status.attention {
+    if let Some(attention) = &*status.attention {
         line.push(format!("attention: {attention}"));
     }
-    if let Some(error) = &status.error {
+    if let Some(error) = &*status.error {
         line.push(format!("error: {error}"));
     }
     if let Some(repair) = status.repair_action {
@@ -801,7 +801,7 @@ fn catalog_scenarios_match_their_golden_transcript() {
     g.edit_store(|store| {
         let record = store.get_mut("codex").unwrap();
         record.options = options(Some(MODEL));
-        record.attention = Some("Configuration requires explicit repair".into());
+        record.attention = "Configuration requires explicit repair".into();
     });
     g.connect(Agent::Codex, Some(&cat), None);
     g.reconcile(None);

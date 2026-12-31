@@ -74,7 +74,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
   const protectionItem = (): MenuItem => {
     const { action } = state().protection;
     return {
-      label: serviceText(action.label),
+      label: serviceText(action.label, action.labelCode),
       disabled: protectionPending() || !action.enabled,
       onSelect: () => {
         if (action.operation === "setUpProfile") show("profile-setup");
@@ -119,13 +119,13 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
     const update = restart();
     Tray.set({
       icon: trayIcon(protectedShown),
-      tooltip: `${PRODUCT} – ${serviceText(protection.title)}`,
+      tooltip: `${PRODUCT} – ${serviceText(protection.title, protection.titleCode)}`,
       // Windows opens a notification area app's window on a left click; macOS and Linux show the menu.
       ...(platform.os === "windows" ? { onClick: focus } : {}),
       menu: [
         update,
         update && { type: "separator" },
-        { label: serviceText(protection.title), disabled: true },
+        { label: serviceText(protection.title, protection.titleCode), disabled: true },
         protectionItem(),
         { type: "separator" },
         chatEntry?.(),

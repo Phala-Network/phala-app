@@ -19,6 +19,7 @@ use crate::{
     launch::{child_command, detach, sibling_executable},
     paths,
     protocol::{Error, ErrorCode},
+    text::Text,
 };
 
 static INSTALLING: Semaphore = Semaphore::const_new(1);
@@ -26,12 +27,9 @@ static INSTALLING: Semaphore = Semaphore::const_new(1);
 /// Runs the updater. An update that succeeds, or fails after stopping the
 /// backend, ends this process first, so only a failure before that is answered.
 pub async fn install() -> Result<(), CallError> {
-    let installing = INSTALLING.try_acquire().map_err(|_| {
-        CallError::Api(Error::new(
-            ErrorCode::Busy,
-            "An update is already being installed.",
-        ))
-    })?;
+    let installing = INSTALLING
+        .try_acquire()
+        .map_err(|_| CallError::Api(Error::new(ErrorCode::Busy, Text::UpdateBusy)))?;
     ensure_installable(&super::check_installation().await?)?;
     // The updater outlives a page that closes, and so does its claim.
     let updater = tokio::spawn(async move {
@@ -43,7 +41,7 @@ pub async fn install() -> Result<(), CallError> {
         result
     });
     let error = match updater.await {
-        Ok(Ok(())) => return Err("No newer version was installed. Check for updates again.".into()),
+        Ok(Ok(())) => return Err(Text::UpdateNotInstalled.into()),
         Ok(Err(error)) => error,
         Err(_) => "The updater stopped unexpectedly.".into(),
     };

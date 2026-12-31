@@ -1,6 +1,11 @@
 // Generated from the Rust contracts by `npm run generate:contracts`. Do not edit.
 
 /**
+ * A code and its values as the API carries them. The code is not an enum:
+ * a newer service may send one this build does not have.
+ */
+export type TextCode = { code: string, values?: { [key in string]: string }, };
+/**
  * `AppState` as the management API answers and publishes it: the state and
  * the [`Protection`] it presents. Every state-returning command answers one
  * and every state event carries one, each built from its state with `From`,
@@ -30,19 +35,11 @@ appOutdated?: boolean, wakeMonitorAvailable?: boolean, status: VerificationStatu
  * True while Settings is verifying a candidate configuration without
  * opening the forwarding session or turning protection on.
  */
-configurationVerification: boolean,
-/**
- * What the gateway is doing while `verifying`.
- */
-progress?: string, remoteUrl?: string,
+configurationVerification: boolean, remoteUrl?: string,
 /**
  * The stable local endpoint agents use; present only while it is bound.
  */
-proxyUrl?: string,
-/**
- * Why the local endpoint could not be bound; blocks starting and connecting.
- */
-endpointError?: string, identity?: ServiceIdentity, checks: Array<VerificationCheck>, activity: Array<RequestActivity>,
+proxyUrl?: string, identity?: ServiceIdentity, checks: Array<VerificationCheck>, activity: Array<RequestActivity>,
 /**
  * Stable id and complete persisted totals for the current protection run.
  */
@@ -65,7 +62,7 @@ sessionActive: boolean, sessionUsage: UsageSummary,
  * Changes only when persisted usage changes; renderer queries can depend
  * on this instead of the bounded activity preview.
  */
-usageRevision: number, error?: string,
+usageRevision: number,
 /**
  * The configuration the next start (window or tray toggle) will use.
  */
@@ -79,18 +76,18 @@ catalog?: CatalogSummary, webUi: WebUiStatus, configFiles: ConfigFiles,
 /**
  * Changes whenever the agents the backend reports change.
  */
-agentsRevision: number, };
+agentsRevision: number, progress?: string, progressCode?: TextCode, endpointError?: string, endpointErrorCode?: TextCode, error?: string, errorCode?: TextCode, };
 /**
  * The verifier's state. `Verifying` lasts until the service identity and
  * the catalog are both in.
  */
 export type VerificationStatus = "stopped" | "verifying" | "verified" | "error";
-export type Protection = { phase: ProtectionPhase, title: string, tone: Tone, action: ProtectionAction, };
+export type Protection = { phase: ProtectionPhase, title: string, titleCode?: TextCode, tone: Tone, action: ProtectionAction, };
 /**
  * What protection is doing, as the user sees it.
  */
 export type ProtectionPhase = "starting" | "reconnecting" | "appUpdated" | "localApiUnavailable" | "verifyingConfiguration" | "verifying" | "verificationFailed" | "interrupted" | "profileRequired" | "notProtected" | "configurationVerified" | "apiKeyRequired" | "protected";
-export type ProtectionAction = { operation: ProtectionOperation, label: string, enabled: boolean, };
+export type ProtectionAction = { operation: ProtectionOperation, label: string, labelCode?: TextCode, enabled: boolean, };
 /**
  * What the protection switch and the tray's protection item do.
  */
@@ -226,7 +223,7 @@ export type WebUiStatus = { enabled: boolean, listenAddress: string, allowNetwor
 /**
  * Present only while the listener is bound.
  */
-url?: string, error?: string, };
+url?: string, error?: string, errorCode?: TextCode, };
 /**
  * The settings files the backend reads. Never carries their contents.
  */
@@ -328,11 +325,7 @@ recorded: boolean,
  * The proxy would authorize this agent's token right now: recorded,
  * enabled, config readable and its routing/authentication still managed.
  */
-authorized: boolean,
-/**
- * Something the user must act on (removed model, incomplete disconnect).
- */
-attention?: string, error?: string, repairAction?: AgentRepairAction, };
+authorized: boolean, repairAction?: AgentRepairAction, attention?: string, attentionCode?: TextCode, error?: string, errorCode?: TextCode, };
 export type AgentRepairAction = "reconnect" | "disconnect";
 export type AgentPreview = { agent: AgentStatus, connect: boolean, changes: Array<ConfigChange>, note: string,
 /**
@@ -536,9 +529,173 @@ export const AGENTS: ReadonlyArray<{ id: string, name: string, website: string }
 export const API_KEY_PAGES: Partial<Record<ServiceProvider, string>> = {"phala":"https://cloud.phala.com/dashboard","redpill":"https://www.redpill.ai/dashboard"};
 export const SERVICE_PROVIDERS: Readonly<Record<ServiceProvider, ServiceProviderInfo>> = {"phala":{"id":"phala","label":"Phala","presetUrl":"https://rapid.inference.phala.com","keyLabel":"Phala API key","accountLogin":true,"workspaces":false},"redpill":{"id":"redpill","label":"RedPill","presetUrl":"https://rapid.api.redpill.ai","keyLabel":"RedPill API key","accountLogin":true,"workspaces":true},"custom":{"id":"custom","label":"Custom","presetUrl":null,"keyLabel":"API key","accountLogin":false,"workspaces":false}};
 export const DEFAULT_SERVICE_PROVIDER: ServiceProvider = "redpill";
+/** The texts with a code, in English (`core/src/text.rs`). */
+export const SERVICE_TEXTS = {
+  "starting": "Starting…",
+  "reconnecting": "Reconnecting…",
+  "restartRequired": "Restart required",
+  "serviceStoppedTitle": "Background service stopped",
+  "localApiUnavailable": "Local API unavailable",
+  "verifyingConfiguration": "Verifying configuration…",
+  "verifying": "Verifying…",
+  "verificationFailed": "Verification failed",
+  "protectionInterrupted": "Protection interrupted",
+  "notProtected": "Not protected",
+  "configurationVerified": "Configuration verified",
+  "apiKeyNeeded": "API key needed",
+  "protected": "Protected",
+  "cancelReconnection": "Cancel Reconnection",
+  "cancelVerification": "Cancel Verification",
+  "stopProtection": "Stop Protection",
+  "startProtection": "Start Protection",
+  "addProfile": "Add Profile…",
+  "editProfile": "Edit Profile…",
+  "startingVerifier": "Starting the verifier",
+  "readingModels": "Reading the verified model list",
+  "serviceStopped": "The background service stopped.",
+  "serviceUnavailable": "The background service is unavailable.",
+  "serviceNotRunning": "Background service is not running. Run phala-ai service start.",
+  "serviceAccessDenied": "Management endpoint access denied. Use the same OS user as the background service.",
+  "serviceTimedOut": "Management request timed out; its outcome may be unknown. Check state before retrying.",
+  "serviceIncompatible": "Incompatible or invalid management protocol. Update the client and background service together.",
+  "serviceOtherBuild": "A background service of another Phala version is running. Run phala-ai service start to replace it.",
+  "serviceOtherInstallation": "The running background service belongs to another installation. Update it through its owning package manager.",
+  "serviceStarting": "Background service startup or an update is already in progress.",
+  "otherInstance": "Another copy of Phala is running and manages these settings. Make the change there, or close it and try again.",
+  "appUpdated": "Phala was updated. Restart it to use the new version.",
+  "appClosing": "The app is closing; reopen it to make changes.",
+  "operationFailed": "The operation could not complete. Check the protection status and supplied configuration before retrying.",
+  "busy": "Another operation is in progress. Retry after it completes.",
+  "exportBusy": "Another export is in progress.",
+  "sessionInterrupted": "The previous protection session was interrupted. Protection will resume after verification.",
+  "networkUnavailable": "Network unavailable. Connect to a network; protection will resume automatically after verification.",
+  "networkUnwatched": "Network changes could not be monitored. Reconnect protection manually after changing networks.",
+  "hostUnreachable": "Cannot reach %{host}. Check the endpoint URL and your network connection.",
+  "hostRefused": "%{host} refused the connection. Check the endpoint URL and port.",
+  "hostTimedOut": "%{host} did not respond in time. Check the endpoint URL and your network connection.",
+  "hostInsecure": "A secure connection to %{host} could not be established. Check the endpoint URL.",
+  "hostNotAci": "%{host} is not a Confidential AI service: it has no attestation report. Check the endpoint URL.",
+  "hostUnavailable": "%{host} is unavailable right now (HTTP %{status}). Try again later.",
+  "hostStatus": "%{host} answered HTTP %{status} instead of an attestation report. Check the endpoint URL.",
+  "hostResponseTooLarge": "%{host} sent an attestation or session document that is too large to verify safely.",
+  "profileVerifying": "A profile is being verified; try again when it finishes.",
+  "protectionStarting": "Protection is starting on %{profile}; try again when it finishes.",
+  "protectionRunning": "Protection is running on %{profile}; stop it or switch profiles to restart it on another.",
+  "protectionNeeded": "Start protection and wait for verification first",
+  "profileToVerify": "Select or verify the Confidential AI profile before starting",
+  "profileToCreate": "Create a Confidential AI profile before starting",
+  "profileWithoutCredential": "Add a credential to the active Confidential AI profile",
+  "profileSwitchWithoutCredential": "This profile has no credential. Add one before switching to it while protection is on.",
+  "profileDeletedWhileProtected": "Stop protection before deleting a profile",
+  "credentialDeletedWhileProtected": "Stop protection before deleting a profile credential",
+  "apiKeyMissing": "Enter an API key",
+  "apiKeyMalformed": "The API key must be a single token without spaces",
+  "profileApiKeyMissing": "Enter an API key for this profile",
+  "profileNameInvalid": "This profile name cannot be used. Enter a short name on one line.",
+  "profileSignedOut": "This profile is signed out. Sign in again.",
+  "profileGone": "This profile no longer exists. Choose another one.",
+  "profileLimit": "You can keep at most %{max} profiles. Delete one that you no longer use, then try again.",
+  "endpointNotHttps": "Enter an endpoint URL that starts with https://.",
+  "endpointWithCredentials": "Remove the user name and password from the endpoint URL.",
+  "endpointWithQuery": "Remove the “?” or “#” and everything after it from the endpoint URL.",
+  "importFileInvalid": "This file cannot be imported. Choose a profile file that was exported from Phala.",
+  "importFileUnreadable": "The file could not be opened. Check that you may read it, then try again.",
+  "addressInUse": "Cannot listen on %{address}: %{reason}",
+  "localApiBlocked": "The Local API is unavailable: %{reason}. Free the port or choose another with `phala-ai settings set local-api.port <port>`.",
+  "portInUse": "Port %{port} is already in use on %{address}",
+  "portPrivileged": "Port %{port} requires elevated privileges; choose another port",
+  "addressNotAssigned": "Address %{address} is not assigned to this device",
+  "webUiPortTaken": "Web UI port %{port} is used by the Local API; choose another port",
+  "clientHostInvalid": "Enter only a host name or an IP address as the client host, without “http://” or a path.",
+  "webUiPasswordMissing": "No web UI password is saved. Run `phala-ai web-ui password rotate` to create one.",
+  "webUiPasswordTooLong": "This password is too long. Use at most %{max} characters.",
+  "webUiSessionEnded": "This web UI session has ended. Sign in again.",
+  "webUiSignInFailed": "Sign-in failed. Check the password and try again.",
+  "webUiSignInThrottled": "Too many sign-in attempts. Wait a few seconds and try again.",
+  "accountOrganizationRequired": "Account: Select an organization on the sign-in page and try again.",
+  "accountKeysPermissionRequired": "Account: Your organization must grant key-management permission before you can sign in.",
+  "accountBalanceLimited": "Account: Balance refresh is temporarily limited. Try again in a minute.",
+  "accountBalanceUnavailable": "Account: Balance is temporarily unavailable. Try refreshing later.",
+  "accountBalanceForbidden": "Account: Your account does not have permission to view this balance.",
+  "accountConflict": "Account: Account setup conflicts with an existing account. Contact RedPill support.",
+  "accountSetupUnavailable": "Account: Account setup is temporarily unavailable. Try signing in again.",
+  "accountDeviceDisabled": "Account: This device key was disabled. Manage it in RedPill Keys before signing in again.",
+  "accountSubscriptionKeysUnavailable": "Account: Subscription keys are currently unavailable. Choose Balance to continue.",
+  "accountSubscriptionPersonalOnly": "Account: Subscriptions work only in your personal organization. Choose Balance or switch to your personal organization.",
+  "accountNoSubscription": "Account: This account has no active API subscription. Choose Balance or renew your subscription.",
+  "accountSubscriptionKeyLimit": "Account: This subscription has reached its key limit. Free a key slot in RedPill Keys or choose Balance.",
+  "accountDeviceCredentialBroken": "Account: This device credential needs repair in RedPill Keys.",
+  "accountAuthorizationInvalid": "Account: Your authorization is no longer valid. Sign in again.",
+  "accountCredentialServiceUnavailable": "Account: The credential service is unavailable. Retry saving; your previous credential is unchanged.",
+  "accountUnavailable": "Account: This account is unavailable. Contact your organization administrator.",
+  "accountSignInUnavailable": "Account: Account sign-in is not enabled for this provider.",
+  "accountDeclined": "Account: Authorization was declined.",
+  "accountExpired": "Account: Authorization expired; sign in again.",
+  "accountAnswerLost": "Account: Sign-in was approved, but the answer was lost. Sign in again, and delete the newest unused key \"private-ai-proxy\" in the Phala console.",
+  "accountUnread": "Account: Sign-in was approved, but your account could not be read. Sign in again.",
+  "accountRejected": "Account: Service rejected the request (HTTP %{status}). Retry or contact support.",
+  "accountBusy": "Account: An account operation is in progress. Finish it before signing in again.",
+  "accountSignInOpen": "Account: Another sign-in is open. Finish or cancel it in the other window.",
+  "accountSignInEnded": "This sign-in has ended. Sign in again.",
+  "accountSignInUnfinished": "Finish signing in on the page that opened, then try again.",
+  "accountServiceChanged": "The provider was changed after you signed in. Sign in again.",
+  "accountWorkspaceChanged": "To change the workspace, sign in to RedPill again.",
+  "accountBillingChanged": "To change the billing method, sign in to RedPill again.",
+  "accountBalanceUseChanged": "To change the use of your balance, sign in to RedPill again.",
+  "accountBillingMismatch": "RedPill did not use the billing method that you chose. Sign in again.",
+  "accountWorkspaceMissing": "Choose a workspace, then save again.",
+  "accountWithoutWorkspace": "This account has no workspace that you can use. Ask your organization’s administrator for access, then sign in again.",
+  "accountTimedOut": "The provider did not answer in time. Try again.",
+  "accountBillingUnknown": "Billing cannot be opened for this account yet. Refresh the account, or sign in again.",
+  "accountSaveBusy": "Account: Another save is in progress. Wait for it to finish.",
+  "accountSaveInterrupted": "Account: Save was interrupted. Check the saved profile before retrying.",
+  "accountSaveUnknown": "Account: Save outcome is unavailable. Check the saved profile before retrying.",
+  "accountDetailsUnavailable": "Account: Could not refresh account details. Try again, or sign in again.",
+  "accountDeviceEnded": "Account: This device authorization is no longer active. Sign in again.",
+  "accountKeyUpdateFailed": "Account: Credential update failed; retry the operation.",
+  "accountKeyUpdateRefused": "Account: Credential update failed; retry or manage the key in your provider console.",
+  "agentConfigUnreadable": "The agent configuration could not be read. Check its file permissions and config location, then retry.",
+  "agentConfigNotSaved": "The agent settings could not be saved. Check file permissions and available disk space, then retry.",
+  "agentConfigLocked": "The agent configuration transaction could not start. Check write permissions on the app data directory and retry.",
+  "agentRecordUnavailable": "The agent connection record could not be read or secured. Check the app data directory permissions; do not delete the record because it contains recovery information.",
+  "agentCredentialNotStored": "The agent credential could not be backed up or restored. Check that local-state.json in the app data directory is valid and writable, then retry.",
+  "agentNotRestored": "Agent configuration restoration is incomplete. Stop protection, check file permissions and local-state.json in the app data directory, then retry disconnecting.",
+  "agentHelperMissing": "The credential helper is missing or invalid in this installation, so agents cannot be connected",
+  "agentNoModels": "This profile has no models confirmed available on the agent's API. Choose another profile and retry.",
+  "agentModelIncompatible": "The selected model is unavailable on this agent's API for the current profile. Choose a supported model in the agent and retry.",
+  "agentSettingsChanged": "The agent settings changed while applying this connection. Try again.",
+  "agentNotReady": "The agent connection is not ready. Check protection and the selected profile, then retry.",
+  "agentFailed": "The agent operation could not complete. Check the protection status and agent configuration, then retry.",
+  "agentFolderMissing": "The agent's configuration folder was not found; its configuration stays restored until the agent is set up again",
+  "agentRestoreIncomplete": "Configuration restoration is incomplete; retry stopping protection",
+  "agentDisconnectIncomplete": "Disconnect did not complete; this agent's access is disabled until Disconnect is retried",
+  "agentConnectionDisabled": "This connection is disabled; Disconnect to restore your config",
+  "agentProviderSwitched": "Claude Code's provider switch changed outside the app. Access is paused. Reconnect to restore Phala routing.",
+  "agentConnectionOutdated": "The configuration settings changed or this connection uses an outdated credential helper path or command. Disconnect, then Connect again to update it.",
+  "agentMigrationNeeded": "Legacy Claude Code provider-switch settings require migration; reconnecting will remove them and preserve their originals.",
+  "agentRoutingChanged": "The gateway endpoint or authentication settings changed outside the app. Access is paused. Reconnect this agent in the app, then restart its CLI to reload the configuration.",
+  "agentAccessRevoked": "This agent's access is revoked; retry Disconnect to restore its config",
+  "agentEntryUnprotected": "An OpenClaw agent entry selects another provider, so that agent is not routed through Phala. Choose a private-ai-proxy model for the entry.",
+  "agentModelUnprotected": "OpenCode's selected model uses another provider, so this agent is not routed through Phala. Choose a private-ai-proxy model to use the connection.",
+  "agentModelUnavailable": "`%{model}` is not available from the current profile. Choose an available model in the agent; the connection does not need to be recreated.",
+  "agentConfigChanged": "Configuration changed outside the app; reconnect to apply it again",
+  "agentsNotUpdated": "Agent reconciliation could not complete; stop protection and retry",
+  "agentHomeNeeded": "Phala cannot use your Home folder. Allow access to it on the Agents page, then try again.",
+  "updateBusy": "An update is already being installed.",
+  "updateNotInstalled": "No newer version was installed. Check for updates again.",
+  "updateCheckFailed": "Could not check for updates. Try again later.",
+  "updateInstallationChanged": "The installation changed. Check for updates again.",
+  "updateNotDownloaded": "Cannot download the update. Check your connection and retry.",
+  "updateNotVerified": "The update could not be verified.",
+  "updateInstallFailed": "Cannot install the verified update.",
+  "fileNotSaved": "Could not save the file. Check that the folder is writable.",
+  "pageNotOpened": "Cannot open the page in your browser",
+  "notificationSettingsManual": "Open Notifications in your desktop environment's settings.",
+  "runsInBackground": "Phala now runs in the background so protection survives restarts; turn off in Settings."
+};
 export const TAGLINE: string = "Private AI";
-export const LOADING_STATE: AppState = {"sequence":0,"clientKeyRevision":0,"backendConnected":false,"status":"stopped","configurationVerification":false,"checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"","credentialsPath":"","warnings":[],"revision":0},"agentsRevision":0,"protection":{"phase":"starting","title":"Starting…","tone":"neutral","action":{"operation":"setUpProfile","label":"Add Profile…","enabled":false}}};
-export const UNAVAILABLE_STATE: AppState = {"sequence":0,"clientKeyRevision":0,"backendConnected":false,"status":"error","configurationVerification":false,"endpointError":"The background service stopped.","checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"error":"The background service is unavailable.","config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"","credentialsPath":"","warnings":[],"revision":0},"agentsRevision":0,"protection":{"phase":"localApiUnavailable","title":"Background service stopped","tone":"danger","action":{"operation":"setUpProfile","label":"Add Profile…","enabled":false}}};
+export const LOADING_STATE: AppState = {"sequence":0,"clientKeyRevision":0,"backendConnected":false,"status":"stopped","configurationVerification":false,"checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"","credentialsPath":"","warnings":[],"revision":0},"agentsRevision":0,"protection":{"phase":"starting","title":"Starting…","titleCode":{"code":"starting"},"tone":"neutral","action":{"operation":"setUpProfile","label":"Add Profile…","labelCode":{"code":"addProfile"},"enabled":false}}};
+export const UNAVAILABLE_STATE: AppState = {"sequence":0,"clientKeyRevision":0,"backendConnected":false,"status":"error","configurationVerification":false,"endpointError":"The background service stopped.","endpointErrorCode":{"code":"serviceStopped"},"checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"error":"The background service is unavailable.","errorCode":{"code":"serviceUnavailable"},"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"","credentialsPath":"","warnings":[],"revision":0},"agentsRevision":0,"protection":{"phase":"localApiUnavailable","title":"Background service stopped","titleCode":{"code":"serviceStoppedTitle"},"tone":"danger","action":{"operation":"setUpProfile","label":"Add Profile…","labelCode":{"code":"addProfile"},"enabled":false}}};
 export const WEB_UI_PASSWORD_MIN_LENGTH: number = 12;
 export const WEB_DISTRIBUTION: DistributionCapabilities = {"channel":"web","nativeUpdates":false,"cliRegistration":false,"accountPortalLinks":true,"sandboxHomeAccess":false,"launchAtLogin":false,"backgroundAtLogin":false,"notifications":false,"webUi":true};
 export const DEFAULT_LOCAL_API_CONFIG: ListenConfig = {"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180};

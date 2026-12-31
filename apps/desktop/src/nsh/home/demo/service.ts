@@ -2,10 +2,11 @@
 import { Clipboard } from "nsh";
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../../../shared/backends/create-api";
 import {
-  AGENTS, LOADING_STATE, SETTINGS_RESET_EVENT, STATE_EVENT, UNAVAILABLE_STATE,
+  AGENTS, LOADING_STATE, SERVICE_TEXTS, SETTINGS_RESET_EVENT, STATE_EVENT, UNAVAILABLE_STATE,
   type AccountBalance, type AgentStatus, type AppState, type ConfidentialProfile, type ModelSummary, type Protection, type RequestActivity, type UiMethod, type UiRequests, type UiResponses,
 } from "../../../shared/contracts";
 import { AuthoredError } from "../../../shared/lib/error-message";
+import { t } from "../../i18n";
 import { dayKey } from "../../pages/usage-data";
 
 export const SCENES = ["home", "off", "fault", "tool", "stopped", "idle", "chat", "first", "old"] as const;
@@ -36,24 +37,27 @@ const pick = <T>(list: readonly T[], index: number): T => {
   return found;
 };
 
-const phase = (name: Protection["phase"], title: string, tone: Protection["tone"], operation: Protection["action"]["operation"], label: string): Protection =>
-  ({ phase: name, title, tone, action: { operation, label, enabled: true } });
-const PROTECTED = phase("protected", "Protected", "success", "stop", "Stop Protection");
-const STOPPED = phase("notProtected", "Not protected", "neutral", "start", "Start Protection");
-const VERIFYING = phase("verifying", "Verifying…", "neutral", "stop", "Cancel Verification");
-const FAILED = phase("verificationFailed", "Verification failed", "danger", "stop", "Stop Protection");
+type Text = keyof typeof SERVICE_TEXTS;
+const phase = (name: Protection["phase"], title: Text, tone: Protection["tone"], operation: Protection["action"]["operation"], label: Text): Protection => ({
+  phase: name, title: SERVICE_TEXTS[title], titleCode: { code: title }, tone,
+  action: { operation, label: SERVICE_TEXTS[label], labelCode: { code: label }, enabled: true },
+});
+const PROTECTED = phase("protected", "protected", "success", "stop", "stopProtection");
+const STOPPED = phase("notProtected", "notProtected", "neutral", "start", "startProtection");
+const VERIFYING = phase("verifying", "verifying", "neutral", "stop", "cancelVerification");
+const FAILED = phase("verificationFailed", "verificationFailed", "danger", "stop", "stopProtection");
 /** The others, with the words of `Protection::of` in core/src/protection.rs. */
 const OTHERS: Partial<Record<string, Protection>> = Object.fromEntries([
-  phase("reconnecting", "Reconnecting…", "neutral", "stop", "Cancel Reconnection"),
-  phase("verifyingConfiguration", "Verifying configuration…", "neutral", "start", "Start Protection"),
-  phase("configurationVerified", "Configuration verified", "neutral", "start", "Start Protection"),
-  phase("apiKeyRequired", "API key needed", "warning", "stop", "Stop Protection"),
-  phase("interrupted", "Protection interrupted", "danger", "stop", "Stop Protection"),
-  phase("appUpdated", "Restart required", "warning", "stop", "Stop Protection"),
-  phase("localApiUnavailable", "Local API unavailable", "danger", "stop", "Stop Protection"),
+  phase("reconnecting", "reconnecting", "neutral", "stop", "cancelReconnection"),
+  phase("verifyingConfiguration", "verifyingConfiguration", "neutral", "start", "startProtection"),
+  phase("configurationVerified", "configurationVerified", "neutral", "start", "startProtection"),
+  phase("apiKeyRequired", "apiKeyNeeded", "warning", "stop", "stopProtection"),
+  phase("interrupted", "protectionInterrupted", "danger", "stop", "stopProtection"),
+  phase("appUpdated", "restartRequired", "warning", "stop", "stopProtection"),
+  phase("localApiUnavailable", "localApiUnavailable", "danger", "stop", "stopProtection"),
   { ...LOADING_STATE.protection },
 ].map((protection) => [protection.phase, protection]));
-const NEW = phase("profileRequired", "Not protected", "neutral", "setUpProfile", "Add Profile…");
+const NEW = phase("profileRequired", "notProtected", "neutral", "setUpProfile", "addProfile");
 
 const CHECKS = ["Hardware attestation is genuine", "Attestation is bound to this session", "Service keys are current", "Published service configuration matches the attestation", "Private key stays inside the enclave", "Connection uses the attested key"]
   .map((title, index) => ({ id: `id-${index + 1}`, section: "identity", title, status: "pass" as const, detail: "" }));
@@ -75,7 +79,7 @@ const toolsOf = (chosen: Scene): AgentStatus[] => AGENTS.map(({ id, name }) => {
   const attention = chosen === "tool" && id === "codex";
   return {
     id, name, configPath: FOLDERS[id] ?? `~/.${id}`, installed: id in FOLDERS, recorded, connected: recorded && !attention, authorized: recorded && !attention,
-    ...(attention && { attention: "Configuration changed outside the app; reconnect to apply it again", repairAction: "reconnect" as const }),
+    ...(attention && { attention: SERVICE_TEXTS.agentRoutingChanged, attentionCode: { code: "agentRoutingChanged" }, repairAction: "reconnect" as const }),
   };
 });
 
@@ -127,7 +131,7 @@ function withProtection(state: AppState, protection: Protection): AppState {
 }
 
 const BALANCE: AccountBalance = { balanceUsd: "12.40", canTopUp: true, organizationId: "sample", grantedUsd: null, scope, usedPercent: 38, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), planName: "Pro", subscriptionInactive: false, funding: null, overflowToCredits: null };
-const elsewhere = async (): Promise<never> => { throw new AuthoredError("This is a preview with sample data. It changes nothing here."); };
+const elsewhere = async (): Promise<never> => { throw new AuthoredError(t("home.sampleOnly")); };
 
 let scene: Scene = "home";
 let state = stateOf(scene);
@@ -234,7 +238,7 @@ export function setScene(chosen: Scene, theme: typeof appearance, named?: string
   state = scene === "stopped" ? { ...UNAVAILABLE_STATE, profiles: [ACCOUNT], activeProfileId: ACCOUNT.id } : stateOf(scene);
   if (named) {
     const known = [PROTECTED, STOPPED, VERIFYING, FAILED, NEW].find((protection) => protection.phase === named) ?? OTHERS[named];
-    state = withProtection(state, known ?? phase(named as Protection["phase"], "Something new", "neutral", "stop", "Stop Protection"));
+    state = withProtection(state, known ?? { ...PROTECTED, phase: named as Protection["phase"], title: "Something new", titleCode: undefined, tone: "neutral" });
   }
 }
 

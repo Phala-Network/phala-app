@@ -24,6 +24,7 @@ use crate::{
     api::{self, Api, Caller, ServiceBackend, ServiceHost},
     controller::DesktopRuntime,
 };
+use desktop_core::text::{Message, Text};
 use desktop_core::{
     contracts::WebBootstrap,
     listen::{url_host, ResolvedListen},
@@ -41,10 +42,10 @@ struct WebAssets;
 /// allow: they cap `Max-Age` at 400 days (RFC 6265bis section 5.6.2).
 const COOKIE_MAX_AGE: time::Duration = time::Duration::days(400);
 
-const SESSION_ENDED: &str = "This web UI session has ended. Sign in again.";
+const SESSION_ENDED: Text = Text::WebUiSessionEnded;
 /// The same answer whether the password is wrong or none is set.
-const SIGN_IN_FAILED: &str = "Sign-in failed. Check the password and try again.";
-const THROTTLED: &str = "Too many sign-in attempts. Wait a few seconds and try again.";
+const SIGN_IN_FAILED: Text = Text::WebUiSignInFailed;
+const THROTTLED: Text = Text::WebUiSignInThrottled;
 /// At most this many password checks run at once, across all clients. Each
 /// Argon2 verification of a hash from an earlier version holds 19 MiB, and the
 /// per-client throttle alone admits a burst from every address.
@@ -73,7 +74,7 @@ pub(super) fn start(
     throttle: Arc<Throttle>,
     shutdown: CancellationToken,
     handle: &Handle,
-) -> Result<JoinHandle<()>, String> {
+) -> Result<JoinHandle<()>, Message> {
     if WebAssets::get("index.html").is_none() {
         return Err("Web UI assets are not built. Run `npm run build:web` in apps/desktop and rebuild the service.".into());
     }
@@ -145,17 +146,23 @@ fn cookie_name(port: u16) -> String {
     format!("pap_session_{port}")
 }
 
-fn bind(address: SocketAddr) -> Result<std::net::TcpListener, String> {
+fn bind(address: SocketAddr) -> Result<std::net::TcpListener, Message> {
     let (ip, port) = (address.ip(), address.port());
     let listener = std::net::TcpListener::bind(address).map_err(|error| match error.kind() {
-        std::io::ErrorKind::AddrInUse => format!("Port {port} is already in use on {ip}"),
-        std::io::ErrorKind::PermissionDenied => {
-            format!("Port {port} requires elevated privileges; choose another port")
+        std::io::ErrorKind::AddrInUse => Text::PortInUse {
+            port: port.to_string(),
+            address: ip.to_string(),
         }
-        std::io::ErrorKind::AddrNotAvailable => {
-            format!("Address {ip} is not assigned to this device")
+        .into(),
+        std::io::ErrorKind::PermissionDenied => Text::PortPrivileged {
+            port: port.to_string(),
         }
-        _ => format!("Cannot listen on {address}"),
+        .into(),
+        std::io::ErrorKind::AddrNotAvailable => Text::AddressNotAssigned {
+            address: ip.to_string(),
+        }
+        .into(),
+        _ => Message::from(format!("Cannot listen on {address}")),
     })?;
     listener
         .set_nonblocking(true)
@@ -471,7 +478,7 @@ fn throttled() -> Response {
     response
 }
 
-fn status(code: ErrorCode, message: &'static str) -> Response {
+fn status(code: ErrorCode, message: impl Into<Message>) -> Response {
     api::error(protocol::Error::new(code, message))
 }
 
@@ -670,7 +677,10 @@ mod tests {
         assert_eq!(expired.value(), "");
         assert_eq!(expired.max_age(), Some(time::Duration::ZERO));
         assert_eq!(expired.path(), Some("/"));
-        assert_eq!(json_body(ended).await["error"]["message"], SESSION_ENDED);
+        assert_eq!(
+            json_body(ended).await["error"]["message"],
+            *Message::from(SESSION_ENDED)
+        );
     }
 
     #[tokio::test]
@@ -753,7 +763,10 @@ mod tests {
         fixture.auth.set_password(None);
         let unset = sign_in(&fixture.router, json!({ "password": PASSWORD })).await;
         assert_eq!(unset.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(json_body(unset).await["error"]["message"], SIGN_IN_FAILED);
+        assert_eq!(
+            json_body(unset).await["error"]["message"],
+            *Message::from(SIGN_IN_FAILED)
+        );
         fixture
             .auth
             .set_password(Some(Secret::Password(PASSWORD.into())));
@@ -763,7 +776,10 @@ mod tests {
         )
         .await;
         assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(json_body(wrong).await["error"]["message"], SIGN_IN_FAILED);
+        assert_eq!(
+            json_body(wrong).await["error"]["message"],
+            *Message::from(SIGN_IN_FAILED)
+        );
         let response = sign_in(&fixture.router, json!({ "password": PASSWORD })).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         let set = session_set_cookie(&response).unwrap();
@@ -1239,7 +1255,10 @@ mod tests {
         assert_eq!(set_cookie(&signed_out).as_deref(), Some(""));
         let ended = stop(&fixture.router, &token).await;
         assert_eq!(ended.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(json_body(ended).await["error"]["message"], SESSION_ENDED);
+        assert_eq!(
+            json_body(ended).await["error"]["message"],
+            *Message::from(SESSION_ENDED)
+        );
         assert_eq!(stop(&fixture.router, &other).await.status(), StatusCode::OK);
         // Signing out needs the session it ends.
         assert_eq!(sign_out(&token).await.status(), StatusCode::UNAUTHORIZED);

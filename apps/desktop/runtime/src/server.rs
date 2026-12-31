@@ -25,6 +25,7 @@ use crate::{
     controller::DesktopRuntime,
 };
 
+use desktop_core::text::Text;
 use desktop_core::{
     launch::BACKEND_SHUTDOWN_TIMEOUT,
     lock::BackendLifecycle,
@@ -297,14 +298,16 @@ pub(crate) fn execute(
             "The background service is shutting down.",
         ));
     }
-    let _export =
-        if matches!(command, Command::ExportUsage { .. }) {
-            Some(admission.exports.try_acquire().map_err(|_| {
-                protocol::Error::new(ErrorCode::Busy, "Another export is in progress.")
-            })?)
-        } else {
-            None
-        };
+    let _export = if matches!(command, Command::ExportUsage { .. }) {
+        Some(
+            admission
+                .exports
+                .try_acquire()
+                .map_err(|_| protocol::Error::new(ErrorCode::Busy, Text::ExportBusy))?,
+        )
+    } else {
+        None
+    };
     handle.block_on(crate::dispatch::dispatch(runtime, command))
 }
 

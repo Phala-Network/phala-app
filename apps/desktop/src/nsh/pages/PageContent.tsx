@@ -1,7 +1,7 @@
 import { Scroll, View, windowSize, type JSX } from "nsh";
 import { backendUnavailable, startBackend, startingBackend, state } from "../session";
 import { Button, Card, Muted } from "../ui";
-import { serviceText, t } from "../i18n";
+import { serviceReason, t } from "../i18n";
 
 /** Keeps a page and its heading on the same 960-point column beside a sidebar this wide. */
 export function pageInset(sidebar: number) {
@@ -16,7 +16,7 @@ export function PageContent(props: { inset: number; status?: boolean; children: 
       <View class="gap-4 py-4" style={{ paddingLeft: props.inset, paddingRight: props.inset }}>
         <If when={!props.status && backendUnavailable()}>
           <Card title={t("shell.serviceDown")}>
-            <Muted text={serviceText(state().error ?? "") || t("shell.serviceDownText")} />
+            <Muted text={state().error ? serviceReason(state().error ?? "", state().errorCode) : t("shell.serviceDownText")} />
             <Button label={t("shell.reconnect")} loading={startingBackend()} onPress={() => void startBackend()} />
           </Card>
         </If>

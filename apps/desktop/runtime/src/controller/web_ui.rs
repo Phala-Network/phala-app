@@ -2,9 +2,6 @@ use super::*;
 use crate::web_ui::password::{self, Secret};
 use desktop_core::{config::WebUiConfig, contracts::WebUiStatus};
 
-const PRIMARY_ONLY: &str =
-    "Web UI settings can change only in the primary background service instance";
-
 impl DesktopRuntime {
     pub(crate) fn admission(&self) -> Arc<crate::server::Admission> {
         self.admission.clone()
@@ -13,7 +10,7 @@ impl DesktopRuntime {
     pub async fn save_web_ui(self: &Arc<Self>, config: WebUiConfig) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err(Error::invalid_state(PRIMARY_ONLY));
+            return Err(Error::invalid_state(Text::OtherInstance));
         }
         let listen = settings_config::validate_web_ui(&config, self.state().local_api.port)
             .map_err(Error::invalid_state)?;
@@ -45,7 +42,7 @@ impl DesktopRuntime {
         let mut status = WebUiStatus::from(config);
         if config.enabled {
             let started = generated
-                .map_err(|error| error.to_string())
+                .map_err(Message::from)
                 .and_then(|()| {
                     settings_config::validate_web_ui(config, self.state().local_api.port)
                 })
@@ -55,7 +52,7 @@ impl DesktopRuntime {
                     status.port = bound.bind.port();
                     status.url = Some(bound.endpoint);
                 }
-                Err(error) => status.error = Some(error),
+                Err(error) => status.error = error.into(),
             }
         }
         self.manager.set_web_ui(status);
@@ -69,11 +66,8 @@ impl DesktopRuntime {
             return Ok(saved.password);
         }
         Err(Error::invalid_state(match self.settings.files().error {
-            Some(error) => format!("The web UI password is unavailable: {error}"),
-            None => {
-                "No web UI password is saved. Run `phala-ai web-ui password rotate` to create one."
-                    .into()
-            }
+            Some(error) => format!("The web UI password is unavailable: {error}").into(),
+            None => Message::from(Text::WebUiPasswordMissing),
         }))
     }
 
@@ -81,7 +75,7 @@ impl DesktopRuntime {
     pub fn rotate_web_ui_password(&self) -> Result<String, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err(Error::invalid_state(PRIMARY_ONLY));
+            return Err(Error::invalid_state(Text::OtherInstance));
         }
         let password = password::generate();
         self.save_web_ui_password(password.clone())?;
@@ -92,7 +86,7 @@ impl DesktopRuntime {
     pub fn set_web_ui_password(&self, password: String) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.instance.is_none() {
-            return Err(Error::invalid_state(PRIMARY_ONLY));
+            return Err(Error::invalid_state(Text::OtherInstance));
         }
         password::validate(&password).map_err(Error::invalid_state)?;
         self.save_web_ui_password(password)?;

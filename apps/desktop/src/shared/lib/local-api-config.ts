@@ -1,6 +1,5 @@
 import ipaddr from "ipaddr.js";
 import type { ListenConfig } from "../contracts";
-import { AuthoredError } from "./error-message.ts";
 
 export function localAddressKind(value: string) {
   const address = value.trim();
@@ -14,16 +13,13 @@ export function listenerDraft<Config extends ListenConfig>(config: Config): List
   return { ...config, port: String(config.port) };
 }
 
-/**
- * The port to save, after checking the fields as the form asks for them;
- * throws what to fix. The forms show this instead of the browser's validation.
- */
-export function listenerPort(draft: ListenerDraft, minPort: number): number {
+/** The port to save, or the first field to fix, in the order the form asks for them. */
+export function listenerPort(draft: ListenerDraft, minPort: number): number | "address" | "port" | "clientHost" {
   const kind = localAddressKind(draft.listenAddress);
-  if (!kind) throw new AuthoredError("Enter a valid IPv4 or IPv6 listen address.");
+  if (!kind) return "address";
   // As the number field reads it, so `004180` and `4.18e3` are 4180; `Number` would read blank as 0.
   const port = draft.port.trim() ? Number(draft.port) : Number.NaN;
-  if (!Number.isInteger(port) || port < minPort || port > 65_535) throw new AuthoredError(`Enter a port from ${minPort} to 65535.`);
-  if (kind === "unspecified" && !draft.clientHost?.trim()) throw new AuthoredError("Enter a client host for an all-interface listener.");
+  if (!Number.isInteger(port) || port < minPort || port > 65_535) return "port";
+  if (kind === "unspecified" && !draft.clientHost?.trim()) return "clientHost";
   return port;
 }

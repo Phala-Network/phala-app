@@ -58,6 +58,7 @@ use desktop_core::{
     contracts::ResponseInterruption,
     now_secs,
     sse::DataLines,
+    text::{Message, Text},
 };
 
 use crate::{
@@ -775,8 +776,15 @@ fn verification_changed() -> Rejection {
 
 /// Bind the local endpoint synchronously and exclusively. A busy port surfaces
 /// here, before the app can start or connect anything.
-pub fn bind_std(addr: SocketAddr) -> Result<std::net::TcpListener, String> {
-    std::net::TcpListener::bind(addr).map_err(|error| format!("Cannot listen on {addr}: {error}"))
+pub fn bind_std(addr: SocketAddr) -> Result<std::net::TcpListener, Message> {
+    std::net::TcpListener::bind(addr).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AddrInUse => Text::AddressInUse {
+            address: addr.to_string(),
+            reason: error.to_string(),
+        }
+        .into(),
+        _ => format!("Cannot listen on {addr}: {error}").into(),
+    })
 }
 
 pub async fn serve(

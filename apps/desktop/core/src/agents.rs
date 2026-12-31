@@ -8,6 +8,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::text::{AttentionField, ErrorField};
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
@@ -31,10 +33,10 @@ pub struct AgentStatus {
     /// enabled, config readable and its routing/authentication still managed.
     pub authorized: bool,
     /// Something the user must act on (removed model, incomplete disconnect).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attention: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    #[serde(flatten)]
+    pub attention: AttentionField,
+    #[serde(flatten)]
+    pub error: ErrorField,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair_action: Option<AgentRepairAction>,
 }

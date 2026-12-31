@@ -1,8 +1,11 @@
-import { announce, createMotion, type JSX, keymap, platform, signal, effect, Text, View, type ViewRef } from "nsh";
+import { announce, computed, createMotion, effect, type JSX, keymap, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { Button, IconButton, icons, SWAP } from "../ui";
-import { type Dictation, type Dictations, LEVEL_TIME } from "./dictation";
+import { type Dictation, type Dictations, LEVEL_TIME, LONGEST } from "./dictation";
 import { errorText, t } from "./i18n";
 import { Wave } from "./Wave";
+
+/** So many seconds before the end, the time left takes the place of the time passed. */
+const ENDING = 30;
 
 const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
@@ -22,8 +25,15 @@ export function DictationBar(props: { dictation: Dictation; /** Whether the fiel
   const { state, finish, cancel } = props.dictation;
   const recording = () => { const now = state(); return now.step === "recording" ? now : undefined; };
   const failed = () => { const now = state(); return now.step === "failed" ? now : undefined; };
+  const time = () => {
+    const passed = Math.floor((recording()?.levels.length ?? 0) * LEVEL_TIME / 1000);
+    const left = Math.max(0, LONGEST - passed);
+    return left > ENDING ? { text: minutes(passed), ending: false } : { text: t("dictation.left", { time: minutes(left) }), ending: true };
+  };
+  const ending = computed(() => time().ending);
   let bar: ViewRef | undefined;
   effect(() => { if (recording()?.levels.length === 0) announce(t("dictation.recording")); });
+  effect(() => { if (ending()) announce(untracked(time).text); });
   // Superwhisper's keys: Escape discards, and stopping and sending have one each. A button in the bar that has the focus keeps Enter and Space.
   const focused = signal(false);
   const within = signal(false);
@@ -43,7 +53,7 @@ export function DictationBar(props: { dictation: Dictation; /** Whether the fiel
           <If when={recording()} else={<Swapped><Text role="status" class="truncate text-sm leading-5 text-muted-foreground">{t(state().step === "starting" ? "dictation.starting" : "dictation.writing")}</Text></Swapped>}>
             {(now) => <>
               <Swapped><Wave began={now().began} levels={now().levels} /></Swapped>
-              <Text class="text-sm tabular-nums text-foreground">{minutes(Math.floor(now().levels.length * LEVEL_TIME / 1000))}</Text>
+              <Text class="text-sm tabular-nums text-foreground">{time().text}</Text>
             </>}
           </If>
         </View>

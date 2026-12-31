@@ -87,7 +87,7 @@ function Ask(props: Page & { show: () => void }) {
   const asked = () => { const last = messages().at(-2); return last && textOf(last); };
   const writing = () => reply()?.status === "streaming";
   const unfolded = createUnfolded();
-  const refused = signal<"ask.notSent" | "dictation.empty" | "dictation.unproven" | undefined>(undefined);
+  const refused = signal<"ask.notSent" | "dictation.empty" | "dictation.unproven" | "dictation.full" | undefined>(undefined);
   const open = signal(true);
   cleanup(() => open.set(false));
   const send = () => {
@@ -100,10 +100,11 @@ function Ask(props: Page & { show: () => void }) {
     chat.set(id);
   };
   const dictation = () => store.dictations.of((field) => field === FIELD);
-  const land = ({ text, proven, send: wanted }: Dictated) => {
+  const land = ({ text, proven, send: wanted, full }: Dictated) => {
     if (!text) return refused.set("dictation.empty");
     question.set(withSpoken(question(), text));
     if (!proven) refused.set("dictation.unproven");
+    else if (full) refused.set("dictation.full");
     else if (wanted && props.refuses()) refused.set("ask.notSent");
     else if (wanted) send();
   };

@@ -801,3 +801,14 @@ test("the keys that edit the last message and regenerate the reply rest while so
   await message.press("ArrowUp");
   await expect(edited).toBeVisible();
 });
+
+test("the icons of the message box say what they do, and the microphone what becomes of a recording", async ({ page }) => {
+  await open(page);
+  for (const [name, hint] of [["Dictate", /turned into text only inside verified secure hardware/], ["Add", /^Add$/]]) {
+    await page.getByRole("button", { name, exact: true }).hover();
+    const shown = page.getByText(hint).filter({ visible: true });
+    await expect(shown).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await expect(shown).toHaveCount(0);
+  }
+});

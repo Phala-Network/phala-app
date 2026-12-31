@@ -441,6 +441,8 @@
   "dictation.recording": "Recording.",
   "dictation.here": "Your voice is turned into text on this device.",
   "dictation.service": "Your voice is encrypted on this device and turned into text only inside verified secure hardware. The recording is not stored.",
+  "dictation.left": "%{time} left",
+  "dictation.full": "Five minutes is the longest recording. The text is in your message, not sent.",
   "dictation.cancel": "Discard the recording",
   "dictation.stop": "Stop and turn into text",
   "dictation.starting": "Waiting for the microphone…",

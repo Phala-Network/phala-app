@@ -441,6 +441,8 @@
   "dictation.recording": "正在录音。",
   "dictation.here": "语音在本设备上转为文字。",
   "dictation.service": "语音在本设备上加密，仅在经过验证的安全硬件中转为文字。录音不会被保存。",
+  "dictation.left": "剩余 %{time}",
+  "dictation.full": "单次录音最长五分钟。文字已放入消息框，未发送。",
   "dictation.cancel": "放弃录音",
   "dictation.stop": "停止并转为文字",
   "dictation.starting": "正在等待麦克风…",

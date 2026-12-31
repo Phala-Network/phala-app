@@ -1,5 +1,5 @@
 import { Image, Text, View, windowSize } from "nsh";
-import { Icon, IconButton, icons, PressTarget } from "../ui";
+import { Hint, Icon, IconButton, icons, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
 import { t } from "./i18n";
@@ -42,7 +42,7 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
         <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} role="image" accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
         <If when={props.onRemove}>{(remove) => (
           // Small to the eye, so that the picture is seen, and with room for a finger.
-          <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={t("attach.remove", { name: props.attachment.name })} onPress={() => remove()()}
+          <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={<Hint label={t("attach.remove", { name: props.attachment.name })} />} onPress={() => remove()()}
             class="group absolute right-0 top-0 size-8 pointer-coarse:size-(--touch) items-end rounded-(--radius-chip) p-1">
             <View class="size-[22px] items-center justify-center rounded-full border border-border bg-card group-hover:bg-accent"><Icon source={icons.x} size={12} /></View>
           </PressTarget>

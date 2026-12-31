@@ -35,7 +35,7 @@ export interface Speech {
 }
 
 /** In seconds. As WAV it is a little less than the 10 MiB that the service takes. */
-const LONGEST = 300;
+export const LONGEST = 300;
 /** The time that one level stands for, in milliseconds. */
 export const LEVEL_TIME = 100;
 
@@ -55,6 +55,8 @@ export interface Dictated {
   proven: boolean;
   /** Whether the user wants it sent at once. */
   send: boolean;
+  /** Whether it ended because it was as long as one can be. */
+  full: boolean;
 }
 
 export interface Dictation {
@@ -113,31 +115,31 @@ export function createDictations(options: {
       const reason = error instanceof ChatError ? error.kind : code === "denied" || code === "unavailable" ? code : "failed";
       state.set({ step: "failed", reason, again });
     };
-    const done = (text: string, proven: boolean, send: boolean) => {
+    const done = (text: string, proven: boolean, send: boolean, full: boolean) => {
       if (over.aborted) return;
       cancel();
-      land({ text: text.trim(), proven, send });
+      land({ text: text.trim(), proven, send, full });
     };
-    const transcribe = async (recording: Recording, send: boolean) => {
+    const transcribe = async (recording: Recording, send: boolean, full: boolean) => {
       state.set({ step: "writing" });
       try {
         const model = options.model();
         const { text, receipt } = await options.transcribe(recording, over);
         const proof = receipt && model ? await options.check(receipt, model, over).catch(() => undefined) : undefined;
-        done(text, proof?.state === "verified", send);
+        done(text, proof?.state === "verified", send, full);
       } catch (error) {
         // Later it may not be wanted at once any more.
-        fail(error, () => void transcribe(recording, false));
+        fail(error, () => void transcribe(recording, false, full));
       }
     };
-    const finish = async (send: boolean) => {
+    const finish = async (send: boolean, full = false) => {
       if (over.aborted || state().step !== "recording") return;
       state.set({ step: "writing" });
       try {
         const result = await take!.stop();
         if (over.aborted) return;
-        if (typeof result === "string") done(result, true, send);
-        else await transcribe(result, send);
+        if (typeof result === "string") done(result, true, send, full);
+        else await transcribe(result, send, full);
       } catch (error) {
         fail(error);
       }
@@ -149,7 +151,7 @@ export function createDictations(options: {
         const time = now() - before.began;
         const missing = Math.floor(time / LEVEL_TIME) + 1 - before.levels.length;
         if (missing > 0) state.set({ ...before, levels: [...before.levels, ...Array<number>(missing).fill(value)] });
-        if (time >= LONGEST * 1000) void finish(false);
+        if (time >= LONGEST * 1000) void finish(false, true);
       },
       ended: () => void finish(false),
     };
@@ -163,13 +165,15 @@ export function createDictations(options: {
     try {
       // Awaited in any case: what the recording listens to must not belong to the button that was pressed, which goes away.
       found.set(await speech.local?.state(options.language()) ?? "unavailable");
+      // Decided once: a model that comes while the language is fetched changes nothing.
+      const here = untracked(local);
       if (untracked(found) === "missing") {
         const prepared = speech.local!.prepare(options.language());
-        if (options.model()) prepared.catch(() => {});
-        else await prepared;
+        if (here) await prepared;
+        else prepared.catch(() => {});
       }
       if (over.aborted) return;
-      const begun = untracked(local) ? await speech.local!.transcribe(options.language(), on) : await speech.record(on);
+      const begun = here ? await speech.local!.transcribe(options.language(), on) : await speech.record(on);
       if (over.aborted) return begun.cancel();
       take = begun;
       state.set({ step: "recording", began: now(), levels: [] });

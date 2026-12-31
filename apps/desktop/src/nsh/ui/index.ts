@@ -6,6 +6,7 @@ export { Dialog } from "./Dialog";
 export { Disclosure } from "./Disclosure";
 export { CONTROL, CONTROL_TEXT, Field, TextArea, WRITING } from "./Field";
 export { AgentMark, BrandMark, ModelMark, providerMark } from "./Marks";
+export { Hint } from "./Hint";
 export { Icon } from "./Icon";
 export { icons, type IconSource } from "./icons";
 export { applyPlatform, isMobileApp, isPhone } from "./platform";

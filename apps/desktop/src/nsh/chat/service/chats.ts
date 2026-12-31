@@ -433,8 +433,6 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   };
 
   // --- Changes that the service does not have yet ---
-  /** The notes that this tab knows. One that another tab made since stays. */
-  const notes = new Map<string, string>();
   /** No record has the revision 0, so a note never passes for one. */
   const NOTE = 0;
 
@@ -634,23 +632,25 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       await step((now) => keepAll(chat, [{ id, ...sealed }], now));
     },
-    async note(chat, data) {
+    async note(chat, join) {
       const at = NOTED + chat;
-      if (data === undefined) {
-        await step(async (now) => { if (await now.getItem(at) === notes.get(chat)) await now.removeItem(at); });
-        notes.delete(chat);
-        return true;
+      for (;;) {
+        const there = await copy.getItem(at);
+        const key = await knownKey(chat);
+        if (!key) return false;
+        const known = there === null ? undefined : await open(chat, chat, { revision: NOTE, ciphertext: there }).then(({ data }) => data, () => undefined);
+        const data = join(known);
+        const next = data === undefined ? undefined : (await seal(key, { chat, id: chat, revision: NOTE, data })).ciphertext;
+        const done = await step(async (now) => {
+          // Another tab noted something meanwhile, which is to be joined too.
+          if (await now.getItem(at) !== there) return undefined;
+          if (next === undefined) await now.removeItem(at);
+          else if (await keptChat(chat, now)) await now.setItem(at, next);
+          else return false;
+          return true;
+        });
+        if (done !== undefined) return done && !copy.unkept?.(at);
       }
-      const key = await knownKey(chat);
-      if (!key) return false;
-      const { ciphertext } = await seal(key, { chat, id: chat, revision: NOTE, data });
-      const here = await step(async (now) => {
-        if (!await keptChat(chat, now)) return false;
-        await now.setItem(at, ciphertext);
-        return true;
-      });
-      notes.set(chat, ciphertext);
-      return here && !copy.unkept?.(at);
     },
     async noted() {
       const found = await step(async (now) => {
@@ -660,10 +660,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         for (const { chat } of all) if (!here.has(chat)) await now.removeItem(NOTED + chat);
         return all.filter(({ chat }) => here.has(chat));
       });
-      const read = await Promise.all(found.map(async ({ chat, ciphertext }) => {
-        notes.set(chat, ciphertext);
-        return open(chat, chat, { revision: NOTE, ciphertext }).then(({ data }): [string, string][] => [[chat, data]], () => []);
-      }));
+      const read = await Promise.all(found.map(({ chat, ciphertext }) =>
+        open(chat, chat, { revision: NOTE, ciphertext }).then(({ data }): [string, string][] => [[chat, data]], () => [])));
       return new Map(read.flat());
     },
     async readBlob(chat, id) {

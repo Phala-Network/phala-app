@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { decode, decodeMessage, encode, encodeMessage, type Head, headOf, isChat, isProject, mergeHead, mergeItems, mergeMessage, mergeProject, noteOf, recordsOf, type StoredProject, withNote } from "./stored";
+import { changedIn, decode, decodeMessage, encode, encodeMessage, type Head, headOf, type HeadNote, isChat, isProject, joinNote, mergeHead, mergeItems, mergeMessage, mergeProject, recordsOf, type StoredProject, withNote } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type TurnStore } from "./types";
@@ -86,18 +86,22 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     writes = writes.then(task).then(() => unsaved.delete(id), () => unsaved.add(id)).then(() => onUnsaved(unsaved.size > 0));
   };
 
-  /** The chats with a change in the list that storage may not have yet, and whether this device keeps it when the app ends. */
-  const noted = new Map<string, boolean>();
+  /** What was changed of chats in the list and storage may not have yet, and whether this device keeps it when the app ends. */
+  const noted = new Map<string, { note: HeadNote; stays: boolean }>();
   let notes: Promise<unknown> = Promise.resolve();
   /** Notes what of the chat's head is not stored, or that all is. */
   const note = (id: string) => {
     const [base, conversation] = [heads.get(id), find(id)];
     const head = base && conversation && nextHead(conversation);
-    const data = head && noteOf(base, head);
+    const now = head ? changedIn(base, head) : {};
     notes = notes.then(async () => {
-      if (!storage.note || (!data && !noted.has(id))) return;
-      const stays = await storage.note(id, data).catch(() => false);
-      if (data) noted.set(id, stays);
+      const last = noted.get(id);
+      const some = Object.keys(now).length > 0;
+      // What did not stay is noted whole again.
+      const before = some && !last?.stays ? {} : last?.note ?? {};
+      if (!storage.note || (some ? last?.stays && encode(last.note) === encode(now) : !last)) return;
+      const stays = await storage.note(id, (there) => joinNote(there, before, now)).catch(() => false);
+      if (some) noted.set(id, { note: now, stays });
       else noted.delete(id);
     });
   };
@@ -226,7 +230,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       await notes;
       const now = find(id);
       // What waits here for a connection is not lost.
-      if (!(error instanceof ChatError && error.kind === "network" && noted.get(id)) || (now && changed(now).length)) throw error;
+      if (!(error instanceof ChatError && error.kind === "network" && noted.get(id)?.stays) || (now && changed(now).length)) throw error;
     }));
   };
 
@@ -414,8 +418,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!isChat(head)) continue;
           heads.set(record.chat, head);
           const own = waits?.get(record.chat);
-          if (own) noted.set(record.chat, true);
-          conversations.push(listed(record, own ? withNote(head, own) : head));
+          const ours = own ? withNote(head, own) : undefined;
+          if (ours) noted.set(record.chat, { note: ours.note, stays: true });
+          conversations.push(listed(record, ours?.head ?? head));
           if (head.unfinished) unfinished.push(record.chat);
         } catch {
           if (!record.binnedUntil) unreadable += 1;
@@ -646,6 +651,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       }
       return left;
     },
+
+    /** Whether a change in the list or in the settings may not be stored yet. */
+    waits: () => noted.size > 0 || waiting.length > 0,
 
     /** Resolves when everything changed so far is saved. */
     saved: () => writes.then(() => notes).then(() => {}),

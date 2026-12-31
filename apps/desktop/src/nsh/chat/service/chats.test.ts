@@ -882,10 +882,64 @@ test("a note of a chat that was deleted for good goes with it", async () => {
   const here = tab(sharedCopy(values, async () => {}));
   await here.heads();
   connection.up = false;
-  expect(await here.note!(id(10), "note")).toBe(true);
+  expect(await here.note!(id(10), () => "note")).toBe(true);
   await elsewhere.remove(id(10));
   await pause();
   connection.up = true;
   await here.heads();
   expect([await values.keysOf("noted/"), (await here.noted!()).size]).toEqual([[], 0]);
+});
+
+test("what two tabs changed of a chat holds, though both end before the service has it, and what one stored does not take the other's away", async () => {
+  const { tab, records, connection } = await devices([]);
+  const elsewhere = tab();
+  for (const record of recordsOf(aChat(10))) await elsewhere.write(record);
+  const values = memoryValues();
+  const copy = sharedCopy(values, () => new Promise((resolve) => setTimeout(resolve, 1)));
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    return engine;
+  };
+  const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext)));
+  const [one, other] = [await open(), await open()];
+  connection.up = false;
+  // At the same moment, so that each joins what the other notes.
+  one.rename(id(10), "Of one");
+  other.pin(id(10), true);
+  await pause();
+  one.rename(id(10), "Of one, again");
+  await pause();
+  other.setProject(id(10), id(90));
+  await pause();
+  one.setProject(id(10), id(91));
+  await pause();
+  expect([one.waits(), other.waits()]).toEqual([true, true]);
+  one.dispose();
+  other.dispose();
+  const next = await open();
+  // Of the same field the later one.
+  expect(next.state().conversations.find((chat) => chat.id === id(10))).toMatchObject({ title: "Of one, again", pinned: true, project: id(91) });
+  connection.up = true;
+  for (let tries = 0; tries < 100 && next.waits(); tries++) await pause();
+  expect(stored()).toMatchObject({ title: "Of one, again", pinned: true, project: id(91) });
+  expect(await values.keysOf("noted/")).toEqual([]);
+  next.dispose();
+
+  // One tab ends with its note while the other goes on and has its own stored.
+  const [ends, goesOn] = [await open(), await open()];
+  connection.up = false;
+  ends.rename(id(10), "Of the one that ended");
+  await pause();
+  ends.dispose();
+  goesOn.pin(id(10), false);
+  await pause();
+  connection.up = true;
+  for (let tries = 0; tries < 100 && goesOn.waits(); tries++) await pause();
+  expect(stored().pinned).toBe(undefined);
+  goesOn.dispose();
+  const last = await open();
+  for (let tries = 0; tries < 100 && last.waits(); tries++) await pause();
+  expect([stored().title, stored().pinned, await values.keysOf("noted/")]).toEqual(["Of the one that ended", undefined, []]);
+  last.dispose();
 });

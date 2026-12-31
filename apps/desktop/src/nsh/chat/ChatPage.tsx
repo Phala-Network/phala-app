@@ -181,7 +181,7 @@ export function ChatPage(props: {
   /** A chat was chosen in a list. */
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
-  const signOut = (saveCode = () => savingCode.set(true)) => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any(), links: store.links, onSaveCode: saveCode });
+  const signOut = (saveCode = () => savingCode.set(true)) => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits(), links: store.links, onSaveCode: saveCode });
   /** The settings where they are not in a dialog: a page on phones, and a part of the settings of an app around the chat. */
   const settingsPage = (pane?: ChatPane) => (
     <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} onSignOut={signOut}

@@ -661,6 +661,9 @@ export function createChatEngine(options: EngineOptions) {
     /** Resolves when everything changed so far is saved. */
     saved: records.saved,
 
+    /** Whether something the user changed is not stored yet, apart from messages. */
+    waits: records.waits,
+
     /** Closes the streams. The runs go on, and `load` follows them again. */
     dispose() {
       lifetime.abort();

@@ -82,11 +82,12 @@ export interface ChatStorage {
    */
   write(record: ChatRecord): Promise<void>;
   /**
-   * Notes on this device what the record that describes a chat is to become, or with nothing that it
-   * has, so that `noted` still has it if the app ends before `write` is done. The last one counts.
-   * Tells whether it stays when the app ends. Storage that only this app writes does not have it.
+   * Notes on this device what is to change in the record that describes a chat, so that `noted` still
+   * has it if the app ends before `write` is done. `join` makes the note from the one there, which may
+   * be another tab's, and may be called again. Tells whether it stays when the app ends. Storage that
+   * only this app writes does not have it.
    */
-  note?(chat: string, data: string | undefined): Promise<boolean>;
+  note?(chat: string, join: (noted: string | undefined) => string | undefined): Promise<boolean>;
   /** What is noted, by chat. */
   noted?(): Promise<ReadonlyMap<string, string>>;
   /** An image or the text of a project's file, kept apart from what names it and never replaced. */

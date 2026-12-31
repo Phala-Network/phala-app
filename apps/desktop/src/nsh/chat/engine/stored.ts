@@ -84,22 +84,47 @@ export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Hea
   return { ...changes(base ?? theirs, theirs, ours), thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
 }
 
-/** What was changed here in a head, for a note of it: only what the user does to a chat in the list. The rest goes with the messages. */
-export function noteOf(base: Head, ours: Head): string | undefined {
-  const head = { ...ours, chosen: base.chosen, unfinished: base.unfinished };
-  return JSON.stringify(head) === JSON.stringify(base) ? undefined : encode({ base, head });
+/** What the user sets of a chat in the list. The rest goes with the messages. */
+const SET = ["title", "renamed", "pinned", "archived", "project", "search", "thinking"] as const;
+/** The fields of a head that were changed here. `null` took one away. */
+export type HeadNote = { [Field in typeof SET[number]]?: Head[Field] | null };
+
+const sameValue = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+
+export function changedIn(base: Head, ours: Head): HeadNote {
+  const changed: HeadNote = Object.fromEntries(SET.filter((field) => !sameValue(base[field], ours[field])).map((field) => [field, ours[field] ?? null]));
+  // One level for each model.
+  if (changed.thinking) changed.thinking = Object.fromEntries(Object.entries(changed.thinking).filter(([model, level]) => base.thinking?.[model] !== level));
+  return changed;
+}
+
+const noteIn = (noted: string | undefined): HeadNote => {
+  try {
+    return noted ? decode<HeadNote>(noted) : {};
+  } catch {
+    // A newer version noted it.
+    return {};
+  }
+};
+
+/**
+ * `now` in place of what this tab noted `before`. What another tab noted stays, but for the same field
+ * the later one counts: so what this tab noted already is not noted again.
+ */
+export function joinNote(noted: string | undefined, before: HeadNote, now: HeadNote): string | undefined {
+  const same = (field: string, value: unknown, there: HeadNote) => field in there && sameValue(value, there[field as keyof HeadNote]);
+  const all = Object.fromEntries([
+    ...Object.entries(noteIn(noted)).filter(([field, value]) => field in now || !same(field, value, before)),
+    ...Object.entries(now).filter(([field, value]) => !same(field, value, before)),
+  ]);
+  return Object.keys(all).length ? encode(all) : undefined;
 }
 
 /** What is stored, with the changes that were noted here. */
-export function withNote(theirs: Head, note: string): Head {
-  try {
-    const { base, head } = decode<{ base: Head; head: Head }>(note);
-    // Of what was taken away, as a pin, the note has nothing.
-    return mergeHead(base, theirs, { ...head, ...headOf(head) });
-  } catch {
-    // A newer version noted it.
-    return theirs;
-  }
+export function withNote(theirs: Head, noted: string): { head: Head; note: HeadNote } {
+  const note = noteIn(noted);
+  const set = Object.fromEntries(SET.filter((field) => field in note).map((field) => [field, note[field] ?? undefined]));
+  return { note, head: { ...theirs, ...set, ...note.thinking && { thinking: { ...theirs.thinking, ...note.thinking } } } };
 }
 
 function changes<T extends object>(base: T, theirs: T, ours: T): T {

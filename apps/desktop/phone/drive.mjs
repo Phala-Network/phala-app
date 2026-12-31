@@ -21,6 +21,8 @@ async function shot(name) {
 const { find, see, press, hold } = phone;
 /** A chat of the sample data. */
 const CHAT = "Launch announcement";
+/** The field for a message. Its label on Android is its name and placeholder, or the text in it. */
+const MESSAGE = { id: "composer" };
 /** The list is a side menu. */
 async function toList() {
   await press(/^Open sidebar/);
@@ -63,7 +65,7 @@ for (const name of ["report.pdf", "notes.docx"]) phone.addFile(path.join(files, 
 phone.install(app);
 
 await test("starts with a new chat, light and dark", async () => {
-  await see("Message");
+  await see(MESSAGE);
   await shot("new-chat-light");
   phone.dark(true);
   await shot("new-chat-dark");
@@ -77,16 +79,16 @@ await test("landscape", async () => {
   try {
     phone.landscape(true);
     await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
-    await see("Message");
+    await see(MESSAGE);
     await shot("landscape");
     if (platform === "ios") {
       // On its side AXe touches other places, so the field gets its touch upright.
       phone.landscape(false);
       await sleep(2000);
-      await press("Message");
+      await press(MESSAGE);
       phone.landscape(true);
       await sleep(2000);
-    } else await press("Message");
+    } else await press(MESSAGE);
     await shot("landscape-keyboard");
     const top = await until(() => phone.keyboardTop(), () => `no keyboard in ${JSON.stringify(phone.nodes().filter(({ label }, index) => index === 0 || label.length === 1))}`);
     // Text typed by a test counts as a hardware keyboard on iPhone, which hides this one.
@@ -102,10 +104,10 @@ await test("landscape", async () => {
 });
 
 await test("the keyboard leaves the message in sight, and a reply arrives", async () => {
-  await press("Message");
+  await press(MESSAGE);
   const top = await until(() => phone.keyboardTop(), "no keyboard");
   await shot("keyboard");
-  const box = await see("Message");
+  const box = await see(MESSAGE);
   assert.ok(box.y + box.height <= top, JSON.stringify({ box, top }));
   phone.type("Hello from this phone");
   await press("Send");
@@ -114,7 +116,7 @@ await test("the keyboard leaves the message in sight, and a reply arrives", asyn
 });
 
 await test("an unsent message survives closing the app", async () => {
-  await press("Message");
+  await press(MESSAGE);
   phone.type("An unsent thought");
   await sleep(2000);
   phone.kill();
@@ -240,7 +242,7 @@ await test("the sheet for protection, and the page of the settings with the syst
   await press("Dismiss");
   await until(() => !find("Dismiss"), "the notice stays");
   phone.back();
-  await until(() => !find("Custom instructions") && find("Message"), "the settings stay");
+  await until(() => !find("Custom instructions") && find(MESSAGE), "the settings stay");
   // It would be the system's own screen if that had left the app.
   await see("Demo");
 });
@@ -414,7 +416,7 @@ if (platform === "ios") {
 
 // Text typed by a test hides the iPhone's keyboard.
 if (platform === "android") await test("a long message in a new chat leaves Send above the keyboard", async () => {
-  await press("Message");
+  await press(MESSAGE);
   phone.type("A long message that goes on and on, ".repeat(8));
   const top = await until(() => phone.keyboardTop(), "no keyboard");
   await shot("long-message-keyboard");
@@ -424,7 +426,7 @@ if (platform === "android") await test("a long message in a new chat leaves Send
 
 await test("large text", async () => {
   phone.largeText(true);
-  await see("Message");
+  await see(MESSAGE);
   await shot("large-text");
   await toList();
   await shot("large-text-list");
@@ -452,12 +454,13 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await sleep(4000);
   await phone.refuse();
   await see("Phala is locked");
-  assert.deepEqual(phone.nodes().filter(({ label }) => /^(Settings|Custom instructions|Message)$/.test(label)), []);
+  assert.deepEqual(phone.nodes().filter(({ label }) => /^(Settings|Custom instructions)$/.test(label)), []);
+  assert.equal(find(MESSAGE), undefined);
   await shot("locked-over-settings");
   await press("Unlock");
   await sleep(3000);
   await phone.authenticate();
-  await see("Message");
+  await see(MESSAGE);
   phone.background();
   await sleep(1500);
   phone.appSwitcher();
@@ -467,12 +470,12 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await sleep(4000);
   await phone.refuse();
   await see("Phala is locked");
-  assert.equal(find("Message"), undefined);
+  assert.equal(find(MESSAGE), undefined);
   await shot("locked");
   await press("Unlock");
   await sleep(3000);
   await phone.authenticate();
-  await see("Message");
+  await see(MESSAGE);
   await toList();
   await press(/^Account: /);
   await press("Settings");
@@ -494,7 +497,7 @@ await test("signs out, and in again", async () => {
   await shot("sign-in");
   await press("Continue with Phala");
   await shot("sign-in-waiting");
-  await see("Message");
+  await see(MESSAGE);
   await shot("signed-in");
 });
 

@@ -6,7 +6,7 @@ import { icons } from "./icons";
 import { labels } from "./labels";
 import { Notifications } from "./Notifications";
 import { isMobileApp } from "./platform";
-import { isLow } from "./room";
+import { isCramped, isLow } from "./room";
 
 /** A workspace can defer menu commands while a page owns a sheet. */
 export const PageSheets = context<(() => () => void) | undefined>(undefined);
@@ -34,7 +34,7 @@ interface FrameProps {
 /** Beside a camera cut-out, for a phone held sideways. */
 const SIDES = "pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]";
 
-/** The sheet itself: the system's on iPhone, from the bottom on Android, and a panel in the middle elsewhere. It has the whole screen where little height is left; what it holds stays the same meanwhile, with the focus and what was typed. */
+/** The sheet itself: the system's on iPhone, from the bottom on Android, and a panel in the middle elsewhere. It has the whole screen where little height is left; what it holds stays the same meanwhile, with what was typed. */
 function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boolean; onClose: () => void; children?: JSX.Element }): JSX.Element {
   const onOpenChange = ({ open }: { open: boolean }) => { if (!open) props.onClose(); };
   const fills = () => props.full || isLow();
@@ -42,16 +42,18 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
     return (
       <SystemSheet open={props.open} presentation={props.full ? "fullScreen" : "pageSheet"} detents={fills() ? ["large"] : ["medium", "large"]} grabber={!props.full} accessibilityLabel={props.title} onOpenChange={onOpenChange}
         class={`flex-1 bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${props.full ? "pt-[env(safe-area-inset-top)]" : "pt-3"}`}>
-        {props.children}
+        <View class="min-h-0 grow shrink">{props.children}</View>
       </SystemSheet>
     );
   }
   if (platform.os === "android") {
     return (
-      <BottomSheet open={props.open} closeOnSwipe={!props.full} grabber={!fills()} accessibilityLabel={props.title} onOpenChange={onOpenChange}
-        grabberClass="mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"
-        popupClass={`bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${fills() ? "h-full pt-[env(safe-area-inset-top)]" : "max-h-[92%] rounded-t-(--radius-sheet)"}`} backdropClass="bg-neutral-950/40">
-        {props.children}
+      // It starts below the status bar by itself while the keyboard is up.
+      <BottomSheet open={props.open} closeOnSwipe={!props.full} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
+        // Hidden, not taken away: NSH 0.10.0 would put it back below the content.
+        grabberClass={fills() ? "hidden" : "mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"}
+        popupClass={`bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${!fills() ? "max-h-[92%] rounded-t-(--radius-sheet)" : keyboardFrame().height ? "h-full" : "h-full pt-[env(safe-area-inset-top)]"}`} backdropClass="bg-neutral-950/40">
+        <View class="min-h-0 shrink" classList={{ grow: fills() }}>{props.children}</View>
       </BottomSheet>
     );
   }
@@ -79,10 +81,10 @@ export function SheetFrame(props: FrameProps): JSX.Element {
       <View class="gap-1 border-b border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1": isLow() }}>
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
-          <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground">{props.heading ?? props.title}</Text>
+          <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
           <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))] flex-row items-center gap-1 pointer-coarse:gap-0">{props.actions}<IconButton ref={focusClose} ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
         </View>
-        <If when={props.description}>
+        <If when={isCramped() && keyboardFrame().height ? undefined : props.description}>
           <Text class="text-sm text-muted-foreground">{props.description}</Text>
         </If>
       </View>
@@ -102,7 +104,7 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place }): J
   return (
     // A Tab stop wherever there is a Tab key: Firefox makes it one anyway, and from one that NSH 0.10.0 does not know, Tab goes back to the first control. On a phone it could hide the text inside from TalkBack.
     <Scroll focusable={!isMobileApp} role={isMobileApp ? undefined : "group"} accessibilityLabel={isMobileApp ? undefined : title()} classList={{ grow: isLow() }} class="min-h-0 shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
-      <View class="px-4 py-4 md:px-5">{props.children}</View>
+      <View class="px-4 md:px-5" classList={{ "py-4": !isCramped(), "py-2": isCramped() }}>{props.children}</View>
     </Scroll>
   );
 }
@@ -110,12 +112,19 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place }): J
 export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Element; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
   // Each reading of a prop builds its elements anew.
   const footer = computed(() => props.footer);
+  /** In place of the title only where a line of its own would take the room of the field. */
+  const overTitle = () => isCramped() && keyboardFrame().height > 0;
+  const beside = () => isCramped() && !overTitle() ? undefined : props.problem;
+  const Problem = (own: { text: string; class: string }) => <Text role="alert" class={`text-sm text-destructive ${own.class}`}>{own.text}</Text>;
   return <>
+    <If when={beside() ? undefined : props.problem}>{(problem) => <Problem text={problem()} class="px-4 pt-2 md:px-5" />}</If>
     <SheetScroll place={props.place}>{props.children}</SheetScroll>
     <If when={footer()}>
-      <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1.5": isLow() }}>
+      {/* In the head beside what closes it, as in the full-screen dialogs of Material, where a foot would leave nothing for a field. */}
+      <View class={isCramped() ? `absolute top-1 right-14 flex-row items-start justify-end gap-2 bg-popover ${beside() ? "left-4 md:left-5" : "pl-2"}`
+        : `flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5 ${isLow() ? "py-1.5" : "py-3"}`}>
         {/* Beside the button, and not in the content, which may be scrolled away. */}
-        <If when={props.problem}>{(problem) => <Text role="alert" class="min-w-0 flex-1 basis-60 text-sm text-destructive">{problem()}</Text>}</If>
+        <If when={beside()}>{(problem) => <Problem text={problem()} class="min-w-0 flex-1 basis-60 self-center" />}</If>
         <View class="max-w-full flex-row flex-wrap items-center justify-end gap-2">{footer()}</View>
       </View>
     </If>

@@ -154,7 +154,7 @@ export function ComputerSetting(props: { store: ChatStore }) {
     return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t(attached ? "computer.attached" : "computer.part");
   };
   const remove = async () => {
-    if (!await confirmed({ title: t("computer.deleteTitle"), description: sentences(t("computer.deleteAbout"), t("delete.how")), confirm: t("common.delete"), cancel: t("common.cancel") })) return;
+    if (!await confirmed({ title: t("computer.deleteTitle"), description: t("computer.deleteAbout"), note: t("delete.how"), confirm: t("common.delete"), cancel: t("common.cancel") })) return;
     deleting.set(true);
     // The service is asked, and may take a moment.
     notify(t("delete.deleting"), "neutral");

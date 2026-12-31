@@ -4,7 +4,7 @@ import { notify } from "../../ui/Notifications";
 import type { Bytes } from "../service/bytes";
 import type { SharedLink, Shares } from "../service/shares";
 import { ChatError, type Features } from "../engine/types";
-import { sentences, t } from "../i18n";
+import { countText, sentences, t } from "../i18n";
 import { linkOf } from "./link";
 
 /** How long a question waits for the newest list. */
@@ -33,7 +33,7 @@ export function createSharedLinks(shares: Shares | undefined, offer: () => Featu
   /** What to add to a question about these chats, or about all. */
   const warning = (chats?: readonly string[]) => {
     const links = active().filter(({ chat }) => !chats || chats.includes(chat));
-    return links.length ? t("share.ends", { count: links.length }) : undefined;
+    return links.length ? countText("share.ends", links.length) : undefined;
   };
   return {
     /** Nothing where the service does not have it. */

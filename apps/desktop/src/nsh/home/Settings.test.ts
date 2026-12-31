@@ -281,7 +281,7 @@ test("an editor in one window keeps what is written when another opens in the ot
   await app.press("label:Notifications");
   await app.waitFor("text:Local API problems");
   expect(app.value("label:Port")).toBe("4999");
-  await app.press("role:button[Done]");
+  await app.press("role:dialog[Notifications] >> role:button[Close]");
   // The same one opens once: two would overwrite each other.
   await app.press("text:Connections");
   await app.press("label:Local API");
@@ -303,7 +303,7 @@ test("an editor in the settings keeps no page and no editor of the main window w
   await app.press("label:Privacy verification");
   await app.keyboard.press("mod+3");
   expect(app.shows("text:Recent usage")).toBe(true);
-  await app.press("role:button[Done]");
+  await app.press("role:dialog[Privacy verification] >> role:button[Close]");
   await app.waitUntil(() => !app.shows("text:Recent usage"));
   expect(app.value("label:Port")).toBe("4999");
 }, 90_000);

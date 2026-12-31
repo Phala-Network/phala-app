@@ -1,7 +1,7 @@
 import { setLocale } from "nsh/i18n";
 import { expect, test } from "nsh/test";
 import type { Funding } from "./account-store";
-import { aboutPayer, fundingLabel, planOrPlace, whatIsLeft } from "./account-usage";
+import { aboutPayer, fundingLabel, payerName, payerState, planOrPlace, whatIsLeft } from "./account-usage";
 
 test("the balance is said to pay only where the provider says so", () => {
   setLocale("en");
@@ -11,6 +11,13 @@ test("the balance is said to pay only where the provider says so", () => {
   };
   expect(texts("credits")).toEqual(["Balance $12.40", "Balance", "$12.40"]);
   expect(texts()).toEqual(["", "", undefined]);
+});
+
+test("a plan and a balance of one workspace are told apart by their names", () => {
+  setLocale("en");
+  const payer = { id: "studio/", workspace: "Studio", balance: { amount: 12.4, currency: "USD" }, plan: { name: "Pro", usedPercent: 38 } };
+  const texts = (funding?: Funding) => [payerName({ ...payer, funding }), payerState({ ...payer, funding })];
+  expect([texts("subscription"), texts("credits"), texts()]).toEqual([["Studio · Pro plan", "38% used"], ["Studio · Balance", "$12.40"], ["Studio", ""]]);
 });
 
 test("the account says the plan that pays, else whose balance it is", () => {

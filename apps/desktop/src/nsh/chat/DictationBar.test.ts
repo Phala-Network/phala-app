@@ -77,7 +77,7 @@ test("with a used-up plan nothing is sent, from the page or the small window", a
   const app = await start("linux");
   await app.press("label:/^Account: /");
   await app.press("text:Paid by");
-  await app.press("label:/^Example studio, Pro plan/");
+  await app.press("label:/^Example studio · Pro plan/");
   await app.keyboard.press("escape");
   await app.waitFor("text:/^Your plan is used up/");
   await record(app);

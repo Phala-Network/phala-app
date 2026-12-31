@@ -13,17 +13,17 @@ export interface Answer<Id extends string> {
 export const canAsk = platform.os === "ios" || platform.os === "android" || platform.os === "macos";
 
 /** Asks for one of the answers. `undefined` when the user wants none. Return never chooses a destructive one, nor does Escape. */
-export async function choose<Id extends string>(question: { title: string; description: string; cancel: string; answers: readonly Answer<Id>[] }): Promise<Id | undefined> {
-  const { title, description, cancel } = question;
+export async function choose<Id extends string>(question: { title: string; description: string; /** What goes for every such question, below the rest and quieter. */ note?: string; cancel: string; answers: readonly Answer<Id>[] }): Promise<Id | undefined> {
+  const { title, description, note, cancel } = question;
   const actions = question.answers.map(({ id, label, destructive }): AlertDialogAction => ({ id, label, role: destructive ? "destructive" : "default" }));
   const chosen = canAsk
-    ? (await AlertDialog.show({ title, description, closeOnEscape: true, actions: [{ label: cancel, role: "cancel", id: "cancel" }, ...actions] })).action
-    : await askChoice({ title, description, cancel, actions });
+    ? (await AlertDialog.show({ title, description: note ? `${description}\n\n${note}` : description, closeOnEscape: true, actions: [{ label: cancel, role: "cancel", id: "cancel" }, ...actions] })).action
+    : await askChoice({ title, description, note, cancel, actions });
   return question.answers.find(({ id }) => id === chosen)?.id;
 }
 
 /** Asks before something that cannot be undone. */
-export const confirmed = async ({ confirm, ...question }: { title: string; description: string; confirm: string; cancel: string }) =>
+export const confirmed = async ({ confirm, ...question }: { title: string; description: string; note?: string; confirm: string; cancel: string }) =>
   await choose({ ...question, answers: [{ id: "confirm", label: confirm, destructive: true }] }) === "confirm";
 
 /** Asks for a short text. `undefined` when the user changed their mind. */

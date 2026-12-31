@@ -113,10 +113,10 @@ export function WorkspaceDialog(): JSX.Element {
   return <If when={activeDialog(place)}>
     {(dialog) => <If when={dialog().id === "profiles"} else={
       <SheetFrame open title={t(dialog().title)} onClose={close}>
-        <If when={dialog().id === "local-api"}><LocalApi onClose={close} /></If>
-        <If when={dialog().id === "web-ui"}><WebUi onClose={close} /></If>
+        <If when={dialog().id === "local-api"}><LocalApi /></If>
+        <If when={dialog().id === "web-ui"}><WebUi /></If>
         <If when={dialog().id === "notifications" || dialog().id === "privacy"}>
-          <SheetContent footer={<Button label={t("common.done")} onPress={close} />}>
+          <SheetContent>
             <If when={dialog().id === "notifications"} else={<Privacy />}><Permissions /></If>
           </SheetContent>
         </If>

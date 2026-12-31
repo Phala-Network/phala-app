@@ -7,6 +7,7 @@ import { dayOf } from "../dialogs";
 import { t } from "../i18n";
 import type { SharedLink } from "../service/shares";
 import type { ChatStore } from "../store";
+import { Trouble } from "../Trouble";
 import { tellStillOn } from "./links";
 
 export function LinksSheet(props: { store: ChatStore; onClose: () => void }) {
@@ -39,10 +40,7 @@ export function LinksSheet(props: { store: ChatStore; onClose: () => void }) {
     <Sheet open title={t("share.links")} onClose={props.onClose} footer={shown().length ? <Button variant="danger" label={t("share.endAll")} disabled={busy()} onPress={() => void endAll()} /> : null}>
       <View class="gap-3">
         <If when={failed()}>
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Text role="alert" class="min-w-0 shrink text-sm text-destructive">{t("share.unread")}</Text>
-            <Button size="xs" label={t("common.tryAgain")} onPress={read} />
-          </View>
+          <Trouble text={t("share.unread")} onAgain={read} />
         </If>
         <Muted text={shown().length ? t("share.endAbout") : failed() ? "" : links.known() ? t("share.none") : t("share.reading")} />
         <View role="group" accessibilityLabel={t("share.links")}>

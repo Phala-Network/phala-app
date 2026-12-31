@@ -22,9 +22,9 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
         <Text class="shrink text-xs text-foreground">{label()}</Text>
       </PressTarget>
       <If when={open()}>
-        <Sheet open title={title()} onClose={close} footer={
+        <Sheet open title={title()} onClose={close} footer={repair() &&
           <>
-            <Button label={repair() ? t("common.cancel") : t("common.done")} onPress={close} />
+            <Button label={t("common.cancel")} onPress={close} />
             <If when={repair()}>
               {(action) => <Button variant="primary" label={t(action() === "reconnect" ? "agentRow.reconnectAgent" : "agentRow.disconnectAgent", { agent: props.agent.name })}
                 onPress={() => {

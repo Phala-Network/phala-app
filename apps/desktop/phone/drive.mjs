@@ -337,7 +337,7 @@ await test("dictation asks for the microphone, and its text goes into the messag
   await shot("dictated");
 });
 
-for (const [name, extent] of [["report.pdf", /^Pages: \d+$/], ["notes.docx", /^\d+ B$/]]) {
+for (const [name, extent] of [["report.pdf", /^\d+ pages?$/], ["notes.docx", /^\d+ B$/]]) {
   await test(`${name} is attached with its text`, async () => {
     await press("Add");
     await press("Add files");

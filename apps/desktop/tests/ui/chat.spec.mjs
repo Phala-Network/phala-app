@@ -980,12 +980,28 @@ test("a notice shows once, in the sheet on top, when the settings open over the 
   expect(await page.evaluate(() => window.most)).toBe(1);
 });
 
+test("the chats of a phone stay where they are when one is archived and can be had back", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  const top = async (name) => (await list.getByRole("button", { name, exact: true }).boundingBox()).y;
+  const before = await top("Tip calculator");
+  await list.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await expect(list.getByRole("button", { name: "Undo" })).toBeInViewport({ ratio: 1 });
+  expect(await top("Tip calculator")).toBe(before);
+  await list.getByRole("button", { name: "Undo" }).click();
+  await expect(list.getByRole("button", { name: "Options for Flat sourdough" })).toHaveCount(1);
+});
+
 test("shared links offer to end them all only while there are some", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   const data = async () => { await page.keyboard.press("Control+,"); await page.getByRole("tab", { name: "Data", exact: true }).click(); };
   await data();
-  await expect(page.getByRole("button", { name: "Open: Shared links" })).toBeDisabled();
+  await expect(page.getByText("No links are active.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open: Shared links" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
   await page.getByRole("menuitem", { name: "Share…" }).click();
@@ -1248,7 +1264,7 @@ for (const width of [1280, 360]) {
     await expect(page.getByText("We are renovating a flat from 1965.")).toBeVisible();
     await expectAccessible(page, "a project");
     await page.getByRole("button", { name: "Open floor-plan.pdf" }).click({ force: true });
-    await expect(page.getByRole("dialog", { name: "floor-plan.pdf" }).getByText("The text the model gets · Pages: 3")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "floor-plan.pdf" }).getByText("The text the model gets · 3 pages")).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Heat pump or gas boiler" }).last().click();
     await expect(page.getByRole("heading", { name: "Heat pump or gas boiler", level: 1 })).toBeVisible();

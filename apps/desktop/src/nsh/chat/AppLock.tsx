@@ -78,7 +78,7 @@ export function AppLock(props: { user: PhoneUser; children: () => JSX.Element })
       <View class="flex-1 items-center justify-center gap-6 bg-background px-4">
         <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={icons.lock} size={22} /></View>
         <Text role="header" class="text-center text-xl font-semibold text-foreground">{t("lock.locked")}</Text>
-        <Button size="md" variant="primary" label={t("lock.unlock")} disabled={lock.asking()} onPress={() => void lock.unlock()} />
+        <View class="w-full max-w-sm"><Button wide size="md" variant="primary" label={t("lock.unlock")} disabled={lock.asking()} onPress={() => void lock.unlock()} /></View>
       </View>
     </If>
   );

@@ -18,7 +18,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::ErrorKind;
-use crate::link::{Link, ProvenReport};
+use crate::link::{Link, ProvenReport, To};
 use crate::transcription::Form;
 
 /// Silence after which a reply counts as lost. Reasoning models think long.
@@ -194,7 +194,7 @@ impl Gateway {
                 .bearer_auth(credential)
                 .timeout(Duration::from_secs(30))
         };
-        let response = self.link.send(&["models"], request).await?;
+        let response = self.link.send(To::Gateway, &["models"], request).await?;
         let catalog = read(accepted(response).await?, MODELS_LIMIT).await?;
         let Catalog { mut data } =
             serde_json::from_slice(&catalog).map_err(|_| ErrorKind::Service)?;
@@ -313,7 +313,9 @@ impl Gateway {
                 .body(Body::wrap_stream(stream::iter(pieces)))
         };
         let path = ["audio", "transcriptions"];
-        let response = self.link.ask_with_header(&form.model, &path, request);
+        let response = self
+            .link
+            .send(To::ModelByHeader(&form.model), &path, request);
         let response = accepted(response.await?).await?;
         let receipt_id = receipt_id(&response);
         let answer = read(response, ANSWER_LIMIT).await?;
@@ -342,7 +344,7 @@ impl Gateway {
                 .body(body.clone())
         };
         let path = ["chat", "completions"];
-        accepted(self.link.ask(model, &path, request).await?).await
+        accepted(self.link.send(To::Model(model), &path, request).await?).await
     }
 
     /// The signed receipt of a complete reply, if it is about these very bytes and
@@ -370,7 +372,7 @@ impl Gateway {
         };
         for attempt in 0..RECEIPT_TRIES {
             tokio::time::sleep(Duration::from_millis(200) * attempt).await;
-            if let Ok(response) = self.link.send(&path, request).await
+            if let Ok(response) = self.link.send(To::Gateway, &path, request).await
                 && response.status() == StatusCode::OK
                 && let Ok(receipt) = read(response, RECEIPT_LIMIT).await
                 && let Ok(receipt) = serde_json::from_slice::<Value>(&receipt)

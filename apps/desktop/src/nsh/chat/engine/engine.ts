@@ -107,6 +107,7 @@ export function createChatEngine(options: EngineOptions) {
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       renewDates();
+      records.saveNoted();
       void watch();
       await Promise.all(unfinished.map((id) => read(id).then(() => catchUp(id))));
     } catch {
@@ -135,6 +136,7 @@ export function createChatEngine(options: EngineOptions) {
         if (!open()) throw new ChatError("network", "There is no channel.");
         const changes = await storage.changes();
         attempts = 0;
+        records.saveNoted();
         if (changes.length && !lifetime.signal.aborted) await take(changes);
         listed();
         // Now the list is the service's.
@@ -670,6 +672,9 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Resolves when everything changed so far is saved. */
     saved: records.saved,
+
+    /** Whether something the user changed is not stored yet, apart from messages. */
+    waits: records.waits,
 
     /** Closes the streams. The runs go on, and `load` follows them again. */
     dispose() {

@@ -139,6 +139,13 @@ once per backend version.
   again. When the browser deletes the databases of an open page, the page goes back to the
   sign-in. A version that changes the form of the databases raises their number: a tab with an
   older version lets them go and asks for a reload.
+- What the user sets of a chat in the list (name, pin, archive, project, web search, thinking)
+  is noted on the device at once, sealed, and sent again after a reload (`HeadNote` in
+  `engine/stored.ts`). The note has only the fields that changed and when, never when the chat
+  was used or is to be deleted. Of two changes to one field in tabs of one browser the later
+  one counts. Between devices the one that reaches the service last counts: a change made
+  offline, possibly days ago, replaces a newer one of another device when it is sent.
+  Fields that only the other device changed stay.
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
   (`VaultDevice.forget`). The desktop and phone apps delete the copies of all

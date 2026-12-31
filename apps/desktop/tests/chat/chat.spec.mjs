@@ -1554,6 +1554,58 @@ test("what is deleted without a connection stays away and is deleted later, what
   await expect(page.getByText("Deletions that have not reached your account yet")).toHaveCount(0);
 });
 
+test("a new name holds when the page is loaded again before the service has it, with a connection or without", async ({ page, browser }) => {
+  test.slow();
+  const user = newUser();
+  const code = await setUp(page, user);
+  await startChat(page, "Hello");
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await expect(chatRow(other, "A title from the model")).toBeVisible();
+
+  // Sealing the change and writing it down takes some 10 ms, and nobody reloads that fast.
+  const quick = () => page.waitForTimeout(300);
+  await rename(page, "A title from the model", "At once");
+  await quick();
+  await page.reload();
+  for (const each of [page, other]) await expect(chatRow(each, "At once")).toBeVisible();
+
+  // The request is on its way and never arrives.
+  let held = true;
+  await page.route("**/ohttp-gateway", (route) => held ? undefined : route.fallback());
+  await rename(page, "At once", "Never answered");
+  await expect(chatRow(page, "Never answered")).toBeVisible();
+  await quick();
+  held = false;
+  await page.reload();
+  for (const each of [page, other]) await expect(chatRow(each, "Never answered")).toBeVisible({ timeout: 30_000 });
+
+  const connect = await cutOff(page);
+  await rename(page, "Never answered", "Without a connection");
+  await expect(chatRow(page, "Without a connection")).toBeVisible();
+  await expect(page.getByText("The last change could not be saved")).toHaveCount(0);
+  await askToSignOut(page, user);
+  await expect(page.getByText(/Some of what you wrote or changed is not sent yet\. It will be lost\./)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.reload();
+  await expect(page.getByText("The service could not be reached").first()).toBeVisible();
+  await expect(chatRow(page, "Without a connection")).toBeVisible();
+  // Meanwhile another device gives it a name too. The one that reaches the service last counts, whichever was typed first.
+  const stored = other.waitForResponse("**/ohttp-gateway");
+  await rename(other, "Never answered", "Of the other device");
+  await stored;
+  await inMenu(other, "Of the other device", "Pin");
+  connect();
+  await page.getByRole("button", { name: "Try again" }).click();
+  for (const each of [page, other]) {
+    await expect(chatRow(each, "Without a connection")).toBeVisible({ timeout: 60_000 });
+    await expect(chatRow(each, "Of the other device")).toHaveCount(0);
+  }
+  // What the other one changed beside the name stays.
+  await inMenu(page, "Without a connection", "Unpin");
+});
+
 /** Before the page's first start: gives what says whether there is room for what it writes, also after a reload. */
 async function withRoom(page) {
   await page.addInitScript(() => {

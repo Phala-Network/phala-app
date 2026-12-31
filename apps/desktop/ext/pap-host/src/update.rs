@@ -101,7 +101,7 @@ pub(super) async fn install_at_quit(client: Arc<Client>) {
     let Some(saved) = pending.clone() else { return };
     let result = blocking(move || {
         if client.is_running()? || updates::selected_channel(BUILD_VERSION) != saved.channel {
-            return Ok(false);
+            return Ok::<_, Message>(false);
         }
         #[cfg(target_os = "macos")]
         if !installation()?.can_install() {

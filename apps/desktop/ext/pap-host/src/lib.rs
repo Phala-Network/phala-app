@@ -222,7 +222,7 @@ async fn prepare_exit() {
                     if client.is_running()? {
                         client.shutdown()?;
                     }
-                    Ok(())
+                    Ok::<_, Message>(())
                 }),
             )
             .await
@@ -597,7 +597,7 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
     Ok(Value::Null)
 }
 #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
-async fn request_access() -> Result<Value, String> {
+async fn request_access() -> Result<Value, Message> {
     static REQUEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REQUEST
         .try_lock()
@@ -627,7 +627,7 @@ async fn request_access() -> Result<Value, String> {
                 agent_access::prepare_for_service()?;
                 host.0.restart_service()?;
                 host.emit(Event::new(ui_api::AGENTS_CHANGED_EVENT, Value::Null))?;
-                Ok(json!(agent_access::status()))
+                Ok::<_, Message>(json!(agent_access::status()))
             })
             .await
         })

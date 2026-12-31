@@ -15,7 +15,7 @@ pub async fn query() -> PermissionStatus {
         };
         let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(id))
             .and_then(|notifier| notifier.Setting());
-        Ok(match setting {
+        Ok::<_, desktop_core::text::Message>(match setting {
             Ok(NotificationSetting::Enabled) => Permission::Granted,
             Ok(_) => Permission::Denied,
             Err(_) => Permission::Unknown,

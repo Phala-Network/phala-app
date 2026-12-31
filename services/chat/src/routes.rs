@@ -23,6 +23,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::Stream;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -182,10 +183,11 @@ impl SignIn {
 
     /// What the request, and its answer, count towards.
     fn allowance(&self, parts: &Parts, app: &App, secret: Option<&AccessSecret>) -> Arc<Allowance> {
-        let verifier = secret.map(AccessSecret::verifier);
-        let allowance = app
-            .allowances
-            .of(self.issuer, self.subject.clone(), verifier);
+        let shown = match secret {
+            Some(secret) => secret.verifier(),
+            None => Sha256::digest(self.credential.as_bytes()).into(),
+        };
+        let allowance = app.allowances.of(self.issuer, self.subject.clone(), shown);
         if let Some(asker) = parts.extensions.get::<Asker>() {
             asker.is(&allowance);
         }

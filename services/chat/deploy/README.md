@@ -48,7 +48,7 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
 
    If it cannot, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
 
-   A database from before migration 0002 has no table for the ids. Keep them, and take them over when a release with links has run its migrations, before it serves anybody.
+   A database from before migration 0002 has no table for the ids. Keep them. Start the release with links without `share_page` first, which makes the table; take them over; then set `share_page`.
 4. Start the instances.
 
 What people see afterwards:

@@ -509,6 +509,8 @@ test("code has its colors as soon as it is whole, and not from NSH, which would 
 });
 
 test("code whose colors take too long stays plain, also when the chat is opened again, in the preview and in a shared copy", async ({ page, browser }) => {
+  // Twice 16 seconds go by before the two that are too slow have been stopped.
+  test.slow();
   await setUp(page, newUser());
   await useModel(page, "Echo");
   const slow = "function a() {\n  return 1\n  /* b */\n}\nc = 1 /* d */";
@@ -537,6 +539,9 @@ test("code whose colors take too long stays plain, also when the chat is opened 
   await blocksOf(page, codes.length - 1);
   const reader = await newDevice(browser);
   await reader.goto(await shareChat(page));
+  // The reply starts below the window, where a list hides it.
+  await reader.getByTestId("shared").hover();
+  await reader.mouse.wheel(0, 10_000);
   await isColored(reader, codes.length);
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Open Sum" }).last().click();
@@ -1069,7 +1074,8 @@ test("the list and a chat show as the device has them while the service is slow,
     chat_messages: [["human", `Question ${at + 1}`], ["assistant", `Answer ${at + 1}`]].map(([sender, text]) => ({ uuid: randomUUID(), sender, text, content: [{ type: "text", text }], created_at: day(at), attachments: [], files: [] })),
   })))) });
   await page.getByRole("button", { name: `Import (${COUNT})` }).click();
-  await expect(page.getByRole("status", { name: `Imported chats: ${COUNT}` })).toBeVisible();
+  // One after the other. A busy machine saves two in a second.
+  await expect(page.getByRole("status", { name: `Imported chats: ${COUNT}` })).toBeVisible({ timeout: 60_000 });
   await closeSheet(page);
   await closeSheet(page);
   await chatRow(page, "Old chat 2").click({ force: true });

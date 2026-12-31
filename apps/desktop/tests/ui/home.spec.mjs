@@ -240,7 +240,7 @@ const STATES = {
   appUpdated: [false, true, "Restart required", true],
   localApiUnavailable: [false, true, "Local API unavailable", true],
   verificationFailed: [false, true, "Verification failed", true],
-  interrupted: [false, true, "Protection interrupted", true],
+  interrupted: [false, false, "Protection interrupted", true],
   apiKeyRequired: [false, true, "API key needed", true],
   // From a service newer than the app.
   somethingNew: [false, true, "Something new", true],
@@ -272,10 +272,65 @@ for (const [phase, [green, on, words, mark]] of Object.entries(STATES)) {
     // Its page looks the same.
     await place(page).click(NAME);
     await expect(box(page)).toHaveCount(0);
-    await look(main(page));
+    // Until it is restarted, the app has nothing to turn on or off.
+    if (phase === "appUpdated") await expect(main(page)).toHaveCount(0);
+    else await look(main(page));
     if (words) await expect(sidebar.getByText(words, { exact: true })).toBeVisible();
   });
 }
+
+// What is wrong is said under the state, with the way out.
+for (const [phase, reason, way] of [
+  ["interrupted", "Cannot reach rapid.api.redpill.ai. Check the endpoint URL and your network connection.", "Retry"],
+  ["localApiUnavailable", "Cannot listen on 127.0.0.1:4180: Address already in use", "Local API settings"],
+  ["appUpdated", "The app was updated.", "Restart App"],
+]) {
+  test(`its page says why, and what helps: ${phase}`, async ({ page }) => {
+    await open(page, { phase });
+    await place(page).click(NAME);
+    const card = page.getByRole("region", { name: "Protection status" });
+    await expect(card).toContainText(reason);
+    await card.getByRole("button", { name: way, exact: true }).click();
+    if (phase === "interrupted") await expect(place(page)).toHaveAccessibleName("Protection: Protected");
+    if (phase === "localApiUnavailable") await expect(page.getByRole("dialog")).toBeVisible();
+  });
+}
+
+test("no agent is called connected while protection does not work", async ({ page }) => {
+  for (const phase of ["protected", "verifying", "reconnecting", "interrupted", "verificationFailed", "localApiUnavailable", "apiKeyRequired"]) {
+    await open(page, { phase });
+    await place(page).click(NAME);
+    const works = phase === "protected";
+    await expect(page.getByRole("switch", { name: /Claude Code/ })).toBeChecked();
+    await expect(page.getByText("Connected", { exact: true })).toHaveCount(works ? 2 : 0);
+    await expect(page.getByText("Inactive", { exact: true })).toHaveCount(works ? 0 : 2);
+    await button(page, "View all agents").click();
+    await expect(page.getByText(works ? "2 connected" : "0 connected")).toBeVisible();
+  }
+});
+
+test("the calendar of the usage stays beside the sidebar, and marks a day once", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-31T12:00:00"));
+  for (const [width, months] of [[800, 1], [1052, 2], [1440, 2]]) {
+    await open(page, { width });
+    await place(page).click(NAME);
+    await button(page, "Usage").click();
+    await page.getByRole("button", { name: /^Date range/ }).click();
+    const apply = button(page, "Apply");
+    await expect(apply).toBeVisible();
+    const sidebar = await page.getByRole("navigation").boundingBox();
+    const zone = await page.getByText(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone), { exact: true }).boundingBox();
+    const end = await apply.boundingBox();
+    expect(zone.x).toBeGreaterThan(sidebar.x + sidebar.width);
+    expect(end.x + end.width).toBeLessThan(width - 16);
+    expect(end.x + end.width - zone.x > 400).toBe(months === 2);
+    // The sheet of January has the end of December as well, without the mark.
+    for (const day of ["2026-12-30", "2026-12-31"]) {
+      await expect(button(page, day)).toHaveCount(months);
+      expect(await button(page, day).evaluateAll((all) => all.filter((one) => getComputedStyle(one).backgroundColor !== "rgba(0, 0, 0, 0)").length)).toBe(1);
+    }
+  }
+});
 
 test("an open form stays when a new chat is asked for, which comes when it closes", async ({ page }) => {
   await open(page);

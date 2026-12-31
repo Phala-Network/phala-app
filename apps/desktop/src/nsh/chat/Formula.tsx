@@ -14,8 +14,9 @@ export function Formula(props: { formula: TextViewMath; /** Put it into words fo
   const { tex, display } = props.formula;
   effect(() => { if (props.inWords) load(); });
   return (
+    // The picture has nothing to say within it: Orca goes into one that does, and skips its name.
     <View style={{ maxWidth: props.width }} role="image" accessibilityLabel={(props.inWords && wordsOf()?.(tex)) || tex} copyText={display ? undefined : `$${tex}$`}>
-      <TextView document={{ blocks: [display ? { type: "math", tex } : { type: "paragraph", content: [{ type: "math", tex }] }] }}
+      <TextView accessibilityElementsHidden document={{ blocks: [display ? { type: "math", tex } : { type: "paragraph", content: [{ type: "math", tex }] }] }}
         class="text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground" />
     </View>
   );

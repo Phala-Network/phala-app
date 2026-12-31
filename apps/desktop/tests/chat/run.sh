@@ -32,6 +32,8 @@ docker run --rm "${rust[@]}" rust:1.98.1 bash -ec '
   rustup --quiet target add wasm32-unknown-unknown
   cargo build --quiet --locked --release --target wasm32-unknown-unknown --manifest-path apps/desktop/chat-records/Cargo.toml
   /target/tools/bin/wasm-bindgen --target web --out-dir apps/desktop/.nsh/records /target/stand/wasm32-unknown-unknown/release/chat_records.wasm
+  # The check of the hardware, for the page, with the root certificate of these tests.
+  apps/desktop/hardware-check/web.sh apps/desktop/.nsh/hardware-test /target/tools/bin/wasm-bindgen --test-root
   # The colors of code, also for the page.
   CARGO_PROFILE_RELEASE_OPT_LEVEL=z cargo build --quiet --locked --release --target wasm32-unknown-unknown --target-dir /target/colors --manifest-path apps/desktop/chat-colors/Cargo.toml
   /target/tools/bin/wasm-bindgen --target web --out-dir apps/desktop/.nsh/colors /target/colors/wasm32-unknown-unknown/release/chat_colors.wasm'
@@ -47,7 +49,7 @@ docker run --rm --init --cpus 4 --user "$(id -u):$(id -g)" -e HOME=/tmp "${mount
   cd apps/desktop
   node tests/chat/settings.mjs .nsh/run
   node chat-web/build.mjs --test-root .nsh/run/hardware.json
-  node --test chat-web/*.test.mjs
+  HARDWARE=.nsh/hardware-test node --test chat-web/*.test.mjs
   node scripts/stage-chat.mjs --service .nsh/run/web.json
   (cd .nsh/chat && nsh check . && nsh package . --target web --out ../run/web)
   node scripts/stage-share.mjs .nsh/run/share.json

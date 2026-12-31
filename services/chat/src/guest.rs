@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use aci_client::aci::verifier::DstackEventLog;
-use dcap_qvl::quote::{Quote, Report};
+use hardware_check::dcap_qvl::quote::{Quote, Report};
 use reqwest::Client;
 use serde::{
     Deserialize,

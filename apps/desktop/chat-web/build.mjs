@@ -1,18 +1,20 @@
 // Builds what the web app needs beside its own code, into src/nsh/chat/service/web:
-// the ACI verifier with its sealed channel, and as WebAssembly the encryption of chats and
-// the colors of code, which run in a worker.
+// the ACI verifier with its sealed channel, and as WebAssembly the encryption of chats,
+// the check of a machine's hardware proof and the colors of code. The last two run in workers.
 //
 // The verifier's `acceptedReleases` is not on npm yet, so it is built from a fixed
 // commit with `verifier.patch`, which is proposed there. `verifier-transcript.patch`
 // adds what was checked to a result and to a refusal, for the protection view.
 // `verifier-padding.patch` hides how long a request is. `verifier-thread.patch` takes the
 // check of a report from outside, as it runs in a worker: report.js, and verifier.js for the page.
-// `verifier-collateral.patch` tells a machine whose certificates could not be fetched, or do not hold now, from one that is not genuine.
+// `verifier-collateral.patch` has the hardware proof checked as in the installed apps (hardware.ts), and tells a machine
+// whose certificates could not be fetched, or do not hold now, from one that is not genuine.
 // The TUF client that reads the signed list of releases comes from npm.
 // Without a lockfile there, the date fixes what npm installs.
 //
 // --test-root <file>: trusts the stand-in hardware described there ({"root", "pccs"})
-// in place of the vendor's. For tests only; the output says so in its first line.
+// in place of the vendor's. For tests only: it needs a `hardware-check` with the feature
+// `test-root`, which nothing that ships has, and the output says so in its first line.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -60,39 +62,34 @@ async function source() {
 
 const { build } = await import(path.join(await source(), "node_modules/esbuild/lib/main.js"));
 
-/** Swaps the vendor's root certificate and the address of its collateral for the stand-in's. */
-const trusting = ({ root: certificate, pccs }) => ({
-  name: "test-root",
-  setup({ onLoad }) {
-    const replaced = async (file, pattern, value) => {
-      const text = await readFile(file, "utf8");
-      if (!pattern.test(text)) throw new Error(`${file} has changed: the test root would not be used.`);
-      return { contents: text.replace(pattern, value), loader: "js" };
-    };
-    onLoad({ filter: /dcap-qvl\/src\/constants\.js$/ }, ({ path: file }) =>
-      replaced(file, /const TRUSTED_ROOT_CA_DER = [^;]+;/, `const TRUSTED_ROOT_CA_DER = Buffer.from(${JSON.stringify(certificate)}, "base64");`));
-    onLoad({ filter: /dcap-qvl\/src\/collateral\.js$/ }, ({ path: file }) =>
-      replaced(file, /const PHALA_PCCS_URL = [^;]+;/, `const PHALA_PCCS_URL = ${JSON.stringify(pccs)};`));
-  },
-});
-
 const verifier = await source();
-const OWN = ["verifier.ts", "report-thread.ts", "release-list.ts", "hash.ts"];
+const OWN = ["verifier.ts", "report-thread.ts", "hardware.ts", "release-list.ts", "hash.ts"];
 for (const file of OWN) await cp(path.join(here, file), path.join(verifier, file));
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 const hardware = testRoot && JSON.parse(await readFile(testRoot, "utf8"));
+
+// The check of the hardware. hardware-check/web.sh made it.
+const checking = path.join(root, hardware ? ".nsh/hardware-test" : ".nsh/hardware");
+const program = await readFile(path.join(checking, "hardware_check_bg.wasm"));
+// Which root certificate counts is no choice of the page, but in tests.
+const choosable = WebAssembly.Module.exports(new WebAssembly.Module(program)).some(({ name }) => name === "verifyTo");
+if (choosable !== Boolean(hardware)) {
+  throw new Error(choosable ? "This hardware-check trusts what a test says: it must not be shipped." : "--test-root needs a hardware-check with the feature test-root.");
+}
+await writeFile(path.join(output, "hardware.wasm"), program);
+await cp(path.join(root, "hardware-check/LICENSES.txt"), path.join(output, "hardware-licenses.txt"));
+
 // What both are made of, so that neither takes a word from one of another build.
 const made = createHash("sha256");
 for (const file of ["built-from", ...OWN]) made.update(await readFile(path.join(verifier, file)));
+made.update(program);
 const BUILD = JSON.stringify(made.update(JSON.stringify(hardware) ?? "").digest("hex"));
 await build({
-  absWorkingDir: verifier, entryPoints: { verifier: "verifier.ts", report: "report-thread.ts" }, outdir: output, define: { BUILD },
-  bundle: true, format: "esm", minify: true, platform: "browser", target: "es2022", inject: ["./browser-shim.js"],
-  ...(hardware && {
-    plugins: [trusting(hardware)],
-    banner: { js: "// FOR TESTS ONLY: trusts stand-in hardware." },
-  }),
+  absWorkingDir: verifier, entryPoints: { verifier: "verifier.ts", report: "report-thread.ts" }, outdir: output, define: { BUILD, TEST_HARDWARE: JSON.stringify(hardware) ?? "undefined" },
+  alias: { "hardware-check": path.join(checking, "hardware_check.js") },
+  bundle: true, format: "esm", minify: true, platform: "browser", target: "es2022",
+  ...(hardware && { banner: { js: "// FOR TESTS ONLY: trusts stand-in hardware." } }),
 });
 
 // `cargo build -p chat-records --lib --release --target wasm32-unknown-unknown` and

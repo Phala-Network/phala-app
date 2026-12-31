@@ -9,8 +9,7 @@ use aci_verify::decode_hex_32;
 use aci_verify::dstack::{dstack_app_id, verify_dstack_compose_measurement};
 use aci_verify::quote::quote_binds_report_data;
 use aci_verify::report::{verify_report_binding, AciReportValidationError, ReportBinding};
-use dcap_qvl::configs::RustCryptoConfig;
-use dcap_qvl::verify::QuoteVerifier;
+use hardware_check::{dcap_qvl, Root};
 use serde_json::Value;
 
 use super::dstack::verify_dstack_kms_receipt_custody;
@@ -112,14 +111,13 @@ pub enum QuoteSource<'a> {
 
 impl<'a> QuoteSource<'a> {
     /// Where the collateral comes from, and the root it must lead to.
-    fn online(&self) -> Result<(&'a str, QuoteVerifier<RustCryptoConfig>), &'a str> {
-        let (pccs_url, root) = match *self {
-            Self::Online { pccs_url } => (pccs_url, QuoteVerifier::new_prod()),
+    fn online(&self) -> Result<(&'a str, Root), &'a str> {
+        Ok(match *self {
+            Self::Online { pccs_url } => (pccs_url, Root::vendor()),
             #[cfg(feature = "test-root")]
-            Self::TestRoot { pccs_url, root } => (pccs_url, QuoteVerifier::new(root.to_vec())),
+            Self::TestRoot { pccs_url, root } => (pccs_url, Root::of_test(root.to_vec())),
             Self::Offline { reason } => return Err(reason),
-        };
-        Ok((pccs_url, root.with_config()))
+        })
     }
 }
 

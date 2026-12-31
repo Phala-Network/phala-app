@@ -126,6 +126,14 @@ once per backend version.
   minute. Elsewhere NSH does it itself, off the window's thread. A new version of NSH
   needs `chat-colors` and the names in `code-language.ts` to follow;
   `chat-web/build.mjs` stops until they do.
+- `hardware-check` decides whether a machine's hardware proof holds: `dcap-qvl` with
+  a stricter comparison of dates and issuer. `aci-client` uses it for the installed apps, the
+  CLI and the chat service. For the web app `hardware-check/web.sh` builds it as WebAssembly, and it
+  runs in the worker that checks a report (`chat-web/report-thread.ts`). It is one version of one
+  library everywhere, for now a commit, as said in its `Cargo.toml`. Only builds
+  for tests, with the feature `test-root`, can trust another root certificate than the
+  vendor's; `chat-web/build.mjs` stops when a build to be shipped could. If its program cannot be
+  loaded or breaks, nothing is proven and nothing is sent.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the

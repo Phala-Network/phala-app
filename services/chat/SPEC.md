@@ -308,7 +308,7 @@ We may say: "Messages are encrypted on your device and opened only inside verifi
 Rust, in `services/chat`: axum, tokio, sqlx, `ohttp`, RustCrypto, `sigstore-tuf`. Two extractions avoid copies:
 
 - `aci-ohttp` in the gateway repository: the service side of the OHTTP layer.
-- `aci-client` here, from `apps/desktop/cli`: verifier and pinned TLS.
+- `aci-client` here, from `apps/desktop/cli`: verifier and pinned TLS. It checks hardware proofs with `hardware-check`, as the web app does.
 
 For agent mode, unknown event and part kinds are ignored; nothing else is built.
 

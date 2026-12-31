@@ -19,6 +19,8 @@ pub use policy::{CustodyPolicy, CustodyPolicyError};
 pub use quote::{QuoteStepError, DEFAULT_PCCS_URL};
 pub use release::{GatewayRelease, GatewayReleaseError};
 
+use hardware_check::dcap_qvl;
+
 fn dcap_report_data(report: &dcap_qvl::quote::Report) -> &[u8; 64] {
     match report {
         dcap_qvl::quote::Report::SgxEnclave(report) => &report.report_data,

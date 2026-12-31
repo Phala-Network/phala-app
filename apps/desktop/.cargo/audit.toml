@@ -19,9 +19,8 @@ ignore = [
     # https://github.com/rpgp/rpgp/pull/923
     "RUSTSEC-2026-0620",
 
-    # CLI -> dcap-qvl and runtime -> oauth2 both still depend on chrono in
-    # their latest releases. This advisory reports maintenance status.
-    # https://github.com/Phala-Network/dcap-qvl/pull/267
+    # runtime -> oauth2 still depends on chrono in its latest release, and the
+    # CLI on it as well. This advisory reports maintenance status.
     # https://github.com/ramosbugs/oauth2-rs/issues/351
     "RUSTSEC-2026-0543",
 

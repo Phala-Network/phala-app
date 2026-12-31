@@ -295,3 +295,25 @@ test("a message sent while the first of a new chat is noted goes after it, in th
   expect([shown(), turns.length, waiting()]).toEqual([["On its way", "Second"], 2, []]);
   expect(store.unsent.any()).toBe(false);
 });
+
+test("a message sent while the open chat is still being read waits for the rest of it, and goes below that", async () => {
+  const chats = memoryStorage();
+  const earlier = await setup({ chats });
+  await earlier.pass();
+  earlier.send("Hi");
+  await settle();
+  const { id } = earlier.store.selected();
+  let read = () => {};
+  const rest = new Promise<void>((resolve) => { read = resolve; });
+  const slow: ChatStorage = { ...chats, changes: () => new Promise(() => {}), records: async (ids, known, here) => { if (!here) await rest; return chats.records(ids, known); } };
+  const { store, turns, waiting, shown, send, pass } = await setup({ chats: slow });
+  store.engine.select(id);
+  await pass();
+  expect([store.selected().behind, store.ready(), store.proving(), store.takesMessage()]).toEqual([true, false, false, true]);
+  expect(send("And then?")).toBe("proving");
+  await settle();
+  expect([waiting(), turns.length]).toEqual([["And then?"], 0]);
+  read();
+  await settle();
+  expect([waiting(), shown(), turns.length]).toEqual([[], ["Hi", "And then?"], 1]);
+});

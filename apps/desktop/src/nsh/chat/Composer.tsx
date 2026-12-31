@@ -201,7 +201,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const waits = () => !props.editing && Boolean(store.unsent.draft().goesTo);
   /** The message waits for the reply being written. */
   const queues = () => !props.editing && store.unsent.writing();
-  const canSend = () => written() && !waits() && (props.editing?.queued || queues() || store.ready() || store.proving());
+  const canSend = () => written() && !waits() && (props.editing?.queued || queues() || store.takesMessage());
 
   /** For what is said here: the open chat, or the message that is changed instead, which goes with this field. */
   const field: DictationField = props.editing ? Symbol("editing") : store.selected().id;

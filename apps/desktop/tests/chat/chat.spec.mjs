@@ -763,7 +763,7 @@ test("what never arrived and is deleted without a connection is gone, also after
   const other = await page.context().newPage();
   const openThere = async () => {
     await other.goto("/");
-    await chatRow(other, "A title from the model").click({ force: true });
+    await chatRow(other, "(A title from the model|Bread)").click({ force: true });
     await expect(other.getByText("You said: Bread")).toBeVisible();
   };
   const edited = other.getByRole("textbox", { name: "Edit message" });
@@ -906,9 +906,11 @@ test("a stop without a connection is said to wait for it, also after a reload, a
   await page.getByRole("button", { name: "More actions" }).first().click();
   await expect(page.getByRole("menuitem", { name: "Delete…" })).toBeDisabled();
   await page.keyboard.press("Escape");
-  await send(page, "Afterwards");
+  await composer(page).fill("Afterwards");
+  await page.getByRole("button", { name: "Add to the queue", exact: true }).click();
   await expect(page.getByRole("group", { name: "Queued messages" }).getByText("Afterwards")).toBeVisible();
   connect();
+  await page.getByRole("button", { name: "Try again" }).click();
   await expect(stopped).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "You: Afterwards" })).toBeVisible();
   await expect(waits).toHaveCount(0);

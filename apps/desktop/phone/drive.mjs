@@ -487,7 +487,7 @@ await test("signs out, and in again", async () => {
   await toList();
   await press(/^Account: /);
   await press("Sign out");
-  await see("Sign out and delete your chats from this device?");
+  await see("Sign out?");
   await shot("sign-out");
   await press("Sign out");
   await see("Sign in to chat");

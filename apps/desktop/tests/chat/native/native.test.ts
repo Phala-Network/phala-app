@@ -47,7 +47,8 @@ test("a chat made in the native app opens in another one with the recovery code,
   // Signing out, which also ends the link.
   await other.press("label:/^Account: /");
   await other.press("text:Sign out");
-  await other.press("role:button[Turn off links and sign out]");
+  await other.press("role:checkbox[Turn off 1 shared link]");
+  await other.press("role:button[Sign out]");
   await other.waitFor("role:button[Continue with Phala]", { timeout: 20_000 });
 
   // A device that starts afresh.

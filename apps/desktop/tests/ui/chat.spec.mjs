@@ -696,7 +696,7 @@ test("on a phone held sideways the chats scroll with what stands above them, and
   const [create, last] = [list.getByRole("button", { name: "New chat", exact: true }), list.getByRole("button", { name: "Why the orders query is slow", exact: true })];
   await expect(create).toBeInViewport();
   const fold = list.getByRole("button", { name: "Chats of Home renovation" });
-  await fold.press("Enter");
+  await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await page.mouse.move(100, 200);
   await page.mouse.wheel(0, 200);

@@ -2,15 +2,16 @@
 
 ## Operating an instance
 
-- **Memory:** at least 8 GiB for each machine. The limits of one instance add up to about 6 GiB ([SPEC](../SPEC.md) §1).
+- **Memory:** at least 8 GiB for each machine. The limits of one instance add up to about 6 GiB ([SPEC](../SPEC.md) §1). Phala Cloud's smallest type with that much has 4 CPUs (`tdx.large`). Name the type (`phala deploy -t`): asked for a size that does not exist, the platform picks another without a word. Read the size of every new machine back before going on.
 - **Open files:** the compose must set `nofile: 16384`. The usual default of 1024 is reached by 500 replies with a reader each; below 8192 the service refuses to start.
 - **An empty disk at every start:** the machine is made with `requirements.ephemeral_data_disk` and `manifest_version` `"3"` in its `app-compose.json` (`phala deploy --ephemeral-data-disk`), so that an update inherits nothing from an earlier one. dstack describes both in [cvm-boundaries.md](https://github.com/Dstack-TEE/dstack/blob/v0.6.7/docs/security/cvm-boundaries.md). Two things follow:
   - The database is elsewhere, **never on this machine's disk**: the next start would delete every chat.
   - Each start pulls the images again. If their registry cannot be reached then, the service does not start, so restart one machine at a time. The host of the release list must be reachable too: until the service has read the list, it sends nothing.
+- **A private image:** log in to its registry in the pre-launch script. The system disk of dstack 0.6 is read-only, so the script first sets `export DOCKER_CONFIG=/tmp/.docker`; without that the login fails and nothing starts. The script and the names of its variables are measured, so they belong to the release.
 - **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is.
 - **Stopping:** only by the platform's graceful shutdown or by an update. Both ask the service to end, and it has 75 s for the replies under way; a longer one is kept up to its last save and marked as interrupted. A hard stop cuts the power: every reply under way breaks off, and what came after its last save is lost.
 
-Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The machines kept their disks; an empty one adds the time to pull the images:
+Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The machines kept their disks. With an empty one, 2 CPUs and 4 GB, a start took 73 s and a restart 85 s, with the images pulled:
 
 | | |
 |---|---|
@@ -32,7 +33,7 @@ For a throwaway machine that is deleted afterwards. No production secret, no rea
    ```
 
 2. In `test-compose.yaml`, replace `INSTANCE` (twice, with the machine's public host for port 8080), `COMMIT`, and `GATEWAY_RELEASE` with the `measurements.json` of the release that the gateway runs. If the host is known only after the machine exists, update its compose once. The settings must be in the compose itself, so that they are measured.
-3. Create the machine with TDX, 2 CPUs, 8 GB of memory, dstack OS 0.6.7 or later, `secure_time` on and that compose, plus whatever gives you a shell. Open port 8080; if the machine limits ports with a `port_policy`, keep 8090 in it, which the platform's command line needs. The chat service does not start at boot, because its image is not there yet; the database does.
+3. Create the machine with TDX, 4 CPUs, 8 GB of memory, dstack OS 0.6.7 or later, `secure_time` on and that compose, plus whatever gives you a shell. Open port 8080; if the machine limits ports with a `port_policy`, keep 8090 in it, which the platform's command line needs. The chat service does not start at boot, because its image is not there yet; the database does.
 4. Load the image and start the service on the machine:
 
    ```sh

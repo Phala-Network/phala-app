@@ -107,8 +107,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
   /** Writes the next revision, merged with the stored one when that is news. Returns what is stored then. */
   const put = async <T>(chat: string, id: string, value: T, form: (value: T) => string, merge: (theirs: T, ours: T) => T, read: (data: string) => T = decode): Promise<T> => {
-    for (;;) {
-      const record = { chat, id, revision: (revisions.get(place(chat, id)) ?? 0) + 1, data: form(value) };
+    // What another device stored is known once it is combined and written: if that fails, the next write must meet it again.
+    for (let revision = revisions.get(place(chat, id)) ?? 0;;) {
+      const record = { chat, id, revision: revision + 1, data: form(value) };
       try {
         await storage.write(record);
         known(record);
@@ -116,9 +117,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       } catch (error) {
         if (!(error instanceof RevisionConflict)) throw error;
         const theirs = read(error.current.data);
-        known(error.current);
+        ({ revision } = error.current);
         value = merge(theirs, value);
-        if (value === theirs) return value;
+        if (value !== theirs) continue;
+        known(error.current);
+        return value;
       }
     }
   };

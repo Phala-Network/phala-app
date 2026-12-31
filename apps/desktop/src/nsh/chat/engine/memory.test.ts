@@ -141,6 +141,30 @@ test("a memory whose deletion could not be saved is deleted once it can be, what
   expect([engine.state().history.unsaved, instructions, texts(found)]).toEqual([undefined, "Be brief.", ["b", "c", "d"]]);
 });
 
+test("what another device stored is kept when combining with it fails at first", async () => {
+  const storage = memoryStorage();
+  let failing = 0;
+  const { engine } = await device({ ...storage, write: async (record) => {
+    // The first write learns of the other device, and the one after it fails.
+    if (failing && failing-- === 1) throw new Error("No connection.");
+    await storage.write(record);
+  } }, () => "");
+  engine.setMemory({ memories: [memory("a"), memory("b")] });
+  await engine.saved();
+  const second = await device(storage, () => "");
+  second.engine.setMemory({ memories: [memory("b"), memory("d")] });
+  second.engine.setInstructions("From two.");
+  await second.engine.saved();
+  failing = 2;
+  engine.setMemory({ memories: [memory("a"), memory("b"), memory("c")] });
+  await engine.saved();
+  expect([failing, engine.state().history.unsaved]).toEqual([0, true]);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  await engine.saved();
+  const { instructions, memories } = (await device(storage, () => "")).engine.state().settings;
+  expect([instructions, texts(memories)]).toEqual(["From two.", ["b", "c", "d"]]);
+});
+
 test("a memory deleted on another device stays deleted when the list changes here before that shows", async () => {
   const storage = memoryStorage();
   let tell = (_: HeadChange[]) => {};

@@ -114,7 +114,7 @@ async fn vaults_are_apart_and_need_a_sign_in_key(pool: PgPool) {
         assert_eq!(answer.json().await["error"]["kind"], kind, "{credential}");
     }
     assert_eq!(alice.send("DELETE", "/v1/vault", b"").await.status, 204);
-    assert_eq!(alice.get("/v1/changes").await.status, 403);
+    assert_eq!(alice.get("/v1/changes").await.status, 410);
     assert!(alice.vaults().await.is_empty());
     assert_eq!(replies(&upstream), 1);
 }
@@ -303,6 +303,67 @@ async fn vaults_leave_each_other_alone(pool: PgPool) {
     assert_eq!(writes(&new).await, 204);
     assert_eq!(limit(&owner).await, full);
     assert_eq!(owner.vaults().await.len(), 6);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_who_had_the_key_learns_that_a_vault_was_deleted(pool: PgPool) {
+    let (_upstream, _home, owner) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&owner);
+    let (run, _, start) = chat.first_run("quick", "Hello");
+    owner.put_run(run, &start).await;
+    owner.ended(run).await;
+    let kind = async |device: &Device, method: &str, path: &str| {
+        let answer = device.send(method, path, b"").await;
+        let status = answer.status;
+        let answer = answer.json().await;
+        let kind = answer["error"]["kind"].as_str().unwrap().to_owned();
+        (status, kind, answer["vault"].as_str().map(str::to_owned))
+    };
+    let locked = (403, "locked".to_owned(), None);
+    assert_eq!(owner.send("DELETE", "/v1/vault", b"").await.status, 204);
+
+    let deleted = (
+        410,
+        "vaultDeleted".to_owned(),
+        Some(owner.vault.to_string()),
+    );
+    for (method, path) in [
+        ("GET", "/v1/vault"),
+        ("DELETE", "/v1/vault"),
+        ("GET", "/v1/changes"),
+    ] {
+        assert_eq!(kind(&owner, method, path).await, deleted, "{method} {path}");
+    }
+    // Another key, no key, another person with the same key.
+    let bob = Device::stranger(&owner.instance, "redpill", "sk-bob").await;
+    let mut bob = bob.with_key(Some(Sha256::digest("sk-alice").into()), 1);
+    bob.vault = owner.vault;
+    assert_eq!(bob.access_verifier(), owner.access_verifier());
+    let no_key = owner.with_key(None, 1);
+    for other in [thief_of(&owner), no_key, bob] {
+        assert_eq!(kind(&other, "GET", "/v1/vault").await, locked);
+    }
+    assert!(owner.vaults().await.is_empty());
+    let path = format!("/v1/vaults/{}/deletion", owner.vault);
+    assert_eq!(kind(&owner, "POST", &path).await.0, 404);
+
+    // Nothing but the row that says so is left, and it is no vault of theirs.
+    for table in ["chats", "records", "blobs", "runs", "key_wraps"] {
+        let count = sqlx::AssertSqlSafe(format!("select count(*) from {table}"));
+        let count: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+    let new = owner.with_other_vault([9; 32]);
+    new.make_vault().await;
+    assert_eq!(new.get("/v1/vault").await.status, 200);
+
+    // A database that knows nothing of it, as after a restore, says nothing of a deletion.
+    sqlx::query("delete from vaults where id = $1")
+        .bind(owner.vault)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kind(&owner, "GET", "/v1/vault").await, locked);
 }
 
 #[sqlx::test(migrations = false)]

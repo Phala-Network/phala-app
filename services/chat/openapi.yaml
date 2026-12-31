@@ -34,6 +34,13 @@ info:
     marked with `account` alone. Without the secret of one of the user's vaults
     the answer is `locked`.
 
+    With the secret of a vault of theirs that was deleted in the last 90 days it is
+    `vaultDeleted` (410), and `vault` names it. Only then does a client delete its
+    key and copy, and only if that is the vault its key is for. `locked` never means
+    a deletion: the key was replaced, the deletion is longer ago, the database was
+    restored, or the sign-in is another person's. The client keeps what it has and
+    shows it as locked, whether or not `GET /v1/vaults` lists the vault.
+
     A vault has three requests at work at a time, and so have all requests of a
     person that show no secret. More of them wait, and get `rateLimit` after 10
     seconds. A request that waits for changes, or follows a
@@ -284,7 +291,7 @@ paths:
       operationId: deleteVault
       tags: [sealed]
       summary: Cancel all its runs and delete everything in it
-      description: For the vault whose access secret is shown, in the same way as `deleteChat`.
+      description: For the vault whose access secret is shown, in the same way as `deleteChat`. Repeating it is `vaultDeleted`, so a client whose first answer was lost learns that it is done.
       responses:
         "204": {description: Gone from the live database. Backups expire on their own schedule.}
         default: {$ref: "#/components/responses/Error"}
@@ -471,6 +478,7 @@ paths:
         - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
         - {name: chat, in: query, description: Only this chat., schema: {$ref: "#/components/schemas/Id"}}
         - {name: summaries, in: query, description: "Of the records only `StoredSummary`, `StoredProject` and `StoredSettings`.", schema: {type: boolean, default: false}}
+        - {name: whole, in: query, description: "The cursor is from a page before in the same read, which began at 0. Then it is never `resync`. A client that was closed in between leaves it out.", schema: {type: boolean, default: false}}
         - {name: wait, in: query, description: Seconds to wait for a change when there is none., schema: {type: integer, minimum: 0, maximum: 50, default: 0}}
       responses:
         "200":
@@ -486,7 +494,7 @@ paths:
                   chats: {type: array, items: {$ref: "#/components/schemas/Chat"}}
                   records: {type: array, items: {$ref: "#/components/schemas/Record"}}
         "410":
-          description: The cursor is older than the deletion markers. The client reads everything again from 0.
+          description: The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}:
@@ -1530,6 +1538,7 @@ components:
         - accountUnsupported
         - forbidden
         - locked
+        - vaultDeleted
         - notFound
         - invalidRequest
         - conflict
@@ -1559,3 +1568,4 @@ components:
             message: {type: string, description: Fixed text that never repeats request content.}
             retry_after: {type: integer, description: Seconds.}
         run: {$ref: "#/components/schemas/Run"}
+        vault: {$ref: "#/components/schemas/Id", description: "With `vaultDeleted`: which one."}

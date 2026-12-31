@@ -543,6 +543,8 @@ struct ChangesQuery {
     chat: Option<Uuid>,
     #[serde(default)]
     summaries: bool,
+    #[serde(default)]
+    whole: bool,
 }
 
 async fn changes(
@@ -553,6 +555,7 @@ async fn changes(
     let filter = ChangesFilter {
         chat: query.chat,
         summaries: query.summaries,
+        whole: query.whole,
     };
     let until = tokio::time::Instant::now() + Duration::from_secs(query.wait.min(WAIT_LIMIT));
     // Listen before looking, so that no change falls in between.

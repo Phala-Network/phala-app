@@ -21,6 +21,33 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 | Start after a shutdown until the service answers | about 55 s |
 | 507 replies at once with a reader each, the most that one instance took | 275 MiB of memory, 2 CPUs |
 
+## Restoring the database
+
+A restore takes every vault back to an earlier moment, and no client can tell that by itself. So:
+
+1. Stop all instances. Nothing may write to the old database or read the new one yet.
+2. Restore. Then, before an instance starts, make every client read everything again:
+
+   ```sql
+   update vaults set seq = seq + 1000000000, purged_seq = seq + 1000000000;
+   ```
+
+   Without it a client that had read further than the restored state would miss what is written next, without a word.
+3. Start the instances.
+
+What people see afterwards:
+
+| | |
+|---|---|
+| Chats and replies from after that moment | Gone from the service. A device drops its copy of them when it reads everything again |
+| Chats, messages and vaults deleted after it | There again, with their content. Whoever deleted them has to do it again: tell them |
+| A vault made after it | Not listed, and `locked`. Its devices keep key and copy and show it as locked. It does not come back |
+| A key replaced after it | The old key, codes and passkeys open the vault again, the new ones do not. Devices with the new key are `locked` and keep it |
+| A vault deleted after it | It opens nowhere without its passkey or recovery code: its devices were told, and dropped the key |
+| Replies under way at that moment | Marked as interrupted |
+
+No device drops a key because of a restore: it does so only on `vaultDeleted` (SPEC §2).
+
 ## A test on real hardware
 
 For a throwaway machine that is deleted afterwards. No production secret, no real chat and no published image is involved. It keeps its disk, because its image is loaded by hand, so nothing it proves counts for a release.

@@ -122,7 +122,7 @@ test("a memory whose deletion could not be saved is deleted once it can be, what
   let broken = false;
   let tell = (_: HeadChange[]) => {};
   const { engine, memories } = await device({
-    ...storage, changes: () => new Promise((resolve) => { tell = resolve; }),
+    ...storage, changes: () => new Promise((resolve) => { tell = (changes) => resolve({ changes, heard: true }); }),
     write: async (record) => { if (broken) throw new Error("No connection."); await storage.write(record); },
   }, () => "");
   const stored = async () => (await device(storage, () => "")).engine.state().settings;
@@ -180,7 +180,7 @@ test("a memory deleted on another device stays deleted when the list changes her
   let read = () => {};
   let reading = false;
   const first = await device({
-    ...storage, changes: () => new Promise((resolve) => { tell = resolve; }),
+    ...storage, changes: () => new Promise((resolve) => { tell = (changes) => resolve({ changes, heard: true }); }),
     records: async (chats) => {
       if (reading) await new Promise<void>((resolve) => { read = resolve; });
       return storage.records(chats);
@@ -212,7 +212,7 @@ test("what is changed here while news of another device is read shows at once an
   let read = () => {};
   let reading = false;
   const first = await device({
-    ...storage, changes: () => new Promise((resolve) => { tell = resolve; }),
+    ...storage, changes: () => new Promise((resolve) => { tell = (changes) => resolve({ changes, heard: true }); }),
     records: async (chats) => {
       if (reading) await new Promise<void>((resolve) => { read = resolve; });
       return storage.records(chats);

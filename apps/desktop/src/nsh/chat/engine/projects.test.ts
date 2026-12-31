@@ -114,7 +114,7 @@ test("an entry of a kind that a later version stores is no chat: it shows nowher
   await storage.write(later);
   const news = [{ chat: "later", head: later }];
   const { engine, send, projects, chats } = await device({
-    ...storage, changes: async () => news.splice(0).length ? [{ chat: "later", head: later }] : new Promise(() => {}),
+    ...storage, changes: async () => news.splice(0).length ? { changes: [{ chat: "later", head: later }], heard: true } : new Promise(() => {}),
   });
   await send("One");
   const shown = () => [chats().map(({ title }) => title), projects(), engine.state().history.unreadable];

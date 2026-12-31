@@ -357,7 +357,11 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await press(/^Account: /);
   await press("Settings");
   await see("Custom instructions");
-  await phone.scroll();
+  const { height } = phone.nodes()[0];
+  await until(async () => {
+    const setting = find("After 1 min away");
+    return setting && setting.y < height * 0.8 || void await phone.scroll();
+  }, "no app lock setting");
   await press("After 1 min away");
   await press("Off");
   await until(() => !find("After 1 min away"), "the lock stays on");

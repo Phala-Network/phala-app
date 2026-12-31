@@ -1,8 +1,8 @@
 // One phone for the tests, the same for both systems: an Android emulator
 // through adb, or a booted iPhone simulator through simctl and AXe.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -184,6 +184,25 @@ function ios(app) {
       }
     }, () => `${label} at a point, among ${JSON.stringify([...seen])}`, seconds);
   }
+  /** The middle of the app's lime icon in a share sheet, which tells nothing of its apps, even at a point. */
+  function ownIcon() {
+    const folder = mkdtempSync(path.join(tmpdir(), "screen-")), picture = path.join(folder, "screen.png"), plain = path.join(folder, "screen.bmp");
+    simctl("io", udid, "screenshot", picture);
+    run("sips", ["-s", "format", "bmp", picture, "--out", plain]);
+    const bmp = readFileSync(plain);
+    rmSync(folder, { recursive: true });
+    const start = bmp.readUInt32LE(10), width = bmp.readInt32LE(18), rows = bmp.readInt32LE(22), height = Math.abs(rows), bytes = bmp.readUInt16LE(28) / 8;
+    const stride = Math.ceil(width * bytes / 4) * 4;
+    let count = 0, left = 0, top = 0;
+    for (let y = Math.round(height * 0.4); y < height; y += 4) {
+      for (let x = 0; x < width; x += 4) {
+        const at = start + (rows > 0 ? height - 1 - y : y) * stride + x * bytes;
+        if (bmp[at] < 110 && bmp[at + 1] > 240 && bmp[at + 2] > 180) { count++; left += x; top += y; }
+      }
+    }
+    const { width: points } = JSON.parse(axe("describe-ui"))[0].frame;
+    return count > 200 ? { x: left / count * points / width, y: top / count * points / width } : undefined;
+  }
   /** The folder of an app group. */
   const groupFolder = (name) => {
     const groups = path.join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Containers/Shared/AppGroup");
@@ -197,10 +216,11 @@ function ios(app) {
       const text = message(line);
       if (text) onLine(text);
     }),
-    logged(pattern) {
+    /** `own` leaves out the system's parts, which note the names of the files they are given. */
+    logged(pattern, own = false) {
       const minutes = Math.ceil((Date.now() - started) / 60_000) + 1;
       return run("xcrun", logs("show", "--info", "--debug", "--last", `${minutes}m`, "--predicate", 'eventMessage CONTAINS "private"'), { timeout: 240_000 })
-        .split("\n").map(message).filter((line) => pattern.test(line));
+        .split("\n").filter((line) => !own || !/"subsystem":"com\.apple\./.test(line)).map(message).filter((line) => pattern.test(line));
     },
     /** Each crash of the app that the Mac noted. */
     crashes() {
@@ -298,14 +318,15 @@ function ios(app) {
     largeText: (on) => simctl("ui", udid, "content_size", on ? "accessibility-large" : "large"),
     landscape: (on) => run("axe-rotate", ["rotate", on ? "left" : "right", "--udid", udid]),
     keyboardTop() {
-      const keys = this.nodes().filter(({ label }) => /^[qQ]$/.test(label));
-      return keys.length ? keys[0].y : undefined;
+      const [screen, ...nodes] = this.nodes();
+      // A hidden keyboard is below the screen.
+      return nodes.find(({ label, y, height }) => /^[qQ]$/.test(label) && y + height <= screen.height)?.y;
     },
     sharing: () => reach(/^(Copy|Save to Files)$/i, [0.17, 0.5], { from: 0.4, touch: false }),
     /** Chooses an app in the share sheet, which may show it only behind "More". */
     async shareTo(name) {
-      const wanted = new RegExp(`^(${name}|More)$`), columns = [0.13, 0.36, 0.6, 0.85];
-      if (await reach(wanted, columns, { from: 0.4 }) === "More") await reach(new RegExp(`^${name}$`), [0.4]);
+      const { x, y } = await until(ownIcon, `no ${name} in the share sheet`);
+      this.tapAt(x, y);
       await reach(/^Ready in Phala$/, [0.5], { touch: false });
     },
     /** Closes what the share extension says at the end. */

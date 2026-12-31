@@ -154,7 +154,8 @@ try {
     launch();
     await step("saved");
     await until(() => phone.exports().length === 0, "an export is left", 10);
-    assert.deepEqual(phone.logged(/private (words|计划)/), []);
+    assert.deepEqual(phone.logged(/private words/), []);
+    assert.deepEqual(phone.logged(/private 计划/, true), []);
   });
 
   if (platform === "android") {

@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 #[cfg(target_os = "android")]
 mod android;
+mod browser;
 mod clipboard;
 mod files;
 #[cfg(target_os = "ios")]
@@ -22,6 +23,7 @@ fn module(registry: &mut Registry) {
     chat_host::keep_values_with(key_store::values);
     registry
         .setup(key_store::find_folders)
+        .module::<browser::PhoneBrowser>()
         .module::<clipboard::PhoneClipboard>()
         .module::<files::PhoneFiles>()
         .module::<lock::PhoneLock>()

@@ -10,6 +10,7 @@ It has no proxy code.
 | `files.rs`, `files.ts` | Offer an export in the phone's share sheet, and take what other apps share | `nsh-extra` (`share`) |
 | `shared.rs` | Opens what the iPhone's share extension (`../../phone/share`) sealed for the app | HPKE (RFC 9180): `hpke` here, CryptoKit there |
 | `clipboard.rs` | Copies a secret so that no clipboard history or other device keeps it | iOS `UIPasteboard` options; Android's mark for sensitive content |
+| `browser.rs` | Puts the app in front of the browser again after signing in (`../../phone/sign-in-window.ts`) | Android's launch intent; `nsh-oauth2` shows the page |
 | `lock.rs` | Asks the phone who holds it, and keeps the app out of the app switcher's picture | iOS `LAContext`; Android's own screen for it, as `BiometricPrompt` needs Java |
 
 Rules:

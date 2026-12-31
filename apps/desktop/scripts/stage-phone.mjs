@@ -29,7 +29,7 @@ const name = service ? "phone-service" : "phone";
 const phone = path.join(root, "phone"), probe = path.join(module, "probe");
 await stage(name, phone, "test", [path.join(phone, "App.tsx"), path.join(phone, "icon")]);
 const app = path.join(root, ".nsh", name);
-for (const file of ["host.ts", ...service ? ["service.tsx", "sign-in.ts"] : []]) await cp(path.join(phone, file), path.join(app, "src/phone", file));
+for (const file of ["host.ts", ...service ? ["service.tsx", "sign-in.ts", "sign-in-window.ts"] : []]) await cp(path.join(phone, file), path.join(app, "src/phone", file));
 if (service) {
   const { addresses, releases } = JSON.parse(await readFile(service, "utf8"));
   await writeFile(path.join(app, "App.tsx"), `import { startWithService } from "./src/phone/service";\nawait startWithService(${JSON.stringify({ addresses, releases })});\n`);

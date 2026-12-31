@@ -111,9 +111,9 @@ export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Eleme
   return <>
     <SheetScroll place={props.place}>{props.children}</SheetScroll>
     <If when={props.footer}>
-      <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1.5": isLow() }}>
-        {props.footer}
-      </View>
+      {(footer) => <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1.5": isLow() }}>
+        {footer()}
+      </View>}
     </If>
   </>;
 }

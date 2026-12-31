@@ -212,7 +212,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   // --- Records ---
   const place = (chat: string, record: string, revision: number) => ({ vault, chat, record, revision });
   const open = async (chat: string, id: string, { revision, ciphertext }: { revision: number; ciphertext: string }): Promise<ChatRecord> => {
-    const key = await knownKey(chat);
+    // Again after a failure: the wrap for a new account key may have come while the old one was tried.
+    const key = await knownKey(chat).catch(() => knownKey(chat));
     if (!key) throw new Error("The chat has no key.");
     return { chat, id, revision, data: fromUtf8(await cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext))) };
   };

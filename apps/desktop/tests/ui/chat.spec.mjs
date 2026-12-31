@@ -192,6 +192,21 @@ test("a screen reader hears how a reply ended, in the words that stand under it"
   }
 });
 
+test("a screen reader finds the question as a heading, and hears the formulas in words", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await expect(page.getByRole("heading", { name: "You: Show me the quadratic formula with an example", level: 2 })).toBeVisible();
+  await expect(page.getByRole("img", { name: "a, x, squared, plus, b, x, plus, c, equals, 0", exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: /start fraction, minus, b, plus minus, square root of/ })).toBeVisible();
+  // What is copied off the page still has the formula in its place.
+  const { x, y } = await page.getByText("The quadratic formula solves").boundingBox();
+  await page.mouse.click(x + 5, y + 8, { clickCount: 3 });
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("The quadratic formula solves $ax^2 + bx + c = 0$:");
+});
+
 test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

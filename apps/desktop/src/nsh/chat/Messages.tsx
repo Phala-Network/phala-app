@@ -160,6 +160,8 @@ export function createEdits() {
 
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
+  /** The first passage in the user's own words. */
+  const own = () => passagesOf(text()).findIndex(({ quote }) => !quote);
   const editing = () => props.edits.text(props.message.id) !== undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
@@ -188,7 +190,9 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
                   <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
                     class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
                 }>
-                <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
+                {/* A heading, as over a reply. Without a role a browser leaves the label out. */}
+                <Text role={index() === own() ? "header" : undefined} accessibilityLevel={index() === own() ? 2 : undefined}
+                  accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() === own() ? t("message.sent", { text: passage().text }) : undefined}
                   class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
                 </If>
               </View>

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use subtle::ConstantTimeEq;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
@@ -192,22 +192,13 @@ pub async fn create_vault(
     if new.wraps.is_empty() {
         return Err(ErrorKind::InvalidRequest.into());
     }
-    let mut tx = pool.begin().await?;
-    sqlx::query("insert into people (issuer, subject) values ($1, $2) on conflict do nothing")
-        .bind(issuer)
-        .bind(subject)
-        .execute(&mut *tx)
-        .await?;
-    // A user's vaults are made one after another.
-    let made: i64 = sqlx::query_scalar(
-        "select (select count(*) from unnest(vaults_made) at where at > now() - make_interval(hours => $3))
-         from people where issuer = $1 and subject = $2 for update",
-    )
-    .bind(issuer)
-    .bind(subject)
-    .bind(VAULTS_MADE_HOURS)
-    .fetch_one(&mut *tx)
-    .await?;
+    let until = Instant::now() + LOCK_TIME;
+    let (mut tx, made) = loop {
+        let locked = lock_person(pool, issuer, subject).await;
+        if !is_locked(locked.as_ref().err(), until).await {
+            break locked?;
+        }
+    };
     let vaults: Vec<(Uuid, Vec<u8>, i64)> = sqlx::query_as(
         "select id, access_verifier, limit_bytes from vaults where issuer = $1 and subject = $2 and deleted_at is null",
     )
@@ -263,6 +254,34 @@ pub async fn create_vault(
     writer.commit().await
 }
 
+/// A user's vaults are made one after another. Returns how many were made of late.
+async fn lock_person(
+    pool: &PgPool,
+    issuer: &str,
+    subject: &str,
+) -> Result<(Transaction<'static, Postgres>, i64), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // An insert has no `nowait`. This is the shortest time there is.
+    sqlx::query("set local lock_timeout = '1ms'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("insert into people (issuer, subject) values ($1, $2) on conflict do nothing")
+        .bind(issuer)
+        .bind(subject)
+        .execute(&mut *tx)
+        .await?;
+    let made = sqlx::query_scalar(
+        "select (select count(*) from unnest(vaults_made) at where at > now() - make_interval(hours => $3))
+         from people where issuer = $1 and subject = $2 for update",
+    )
+    .bind(issuer)
+    .bind(subject)
+    .bind(VAULTS_MADE_HOURS)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok((tx, made))
+}
+
 /// Without its key a vault goes only after nobody used it for long. Asking again
 /// changes nothing. Returns the day.
 pub async fn ask_deletion(
@@ -271,18 +290,24 @@ pub async fn ask_deletion(
     subject: &str,
     vault: Uuid,
 ) -> Result<String> {
-    let day = sqlx::query_scalar(
-        "update vaults set deletion_asked_on = coalesce(deletion_asked_on, (now() at time zone 'utc')::date)
-         where id = $1 and issuer = $2 and subject = $3 and deleted_at is null
-         returning to_char(deletion_asked_on + $4, 'YYYY-MM-DD')",
-    )
-    .bind(vault)
-    .bind(issuer)
-    .bind(subject)
-    .bind(UNUSED_DAYS)
-    .fetch_optional(pool)
-    .await?;
-    day.ok_or_else(|| ErrorKind::NotFound.into())
+    let until = Instant::now() + LOCK_TIME;
+    loop {
+        let day = sqlx::query_scalar(
+            "update vaults set deletion_asked_on = coalesce(deletion_asked_on, (now() at time zone 'utc')::date)
+             where id in (select id from vaults
+               where id = $1 and issuer = $2 and subject = $3 and deleted_at is null for update nowait)
+             returning to_char(deletion_asked_on + $4, 'YYYY-MM-DD')",
+        )
+        .bind(vault)
+        .bind(issuer)
+        .bind(subject)
+        .bind(UNUSED_DAYS)
+        .fetch_optional(pool)
+        .await;
+        if !is_locked(day.as_ref().err(), until).await {
+            return day?.ok_or_else(|| ErrorKind::NotFound.into());
+        }
+    }
 }
 
 /// Whose key is lost, or that was made and never used.
@@ -678,11 +703,12 @@ mod tests {
     use crate::store::{ChangesFilter, changes, purge, read_blob};
 
     #[sqlx::test]
-    async fn a_search_that_waits_to_be_counted_holds_no_connection(pool: PgPool) {
+    async fn who_waits_for_a_person_or_a_vault_holds_no_connection(pool: PgPool) {
         let person = ("redpill", "alice");
         assert!(count_search(&pool, person, 2).await.unwrap());
+        let vault = a_vault(&pool).await;
         let mut busy = pool.begin().await.unwrap();
-        sqlx::query("select from people for update")
+        sqlx::query("select from people, vaults for update")
             .execute(&mut *busy)
             .await
             .unwrap();
@@ -690,6 +716,20 @@ mod tests {
         let one = sqlx::postgres::PgPoolOptions::new().max_connections(1);
         let one = one.connect_with(options).await.unwrap();
         let count = count_search(&one, person, 2);
+        let wraps = [KeyWrap {
+            id: Uuid::new_v4(),
+            kind: WrapKind::Recovery,
+            wrapped: String::new(),
+            removal_verifier: String::new(),
+        }];
+        let new = NewVault {
+            id: Uuid::new_v4(),
+            access_verifier: [1; 32],
+            wraps: &wraps,
+            seen: &[vault],
+        };
+        let make = create_vault(&one, "redpill", "alice", new);
+        let ask = ask_deletion(&one, "redpill", "alice", vault);
         let other = async {
             for _ in 0..20 {
                 let began = Instant::now();
@@ -699,8 +739,8 @@ mod tests {
             }
             busy.commit().await.unwrap();
         };
-        let (counted, ()) = tokio::join!(count, other);
-        assert!(counted.unwrap());
+        let (counted, made, asked, ()) = tokio::join!(count, make, ask, other);
+        assert!(counted.unwrap() && made.is_ok() && asked.is_ok());
         assert!(!count_search(&pool, person, 2).await.unwrap());
     }
 

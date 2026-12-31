@@ -171,7 +171,7 @@ pub struct Upstream {
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
 /// `poor` (no credit), `strayed` (its receipt names another model) and `untitled`
 /// (its titles have no receipt).
-/// A credential `sk-<name>` belongs to the user `<name>`.
+/// A credential `sk-<name>` belongs to the user `<name>`, and so does each `sk-<name>.<sign-in>`.
 pub async fn upstream() -> Upstream {
     let issuers = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gateway = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -276,7 +276,8 @@ async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
 
 fn user(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    Some(value.strip_prefix("Bearer sk-")?.to_owned())
+    let name = value.strip_prefix("Bearer sk-")?;
+    Some(name.split('.').next()?.to_owned())
 }
 
 async fn redpill_account(headers: HeaderMap) -> Response {

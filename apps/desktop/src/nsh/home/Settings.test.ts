@@ -64,6 +64,18 @@ test("a dialog of the settings shows in their window once, and goes with it", as
   await app.waitFor("text:Listener and client access");
 }, 90_000);
 
+test("a sheet opens from the settings of Chat, and stays", async () => {
+  for (const platform of ["macos", "windows"] as const) {
+    const app = await start(platform);
+    await app.keyboard.press("mod+,");
+    await app.press("text:Account");
+    await app.press("role:button[Change]");
+    await app.waitFor("role:dialog");
+    await app.press("label:Close");
+    await app.waitUntil(() => app.count("role:dialog") === 0);
+  }
+}, 90_000);
+
 test("an editor in one window keeps what is written when another opens in the other window", async () => {
   const app = await start("macos");
   await app.keyboard.press("mod+1");

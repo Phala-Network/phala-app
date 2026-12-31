@@ -43,6 +43,11 @@ export function SettingsHeading(props: { width: number }) {
 /** The least the window of the settings takes: the names beside a part. */
 const WINDOW_WIDTH = 640;
 
+/** A component of its own: called in place, a part would be made anew when one of its sheets opens, which takes the sheet away again. */
+function ChatPart(props: { settings: (pane: ChatPane) => JSX.Element; pane: ChatPane }) {
+  return props.settings(props.pane);
+}
+
 /** `width`: of the place they are in. `inset`: beside a part, given what the column takes. */
 export function SettingsPanes(props: SettingsProps & { width: number; inset: (column: number) => number }) {
   const column = () => panesFit(props.width);
@@ -53,7 +58,7 @@ export function SettingsPanes(props: SettingsProps & { width: number; inset: (co
         <Button label={t(props.signedOut() ? "shell.signIn" : "settings.openChat")} onPress={props.openChat} />
       </View>
     }>
-      {(settings) => <>{settings()(pane)}</>}
+      {(settings) => <ChatPart settings={settings()} pane={pane} />}
     </If>
   );
   return (

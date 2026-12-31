@@ -33,7 +33,7 @@ export function Field(props: FieldProps) {
       <Label text={props.label} />
       <Input
         ref={(node) => props.ref?.(node)}
-        class={`w-full rounded-(--radius-control) border ${props.error ? "border-destructive" : "border-input focus:border-ring"} bg-field px-3 ${CONTROL} ${CONTROL_TEXT} ${props.mono ? "font-mono" : ""} text-foreground focus:ring-2 focus:ring-ring/30`}
+        class={`w-full rounded-(--radius-control) border ${props.error ? "border-destructive" : "border-input focus:border-ring"} bg-field px-3 ${CONTROL} ${CONTROL_TEXT} ${props.mono ? "font-mono" : ""} text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-ring/30`}
         accessibilityState={{ invalid: Boolean(props.error) }}
         accessibilityDescribedBy={props.error ? problem() : undefined}
         accessibilityLabel={props.label}

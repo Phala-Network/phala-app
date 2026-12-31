@@ -74,6 +74,8 @@ if (service) {
     hosts: declared.capabilities.network.http, frames: "'self' blob:", features: { microphone: "self" },
     rules: {
       ...Object.fromEntries(await Promise.all(FRAMES.map(frameRule))),
+      // The app gets them ahead for when there is no connection. Their names change with them.
+      "/assets/src/nsh/ui/icons/*": { "Cache-Control": "public, max-age=31536000, immutable" },
       // An old one would hide that a release was withdrawn.
       ...(releases.url && { [`${new URL(releases.url).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } }),
     },

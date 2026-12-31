@@ -1,5 +1,5 @@
-import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { announce, cleanup, computed, effect, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, keyboardRoom, SheetFrame } from "../ui";
 import { hasHistoryStep } from "../ui/HistoryStep";
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
@@ -102,6 +102,14 @@ export function ChatPage(props: {
     const item = queued();
     return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
+
+  // Once the start is over, which ends with the models.
+  let started = false;
+  effect(() => {
+    if (started || !store.models().length) return;
+    started = true;
+    void fetchIcons();
+  });
 
   // What is being changed belongs to the open chat. It stays while another page of the app shows.
   const open = computed(() => selected().id);
@@ -275,7 +283,7 @@ export function ChatPage(props: {
   // Notices stand over a message box at the foot.
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
-    <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
+    <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardRoom(), insets().bottom) }}
       onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>

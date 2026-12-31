@@ -1,4 +1,4 @@
-import { announce, batch, cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
+import { announce, batch, cleanup, computed, effect, fontScale, signal, Text, untracked, View, windowSize } from "nsh";
 import { Command, type CommandRef } from "nsh/base";
 import { Dialog, heightLeft, Icon, IconButton, icons, isLow } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
@@ -96,8 +96,8 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         searchBarClass="flex-row items-center gap-2.5 border-b border-border pl-4 pr-2"
         searchClass="h-12 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground"
         listClass="p-2"
-        // The field and the room around the dialog stay.
-        listStyle={{ maxHeight: Math.min(384, isLow() ? heightLeft() - (footer() ? 110 : 72) : windowSize().height * 0.88 - 144) }}
+        // The field and the room around the dialog stay, and the line below the list, which grows with the text.
+        listStyle={{ maxHeight: Math.min(384, isLow() ? heightLeft() - 72 - (footer() ? 22 + 16 * fontScale() : 0) : windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
         itemClass="min-h-10 pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-2 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active"
         renderItem={(entry) => {

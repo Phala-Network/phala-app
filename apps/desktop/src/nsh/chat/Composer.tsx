@@ -284,8 +284,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   };
   const canSearch = () => store.searches(store.model());
   const searches = () => Boolean(store.selected().search) && canSearch();
-  /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes. */
-  const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
+  const choosing = signal(false);
+  /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes, and stays while the list of models is open: that is part of it, and the keyboard is for its search. */
+  const cramped = () => !choosing() && keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
 
   /** Stop has the place of Send. Once something is written they stand side by side, and only Send is filled. */
@@ -380,7 +381,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
             </PressTarget>
           </If>
-          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} box={box()} onReady={(open) => { chooseModel = open; }} /></View>
+          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} /></View>
           <DictateButton dictations={store.dictations} onPress={dictate} />
           {sending()}
         </View>

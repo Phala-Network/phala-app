@@ -1,11 +1,12 @@
 // What is remembered across chats, where the user reads and changes it.
 import { effect, type InputRef, platform, signal, Text, untracked, View } from "nsh";
-import { Button, createRows, Field, Icon, IconButton, icons, LIT_QUIET, Muted, PressTarget, Sheet, TextArea } from "../ui";
+import { Button, createRows, Field, Icon, IconButton, icons, LIT_QUIET, Muted, PressTarget, Sheet } from "../ui";
 import { labels } from "../ui/labels";
 import { notify } from "../ui/Notifications";
 import { MAX_MEMORIES, MAX_MEMORY } from "./engine/memory";
 import type { Memory } from "./engine/types";
 import { sentences, t } from "./i18n";
+import { MessageInput } from "./MessageInput";
 import type { ChatStore } from "./store";
 
 /** As one line, which is how a model reads it. */
@@ -99,7 +100,9 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
                   </View>
                 }>
                   <View class="gap-2 border-b border-border py-3 last:border-b-0">
-                    <TextArea autoFocus label={t("memory.edit", { text: memory().text })} value={edited()} maxLength={MAX_MEMORY} onChange={edited.set} />
+                    <View class="rounded-(--radius-group) border border-input bg-field focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30">
+                      <MessageInput autoFocus label={t("memory.edit", { text: memory().text })} value={edited()} maxLength={MAX_MEMORY} onChange={edited.set} onSubmit={() => save(memory())} />
+                    </View>
                     <Twice shown={isKnown(inOneLine(edited()), memory().id)} />
                     <View class="flex-row justify-end gap-2">
                       <Button label={t("common.cancel")} onPress={() => end(memory().id)} />

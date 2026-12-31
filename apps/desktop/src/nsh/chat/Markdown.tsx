@@ -4,15 +4,17 @@ import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { colorCode } from "./code-colors";
-import { citeSources, displayMath, openCode } from "./engine/markdown";
+import { openCode } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
 import { Formula } from "./Formula";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
+import { asDocument, heavyWhileWritten, isHeavy, viewMarkdown } from "./markdown-document";
 import { openLink } from "./open-link";
 import type { SaveFile } from "./save-file";
 
+const READING = "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground";
 const FOLD_OVER = 40;
 const FOLDED = 20;
 const BEFORE = 5;
@@ -72,13 +74,17 @@ export function FoundText(props: TextViewProps & { found?: Found }) {
  * the address. The address shows instead, and opens only when the user asks.
  */
 export function Markdown(props: MarkdownProps): JSX.Element {
+  const whileWritten = heavyWhileWritten();
+  const heavy = computed(() => (props.streaming ? whileWritten : isHeavy)(props.text));
   /** Code that is still written has a view of its own, which grows. Within the other it would be made anew with each change. */
   const open = computed(() => props.streaming ? openCode(props.text) : undefined);
   return (
-    <View class="gap-3">
-      <If when={open()?.before.trim() !== ""}><Written {...props} text={open()?.before ?? props.text} caret={props.streaming && !open()} /></If>
-      <If when={open()}>{(code) => <OpenCode language={code().language} fence={code().fence} code={code().code} />}</If>
-    </View>
+    <If when={!heavy()} else={<FoundText selectable found={props.found} document={asDocument(props.text)} class={READING} />}>
+      <View class="gap-3">
+        <If when={open()?.before.trim() !== ""}><Written {...props} text={open()?.before ?? props.text} caret={props.streaming && !open()} /></If>
+        <If when={open()}>{(code) => <OpenCode language={code().language} fence={code().fence} code={code().code} />}</If>
+      </View>
+    </If>
   );
 }
 
@@ -107,12 +113,12 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
-      markdown={citeSources(displayMath(props.text), props.sources ?? [])}
+      markdown={viewMarkdown(props.text, props.sources)}
       options={{ streaming: props.streaming }}
       streamingCaret={props.caret ? <Caret /> : undefined}
       renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={width()} />}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
-      class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
+      class={`gap-3 ${READING}`}
       classes={{
         // Closer to their own text than to the one before. NSH gives them twice the room that other chats do.
         heading: "mt-0 -mb-1.5",

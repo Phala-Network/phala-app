@@ -441,6 +441,23 @@ test("what is deleted without a connection is gone here at once and after a rest
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
 });
 
+test("what was deleted without a connection is sent while a question for changes still waits", async () => {
+  const { tab, asked, connection } = await devices([10]);
+  const here = tab(sharedCopy(memoryValues(), async () => {}));
+  await here.heads();
+  connection.answer = (method) => method === "GET" ? new Promise(() => {}) : undefined;
+  void here.changes!();
+  await pause();
+  connection.up = false;
+  await here.remove(id(10));
+  await pause();
+  asked.length = 0;
+  connection.up = true;
+  await here.deliver!();
+  await pause();
+  expect(asked).toEqual([`DELETE /v1/chats/${id(10)}`]);
+});
+
 /** As a browser's database: the work is called at once, and what it reads and writes waits for the steps before it. `full`: there is no room. */
 function database(values: ManyValues, state: { full: boolean }): SharedValues {
   let last: Promise<unknown> = Promise.resolve();

@@ -1,4 +1,4 @@
-import { announce, cleanup, computed, fontScale, type JSX, Scroll, signal, Text, View, type ViewRef, windowSize } from "nsh";
+import { announce, cleanup, computed, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, HoverCard, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
 import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
@@ -12,9 +12,8 @@ const WIDE = 720;
 /** The least height the list is of use in: the search, a few models and how long they think. */
 const LEAST = 300;
 
-export function ModelPicker(props: { store: ChatStore; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void }) {
-  const { store } = props;
-  const open = signal(false);
+export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void }) {
+  const { store, open } = props;
   /** The height beside the message box. */
   const room = signal<number | undefined>(undefined);
   const inSheet = signal(isPhone);

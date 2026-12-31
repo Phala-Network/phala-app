@@ -2,6 +2,7 @@
 //! instances of the service, and a client that seals every request.
 #![allow(dead_code, reason = "each user needs a part of it")]
 
+pub mod computer;
 pub mod machine;
 
 use std::collections::{HashMap, VecDeque};
@@ -120,7 +121,7 @@ pub fn measurements(key: usize) -> Vec<u8> {
 }
 
 /// A TLS key, and the hash of its public half.
-fn tls_key() -> (TlsAcceptor, String) {
+pub fn tls_key() -> (TlsAcceptor, String) {
     let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let hash = Sha256::digest(made.signing_key.subject_public_key_info());
     let key = made.signing_key.serialize_der().try_into().unwrap();
@@ -168,6 +169,7 @@ pub struct Upstream {
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
 /// `curious` (searches as often as it may, for the last message),
+/// `worker` (asks for the steps that stand in the last message, one after another),
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
 /// `poor` (no credit), `strayed` (its receipt names another model) and `untitled`
 /// (its titles have no receipt).
@@ -253,8 +255,8 @@ async fn attestation(
 /// not enforce anything for it, and says nothing of `unlisted`.
 async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
     let scripts = [
-        "QUICK", "slow", "endless", "flood", "curious", "noisy", "broken", "poor", "untitled",
-        "strayed",
+        "QUICK", "slow", "endless", "flood", "curious", "worker", "noisy", "broken", "poor",
+        "untitled", "strayed",
     ];
     let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
     let finishing = reasons.map(|reason| format!("finish:{reason}"));
@@ -410,6 +412,35 @@ fn search_call(request: &Value) -> Option<[Value; 3]> {
     ])
 }
 
+/// The next step that the last message of the user asks for: `[["name", arguments], …]`.
+fn worker_call(request: &Value) -> Option<Vec<Value>> {
+    request["tools"][0]["function"]["name"].as_str()?;
+    assert_eq!(request["parallel_tool_calls"], false);
+    let messages = request["messages"].as_array()?;
+    let user = messages
+        .iter()
+        .rposition(|message| message["role"] == "user")?;
+    let steps: Value = serde_json::from_str(messages[user]["content"].as_str()?).ok()?;
+    let done = (messages.len() - user - 1) / 2;
+    let step = steps.as_array()?.get(done)?;
+    let arguments = match &step[1] {
+        Value::String(broken) => broken.clone(),
+        arguments => arguments.to_string(),
+    };
+    let function = json!({ "name": step[0], "arguments": "" });
+    let mut pieces = vec![
+        json!({ "index": 0, "id": format!("step-{done}"), "type": "function", "function": function }),
+    ];
+    // As small as a model's.
+    let mut rest = arguments.as_str();
+    while !rest.is_empty() {
+        let (piece, more) = rest.split_at(rest.ceil_char_boundary(7.min(rest.len())));
+        pieces.push(json!({ "index": 0, "function": { "arguments": piece } }));
+        rest = more;
+    }
+    Some(pieces)
+}
+
 /// The search provider. It is out of order for `offline` and never answers `hang`.
 async fn web_search(
     State(upstream): State<Upstream>,
@@ -482,6 +513,12 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         };
         if model == "curious" && let Some(call) = search_call(&request) {
             yield event(delta(json!({ "content": "Let me look. " })));
+            for piece in call {
+                yield event(delta(json!({ "tool_calls": [piece] })));
+            }
+            (words, reason) = (0, "tool_calls");
+        }
+        if model == "worker" && let Some(call) = worker_call(&request) {
             for piece in call {
                 yield event(delta(json!({ "tool_calls": [piece] })));
             }
@@ -580,6 +617,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             key: "search-key".to_owned().into(),
             per_day: 50,
         }),
+        computer: None,
         origins: Vec::new(),
         share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,
@@ -1120,6 +1158,36 @@ impl ChatOnDevice {
             )
             .ok()?;
         serde_json::from_slice(&content).ok()
+    }
+
+    fn blob_place(&self, blob: Uuid) -> String {
+        format!(
+            r#"{{"account":"{}","blob":"{blob}","chat":"{}","v":1}}"#,
+            self.vault, self.id
+        )
+    }
+
+    pub fn seal_blob(&self, blob: Uuid, content: &[u8]) -> Vec<u8> {
+        let nonce = [5; 24];
+        let aad = self.blob_place(blob);
+        let payload = Payload {
+            msg: content,
+            aad: aad.as_bytes(),
+        };
+        let cipher = XChaCha20Poly1305::new_from_slice(&self.key).unwrap();
+        let sealed = cipher.encrypt(&XNonce::from(nonce), payload).unwrap();
+        [&[1][..], &nonce, &sealed].concat()
+    }
+
+    pub fn open_blob(&self, blob: Uuid, sealed: &[u8]) -> Vec<u8> {
+        let nonce: [u8; 24] = sealed[1..25].try_into().unwrap();
+        let aad = self.blob_place(blob);
+        let payload = Payload {
+            msg: &sealed[25..],
+            aad: aad.as_bytes(),
+        };
+        let cipher = XChaCha20Poly1305::new_from_slice(&self.key).unwrap();
+        cipher.decrypt(&XNonce::from(nonce), payload).unwrap()
     }
 
     /// A first message and the run that answers it.

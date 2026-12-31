@@ -3,12 +3,13 @@
 import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
 import { applyEvent } from "../engine/reply";
+import { utf8 } from "../service/bytes";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
-import { decodeMessage, encodeMessage } from "../engine/stored";
+import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
-import { sampleFor, samples, searchSample } from "./samples";
+import { computerSample, sampleFor, samples, searchSample } from "./samples";
 import { t } from "../i18n";
 
 interface SampleServiceOptions {
@@ -35,6 +36,7 @@ interface SampleRun {
   pace: number;
   title?: string;
   search?: { query: string; sources: readonly Source[] };
+  computer?: boolean;
   reasoning: string;
   text: string;
   truncated: boolean;
@@ -91,6 +93,13 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   const write = (record: Parameters<ChatStorage["write"]>[0]) =>
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
 
+  /** The file that the run gives, and what is saved of the computer. A real service does it once the reply is written. */
+  const saveComputer = async (computer: string, { id, store }: Turn, savedAt: number) => {
+    await chats.writeFile?.(store!.chat, given(id), utf8("total\n3560.75\n"));
+    const record = await chats.record(computer, computer);
+    if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), uploads: [], files: { size: 48_200, savedAt } }) });
+  };
+
   return {
     async verify(signal, report) {
       const checks: { id: ChannelCheckId; passed: boolean; detail: string }[] = [];
@@ -114,7 +123,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, computer: { maxFileBytes: 10 * 1024 * 1024 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -135,6 +144,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = now();
       await storeStart({ ...chats, write }, turn, startedAt);
+      if (turn.computer) await saveComputer(turn.computer, turn, startedAt);
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, startedAt)));
       return { startedAt, created: true };
     },
@@ -178,6 +188,8 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   };
 }
 
+const given = (run: string) => `file-${run}`;
+
 function record(turn: Turn, state: DemoState, pace: number, startedAt: number): SampleRun {
   if (turn.compaction) {
     return {
@@ -193,7 +205,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
     };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
-  const sample = turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const sample = turn.computer && !turn.resume ? computerSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
@@ -202,6 +214,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
     usage: { inputTokens: state === "summarised" ? 250_000 : 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
     search: turn.search && !turn.resume ? searchSample.search : undefined,
+    computer: Boolean(turn.computer && !turn.resume),
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };
@@ -215,7 +228,7 @@ function thoughts(usual: string, level: string | undefined) {
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ startedAt, pace, title, search, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
+function timeline({ id, startedAt, pace, title, search, computer, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
@@ -229,9 +242,16 @@ function timeline({ startedAt, pace, title, search, reasoning, text, truncated, 
     add({ type: "sources", sources: search.sources }, 55);
     at += 20 * pace;
   }
+  for (const { name, input, printed = [], output, error } of computer ? computerSample.steps : []) {
+    add({ type: "tool", call_id: String(events.length), name, input, usage: { inputTokens: 300, outputTokens: 40 } }, 10);
+    add({ type: "receipt", receipt: { valid: verified } }, 5);
+    for (const text of printed) add({ type: "tool_output", text }, 15);
+    add({ type: "tool_result", error, ...output, ...(output?.file && { file: { ...output.file, blob: given(id) } }) }, 15);
+  }
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
   add({ type: "finish", truncated }, 0);
   add({ type: "receipt", receipt: { valid: verified } }, 5);
+  if (computer) at += 60 * pace;
   if (title) add({ type: "title", title }, 10);
   add({ type: "end", state: "done", usage }, 0);
   return events;

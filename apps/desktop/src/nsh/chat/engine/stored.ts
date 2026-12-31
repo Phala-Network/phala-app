@@ -23,22 +23,35 @@ export function decode<T>(data: string): T {
 }
 
 /** What the list needs to know of a chat, so its messages and images can stay unread. */
-export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
+export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "computer" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
   /** A reply is still being written. */
   unfinished?: boolean;
 };
 
-export function headOf({ title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
-  return { title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen };
+export function headOf({ title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
+  return { title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen };
 }
 
 /** A project takes the place of a chat, so that it has a key of its own and goes with all its files in one step. */
 export type StoredProject = Omit<Project, "id"> & { kind: "project" };
 
-export const isProject = (stored: Head | StoredProject): stored is StoredProject => "kind" in stored && stored.kind === "project";
+export const isProject = (stored: Entry): stored is StoredProject => "kind" in stored && stored.kind === "project";
+
+/** The user's computer takes the place of a chat too. The service writes the files into it, and what is not named here. */
+export interface StoredComputer {
+  kind: "computer";
+  /** Files that the user attached, as blobs of this entry, until a save of the computer has them. */
+  uploads?: readonly { blob: string; name: string }[];
+  /** The last save. */
+  files?: { size: number; savedAt: number };
+}
+
+export const isComputer = (stored: Entry): stored is StoredComputer => "kind" in stored && stored.kind === "computer";
+
+type Entry = Head | StoredProject | StoredComputer;
 
 /** Only a chat has no `kind`. An entry of one that this version does not know is left alone: it is nothing that the user sees or deletes here. */
-export const isChat = (stored: Head | StoredProject): stored is Head => !("kind" in stored);
+export const isChat = (stored: Entry): stored is Head => !("kind" in stored);
 
 /** The changes made here since `base`, on top of what another device wrote: its files too, one by one. */
 export function mergeProject(base: StoredProject, theirs: StoredProject, ours: StoredProject): StoredProject {
@@ -79,13 +92,17 @@ export const recordsOf = (conversation: Conversation): ChatRecord[] => [
   { chat: conversation.id, id: conversation.id, revision: 1, data: encode(headOf(conversation)) },
 ];
 
+/** Of the computer and web search, turned on by one device each, the computer stays: a page could reach its files. */
+const computerFirst = (head: Head): Head => head.computer ? { ...head, search: undefined } : head;
+
 /** The changes made here since `base`, on top of what another device wrote. */
 export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Head {
-  return { ...changes(base ?? theirs, theirs, ours), thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, names: ours.names ? { ...theirs.names, ...ours.names } : theirs.names, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
+  const merged = changes(base ?? theirs, theirs, ours);
+  return { ...computerFirst(merged), thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, names: ours.names ? { ...theirs.names, ...ours.names } : theirs.names, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
 }
 
 /** What the user sets of a chat in the list, and all that is noted of it: nothing that says when it was used or is to be deleted. */
-const SET = ["title", "renamed", "pinned", "archived", "project", "search", "thinking"] as const;
+const SET = ["title", "renamed", "pinned", "archived", "project", "search", "computer", "thinking"] as const;
 type SetField = typeof SET[number];
 /** The fields of a head that were changed here, and when. `null` took one away. Of `thinking` it has the levels that changed. */
 export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: number } };
@@ -196,7 +213,7 @@ export const settingsNow = (mine: SettingsNote, last: SettingsNote, noted: Setti
 export function withNote(theirs: Head, noted: string | undefined): { head: Head; note: HeadNote } {
   const note = noteIn(noted);
   const set = Object.fromEntries(fieldsIn(note).map((field) => [field, note[field]!.to ?? undefined]));
-  return { note, head: { ...theirs, ...set, ...note.thinking && { thinking: { ...theirs.thinking, ...note.thinking.to } } } };
+  return { note, head: computerFirst({ ...theirs, ...set, ...note.thinking && { thinking: { ...theirs.thinking, ...note.thinking.to } } }) };
 }
 
 /**

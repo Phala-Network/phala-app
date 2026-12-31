@@ -1,5 +1,5 @@
 // Recorded chats for the preview. Nothing here came from a real account.
-import type { Source } from "../engine/types";
+import type { Source, StepOutput, ToolPart } from "../engine/types";
 
 export interface Sample {
   prompt: string;
@@ -213,6 +213,22 @@ export const searchSample: Sample & { search: { query: string; sources: readonly
       { n: 3, title: "Example reference", url: "https://example.net/reference" },
     ],
   },
+};
+
+type SampleStep = Pick<ToolPart, "name" | "input" | "error"> & { printed?: readonly string[]; output?: Omit<StepOutput, "text"> };
+
+/** What a chat with the computer answers, whatever the question. */
+export const computerSample: Sample & { steps: readonly SampleStep[] } = {
+  prompt: "", title: "",
+  text: "This is a sample reply. No computer was used, and nothing left this device. The numbers and the file are made up.",
+  steps: [
+    { name: "write_file", input: { path: "/workspace/report.py", content: "import csv\n\ntotal = 0\nfor row in csv.DictReader(open(\"uploads/sales.csv\")):\n    total += float(row[\"amount\"])\n    print(row[\"month\"], row[\"amount\"])\nprint(\"Total\", total)\nopen(\"report.csv\", \"w\").write(f\"total\\n{total}\\n\")\n" } },
+    { name: "run_command", input: { command: "python report.py", timeout_seconds: 120 }, printed: ["Traceback (most recent call last):\n", "FileNotFoundError: No such file or directory: 'uploads/sales.csv'\n"], output: { exit: 1 } },
+    { name: "run_command", input: { command: "ls uploads && sed -i 's/sales.csv/sales-2026.csv/' report.py && python report.py", timeout_seconds: 120 }, printed: ["sales-2026.csv\n", "January 1200.00\n", "February 950.50\n", "March 1410.25\n", "Total 3560.75\n"], output: { exit: 0 } },
+    { name: "run_command", input: { command: "python -c 'while True: pass'", timeout_seconds: 5 }, output: { killed: "time" } },
+    { name: "give_file", input: { path: "/workspace/summary.pdf" }, printed: ["summary.pdf: no such file"], error: "refused" },
+    { name: "give_file", input: { path: "/workspace/report.csv" }, output: { file: { blob: "", name: "report.csv", size: 14 } } },
+  ],
 };
 
 const known: readonly Sample[] = Object.values(samples);

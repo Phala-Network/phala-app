@@ -11,6 +11,7 @@ mod access;
 mod allowances;
 mod answer;
 mod compaction;
+mod computer;
 mod crypto;
 mod error;
 mod gateway;
@@ -32,7 +33,9 @@ mod shares;
 mod sizes;
 mod store;
 mod title;
+mod tools;
 mod transcription;
+mod workspace;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -48,7 +51,6 @@ use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
-use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use guest::GuestError;
@@ -82,11 +84,20 @@ pub struct Config {
     pub transcription_model: Option<String>,
     /// Without it no run may search the web.
     pub search: Option<SearchConfig>,
+    /// Without it no run may use a computer.
+    pub computer: Option<ComputerConfig>,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
     /// The web origin of the page that reads shared chats. Without one there are none.
     pub share_page: Option<HeaderValue>,
     pub timing: Timing,
+}
+
+/// The computers that runs may use.
+pub struct ComputerConfig {
+    /// Every one must be of this release.
+    pub release: GatewayRelease,
+    pub quotes: QuoteCheck,
 }
 
 pub struct Timing {
@@ -95,6 +106,8 @@ pub struct Timing {
     pub renew_every: Duration,
     /// How often a reply is saved while it is written.
     pub save_every: Duration,
+    /// How long a run waits for a blank computer.
+    pub computer_within: Duration,
     pub run_limit: Duration,
     /// How long a run's events stay after its end.
     pub log_kept: Duration,
@@ -108,6 +121,7 @@ impl Default for Timing {
             lease: Duration::from_secs(30),
             renew_every: Duration::from_secs(8),
             save_every: Duration::from_secs(5),
+            computer_within: Duration::from_secs(10),
             run_limit: Duration::from_secs(30 * 60),
             log_kept: Duration::from_secs(10 * 60),
             // dstack's machine gives all containers together 90 s.
@@ -130,6 +144,8 @@ pub enum StartError {
     Incomplete,
     #[error("the gateway's address is not one that can be checked")]
     Gateway,
+    #[error("the computer's release is one of something else")]
+    Computer,
     #[error("no randomness for the sealing key")]
     Random,
     #[error(transparent)]
@@ -150,6 +166,7 @@ struct State {
     issuers: Vec<issuer::Issuer>,
     transcription_model: Option<String>,
     search: Option<search::Search>,
+    computers: Option<computer::Computers>,
     allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
@@ -157,7 +174,7 @@ struct State {
     share_page: Option<HeaderValue>,
     readers: shares::Readers,
     /// Vaults that changed, on any instance.
-    changed: broadcast::Sender<Uuid>,
+    changed: broadcast::Sender<store::Change>,
     stage: Mutex<Stage>,
 }
 
@@ -207,6 +224,7 @@ impl App {
             issuers: Vec::new(),
             transcription_model: None,
             search: None,
+            computers: None,
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -257,6 +275,10 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         .into_iter()
         .map(|(kind, identity)| issuer::Issuer::new(kind, identity, http.clone()))
         .collect();
+    let computers = config
+        .computer
+        .map(|computer| computer::Computers::new(computer.release, computer.quotes))
+        .transpose()?;
     let link = link::Link::new(config.gateway, releases.clone(), config.quotes);
     let app = App(Arc::new(State {
         instance: config.instance,
@@ -267,6 +289,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         search: config
             .search
             .map(|search| search::Search::new(search, http)),
+        computers,
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -299,16 +322,16 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
     loop {
         match listener.recv().await {
             Ok(note) => {
-                if let Ok(vault) = note.payload().parse() {
-                    // Nobody may be waiting.
-                    let _ = app.changed.send(vault);
-                    let held = app.registry.held_by(vault);
-                    if !held.is_empty() {
-                        let app = app.clone();
-                        // A failure is logged where it happens. The next
-                        // renewal of the leases looks again.
-                        tokio::spawn(async move { runs::drop_deleted(&app, &held).await });
-                    }
+                let change = store::Change::heard(note.payload());
+                let mut held = app.registry.held();
+                held.retain(|(vault, _)| change.is_of(*vault));
+                // Nobody may be waiting.
+                let _ = app.changed.send(change);
+                if !held.is_empty() {
+                    let app = app.clone();
+                    // A failure is logged where it happens. The next
+                    // renewal of the leases looks again.
+                    tokio::spawn(async move { runs::drop_deleted(&app, &held).await });
                 }
             }
             // The listener connects again by itself. Who waits looks again soon.

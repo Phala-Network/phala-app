@@ -21,6 +21,8 @@ Releases are also published
 - [Codex model catalog](apps/desktop/docs/codex-catalog.md)
 - [Live end-to-end tests](apps/desktop/e2e/README.md)
 - [Chat service](services/chat/SPEC.md)
+- [The agent's computer](services/computer/README.md)
+- [The program that makes and removes the computers](services/computer-pool/README.md)
 - [Changelog](apps/desktop/CHANGELOG.md)
 
 ## Releases

@@ -1,5 +1,5 @@
-import { utf8 } from "../service/bytes";
-import { ChatError } from "./types";
+import { type Bytes, fromBase64, toBase64, utf8 } from "../service/bytes";
+import { ChatError, type RemovalWaits } from "./types";
 
 /** What the service takes for one record. */
 const MAX_RECORD = 1024 * 1024;
@@ -106,6 +106,9 @@ export interface ChatStorage {
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;
   removeBlob(chat: string, id: string): Promise<void>;
+  /** The same for a file as it is, for the user's computer or from it. This device keeps no copy. A storage for drafts does not have it. */
+  readFile?(chat: string, id: string): Promise<Bytes | undefined>;
+  writeFile?(chat: string, id: string, data: Bytes): Promise<void>;
   /**
    * Deletes messages for good, all in one step: writes these shells over them, and
    * removes the images and the summaries named. Throws `RevisionConflict`, or
@@ -130,7 +133,9 @@ export interface ChatStorage {
    */
   setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
   /** Deletes a chat with all its records and images, for good. */
-  remove(chat: string, after?: Promise<unknown>): Promise<void>;
+  remove(chat: string, after?: Promise<unknown>, kind?: string): Promise<void>;
+  /** How something of this `kind` waits that was removed here and that the service has not confirmed. `tried`: once it was asked. Storage that does it at once does not have it. */
+  removing?(kind: string, tried?: boolean): Promise<RemovalWaits | undefined>;
 }
 
 /** The part of NSH's `Storage` used here. */
@@ -341,6 +346,14 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       await values.setItem(image(chat, id), data);
     },
     removeBlob: (chat, id) => values.removeItem(image(chat, id)),
+    async readFile(chat, id) {
+      const data = await values.getItem(image(chat, id));
+      return data === null ? undefined : fromBase64(data);
+    },
+    async writeFile(chat, id, data) {
+      await takesNew(chat);
+      await values.setItem(image(chat, id), toBase64(data));
+    },
     erase(chat, { messages, images, compactions }) {
       const written = last.then(async () => {
         await takesNew(chat);

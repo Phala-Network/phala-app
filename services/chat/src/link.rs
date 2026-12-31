@@ -10,8 +10,8 @@ use std::time::Duration;
 use aci_client::aci::tls::{SpkiObservations, host_of, is_pin_mismatch, observing_spki_tls};
 use aci_client::aci::types::AttestationReport;
 use aci_client::aci::verifier::{
-    AppraisalInputs, ChannelEvidence, CheckId, CheckResult, CustodyEvidence, DEFAULT_PCCS_URL,
-    QuoteSource, appraise_report,
+    Appraisal, AppraisalInputs, ChannelEvidence, CheckId, CheckResult, CustodyEvidence,
+    DEFAULT_PCCS_URL, FailureCause, Outcome, QuoteSource, QuoteStepError, appraise_report,
 };
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -37,8 +37,8 @@ const REPORTS_KEPT: usize = 16;
 /// How often a report is asked for that another replica may hold.
 const REPORT_TRIES: usize = 4;
 
-/// The checks a gateway must pass. Custody of its receipt key is not one: the
-/// release names the KMS that released all its keys.
+/// The checks a gateway or a computer must pass. Custody of a gateway's receipt key
+/// is not one: the release names the KMS that released all its keys.
 const REQUIRED: [CheckId; 5] = [
     CheckId::Quote,
     CheckId::Binding,
@@ -57,6 +57,63 @@ pub enum QuoteCheck {
     /// is checked as always.
     #[cfg(feature = "stand-ins")]
     Unsigned,
+    /// Up to Intel's root key, whose certificates nobody can be asked for.
+    #[cfg(feature = "stand-ins")]
+    Offline,
+}
+
+impl QuoteCheck {
+    pub fn source(self) -> QuoteSource<'static> {
+        match self {
+            Self::Vendor => QuoteSource::Online {
+                pccs_url: DEFAULT_PCCS_URL,
+            },
+            #[cfg(feature = "stand-ins")]
+            Self::Offline => QuoteSource::Online {
+                pccs_url: "https://127.0.0.1:1",
+            },
+            #[cfg(feature = "stand-ins")]
+            Self::Unsigned => QuoteSource::Offline {
+                reason: "a stand-in signs nothing",
+            },
+        }
+    }
+
+    /// The first check that a machine did not pass, and why.
+    pub fn failure(self, appraisal: &Appraisal) -> Option<(CheckId, String)> {
+        REQUIRED.into_iter().find_map(|check| {
+            let result = appraisal.results.iter().find(|result| result.id == check);
+            let passed = result.is_some_and(|result| self.passed(result));
+            let detail = || result.map_or(String::new(), |result| result.detail.clone());
+            (!passed).then(|| (check, detail()))
+        })
+    }
+
+    /// Whether the vendor's certificates could not be had, so that nobody knows
+    /// whether the quote is good.
+    pub fn is_open(appraisal: &Appraisal) -> bool {
+        appraisal.results.iter().any(|result| {
+            matches!(
+                &result.outcome,
+                Outcome::Failed(FailureCause::Quote(QuoteStepError::Collateral { .. }))
+            )
+        })
+    }
+
+    /// What a machine should mend, though it passed.
+    pub fn warnings(appraisal: &Appraisal) -> impl Iterator<Item = &str> {
+        let results = appraisal.results.iter();
+        let required = results.filter(|result| REQUIRED.contains(&result.id));
+        required.filter_map(|result| result.warning.as_deref())
+    }
+
+    fn passed(self, result: &CheckResult) -> bool {
+        #[cfg(feature = "stand-ins")]
+        if let (Self::Unsigned, CheckId::Quote) = (self, result.id) {
+            return matches!(result.outcome, Outcome::Unevaluable(_));
+        }
+        result.passed()
+    }
 }
 
 /// A report with which a gateway proved itself, for clients to check again.
@@ -335,15 +392,7 @@ impl Link {
             nonce: Some(&nonce),
             now_secs: now(),
             expiry_waived: false,
-            quote: match self.quotes {
-                QuoteCheck::Vendor => QuoteSource::Online {
-                    pccs_url: DEFAULT_PCCS_URL,
-                },
-                #[cfg(feature = "stand-ins")]
-                QuoteCheck::Unsigned => QuoteSource::Offline {
-                    reason: "a stand-in signs nothing",
-                },
-            },
+            quote: self.quotes.source(),
             accepted_composes: &[],
             accepted_releases: Some(&releases),
             custody: CustodyEvidence::NotConfigured {
@@ -357,15 +406,11 @@ impl Link {
         })
         .await
         .map_err(|_| Refusal::NoReport)?;
-        for check in REQUIRED {
-            let result = appraisal.results.iter().find(|result| result.id == check);
-            if !result.is_some_and(|result| self.passed(result)) {
-                let detail = result.map_or(String::new(), |result| result.detail.clone());
-                return Err(Refusal::Check { check, detail });
-            }
-            if let Some(warning) = result.and_then(|result| result.warning.as_deref()) {
-                tracing::warn!(gateway = self.host, warning, "a gateway's hardware");
-            }
+        if let Some((check, detail)) = self.quotes.failure(&appraisal) {
+            return Err(Refusal::Check { check, detail });
+        }
+        for warning in QuoteCheck::warnings(&appraisal) {
+            tracing::warn!(gateway = self.host, warning, "a gateway's hardware");
         }
         let identity = appraisal.identity.ok_or(Refusal::NoReport)?;
         self.keep(ProvenReport {
@@ -380,15 +425,6 @@ impl Link {
                 .service_capabilities
                 .supported_multipart_constraint_endpoints,
         })
-    }
-
-    fn passed(&self, result: &CheckResult) -> bool {
-        #[cfg(feature = "stand-ins")]
-        if let (QuoteCheck::Unsigned, CheckId::Quote) = (self.quotes, result.id) {
-            use aci_client::aci::verifier::Outcome;
-            return matches!(result.outcome, Outcome::Unevaluable(_));
-        }
-        result.passed()
     }
 
     fn keep(&self, report: ProvenReport) {

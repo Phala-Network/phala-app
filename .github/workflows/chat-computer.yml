@@ -1,0 +1,41 @@
+name: Chat computer
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/chat-computer.yml'
+      - 'services/computer/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-computer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+          components: clippy, rustfmt
+      - run: docker buildx build --target computer -f services/computer/deploy/Dockerfile -t phala-computer:base .
+      - name: Check, and run real boxes
+        working-directory: services/computer
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --lib
+          test=$(cargo test --locked --no-run --test computer --message-format json | jq -r 'select(.target.name == "computer" and .profile.test) | .executable')
+          tests/run.sh "$test" "$PWD/target:$PWD/target"
+      - name: A release build cannot contain the stand-in
+        working-directory: services/computer
+        run: |
+          if cargo check --locked --release --features stand-ins 2> errors; then exit 1; fi
+          grep -q 'it is for tests only' errors

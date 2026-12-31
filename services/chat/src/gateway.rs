@@ -52,7 +52,8 @@ pub fn client_builder() -> ClientBuilder {
 
 /// Reads a whole body, unless it is longer than this.
 pub async fn read(mut response: Response, limit: usize) -> Result<Bytes> {
-    let mut body = BytesMut::new();
+    let length = response.content_length().unwrap_or_default();
+    let mut body = BytesMut::with_capacity(limit.min(length as usize));
     while let Some(chunk) = response.chunk().await.map_err(|_| ErrorKind::Service)? {
         if body.len() + chunk.len() > limit {
             return Err(ErrorKind::Service);
@@ -141,6 +142,7 @@ pub struct Finish {
 #[derive(Debug, Default, PartialEq)]
 pub struct Call {
     pub id: String,
+    pub name: String,
     pub arguments: String,
 }
 
@@ -417,13 +419,8 @@ impl ReplyRequest {
         self.opening.len()
     }
 
-    /// The body, with these messages besides, and the tool that the model may use.
-    pub fn body(
-        &self,
-        added: &[Value],
-        tool: Option<Value>,
-        cache_key: &str,
-    ) -> Zeroizing<Vec<u8>> {
+    /// The body, with these messages besides, and the tools that the model may use.
+    pub fn body(&self, added: &[Value], tools: Vec<Value>, cache_key: &str) -> Zeroizing<Vec<u8>> {
         let mut rest = json!({
             "stream": true,
             "stream_options": { "include_usage": true },
@@ -434,8 +431,8 @@ impl ReplyRequest {
         if let Some(reasoning) = &self.reasoning {
             rest["reasoning"] = json!(reasoning);
         }
-        if let Some(tool) = tool {
-            rest["tools"] = json!([tool]);
+        if !tools.is_empty() {
+            rest["tools"] = tools.into();
             rest["parallel_tool_calls"] = false.into();
         }
         let added: String = added.iter().map(|added| format!(",{added}")).collect();
@@ -545,6 +542,7 @@ fn parse_chunk(data: &str) -> Result<Chunk> {
     }
     #[derive(Deserialize)]
     struct Function {
+        name: Option<String>,
         arguments: Option<String>,
     }
     #[derive(Deserialize)]
@@ -573,12 +571,15 @@ fn parse_chunk(data: &str) -> Result<Chunk> {
             tool_calls,
         } = choice.delta;
         let mut calls = tool_calls.into_iter().flatten();
-        chunk.call = calls.find(|call| call.index == 0).map(|call| Call {
-            id: call.id.unwrap_or_default(),
-            arguments: call
+        chunk.call = calls.find(|call| call.index == 0).map(|call| {
+            let (name, arguments) = call
                 .function
-                .and_then(|function| function.arguments)
-                .unwrap_or_default(),
+                .map_or((None, None), |function| (function.name, function.arguments));
+            Call {
+                id: call.id.unwrap_or_default(),
+                name: name.unwrap_or_default(),
+                arguments: arguments.unwrap_or_default(),
+            }
         });
         chunk.text = filled(content);
         chunk.reasoning = filled(reasoning_content).or(filled(reasoning));

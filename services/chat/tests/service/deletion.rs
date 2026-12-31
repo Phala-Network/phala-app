@@ -358,5 +358,6 @@ async fn deleting_a_vault_tells_every_instance(pool: PgPool) {
     assert_eq!(deleted.status, 204);
     let told = tokio::time::timeout(PATIENCE, listener.recv()).await;
     let told = told.expect("the instances are told").unwrap();
-    assert_eq!(told.payload(), device.vault.to_string());
+    // Others can listen too. They do not learn whose vault it is.
+    assert!(!told.payload().contains(&device.vault.to_string()));
 }

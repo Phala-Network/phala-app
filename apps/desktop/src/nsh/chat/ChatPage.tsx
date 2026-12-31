@@ -26,6 +26,7 @@ import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
 import { offerCodeInTime } from "./RecoveryCode";
+import { saveGiven } from "./Computer";
 import { SearchDialog } from "./SearchDialog";
 import { SettingsPage, SettingsPartSheet } from "./SettingsPage";
 import { type AppearanceSetting, type ChatPane, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
@@ -324,6 +325,7 @@ export function ChatPage(props: {
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              saveGiven: (file) => saveGiven(store, file),
               branch: selected().temporary ? undefined : (reply) => {
                 endEditing();
                 store.engine.branch(reply.id, t("branch.title", { title: selected().title }));

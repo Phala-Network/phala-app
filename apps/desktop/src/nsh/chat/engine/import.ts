@@ -5,7 +5,7 @@ import { withoutMetadata } from "../image-metadata";
 import { fromBase64, toBase64 } from "../service/bytes";
 import { MAX_MEMORY } from "./memory";
 import { cleanTitle } from "./reply";
-import { reveal, textOf } from "./tree";
+import { reveal, textOf, withoutFile } from "./tree";
 import { type AssistantMessage, type Conversation, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
@@ -135,7 +135,7 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   const messages = found.map((message): Message => {
     const base = {
       id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, createdAt: Number(message.createdAt) || now, erased: message.erased === true || undefined,
-      parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : part),
+      parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : withoutFile(part)),
     };
     if (message.role === "user") return { role: "user", ...base };
     const { model, status, truncated, finishReason, error } = message as unknown as AssistantMessage;
@@ -171,10 +171,12 @@ const isPart = (part: Row): part is Row & MessagePart => {
   if (part.type === "image") return typeof part.dataUrl === "string" && part.dataUrl.startsWith("data:image/") && typeof part.name === "string";
   if (part.type === "file") return typeof part.text === "string" && typeof part.name === "string";
   if (part.type === "search") return typeof part.query === "string" && (part.error === undefined || SEARCH_ERRORS.has(part.error)) && (part.sources === undefined || Array.isArray(part.sources) && part.sources.every(isSource));
+  if (part.type === "tool") return typeof part.name === "string" && isRow(part.input) && (part.output === undefined || isRow(part.output) && (part.output.text === undefined || typeof part.output.text === "string") && isGiven(part.output.file));
   return typeof part.type === "string";
 };
 
 const SEARCH_ERRORS: ReadonlySet<unknown> = new Set<SearchPart["error"]>(["limit", "empty", "unreachable"]);
+const isGiven = (value: unknown) => value === undefined || isRow(value) && typeof value.name === "string" && typeof value.size === "number";
 const isSource = (value: unknown) => isRow(value) && Number.isSafeInteger(value.n) && typeof value.title === "string" && typeof value.url === "string" && /^https?:\/\//i.test(value.url);
 
 function chatGpt(chat: Row, { now, missing }: ImportOptions): Exported | undefined {

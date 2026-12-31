@@ -1,6 +1,6 @@
 // A conversation is a tree: editing a message or asking again adds a sibling,
 // and the page shows one path through it.
-import type { Attachment, Conversation, Message, Source } from "./types";
+import type { Attachment, Conversation, Message, MessagePart, Source } from "./types";
 
 const key = (parentId: string | null) => parentId ?? "";
 
@@ -131,3 +131,7 @@ export const textWithSources = (message: Message): string =>
 export function attachmentsOf(message: Message): Attachment[] {
   return message.parts.filter((part): part is Attachment => part.type === "image" || part.type === "file");
 }
+
+/** A step as a copy of its chat has it: the file it gave stays with the first chat. */
+export const withoutFile = (part: MessagePart): MessagePart => part.type === "tool" && part.output?.file
+  ? { ...part, output: { ...part.output, file: { ...part.output.file, blob: undefined } } } : part;

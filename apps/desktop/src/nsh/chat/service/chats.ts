@@ -32,6 +32,8 @@ const WAIT = 50;
 interface Waiting {
   to: "remove" | "bin" | "restore";
   at: number;
+  /** What was deleted, if it is no chat. */
+  kind?: string;
   /** The service has done it, and has not told of it with its changes yet. */
   done?: true;
 }
@@ -448,7 +450,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** What is written to a chat goes before its deletion. */
   const before = new Map<string, Promise<unknown>>();
   /** Notes it in place of what waited before, from which moment on it holds here, and has it done. */
-  const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>): Promise<Waiting> => {
+  const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>, kind?: string): Promise<Waiting> => {
     const writing = after?.catch(() => {});
     if (writing) {
       before.set(chat, writing);
@@ -460,7 +462,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const waiting = await step(async (now) => {
       const earlier = await waitingOf(now, chat);
       if (earlier?.to === "remove" || earlier?.to === to) return earlier;
-      const next: Waiting = { to, at: Date.now() };
+      const next: Waiting = { to, at: Date.now(), kind };
       if (to === "remove") await forget(chat, now);
       await now.setItem(WAITING + chat, JSON.stringify(next));
       return next;
@@ -578,6 +580,27 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     // One just made gets its first record in a moment.
     for (const { chat, head } of changed) if (!head) told.delete(chat);
     return [...changed.filter(({ head }) => head), ...gone.map((chat) => ({ chat, head: undefined }))];
+  };
+
+  /** A blob as it is stored, or nothing. */
+  const fetchBlob = async (chat: string, id: string): Promise<Bytes | undefined> => {
+    try {
+      return await readAll((await service.open({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}`, binary: true })).body);
+    } catch (error) {
+      if (refusedWith(error, "notFound")) return undefined;
+      throw error;
+    }
+  };
+  /** Returns what is stored, unless an earlier try arrived. Its nonce was another one. */
+  const storeBlob = async (chat: string, id: string, content: Bytes): Promise<Uint8Array | undefined> => {
+    const sealed = await cipher.sealBlob(await keyFor(chat), { vault, chat, blob: id }, content);
+    try {
+      await send({ method: "PUT", path: `/v1/chats/${chat}/blobs/${id}`, body: sealed });
+      return sealed;
+    } catch (error) {
+      if (refusedWith(error, "conflict")) return undefined;
+      throw error;
+    }
   };
 
   return {
@@ -699,26 +722,23 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       // One that is damaged here is read again.
       const whole = here === null ? undefined : await (async () => openBlob(fromBase64(here)))().catch(() => undefined);
       if (whole !== undefined) return whole;
-      let sealed: Bytes;
-      try {
-        sealed = await readAll((await service.open({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}`, binary: true })).body);
-      } catch (error) {
-        if (refusedWith(error, "notFound")) return undefined;
-        throw error;
-      }
+      const sealed = await fetchBlob(chat, id);
+      if (!sealed) return undefined;
       await copy.setItem(blobAt(chat, id), toBase64(sealed));
       return openBlob(sealed);
     },
     async writeBlob(chat, id, data) {
-      const sealed = await cipher.sealBlob(await keyFor(chat), { vault, chat, blob: id }, utf8(data));
-      try {
-        await send({ method: "PUT", path: `/v1/chats/${chat}/blobs/${id}`, body: sealed });
-      } catch (error) {
-        // An earlier try arrived. Its nonce was another one, so this copy is not what is stored.
-        if (refusedWith(error, "conflict")) return;
-        throw error;
-      }
-      await copy.setItem(blobAt(chat, id), toBase64(sealed));
+      const sealed = await storeBlob(chat, id, utf8(data));
+      if (sealed) await copy.setItem(blobAt(chat, id), toBase64(sealed));
+    },
+    async readFile(chat, id) {
+      const [key, sealed] = [await knownKey(chat), await fetchBlob(chat, id)];
+      return key && sealed && new Uint8Array(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
+    },
+    async writeFile(chat, id, data) {
+      // It never makes the chat again that another device, or the user meanwhile, deleted.
+      if (!await knownKey(chat)) throw new ChatError("notFound", "The chat is gone.");
+      await storeBlob(chat, id, data);
     },
     async removeBlob(chat, id) {
       await send({ method: "DELETE", path: `/v1/chats/${chat}/blobs/${id}` });
@@ -765,7 +785,13 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       return set;
     },
-    remove: async (chat, after) => void await note(chat, "remove", after),
+    remove: async (chat, after, kind) => void await note(chat, "remove", after, kind),
+    async removing(kind, tried) {
+      const those = async () => (await allWaiting(copy)).filter((waiting) => waiting.kind === kind);
+      if (tried) for (const { chat } of await those()) await delivered(chat);
+      const left = await those();
+      return left.some(({ chat }) => copy.unkept?.(WAITING + chat)) ? "page" : left.length ? "kept" : undefined;
+    },
 
     async sealTurn({ chat, reply, records, deleteAt, readTo }, append) {
       const key = await knownKey(chat) ?? await makeKey(chat);

@@ -126,7 +126,9 @@ async fn ask<T: DeserializeOwned>(
     serde_json::from_slice(&answer).map_err(|_| GuestError::Form)
 }
 
-fn evidence(attestation: &[u8], asked: [u8; 64]) -> Result<Value, GuestError> {
+/// What a machine's own attestation is as evidence in a report, if it is about these
+/// 64 bytes. It proves nothing before that is appraised.
+pub fn evidence(attestation: &[u8], asked: [u8; 64]) -> Result<Value, GuestError> {
     let form = |_| GuestError::Form;
     let attestation: Attestation = rmp_serde::from_slice(attestation).map_err(form)?;
     let (

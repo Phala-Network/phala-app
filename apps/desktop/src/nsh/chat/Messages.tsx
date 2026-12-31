@@ -4,7 +4,7 @@ import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
-import type { AssistantMessage, Attachment, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
+import type { AssistantMessage, Attachment, Conversation, GivenFile, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
@@ -20,6 +20,7 @@ import { cutShort, endedBy, shownProof } from "./reply-end";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
+import { ComputerStep, filesNote } from "./Computer";
 import { WebSearch } from "./WebSearch";
 
 export interface MessageActions {
@@ -50,6 +51,8 @@ export interface MessageActions {
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
   preview: (item: PreviewItem) => void;
+  /** Saves a file that the model gave. */
+  saveGiven: (file: GivenFile) => Promise<void>;
   openBilling: () => void;
   signIn: () => void;
 }
@@ -251,7 +254,7 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
 
 type Unfolded = ReturnType<typeof createUnfolded>;
 
-/** Which thoughts and searches are shown whole, by message and place among its parts. List cells are reused, so it is kept outside of them. */
+/** Which thoughts, searches and steps are shown whole, by message and place among its parts. List cells are reused, so it is kept outside of them. */
 export function createUnfolded() {
   const keys = signal<Readonly<Record<string, boolean>>>({});
   const key = (message: string, index: number) => `${message} ${index}`;
@@ -317,10 +320,10 @@ export function Reply(props: {
     const item = actions && !props.searched?.(code) ? itemInPlaceOf(message, code) : undefined;
     return item && (() => <PreviewCard item={item} onOpen={actions!.preview} />);
   };
-  /** The model has yet to write its first words, or reads what a search found. */
+  /** The model has yet to write its first words, or reads what a search or a step gave. */
   const thinking = () => {
     const last = parts().at(-1);
-    return !last || (last.type === "search" && Boolean(last.sources ?? last.error));
+    return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "tool" && last.state !== "input-available");
   };
   /** The part being written now. */
   const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
@@ -344,12 +347,13 @@ export function Reply(props: {
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} instead={instead} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onSave={props.saveFile && props.actions?.saveGiven} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping()}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
+      <If when={filesNote(props.message)}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
@@ -438,13 +442,18 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; onSave?: (file: GivenFile) => Promise<void>; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
   const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
+  const step = () => props.part?.type === "tool" ? props.part : undefined;
+  const line = () => <>
+    <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
+    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onSave={props.onSave} />}</If>
+  </>;
   return (
-    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
+    <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
       {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

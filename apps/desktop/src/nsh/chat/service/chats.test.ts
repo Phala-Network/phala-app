@@ -989,6 +989,68 @@ test("without room on the device a change in the list that is not stored is not 
   engine.dispose();
 });
 
+test("a computer deleted without a connection waits for the service, also after a restart, and is not called deleted before", async () => {
+  const { tab, rows, asked, connection } = await devices([]);
+  await tab().write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "computer", files: { size: 7, savedAt: 9 } }) });
+  const copy = sharedCopy(memoryValues(), async () => {});
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    return engine;
+  };
+  const about = (engine: ReturnType<typeof createChatEngine>) => [Boolean(engine.state().computer), engine.state().computerWaits];
+  const first = await open();
+  for (let tries = 0; tries < 100 && !first.state().computer; tries++) await pause();
+  expect(about(first)).toEqual([true, undefined]);
+  connection.up = false;
+  expect(await first.removeComputer()).toBe("kept");
+  expect(about(first)).toEqual([false, "kept"]);
+  first.dispose();
+
+  const second = await open();
+  expect([about(second), rows.get(id(40))!.deleted]).toEqual([[false, "kept"], false]);
+  connection.up = true;
+  for (let tries = 0; tries < 100 && second.state().computerWaits; tries++) await pause();
+  expect([about(second), rows.get(id(40))!.deleted]).toEqual([[false, undefined], true]);
+  expect(asked.filter((line) => line.startsWith("DELETE"))).toEqual([`DELETE /v1/chats/${id(40)}`]);
+  second.dispose();
+
+  // With a connection it is done when the answer says so.
+  await tab().write({ chat: id(50), id: id(50), revision: 1, data: encode({ kind: "computer" }) });
+  const third = await open();
+  for (let tries = 0; tries < 100 && !third.state().computer; tries++) await pause();
+  expect([await third.removeComputer(), about(third), rows.get(id(50))!.deleted]).toEqual([undefined, [false, undefined], true]);
+  third.dispose();
+});
+
+test("without room to note it, a computer is deleted only as long as the page is open, and the app says so", async () => {
+  const { tab, rows, connection } = await devices([]);
+  await tab().write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "computer", files: { size: 7, savedAt: 9 } }) });
+  const values = memoryValues();
+  const state = { full: false };
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(roomy(database(values, state), () => {}, "cursor/")), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    for (let tries = 0; tries < 100 && !engine.state().computer; tries++) await pause();
+    return engine;
+  };
+  const about = (engine: ReturnType<typeof createChatEngine>) => [Boolean(engine.state().computer), engine.state().computerWaits];
+  const closed = await open();
+  state.full = true;
+  connection.up = false;
+  expect([await closed.removeComputer(), about(closed)]).toEqual(["page", [false, "page"]]);
+  closed.dispose();
+
+  // The page was closed before there was a connection.
+  const engine = await open();
+  expect(about(engine)).toEqual([true, undefined]);
+  expect(await engine.removeComputer()).toBe("page");
+  connection.up = true;
+  for (let tries = 0; tries < 100 && engine.state().computerWaits; tries++) await pause();
+  expect([about(engine), rows.get(id(40))!.deleted]).toEqual([[false, undefined], true]);
+  engine.dispose();
+});
+
 test("a note of a chat that was deleted for good goes with it", async () => {
   const { tab, connection } = await devices([]);
   const elsewhere = tab();
@@ -1168,6 +1230,22 @@ test("a pin leaves the mark of a reply that another device just started in the o
   const { pinned, unfinished } = stored() as Conversation & { unfinished?: boolean };
   expect([pinned, unfinished, await copy.keysOf("noted/")]).toEqual([true, true, []]);
   here.engine.dispose();
+});
+
+test("the computer turned on without a connection is kept, also when another device turned on web search", async () => {
+  const { open, stored, copy, elsewhereChange } = await sharedChat();
+  const here = await open();
+  here.own.up = false;
+  here.engine.select(id(10));
+  here.engine.setComputer(true);
+  await pause();
+  here.engine.dispose();
+  await elsewhereChange({ search: true });
+  const again = await open();
+  for (let tries = 0; tries < 100 && again.engine.waits(); tries++) await pause();
+  await pause();
+  expect([stored().computer, stored().search, again.chat().computer, again.chat().search, await copy.keysOf("noted/")]).toEqual([true, undefined, true, undefined, []]);
+  again.engine.dispose();
 });
 
 test("the note of a newer version is left as it is", async () => {

@@ -93,6 +93,7 @@ async fn main() {
                 key: "test".to_owned().into(),
                 per_day: 50,
             }),
+            computer: None,
             origins: vec![web.parse().unwrap()],
             share_page: Some(SHARE_PAGE.parse().unwrap()),
             timing: Timing::default(),

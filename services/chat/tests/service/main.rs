@@ -10,6 +10,7 @@ mod program;
 mod proof;
 mod runs;
 mod search;
+mod shares;
 mod vaults;
 
 use std::io::Write;
@@ -365,7 +366,15 @@ async fn no_content_reaches_the_logs_or_the_database(pool: PgPool) {
     assert!(!refused.json().await.to_string().contains("planted"));
 
     let mut stored = String::new();
-    for table in ["vaults", "key_wraps", "chats", "records", "blobs", "runs"] {
+    for table in [
+        "vaults",
+        "key_wraps",
+        "chats",
+        "records",
+        "blobs",
+        "runs",
+        "shares",
+    ] {
         let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "select t::text from {table} t"
         )))

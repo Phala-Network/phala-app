@@ -5,7 +5,7 @@ import type { TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
 import type { RecordCipher } from "./channel";
 import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
-import { refusedWith, type VaultService } from "./service";
+import { refusedWith, shutOut, type VaultService } from "./service";
 
 interface WrappedKey {
   wrapped_key: string;
@@ -61,6 +61,8 @@ export interface VaultChats extends ChatStorage {
   sealTurn(store: TurnStore, append: boolean): Promise<SealedTurn>;
   /** The service stored them. */
   keepTurn(turn: SealedTurn): Promise<void>;
+  /** Nothing for a chat this device does not know. */
+  keyOf(chat: string): Promise<Bytes | undefined>;
   /** The key of every chat, wrapped with the vault's next account key. */
   wrapFor(next: AccountKey): Promise<Record<string, string>>;
 }
@@ -116,10 +118,16 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. */
   const pull = async (chat?: string) => {
     let after = await readTo(chat);
+    /**
+     * This read began at 0, so what was deleted before does not matter to it. Only while
+     * its pages follow each other: after a lost answer the database may be another state
+     * of itself, and the next read starts from the kept cursor without this.
+     */
+    let whole = !after;
     for (;;) {
       let page: Changes;
       try {
-        page = await ask<Changes>({ method: "GET", path: changesAfter(after, chat) });
+        page = await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${whole && after ? "&whole=true" : ""}`, once: whole && after > 0 });
       } catch (error) {
         if (!after || !refusedWith(error, "resync")) throw error;
         // What was deleted meanwhile is not told any more.
@@ -127,6 +135,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         keys.clear();
         for (const key of await copy.keys()) await copy.removeItem(key);
         after = 0;
+        whole = true;
         continue;
       }
       for (const changed of page.chats) await (changed.deleted ? forget(changed.id) : keepChat(changed));
@@ -152,7 +161,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     try {
       await sync(chat);
     } catch (error) {
-      if (refusedWith(error, "locked") || !(await cursors(chat)).length) throw error;
+      if (shutOut(error) || !(await cursors(chat)).length) throw error;
     }
   };
 
@@ -365,6 +374,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       made.delete(chat);
       for (const record of records) await keep(chat, record);
     },
+    keyOf: knownKey,
     async wrapFor(next) {
       await sync();
       return Object.fromEntries(await Promise.all((await chatsHere()).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));

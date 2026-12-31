@@ -69,9 +69,11 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       return kept.account;
     },
     async signOut() {
-      await files.clear(PLACE);
-      await api.signOut();
       kept = undefined;
+      // The key ends also where the file stays.
+      const done = await Promise.allSettled([files.clear(PLACE), api.signOut()]);
+      const failed = done.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
     },
     async openBilling() {
       if (kept) await api.openTopUp(kept.account.provider, kept.billing);

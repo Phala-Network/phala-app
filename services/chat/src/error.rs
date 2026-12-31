@@ -8,6 +8,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use uuid::Uuid;
 
 use crate::store::{Record, Run};
 
@@ -20,6 +21,7 @@ pub enum ErrorKind {
     AccountUnsupported,
     Forbidden,
     Locked,
+    VaultDeleted,
     NotFound,
     InvalidRequest,
     Conflict,
@@ -33,6 +35,7 @@ pub enum ErrorKind {
     Resync,
     ContextTooLong,
     ModelUnavailable,
+    ReasoningUnsupported,
     Verification,
     Timeout,
     Service,
@@ -45,6 +48,7 @@ impl ErrorKind {
             Self::AccountUnsupported => "Chat is not available for this account yet.",
             Self::Forbidden => "This is not allowed.",
             Self::Locked => "Unlock your chats first.",
+            Self::VaultDeleted => "These chats were deleted.",
             Self::NotFound => "This does not exist.",
             Self::InvalidRequest => "The request is not valid.",
             Self::Conflict => "Something newer is stored.",
@@ -58,6 +62,7 @@ impl ErrorKind {
             Self::Resync => "Read all changes again.",
             Self::ContextTooLong => "The conversation is too long for this model.",
             Self::ModelUnavailable => "This model is not available.",
+            Self::ReasoningUnsupported => "This model does not offer this thinking setting.",
             Self::Verification => "The model's hardware could not be verified.",
             Self::Timeout => "The reply took too long.",
             Self::Service => "The service could not answer.",
@@ -69,15 +74,16 @@ impl ErrorKind {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::AccountUnsupported | Self::Forbidden | Self::Locked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::InvalidRequest | Self::ContextTooLong | Self::ModelUnavailable => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::InvalidRequest
+            | Self::ContextTooLong
+            | Self::ModelUnavailable
+            | Self::ReasoningUnsupported => StatusCode::BAD_REQUEST,
             Self::Conflict | Self::Binned | Self::Busy => StatusCode::CONFLICT,
             Self::TooLarge | Self::StorageFull => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Quota => StatusCode::PAYMENT_REQUIRED,
             Self::RateLimit => StatusCode::TOO_MANY_REQUESTS,
             Self::WrongInstance => StatusCode::MISDIRECTED_REQUEST,
-            Self::Resync => StatusCode::GONE,
+            Self::Resync | Self::VaultDeleted => StatusCode::GONE,
             Self::Verification => StatusCode::BAD_GATEWAY,
             Self::Timeout => StatusCode::GATEWAY_TIMEOUT,
             Self::Service => StatusCode::SERVICE_UNAVAILABLE,
@@ -107,6 +113,8 @@ pub struct Error {
     pub run: Option<Box<Run>>,
     /// The stored record a write did not know.
     pub current: Option<Box<Record>>,
+    /// The vault that was deleted.
+    pub vault: Option<Uuid>,
 }
 
 impl From<ErrorKind> for Error {
@@ -116,6 +124,7 @@ impl From<ErrorKind> for Error {
             retry_after: None,
             run: None,
             current: None,
+            vault: None,
         }
     }
 }
@@ -154,6 +163,9 @@ impl IntoResponse for Error {
         }
         if let Some(current) = self.current {
             body["current"] = json!(current);
+        }
+        if let Some(vault) = self.vault {
+            body["vault"] = json!(vault);
         }
         (self.kind.status(), Json(body)).into_response()
     }

@@ -11,6 +11,7 @@
 mod chats;
 mod deletion;
 mod runs;
+mod shares;
 mod vaults;
 
 use std::time::Duration;
@@ -23,6 +24,7 @@ use uuid::Uuid;
 pub use chats::*;
 pub use deletion::*;
 pub use runs::*;
+pub use shares::*;
 pub use vaults::*;
 
 use crate::error::{ErrorKind, Result};
@@ -42,6 +44,8 @@ const LOCKED: &str = "55P03";
 /// less urgent.
 pub struct Database {
     pub requests: PgPool,
+    /// Reads shared copies for strangers, who keep nobody else waiting.
+    pub readers: PgPool,
     /// Saves replies.
     pub runs: PgPool,
     /// Keeps the leases of runs, and listens. If these had to wait, replies that
@@ -63,7 +67,8 @@ impl Database {
                 .connect_lazy_with(options)
         };
         Self {
-            requests: pool(20, hurried.clone()),
+            requests: pool(17, hurried.clone()),
+            readers: pool(3, hurried.clone()),
             runs: pool(8, hurried.clone()),
             leases: pool(3, hurried),
             // It prepares the tables too, which may take long.
@@ -83,6 +88,7 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_vaults(pool).await?;
     purge_chats(pool).await?;
     delete_due(pool).await?;
+    end_expired(pool).await?;
     // Last, because it may take long.
     purge_deleted(pool).await
 }
@@ -237,6 +243,104 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(set, time);
+        }
+    }
+
+    /// Twice, and each time with what the first upkeep does to dates that lie back.
+    #[sqlx::test]
+    async fn a_restore_deletes_nothing_and_every_client_reads_on(pool: PgPool) {
+        let [used, wished, empty] = [
+            a_vault(&pool).await,
+            a_vault(&pool).await,
+            a_vault(&pool).await,
+        ];
+        let [plain, dated, binned] = [(); 3].map(|()| Uuid::now_v7());
+        let mut writer = Writer::begin(&pool, used).await.unwrap();
+        for chat in [plain, dated, binned] {
+            writer.create_chat(chat, b"wrapped", 1).await.unwrap();
+        }
+        writer.commit().await.unwrap();
+        let read = async |after: i64| {
+            let filter = ChangesFilter::default();
+            changes(&pool, used, after, filter, |_| Ok(())).await
+        };
+        let mut cursor = 100;
+        for _ in 0..2 {
+            // A link that was ended after that moment works again.
+            let link = Uuid::new_v4();
+            let copy = || NewShare {
+                id: link,
+                chat: plain,
+                sealed_link: &[0; crate::shares::LINK_LEN],
+                expires_at: time::OffsetDateTime::now_utc() + time::Duration::DAY,
+                read_to: cursor,
+                ciphertext: b"copy",
+            };
+            let mut writer = Writer::begin(&pool, used).await.unwrap();
+            writer.create_share(copy()).await.unwrap();
+            writer.commit().await.unwrap();
+            assert!(read_share(&pool, link, |_| Ok(())).await.is_ok());
+
+            // As it was then: a wish that was withdrawn later, a vault not used yet,
+            // dates that were moved on since, a lower number, an instance that drained.
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "update vaults set seq = 50, purged_seq = 0;
+                 update vaults set deletion_asked_on = current_date - 95, used_on = current_date - 95 where id = '{wished}';
+                 update vaults set created_at = now() - interval '5 days', used_on = (now() at time zone 'utc')::date - 5 where id = '{empty}';
+                 update chats set delete_at = now() - interval '1 day' where id = '{dated}';
+                 update chats set binned_until = now() - interval '1 day' where id = '{binned}';
+                 insert into draining (instance) values ('here');"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::raw_sql(include_str!("../deploy/after-restore.sql"))
+                .execute(&pool)
+                .await
+                .unwrap();
+            purge(&pool).await.unwrap();
+
+            let left: (i64, i64, i64) = sqlx::query_as(
+                "select (select count(*) from vaults where deleted_at is null),
+                   (select count(*) from chats where deleted_at is null
+                      and (delete_at is not null) = (id = $1) and (binned_until is not null) = (id = $2)),
+                   (select count(*) from draining)",
+            )
+            .bind(dated)
+            .bind(binned)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(left, (3, 3, 0));
+
+            // The link is over, and its address is not used again.
+            let gone = read_share(&pool, link, |_| Ok(())).await.unwrap_err();
+            assert_eq!(gone.kind, ErrorKind::NotFound);
+            let mut writer = Writer::begin(&pool, used).await.unwrap();
+            let again = writer.create_share(copy()).await.unwrap_err();
+            assert_eq!(again.kind, ErrorKind::Conflict);
+            drop(writer);
+
+            // Whoever had read further learns it, and then hears of what comes next.
+            assert_eq!(read(cursor).await.unwrap_err().kind, ErrorKind::Resync);
+            let whole = read(0).await.unwrap();
+            assert!(whole.chats.len() == 3 && whole.cursor > cursor);
+            let mut writer = Writer::begin(&pool, used).await.unwrap();
+            writer
+                .create_chat(Uuid::now_v7(), b"wrapped", 1)
+                .await
+                .unwrap();
+            writer.commit().await.unwrap();
+            let news = read(whole.cursor).await.unwrap();
+            assert_eq!(news.chats.len(), 1);
+            cursor = news.cursor;
+            sqlx::query("delete from chats where seq = $1")
+                .bind(cursor)
+                .execute(&pool)
+                .await
+                .unwrap();
+            // No two restores are in the same moment.
+            sleep(std::time::Duration::from_millis(10)).await;
         }
     }
 }

@@ -3,7 +3,7 @@ import { ChatError } from "../engine/types";
 import type { Bytes } from "./bytes";
 import { Unanswered } from "./channel";
 import { type AccountKey, accessSecret, holdKey, type KeyWrap } from "./keys";
-import { refusedWith, type Service } from "./service";
+import { refusedWith, type Service, shutOut } from "./service";
 
 export interface Vault {
   id: string;
@@ -20,18 +20,20 @@ const REPLACE_TRIES = 3;
 
 interface Page {
   more: boolean;
+  /** Absent from a service that is older than sharing. */
+  sharing?: boolean;
   vaults: { id: string; created_on: string; used_on: string; deletes_on?: string; key_version: number; wraps: KeyWrap[] }[];
 }
 
-/** The oldest first. */
-export async function listVaults(service: Service): Promise<Vault[]> {
+/** The oldest first, and whether the service offers links to copies of chats. */
+export async function listVaults(service: Service): Promise<{ vaults: Vault[]; sharing: boolean }> {
   const vaults: Vault[] = [];
   for (let query = ""; ;) {
     const page = await service.ask<Page>({ method: "GET", path: `/v1/vaults${query}` });
     vaults.push(...page.vaults.map((vault): Vault => ({
       id: vault.id, createdOn: vault.created_on, usedOn: vault.used_on, deletesOn: vault.deletes_on, keyVersion: vault.key_version, wraps: vault.wraps,
     })));
-    if (!page.more || !page.vaults.length) return vaults.sort((one, other) => one.createdOn.localeCompare(other.createdOn));
+    if (!page.more || !page.vaults.length) return { vaults: vaults.sort((one, other) => one.createdOn.localeCompare(other.createdOn)), sharing: page.sharing === true };
     query = `?after=${vaults.at(-1)!.id}`;
   }
 }
@@ -47,14 +49,22 @@ export async function makeVault(service: Service, id: string, raw: Bytes, wraps:
 /** The service answered for another vault than the key's. */
 export class Tampered extends Error {}
 
-/** Whether the service knows this key as the vault's. Only then is it the user's own. */
-export async function accepts(service: Service, key: AccountKey): Promise<boolean> {
+/** The service says of this very vault that it was deleted. Only who had its key is told so. */
+const saysDeleted = (error: unknown, key: AccountKey) => refusedWith(error, "vaultDeleted") && error.answer.vault === key.vault;
+
+/**
+ * What the service says of this key: it opens its vault, the vault was deleted, or
+ * neither. `locked` never means deleted: the key was replaced, or the service does not
+ * know the vault, as after an older state of it was restored.
+ */
+export async function standingOf(service: Service, key: AccountKey): Promise<"open" | "deleted" | "locked"> {
   try {
     const { id } = await service.ask<{ id: string }>({ method: "GET", path: "/v1/vault", secret: (await accessSecret(key)).secret });
     if (id !== key.vault) throw new Tampered("The service answered for another vault.");
-    return true;
+    return "open";
   } catch (error) {
-    if (refusedWith(error, "locked")) return false;
+    if (saysDeleted(error, key)) return "deleted";
+    if (shutOut(error)) return "locked";
     throw error;
   }
 }
@@ -67,7 +77,7 @@ export async function unlock(service: Service, vaults: readonly Vault[], open: (
     if (!raw) continue;
     const key = await holdKey(raw, { vault: vault.id, version: vault.keyVersion });
     try {
-      if (await accepts(service, key)) return { key, raw };
+      if (await standingOf(service, key) === "open") return { key, raw };
     } catch (error) {
       if (!(error instanceof ChatError)) throw error;
       failure ??= error;
@@ -99,10 +109,12 @@ export async function replaceKey(service: Service, key: AccountKey, raw: Bytes, 
 export const askDeletion = async (service: Service, vault: string): Promise<string> =>
   (await service.ask<{ deletes_on: string }>({ method: "POST", path: `/v1/vaults/${vault}/deletion` })).deletes_on;
 
-/** At once, and for good. False when nobody can tell whether it is deleted, as no answer came. */
+/** At once, and for good. False when nobody can tell whether it is deleted, as the answer was lost. */
 export async function deleteVault(service: Service, key: AccountKey): Promise<boolean> {
   const { secret } = await accessSecret(key);
-  const attempt = () => service.send({ method: "DELETE", path: "/v1/vault", secret, once: true });
+  const attempt = () => service.send({ method: "DELETE", path: "/v1/vault", secret, once: true }).catch((error) => {
+    if (!saysDeleted(error, key)) throw error;
+  });
   try {
     await attempt();
     return true;
@@ -112,12 +124,8 @@ export async function deleteVault(service: Service, key: AccountKey): Promise<bo
   try {
     await attempt();
     return true;
-  } catch (error) {
-    if (!refusedWith(error, "locked")) return false;
-    // The first try deleted it, or its key was replaced: only a vault that is still there is listed.
-    const left = await listVaults(service).catch(() => undefined);
-    if (left?.some(({ id }) => id === key.vault)) throw error;
-    return left !== undefined;
+  } catch {
+    return false;
   }
 }
 

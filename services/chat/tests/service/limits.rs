@@ -229,7 +229,8 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
             let thief = thief.clone();
             tokio::spawn(async move {
                 let answer = if number % 2 == 0 {
-                    only_key.try_vault().await
+                    let path = format!("/v1/vaults/{}", only_key.vault);
+                    only_key.put(&path, &only_key.new_vault(&json!([]))).await
                 } else {
                     let chat = ChatOnDevice::new(&thief);
                     let path = format!("/v1/chats/{}", chat.id);
@@ -239,7 +240,13 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
             })
         })
         .collect();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Until the thief's own requests wait: all that the key alone may do is taken.
+    let only_key = thief_of(&owner);
+    let soon = Duration::from_secs(2);
+    while tokio::time::timeout(soon, only_key.get("/v1/vaults"))
+        .await
+        .is_ok()
+    {}
     let served = async |device: &Device| {
         let asked = Instant::now();
         assert_eq!(device.get("/v1/vault").await.status, 200);
@@ -247,9 +254,16 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
         assert_eq!(stop_unknown(device).await, 200);
         asked.elapsed()
     };
+    // Another device of the owner, which has signed in and has no account key yet.
+    let sign_in = async {
+        let asked = Instant::now();
+        let device = Device::new(&owner.instance, "redpill", "sk-alice.phone").await;
+        assert_ne!(device.vaults().await.len(), 0);
+        asked.elapsed()
+    };
     // As fast as somebody whose key was not stolen, on this machine and now.
-    let (owned_in, usual) = tokio::join!(served(&owner), served(&stranger));
-    assert!(owned_in < usual + Duration::from_secs(2));
+    let (owned_in, signed_in, usual) = tokio::join!(served(&owner), sign_in, served(&stranger));
+    assert!(owned_in.max(signed_in) < usual + Duration::from_secs(2));
     assert!(owner.get(&owned).await.bytes().await == image);
     for waited in waiting {
         assert!([409, 429, 503].contains(&waited.await.unwrap()));

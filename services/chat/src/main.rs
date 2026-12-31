@@ -37,6 +37,8 @@ struct Settings {
     search: Option<SearchSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
+    /// The web origin of the page that reads shared chats. Without it nobody shares.
+    share_page: Option<String>,
     /// A throwaway machine: its database may be beside it, without TLS and a
     /// verified certificate, and it may name gateway releases itself.
     #[serde(default)]
@@ -140,6 +142,10 @@ async fn serve() -> Result<(), Failure> {
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,
+        share_page: settings
+            .share_page
+            .map(|page| HeaderValue::from_str(&page))
+            .transpose()?,
         timing: Timing::default(),
     };
     let instance = chat_service::start(config, database).await?;

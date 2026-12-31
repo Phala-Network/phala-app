@@ -10,7 +10,7 @@ import type { ServicePlatform } from "./service/channel";
 import { type ChatHost, createChatStore } from "./store";
 import { forgetSelected, lastSelected, rememberSelected } from "./tab";
 import { type ChatSession, createVaultStore, type Passkeys, type VaultDevice, type VaultStore } from "./vault-store";
-import { VaultPage } from "./VaultPage";
+import { askLoss, VaultPage } from "./VaultPage";
 
 const MODEL = "chat.model";
 
@@ -38,9 +38,9 @@ interface Shown {
 }
 
 function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vaultStore: VaultStore; session: ChatSession; model: string }) {
-  const { vault, transport, storage } = props.session;
+  const { vault, transport, storage, shares } = props.session;
   const store = createChatStore({
-    account: vault, transport, storage, device: Storage, selected: lastSelected(),
+    account: vault, transport, storage, shares, device: Storage, selected: lastSelected(),
     host: { ...props.setup.host, openDevice: (vault) => props.setup.device.openDrafts(props.account.id, vault) },
     model: props.model, onModelChange: (id) => void Storage.setItem(MODEL, id),
   });
@@ -51,7 +51,7 @@ function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vau
 function Unlocked(props: Shown & { accounts: AccountStore; account: Account; model: string }) {
   const { setup, account, accounts } = props;
   const vault = createVaultStore({
-    account: account.id, name: account.email ?? account.name, address: setup.address, platform: setup.platform, device: setup.device, passkeys: setup.passkeys,
+    account: account.id, name: account.email ?? account.name, address: setup.address, platform: setup.platform, device: setup.device, passkeys: setup.passkeys, askLoss,
   });
   const session = () => {
     const state = vault.state();
@@ -70,6 +70,7 @@ export function Chat(props: Shown) {
     async forget(account) {
       await Promise.all([device.forget(account), forgetNotes()]);
     },
+    clearsAllCopies: device.clearsAllCopies,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
   });
   const model = signal<string | undefined>(undefined);

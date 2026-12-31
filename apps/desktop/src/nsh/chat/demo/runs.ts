@@ -113,7 +113,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 } }),
 
     async transcribe(_recording, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");

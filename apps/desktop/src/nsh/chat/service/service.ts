@@ -12,21 +12,27 @@ const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
   "modelUnavailable", "contextTooLong", "verification", "notFound", "service",
 ]);
 
+/** The access secret opens nothing: the key was replaced, or the vault deleted. */
+const SHUT_OUT: ReadonlySet<string> = new Set(["locked", "vaultDeleted"]);
+
 /** The service refused. */
 class ServiceError extends ChatError {
-  /** The service's own word, also where the chat has no kind for it: `locked`, `resync`, `wrongInstance`. */
+  /** The service's own word, also where the chat has no kind for it: `locked`, `vaultDeleted`, `resync`, `wrongInstance`. */
   readonly code: string;
   readonly answer: Readonly<Record<string, any>>;
 
   constructor(answer: Readonly<Record<string, any>>) {
     const { kind, message, retry_after } = answer.error ?? {};
-    super(KINDS.has(kind) ? kind : kind === "locked" ? "unauthorized" : "service", message ?? "The service could not answer.", retry_after && retry_after * 1000);
+    super(KINDS.has(kind) ? kind : SHUT_OUT.has(kind) ? "unauthorized" : "service", message ?? "The service could not answer.", retry_after && retry_after * 1000);
     this.code = kind;
     this.answer = answer;
   }
 }
 
 export const refusedWith = (error: unknown, code: string): error is ServiceError => error instanceof ServiceError && error.code === code;
+
+/** The service does not take the access secret any more. */
+export const shutOut = (error: unknown) => error instanceof ServiceError && SHUT_OUT.has(error.code);
 
 /** Once more when no answer came, as from a connection that hangs. Only for what does nothing more when it arrives twice: reading, and writing that names what it writes. */
 const twice = <T>(attempt: () => Promise<T>, signal?: AbortSignal): Promise<T> => attempt().catch((error) => {
@@ -148,10 +154,14 @@ export interface VaultService {
   ask<T>(ask: Omit<Ask, "secret">): Promise<T>;
 }
 
-/** `onLocked`: the service does not take the secret any more, as after the key was replaced or the vault deleted. */
-export function inVault(service: Service, secret: Promise<string>, onLocked: () => void): VaultService {
+const unasked = () => Promise.reject(new Unanswered());
+/** For chats that are read from the device's copy alone: nothing is asked. */
+export const copyOnly: Service = { open: unasked, send: unasked, ask: unasked, leaveDraining: unasked, verify: unasked };
+
+/** Calls `onShutOut` when the service does not take the secret any more. */
+export function inVault(service: Service, secret: Promise<string>, onShutOut: () => void): VaultService {
   const noticed = (error: unknown): never => {
-    if (refusedWith(error, "locked")) onLocked();
+    if (shutOut(error)) onShutOut();
     throw error;
   };
   return {

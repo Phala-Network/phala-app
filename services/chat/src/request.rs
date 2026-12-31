@@ -13,7 +13,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::allowances::{Allowance, Rooms};
 use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
-use crate::gateway::ReplyRequest;
+use crate::gateway::{Reasoning, ReplyRequest};
 use crate::registry::Registry;
 use crate::reply::ENTRY;
 use crate::search::SEARCH_BYTES;
@@ -42,6 +42,7 @@ struct RunStart<'a> {
     title: bool,
     #[serde(default)]
     search: bool,
+    reasoning: Option<Reasoning>,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
     store: Option<StoreIn>,
@@ -118,6 +119,7 @@ impl RunStart<'_> {
         };
         !self.title
             && !self.search
+            && self.reasoning.is_none()
             && self.parts.is_none()
             && self.store.as_ref().is_none_or(stored)
     }
@@ -191,7 +193,7 @@ pub fn prepare(
     }
     let added = compaction.then(compaction::message);
     Ok(Prepared {
-        request: ReplyRequest::new(&start.model, start.messages, added),
+        request: ReplyRequest::new(&start.model, start.messages, added, start.reasoning),
         kind: start.kind,
         model: start.model,
         title_prompt,

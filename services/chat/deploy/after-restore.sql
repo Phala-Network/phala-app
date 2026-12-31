@@ -1,0 +1,25 @@
+-- After the database was restored, before an instance starts: see README.md.
+begin;
+
+update vaults set
+  -- Every client reads everything again. The milliseconds since 1970 are more than any
+  -- number given out before, also after an earlier restore.
+  seq = greatest(seq, (extract(epoch from now()) * 1000)::bigint),
+  purged_seq = greatest(seq, (extract(epoch from now()) * 1000)::bigint),
+  -- Nobody can tell whether it was used since, or a wish to delete it withdrawn.
+  used_on = (now() at time zone 'utc')::date,
+  deletion_asked_on = null;
+
+-- Later dates may be lost: nothing is deleted before its devices could set them anew.
+update chats set delete_at = now() + interval '7 days'
+where delete_at < now() + interval '7 days';
+update chats set binned_until = now() + interval '7 days'
+where binned_until < now() + interval '7 days';
+
+-- Links that were ended or removed since would work again.
+update shares set ended_at = now() where ended_at is null;
+
+-- The marks of an update that was under way then.
+delete from draining;
+
+commit;

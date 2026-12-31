@@ -182,7 +182,8 @@ await test("a picture is attached from the phone's own picker", async () => {
 if (platform === "ios") {
   await test("a reply is read aloud until it is stopped", async () => {
     await toList();
-    await press(CHAT);
+    // Its reply takes longer to read than the steps below.
+    await press("Why the orders query is slow");
     await press("Read aloud");
     await see("Stop reading");
     await sleep(3000);
@@ -302,8 +303,14 @@ await test("landscape", async () => {
     await until(() => { const [{ width, height }] = phone.nodes(); return width > height; }, "not rotated");
     await see("Message");
     await shot("landscape");
-    await press("Message");
-    await shot("landscape-pressed");
+    if (platform === "ios") {
+      // On its side AXe touches other places, so the field gets its touch upright.
+      phone.landscape(false);
+      await sleep(2000);
+      await press("Message");
+      phone.landscape(true);
+      await sleep(2000);
+    } else await press("Message");
     const top = await until(() => phone.keyboardTop(), "no keyboard");
     for (const draft of ["empty", "filled"]) {
       if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");
@@ -346,6 +353,14 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await sleep(3000);
   await phone.authenticate();
   await see("Message");
+  await toList();
+  await press(/^Account: /);
+  await press("Settings");
+  await see("Custom instructions");
+  await phone.scroll();
+  await press("After 1 min away");
+  await press("Off");
+  await until(() => !find("After 1 min away"), "the lock stays on");
 });
 phone.removeLock();
 

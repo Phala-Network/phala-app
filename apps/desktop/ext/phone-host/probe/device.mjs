@@ -262,7 +262,7 @@ function ios(app) {
         await reach(new RegExp(`^${file}`), columns, area);
       }
       await sleep(2000);
-      if (!this.find(/^Remove /)) await reach(/^Open$/, [0.7, 0.9], { to: 0.25 });
+      if (!this.find(`Remove ${name}`)) await reach(/^Open$/, [0.7, 0.9], { to: 0.25 });
     },
     exports() {
       const caches = path.join(simctl("get_app_container", udid, app, "data").trim(), "Library/Caches");
@@ -280,7 +280,12 @@ function ios(app) {
         nodes.push({ label: node.AXLabel || node.AXValue || "", value: String(node.AXValue ?? ""), id: node.AXUniqueId ?? "", x, y, width, height });
         node.children?.forEach(visit);
       };
-      [JSON.parse(axe("describe-ui"))].flat().forEach(visit);
+      try {
+        [JSON.parse(axe("describe-ui"))].flat().forEach(visit);
+      } catch (error) {
+        // While an app starts there is no screen to tell of.
+        if (!String(error.stderr).includes("No translation object")) throw error;
+      }
       return nodes;
     },
     tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
@@ -296,7 +301,7 @@ function ios(app) {
       const keys = this.nodes().filter(({ label }) => /^[qQ]$/.test(label));
       return keys.length ? keys[0].y : undefined;
     },
-    sharing: () => reach(/^(Copy|Save to Files)$/, [0.17, 0.5], { from: 0.4, touch: false }),
+    sharing: () => reach(/^(Copy|Save to Files)$/i, [0.17, 0.5], { from: 0.4, touch: false }),
     /** Chooses an app in the share sheet, which may show it only behind "More". */
     async shareTo(name) {
       const wanted = new RegExp(`^(${name}|More)$`), columns = [0.13, 0.36, 0.6, 0.85];
@@ -326,7 +331,7 @@ function ios(app) {
     },
     /** Copies the file, which needs no other app. */
     async share() {
-      await reach(/^Copy$/, [0.17, 0.5], { from: 0.4 });
+      await reach(/^Copy$/i, [0.17, 0.5], { from: 0.4 });
     },
   };
 }

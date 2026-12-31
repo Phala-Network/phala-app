@@ -765,6 +765,47 @@ test("chats start with a passkey alone, and the code saved afterwards opens them
   await expect(other.getByText("You said: No code first")).toBeVisible();
 });
 
+test("the settings go on after a new recovery code, with another account and after signing in again", async ({ page }) => {
+  const [first, second] = [newUser(), newUser()];
+  const settings = async (user, part) => {
+    await page.getByRole("button", { name: `Account: ${user}` }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    await page.getByRole("tab", { name: part, exact: true }).click();
+  };
+  const instructions = page.getByRole("textbox", { name: "Custom instructions" });
+  await setUp(page, first);
+  await settings(first, "Chat");
+  await instructions.fill("Of the first account");
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("button", { name: "Make a new code" }).click();
+  await recoveryCode(page);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+  await declinePasskey(page);
+  await settings(first, "Chat");
+  await expect(instructions).toHaveValue("Of the first account");
+  await closeSheet(page);
+
+  await page.getByRole("button", { name: `Account: ${first}` }).click();
+  await page.getByText("Switch account").click();
+  await page.getByRole("button", { name: "Continue with RedPill" }).click();
+  await agree(page, second);
+  const code = await firstChats(page);
+  await settings(second, "Chat");
+  await expect(instructions).toHaveValue("");
+  await instructions.fill("Of the second account");
+  await closeSheet(page);
+
+  await askToSignOut(page, second);
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByRole("button", { name: "Continue with RedPill" }).click();
+  await agree(page, second);
+  await unlock(page, code);
+  await settings(second, "Chat");
+  await expect(instructions).toHaveValue("Of the second account");
+});
+
 test("a new recovery code takes the place of the old one", async ({ page, browser }) => {
   const user = newUser();
   const old = await setUp(page, user);

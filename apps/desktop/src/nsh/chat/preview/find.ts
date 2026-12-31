@@ -1,7 +1,7 @@
 // What of a reply can be opened beside the chat. It is read from the messages each
 // time, so nothing about it is stored or sent.
 import { type TextViewBlock, type TextViewCodeBlock, TextView } from "nsh/base";
-import { displayMath } from "../engine/markdown";
+import { displayMath, openCode } from "../engine/markdown";
 import { textOf } from "../engine/tree";
 import type { Message } from "../engine/types";
 
@@ -43,6 +43,12 @@ function codeIn(blocks: readonly TextViewBlock[]): TextViewCodeBlock[] {
     if (block.type === "list") return block.items.flatMap(({ children }) => codeIn(children));
     return block.type === "blockquote" || block.type === "details" ? codeIn(block.children) : [];
   });
+}
+
+/** Those of a reply that are whole: one that was stopped may end within its last. */
+function wholeCode(text: string): TextViewCodeBlock[] {
+  const all = codeIn(TextView.parse(displayMath(text)).blocks);
+  return openCode(text) ? all.slice(0, -1) : all;
 }
 
 /** Where a page or a drawing begins, after the comments and declarations before it. */
@@ -106,7 +112,7 @@ function foundIn(message: Message): Found {
   if (message.role !== "assistant" || message.erased || message.status === "streaming") return NONE;
   let found = read.get(message);
   if (!found) {
-    const kinds = message.parts.flatMap((part) => part.type === "text" && FENCE.test(part.text) ? codeIn(TextView.parse(displayMath(part.text)).blocks) : []).flatMap(({ language, code }): Pick<PreviewItem, "kind" | "source" | "whole">[] => {
+    const kinds = message.parts.flatMap((part) => part.type === "text" && FENCE.test(part.text) ? wholeCode(part.text) : []).flatMap(({ language, code }): Pick<PreviewItem, "kind" | "source" | "whole">[] => {
       const kind = kindOf(language?.trim().split(/\s/, 1)[0]!.toLowerCase() ?? "", code);
       return kind ? [{ kind, source: code }] : [];
     });

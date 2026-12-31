@@ -33,6 +33,8 @@ test("pages, documents and long diagrams have their card in place of the code, s
   expect(itemInPlaceOf(inList, "<html>\n  <p>a</p>\n</html>")?.kind).toBe("page");
   // This closes no block, so the page goes on.
   expect(itemsOf(reply("a", "```html\n<html>\n- ```\n</html>\n```"))[0]!.source).toBe("<html>\n- ```\n</html>");
+  // A reply that was stopped in the middle of its last block.
+  expect(itemsOf(reply("a", "```mermaid\ngraph TD\n```\n\n```mermaid\ngraph TD\n  A--"))).toHaveLength(1);
   const long = `## A\n${"word ".repeat(300)}\n## B\n${"word ".repeat(300)}\n## C\nend`;
   expect(itemInPlaceOf(reply("a", long), long)).toBe(undefined);
 });

@@ -15,15 +15,15 @@ export const PageSheets = context<(() => () => void) | undefined>(undefined);
 /** Names what scrolls in a sheet. */
 const Title = context((): string => "");
 
-/** The head of the sheet around it, and whether something takes it along. */
-const Head = context<{ head: () => JSX.Element; taken: Signal<boolean> } | undefined>(undefined);
+/** The head of the sheet around it, and how many take it along: a new part of it may come before the old one is gone. */
+const Head = context<{ head: () => JSX.Element; taken: Signal<number> } | undefined>(undefined);
 
 /** At the top of what scrolls in a sheet: its head, where that and a field do not fit together. A finger moves nothing but what scrolls. */
 export function SheetHead(): JSX.Element {
   const frame = Head();
   if (!frame) return null;
-  frame.taken.set(true);
-  cleanup(() => frame.taken.set(false));
+  frame.taken.update((count) => count + 1);
+  cleanup(() => frame.taken.update((count) => count - 1));
   return <If when={isTiny()}>{frame.head()}</If>;
 }
 
@@ -91,7 +91,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   if (register) cleanup(register());
   /** The first control has the focus at first, and Enter must not do one of the actions by surprise. */
   const focusClose = (close: ViewRef) => { if (props.actions && platform.desktop) requestAnimationFrame(() => close.focus()); };
-  const taken = signal(false);
+  const taken = signal(0);
   const head = () => (
     <View class="gap-1 border-b border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1": isLow() }}>
       <View class="flex-row items-center justify-between gap-2">

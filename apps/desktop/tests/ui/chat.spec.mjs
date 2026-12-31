@@ -808,19 +808,21 @@ test("on a phone held sideways the chats scroll with what stands above them, and
   await expect(fold).toHaveAttribute("aria-expanded", "true");
 });
 
+/** As measured in Chrome on Android: the page keeps its height, and what is seen of it is `height` high and stands `top` below its start. */
+const phoneKeyboard = (page) => page.addInitScript(() => {
+  let [covered, top] = [0, 0];
+  const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height").get;
+  Object.defineProperties(visualViewport, { height: { get: () => height.call(visualViewport) - covered }, offsetTop: { get: () => top } });
+  window.keyboard = (next) => { [covered, top] = next; ["resize", "scroll"].forEach((name) => visualViewport.dispatchEvent(new Event(name))); };
+  const into = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (options) {
+    if (this.id !== "app") return into.call(this, options);
+    window.keyboard([covered, 0]);
+  };
+});
+
 test("a phone's browser that moved the page for its keyboard brings the head of a sheet back, and keeps the field in view when it is turned", async ({ page }) => {
-  // As measured in Chrome on Android: the page keeps its height, and what is seen of it is `height` high and stands `top` below its start.
-  await page.addInitScript(() => {
-    let [covered, top] = [0, 0];
-    const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height").get;
-    Object.defineProperties(visualViewport, { height: { get: () => height.call(visualViewport) - covered }, offsetTop: { get: () => top } });
-    window.keyboard = (next) => { [covered, top] = next; ["resize", "scroll"].forEach((name) => visualViewport.dispatchEvent(new Event(name))); };
-    const into = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function (options) {
-      if (this.id !== "app") return into.call(this, options);
-      window.keyboard([covered, 0]);
-    };
-  });
+  await phoneKeyboard(page);
   await page.setViewportSize({ width: 640, height: 308 });
   await open(page);
   await page.getByRole("button", { name: "Open sidebar" }).click();
@@ -850,6 +852,30 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   expect(await page.evaluate(() => visualViewport.offsetTop)).toBe(40);
   await finger("touchend", 0);
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+});
+
+test("where a phone's browser leaves one row above its keyboard, a check that failed is still named beside the button that sends", async ({ page }) => {
+  await phoneKeyboard(page);
+  await page.setViewportSize({ width: 640, height: 308 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Hardware check fails", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  await field.fill("Hello");
+  await page.evaluate(() => window.keyboard([237, 0]));
+  const mark = page.getByText("Not verified", { exact: true });
+  await expect(mark).toHaveCount(1);
+  const sign = page.getByRole("button", { name: /^Not verified\. Verification failed/ });
+  for (const target of [mark, sign, field, page.getByRole("button", { name: "Send", exact: true })]) {
+    await expect.poll(async () => { const { y, height } = await target.boundingBox(); return y >= 0 && y + height <= 71; }).toBe(true);
+  }
+  // A press puts the keyboard away, and the whole reason is there again.
+  await sign.click();
+  await expect(field).not.toBeFocused();
+  await page.evaluate(() => window.keyboard([0, 0]));
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(field).toHaveValue("Hello");
 });
 
 test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {

@@ -1,7 +1,7 @@
 import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, isTiny, LIT_QUIET, PressTarget, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -299,10 +299,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     </If>
   </>;
 
+  const blocker = (brief?: () => void) => (
+    <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} unread={props.unread} onChooseModel={() => chooseModel?.()} onDone={() => { /* The list of models has the focus then. */ if (store.selectedModel() || !store.models().length) refocus(); }} brief={brief} />
+  );
+
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pt-1" classList={{ "pb-3": !cramped() }}>
       <If when={!cramped()}>
-        <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} unread={props.unread} onChooseModel={() => chooseModel?.()} onDone={() => { /* The list of models has the focus then. */ if (store.selectedModel() || !store.models().length) refocus(); }} />
+        {blocker()}
         <Queue store={store} />
       </If>
       {/* Its empty places belong to the field. */}
@@ -348,7 +352,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               }}
             />
           </View>
-          <If when={cramped() && !dictation()}>{sending()}</If>
+          <If when={cramped()}>{blocker(() => input?.blur())}<If when={!dictation()}>{sending()}</If></If>
         </View>
         <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
@@ -398,22 +402,23 @@ interface UsedUp {
   use: () => void;
 }
 
-interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void }
+interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void; /** What the bar above the chat says of it. */ mark?: string }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself, and what is wrong with the saved chats. */
-function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; usedUp?: UsedUp; unread?: boolean; onChooseModel: () => void; onDone: () => void }) {
+function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; usedUp?: UsedUp; unread?: boolean; onChooseModel: () => void; onDone: () => void; /** Beside the button that sends, where there is room for a sign alone. A press shows the rest: it puts the keyboard away. */ brief?: () => void }) {
   const { store } = props;
   // Said until it was read once on this device, and always in the settings.
   const told = signal(true);
   void Storage.getItem(UNKEPT).then((value) => told.set(Boolean(value)), () => {});
   const tell = () => { told.set(true); void Storage.setItem(UNKEPT, "1").catch(() => {}); };
+  const failed = (clock?: boolean): Reason => ({ tone: "danger", icon: icons.shieldX, text: t(clock ? "composer.clock" : "composer.failed"), retry: t("composer.checkAgain"), mark: t("lock.failed") });
   const reason = (): Reason | undefined => {
     const { state, clock } = store.channel();
     const selected = store.selected();
     if (props.onUnlock) return { tone: "warning", icon: icons.lock, text: t("composer.reading"), retry: t("vault.back"), act: props.onUnlock };
     if (selected.binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(selected) }), retry: t("bin.restore"), act: () => void restore(store, selected.id) };
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
-    if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t(clock ? "composer.clock" : "composer.failed"), retry: t("composer.checkAgain") };
+    if (state === "failed") return failed(clock);
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };
     if (state === "verified" && store.expired()) return { tone: "warning", icon: icons.triangleAlert, text: t("error.unauthorized"), retry: t("account.again"), act: props.onSignIn };
     if (state === "verified" && props.usedUp) return { tone: "warning", icon: icons.creditCard, text: props.usedUp.text, retry: props.usedUp.label, act: props.usedUp.use };
@@ -427,8 +432,25 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     return undefined;
   };
   const unread = (): Reason => ({ tone: "warning", icon: icons.triangleAlert, text: t("list.failed"), retry: t("common.tryAgain"), act: () => void store.engine.load() });
+  const reasons = () => [...props.unread ? [unread()] : [], reason()].filter((shown) => shown !== undefined);
+  if (props.brief) {
+    // A failed check is never left out, whatever else is wrong. Its words stand here when the bar above is gone.
+    const first = () => store.channel().state === "failed" ? failed(store.channel().clock) : reasons().find(({ tone }) => tone !== "neutral");
+    return (
+      <If when={first()}>
+        {(current) => (
+          <View role="alert" class="shrink-0">
+            <PressTarget accessibilityLabel={[current().mark, current().text].filter(Boolean).join(". ")} onPress={props.brief} class={`h-(--height-composer) min-w-(--height-composer) pointer-coarse:h-(--touch) pointer-coarse:min-w-(--touch) flex-row items-center justify-center gap-1.5 rounded-(--radius-icon) px-2 ${LIT_QUIET}`}>
+              <Icon source={current().icon} color={toneColor(current().tone)} />
+              <If when={isTiny() && current().mark}><Text class={`text-xs font-medium ${TONE_TEXT[current().tone]}`}>{current().mark}</Text></If>
+            </PressTarget>
+          </View>
+        )}
+      </If>
+    );
+  }
   return (
-    <Each of={[...props.unread ? [unread()] : [], reason()].filter((shown) => shown !== undefined)} key={({ text }) => text}>
+    <Each of={reasons()} key={({ text }) => text}>
       {(current) => (
         <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) border px-3 py-2"
           classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning", "border-border bg-card": current().tone === "neutral" }}>

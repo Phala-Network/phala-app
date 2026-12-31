@@ -57,3 +57,25 @@ test("where a keyboard leaves no room for a head and a field, the head of a shee
   await app.waitFor("text:The garden by the lake");
   expect(app.layout("label:Name")).toBeNull();
 }, 60_000);
+
+for (const [demo, reason] of [["Hardware check fails", "Verification failed"], ["Service does not answer", "The service could not be reached"]] as const) {
+  test(`with one row left for the message box, it still says why nothing can be sent: ${demo}`, async () => {
+    const app = await open("./demo/Bare.tsx", { platform: "android", width: WIDTH, height: HEIGHT });
+    await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
+    await app.press("label:Demo");
+    await app.press(`text:${demo}`);
+    await app.waitFor(`text:/^${reason}/`, { timeout: 20_000 });
+    // Under the height that a browser's page keeps its bar at. An app always has it.
+    const left = 111;
+    await app.setKeyboardHeight(HEIGHT - left);
+    await app.type("label:Message", "Hello");
+    const sign = `role:button[/${reason}/]`;
+    await app.waitFor(sign);
+    for (const selector of [sign, "label:Message", "label:Send"]) {
+      const at = app.layout(selector);
+      expect({ selector, clipped: at?.clipped, whole: at!.y >= 0 && at!.y + at!.height <= left }).toEqual({ selector, clipped: false, whole: true });
+    }
+    await app.press(sign);
+    expect(app.value("label:Message")).toBe("Hello");
+  }, 60_000);
+}

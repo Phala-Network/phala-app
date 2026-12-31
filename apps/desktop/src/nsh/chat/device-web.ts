@@ -139,6 +139,17 @@ export const releaseValues = copyOf(COMMON, "releases/");
 const ACCOUNT_KEY = "account key";
 const DRAFTS_KEY = "drafts key";
 
+/** Older browsers do not list them. */
+const ofAccounts = async () => (await indexedDB.databases?.() ?? []).flatMap(({ name }) => name?.startsWith(databaseOf("")) ? name : []);
+
+async function remove(name: string) {
+  const own = await databases.get(name)?.catch(() => undefined);
+  own?.close();
+  databases.delete(name);
+  const request = indexedDB.deleteDatabase(name);
+  await Promise.race([done(request), new Promise((_, reject) => { request.onblocked = () => reject(new Error("Another tab does not let the chats go.")); })]);
+}
+
 export const vaultDevice: VaultDevice = {
   readKey: async (account) => done<AccountKey | undefined>((await store(database(databaseOf(account)), "keys", "readonly")).get(ACCOUNT_KEY)),
   async writeKey(account, key, _raw, instead) {
@@ -153,13 +164,13 @@ export const vaultDevice: VaultDevice = {
   removeKey: async (account) => done((await store(database(databaseOf(account)), "keys", "readwrite")).delete(ACCOUNT_KEY)),
   openCopy: (account, vault) => copyOf(databaseOf(account), `copy/${vault}/`, "cursor/"),
   openDrafts: async (account, vault) => sealedStorage(plainStorage(valuesOf(databaseOf(account), `drafts/${vault}/`)), await sealingKey(databaseOf(account), DRAFTS_KEY)),
-  async forget(account) {
-    const name = databaseOf(account);
-    const own = await databases.get(name)?.catch(() => undefined);
-    own?.close();
-    databases.delete(name);
-    const request = indexedDB.deleteDatabase(name);
-    await Promise.race([done(request), new Promise((_, reject) => { request.onblocked = () => reject(new Error("Another tab does not let the chats go.")); })]);
+  async keepsOthers(account) {
+    const others = (await ofAccounts()).filter((name) => name !== databaseOf(account));
+    return (await Promise.all(others.map(async (name) => done((await store(database(name), "keys", "readonly")).count())))).some(Boolean);
+  },
+  async forget(account, everyone) {
+    // One that cannot go does not keep the others.
+    await Promise.all([remove(databaseOf(account)), everyone && ofAccounts().then((names) => Promise.all(names.filter((name) => name !== databaseOf(account)).map(remove)))]);
   },
   onForgotten(notice) {
     const watch = (name: string) => { if (name !== COMMON) notice(name.slice(databaseOf("").length)); };

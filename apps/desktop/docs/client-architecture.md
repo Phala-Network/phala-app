@@ -124,7 +124,8 @@ once per backend version.
 - Signing out of Chat deletes the account key, the encrypted copy of the chats,
   drafts, queued messages and their key from the device, and other tabs notice
   (`VaultDevice.forget`). The desktop and phone apps delete the copies of all
-  accounts then; the others keep their keys and read their chats again. An expired
+  accounts then; the others keep their keys and read their chats again. The browser
+  leaves other accounts as they are, and offers to delete them all (`AccountDevice.keepsOthers`). An expired
   sign-in deletes nothing. A chat key goes by itself only when the service says that
   its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
   While chats are locked, a device that has their key can still read its copy, as if

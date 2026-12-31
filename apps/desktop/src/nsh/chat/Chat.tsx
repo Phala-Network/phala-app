@@ -86,10 +86,10 @@ export function Chat(props: Shown) {
     });
   };
   const accounts = createAccountStore(props.setup.accounts, {
-    async forget(account) {
-      await Promise.all([device.forget(account), forgetNotes()]);
+    async forget(account, everyone) {
+      await Promise.all([device.forget(account, everyone), forgetNotes()]);
     },
-    clearsAllCopies: device.clearsAllCopies,
+    clearsAllCopies: device.clearsAllCopies, keepsOthers: device.keepsOthers,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
     onKeysLeft: tellKeysLeft,
   });

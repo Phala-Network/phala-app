@@ -90,10 +90,12 @@ export const LAST_REPLY = 31 * 60_000;
 
 /** What a device keeps for an account, as far as signing out needs it. */
 export interface AccountDevice {
-  /** Deletes everything of the account. */
-  forget(account: string): Promise<void>;
+  /** Deletes everything of the account, or of every account. */
+  forget(account: string, everyone?: boolean): Promise<void>;
   /** `forget` deletes the copies of the other accounts' chats too. They are read from the service again. */
   clearsAllCopies?: boolean;
+  /** Whether chats and keys of other accounts are kept here, where `forget` leaves them unless told otherwise. */
+  keepsOthers?(account: string): Promise<boolean>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
   /** These could not delete a key that this device gave up. There is at least one. */
@@ -202,15 +204,18 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       gaveUpKeys();
     },
 
-    /** An expired sign-in is none: only this deletes what the device keeps. */
-    async signOut() {
+    /** Whether chats of other accounts stay here when this one signs out. */
+    async keepsOthers() { const id = account()?.id; return Boolean(id && await device.keepsOthers?.(id).catch(() => false)); },
+
+    /** An expired sign-in is none: only this deletes what the device keeps. With `everyone` that of all accounts. */
+    async signOut(everyone = false) {
       const left = account();
       if (!left || leaving()) return;
       cancel();
       // Takes the chats off the page first, so that nothing is written meanwhile.
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
-      const kept = await device.forget(left.id).then(() => false, failed);
+      const kept = await device.forget(left.id, everyone).then(() => false, failed);
       const signedIn = await service.signOut().then((providers) => { if (providers.length) device.onKeysLeft?.(providers); return false; }, failed);
       batch(() => {
         account.set(undefined);

@@ -1744,6 +1744,99 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   await expect(page.getByText("You said: Before")).toBeVisible();
 });
 
+const allOut = (page) => page.getByRole("button", { name: "Sign out of all accounts" });
+/** Everything a page's storage has, but for the chat's own list of releases. */
+const inStore = (page) => page.evaluate(async () => {
+  const settled = (request) => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+  const found = [];
+  for (const { name } of await indexedDB.databases()) {
+    if (name !== "phala-chat-device") { found.push(name); continue; }
+    const database = await settled(indexedDB.open(name));
+    found.push(...(await settled(database.transaction("values").objectStore("values").getAllKeys())).filter((key) => !key.startsWith("releases/")));
+    database.close();
+  }
+  return found;
+});
+/** Two accounts one after another. Each has a draft, and `second` is signed in. Resolves to where the chats of `first` are. */
+async function twoAccounts(page, first, second) {
+  await setUp(page, first);
+  await startChat(page, "Of the first");
+  const place = (await inStore(page)).find((name) => name.startsWith("phala-chat-device/"));
+  await composer(page).fill("Half a thought");
+  await askToSignOut(page, first);
+  await expect(allOut(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: `Account: ${first}` }).click();
+  await page.getByText("Switch account").click();
+  await page.getByRole("button", { name: "Continue with RedPill" }).click();
+  await agree(page, second);
+  await firstChats(page);
+  await startChat(page, "Of the second");
+  await composer(page).fill("Another half");
+  return place;
+}
+
+test("signing out can take the chats of all accounts off the device, and is asked so only where there are others", async ({ page, context }) => {
+  const [first, second] = [newUser(), newUser()];
+  await twoAccounts(page, first, second);
+  // As of an account that never had chats here.
+  await page.evaluate(() => new Promise((resolve) => {
+    const request = indexedDB.open("phala-chat-device/redpill-none", 1);
+    request.onupgradeneeded = () => { for (const name of ["keys", "values"]) request.result.createObjectStore(name); };
+    request.onsuccess = () => { request.result.close(); resolve(); };
+  }));
+  expect((await inStore(page)).filter((name) => name.startsWith("phala-chat-device/"))).toHaveLength(3);
+  const tab = await context.newPage();
+  await tab.goto("/");
+  await expect(encrypted(tab)).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /^Open sidebar/ }).click();
+  await askToSignOut(page, second);
+  await expect(page.getByText(/Some of what you wrote is not sent yet\. It will be lost\.[^]*The chats of other accounts you used here stay on this device[^]*Anything you wrote or deleted there that was not sent yet will be lost/)).toBeVisible();
+  for (const name of ["Sign out", "Sign out of all accounts", "Cancel"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+  const ended = [];
+  page.on("response", (response) => { if (response.request().method() === "DELETE" && response.url().endsWith("/redpill/key")) ended.push(response.status()); });
+  await allOut(page).click();
+  for (const each of [page, tab]) await expect(each.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  // The key of the first may still have paid for a reply when the account was switched.
+  await expect.poll(() => ended).toEqual([204, 204]);
+  expect(await inStore(page)).toEqual([]);
+});
+
+test("signing out of all accounts says what it could not do, without a connection or where one account's chats do not go", async ({ page }) => {
+  const [first, second] = [newUser(), newUser()];
+  const stays = await twoAccounts(page, first, second);
+  // The browser does not delete the chats of the first.
+  await page.evaluate((stays) => {
+    const { deleteDatabase } = IDBFactory.prototype;
+    IDBFactory.prototype.deleteDatabase = function (name) {
+      if (name !== stays) return deleteDatabase.call(this, name);
+      const request = { error: new DOMException("Not now.", "UnknownError") };
+      setTimeout(() => request.onerror());
+      return request;
+    };
+  }, stays);
+  const connect = await cutOff(page);
+  await askToSignOut(page, second);
+  await allOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await expect(page.getByText(/^The key could not be deleted at RedPill and may still work/).first()).toBeVisible();
+  await expect(page.getByText(/this device could not delete everything/)).toBeVisible();
+  expect(await inStore(page)).toEqual([stays]);
+
+  // As it says: signing in and out again.
+  connect();
+  await page.reload();
+  await signIn(page, second);
+  await expect(page.getByRole("heading", { name: "Unlock your chats" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await allOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await expect.poll(() => inStore(page)).toEqual([]);
+  errors.splice(0, errors.length, ...errors.filter((message) => !/Not now|Failed to fetch|NetworkError|Load failed/.test(message)));
+});
+
 test("a device whose chats were deleted on another one keeps nothing of them", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);

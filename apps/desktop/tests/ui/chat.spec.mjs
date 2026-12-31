@@ -676,6 +676,32 @@ test("the settings say where a reply is read and how fast, and Escape stops it a
   await expect.poll(() => page.evaluate(() => window.said.at(-1))).toBe("stopped");
 });
 
+test("Escape takes a waiting message back before it ends the reading", async ({ page }) => {
+  await page.addInitScript(fakeVoices, [LOCAL]);
+  // The file is never read, so the message goes on waiting.
+  await page.route(/pdf-thread/, () => {});
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  await (await chooser).setFiles({ name: "contract.pdf", mimeType: "application/pdf", buffer: Buffer.from("PDF") });
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  await field.fill("Sum it up");
+  await field.press("Enter");
+  const line = page.getByRole("region").getByText("Sends as soon as your files are read.");
+  await expect(line).toBeVisible();
+  await page.getByRole("button", { name: "Read aloud" }).last().click();
+  const stop = page.getByRole("button", { name: "Stop reading" }).first();
+  await stop.focus();
+  await page.keyboard.press("Escape");
+  await expect(line).toHaveCount(0);
+  await expect(field).toHaveValue("Sum it up");
+  await expect(stop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(stop).toHaveCount(0);
+});
+
 test("on a phone the reading can also be stopped away from the end of the chat", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(fakeVoices, [LOCAL]);

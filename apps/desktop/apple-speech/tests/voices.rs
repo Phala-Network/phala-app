@@ -51,7 +51,7 @@ async fn reads_aloud() {
     }
     println!("read at 1, 2 and 0.75 in {times:?}");
     assert!((1.5..2.6).contains(&(times[0] / times[1])), "{times:?}");
-    assert!((0.6..0.95).contains(&(times[0] / times[2])), "{times:?}");
+    assert!((0.6..0.87).contains(&(times[0] / times[2])), "{times:?}");
     set_speed(1.0);
 
     let long = format!(

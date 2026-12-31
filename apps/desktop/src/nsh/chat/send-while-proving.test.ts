@@ -272,3 +272,77 @@ test("a message waiting in a chat that goes into the bin does not go when the ch
   await settle();
   expect([turns.length, waiting(), store.unsent.hold()]).toEqual([0, ["And then?"], "closed"]);
 });
+
+/** A device whose writes wait once it is told to hold them. What was written is there, as when the app closes then. */
+function slowDevice() {
+  const base = memoryStorage();
+  let done: (() => void) | undefined;
+  let wait: Promise<void> | undefined;
+  return {
+    kept: { ...base, write: async (...given: Parameters<ChatStorage["write"]>) => { await base.write(...given); await wait; } },
+    /** As it is now, for the next start of the app. */
+    base,
+    hold: () => { wait = new Promise((resolve) => { done = resolve; }); },
+    release: async () => { wait = undefined; done?.(); await settle(); },
+  };
+}
+
+/** A message sent during the proof that is noted as on its way, and not sent yet. */
+async function noted() {
+  const device = slowDevice();
+  const app = await setup({ kept: device.kept });
+  app.send("On its way", [image]);
+  app.store.chooseModel("second");
+  await app.store.unsent.flush();
+  device.hold();
+  await app.pass();
+  expect([app.turns.length, app.asked.includes("write"), app.waiting()]).toEqual([0, false, ["On its way"]]);
+  return { ...app, ...device };
+}
+
+test("when the app closes after a message was noted and before it is sent, the text is back in the field and nothing goes", async () => {
+  const { base, chats, turns } = await noted();
+  const { store, waiting, turns: later, pass } = await setup({ kept: base, chats });
+  await pass();
+  expect([store.unsent.draft().text, store.unsent.draft().attachments.length, waiting(), later.length, turns.length]).toEqual(["On its way", 1, [], 0, 0]);
+});
+
+test("when the app closes right after a message was sent, it is nowhere to be sent again", async () => {
+  const before = await noted();
+  await before.release();
+  expect(before.turns.length).toBe(1);
+  const { store, waiting, turns, pass } = await setup({ kept: before.base, chats: before.chats });
+  await pass();
+  expect([store.unsent.draft().text, waiting(), turns.length]).toEqual(["", [], 0]);
+});
+
+test("a message goes nowhere when it is taken back, changed or its new chat is left while it is noted, and is kept as it then is", async () => {
+  const cases: [(app: Awaited<ReturnType<typeof noted>>) => void, string[]][] = [
+    [({ store }) => store.unsent.removeQueued(store.unsent.queue()[0]!.id), []],
+    [({ store }) => store.unsent.editing.set(store.unsent.queue()[0]!.id), ["On its way"]],
+    [({ store }) => { store.engine.create({ temporary: true }); }, ["On its way"]],
+  ];
+  for (const [change, left] of cases) {
+    const app = await noted();
+    change(app);
+    await app.release();
+    expect([app.turns.length, app.asked.includes("write")]).toEqual([0, false]);
+    await app.store.unsent.flush();
+    const next = await setup({ kept: app.base, chats: app.chats });
+    expect([next.waiting(), next.store.unsent.draft().text]).toEqual([left, ""]);
+  }
+});
+
+test("a message goes nowhere when the proof is lost while it is noted, and waits for the user", async () => {
+  const { store, asked, turns, waiting, fail, pass, release } = await noted();
+  void store.connect();
+  await settle();
+  await release();
+  expect([turns.length, waiting()]).toEqual([0, ["On its way"]]);
+  await fail();
+  expect([store.unsent.hold(), asked.includes("write"), asked.includes("start")]).toEqual(["unverified", false, false]);
+  void store.connect();
+  await settle();
+  await pass();
+  expect([turns.length, waiting(), store.unsent.hold()]).toEqual([0, ["On its way"], "closed"]);
+});

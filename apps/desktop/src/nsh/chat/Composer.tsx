@@ -432,7 +432,9 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     return undefined;
   };
   const unread = (): Reason => ({ tone: "warning", icon: icons.triangleAlert, text: t("list.failed"), retry: t("common.tryAgain"), act: () => void store.engine.load() });
-  const reasons = () => [...props.unread ? [unread()] : [], reason()].filter((shown) => shown !== undefined);
+  /** Without the bar above, a failed check is named before what else is wrong. */
+  const unnamed = () => isTiny() && store.channel().state === "failed" && !reason()?.mark;
+  const reasons = () => [...unnamed() ? [failed(store.channel().clock)] : [], ...props.unread ? [unread()] : [], reason()].filter((shown) => shown !== undefined);
   if (props.brief) {
     // A failed check is never left out, whatever else is wrong. Its words stand here when the bar above is gone.
     const first = () => store.channel().state === "failed" ? failed(store.channel().clock) : reasons().find(({ tone }) => tone !== "neutral");

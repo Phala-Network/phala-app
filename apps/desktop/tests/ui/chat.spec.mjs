@@ -884,6 +884,26 @@ test("where a phone's browser leaves one row above its keyboard, a check that fa
   await expect(field).toHaveValue("Hello");
 });
 
+test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Hardware check fails", { exact: true }).click();
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Move to the bin" }).click();
+  await page.keyboard.press("Control+,");
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("button", { name: "Open: Bin" }).click();
+  await page.getByRole("dialog", { name: "Bin" }).getByText("Flat sourdough", { exact: true }).click();
+  const [failed, binned] = [page.getByText(/^Verification failed/), page.getByText(/^This chat is in the bin/)];
+  await expect(binned).toHaveCount(1);
+  await expect(failed).toHaveCount(0);
+  await page.setViewportSize({ width: 640, height: 100 });
+  await expect(failed).toHaveCount(1);
+  expect((await failed.boundingBox()).y).toBeLessThan((await binned.boundingBox()).y);
+  await expect(page.getByRole("button", { name: "Restore", exact: true })).toHaveCount(1);
+});
+
 test("a question that is higher than the window opens at its title, and scrolls to its buttons", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 400 });
   await open(page);

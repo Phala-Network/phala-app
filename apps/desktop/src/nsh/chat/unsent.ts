@@ -189,6 +189,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     /** Whether anything here has not reached a chat yet. */
     any: () => Object.values(sending).some(({ length }) => length) || Object.values(queues()).some(({ length }) => length)
       || Object.values(drafts()).some(({ text, attachments }) => text.trim() || attachments.length),
+    /** Whether a message waits for the reply of a chat. */
+    waiting: (chat: string) => Boolean(queues()[chat]?.length),
     /** Whether something was written since the app opened. */
     written: () => written,
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */

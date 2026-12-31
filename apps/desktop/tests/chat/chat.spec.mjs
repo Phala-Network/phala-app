@@ -586,6 +586,30 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   expect(sealed).toHaveLength(1);
 });
 
+test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Slow");
+  await send(page, "Count");
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  const see = (state) => page.evaluate((value) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+  await see("hidden");
+  await page.waitForTimeout(1000);
+  const text = await page.getByTestId("transcript").textContent();
+  let asked = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked++; });
+  // The reply is whole by then, and was stored several times.
+  await page.waitForTimeout(13_000);
+  expect(asked).toBe(0);
+  expect(await page.getByTestId("transcript").textContent()).toBe(text);
+  await see("visible");
+  await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
 test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {
   await setUp(page, newUser());
   await page.goto("about:blank");

@@ -1144,6 +1144,8 @@ test("nothing is sent to a service that is not the released one", async ({ page 
 
 test("the lock of a conversation says Encrypted only once the check has passed", async ({ page }) => {
   await setUp(page, newUser());
+  // From here on the device has its copy, without which the list offers to try again as well.
+  await expect(page.getByText("Your chats will appear here.")).toBeVisible();
   // Everything the lock says from the start of a page on, however short.
   await page.addInitScript(() => {
     window.lockSaid = [];

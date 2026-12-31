@@ -71,6 +71,8 @@ export function createReadAloud(voices: Voices | undefined, failed: () => void, 
     /** Whether there is a voice at all. */
     offered: () => languages().size > 0,
     isReading: (id: string) => current()?.id === id,
+    /** Whether one of these is being read. */
+    isReadingIn: (messages: readonly { id: string }[]) => messages.some(({ id }) => current()?.id === id),
     /** Whether there is a voice for most of the reply. */
     available: (message: AssistantMessage) => languages().has(mainLanguage(textOf(message))),
     stop,

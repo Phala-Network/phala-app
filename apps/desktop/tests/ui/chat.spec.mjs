@@ -462,6 +462,25 @@ test("the settings say where a reply is read and how fast, and Escape stops it a
   await expect.poll(() => page.evaluate(() => window.said.at(-1))).toBe("stopped");
 });
 
+test("on a phone the reading can also be stopped away from the end of the chat", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(fakeVoices, [LOCAL]);
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  await page.getByRole("button", { name: "Read aloud" }).last().click();
+  const stop = page.getByRole("button", { name: "Stop reading" });
+  await expect(stop).toHaveCount(1);
+  await page.getByTestId("transcript").hover();
+  await page.mouse.wheel(0, -900);
+  const latest = page.getByRole("button", { name: "Go to the latest message" });
+  await expect(latest).toBeVisible();
+  await stop.last().click();
+  await expect.poll(() => page.evaluate(() => window.said.at(-1))).toBe("stopped");
+  await expect(stop).toHaveCount(0);
+  await expect(latest).toBeVisible();
+});
+
 test("Chrome for Android calls every voice local, so there is no reading", async ({ browser }) => {
   const context = await browser.newContext({ userAgent: "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36" });
   const page = await context.newPage();

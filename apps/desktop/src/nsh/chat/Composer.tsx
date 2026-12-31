@@ -164,7 +164,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else own()?.leave();
   }));
 
-  const heard = () => store.messages().some(({ id }) => store.aloud.isReading(id));
+  const heard = () => store.aloud.isReadingIn(store.messages());
   /** What Escape ends, one thing at a time. */
   const ends = () => dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : heard() ? store.aloud.stop : undefined;
   // It is stopped from anywhere in the chat, as its button may be out of view.

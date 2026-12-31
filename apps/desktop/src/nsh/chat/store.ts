@@ -265,6 +265,10 @@ export function createChatStore(options: ChatStoreOptions) {
     });
   });
 
+  /** Does it to all chats, once the service told which those are. `unasked`: it could not, so nothing was done. `left`: not all of it is done. */
+  const toAll = async (task: () => Promise<boolean>): Promise<"done" | "left" | "unasked"> =>
+    !await engine.sync() ? "unasked" : await task() ? "done" : "left";
+
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
     projects,
@@ -336,14 +340,9 @@ export function createChatStore(options: ChatStoreOptions) {
       return unsent.sendTo(id, question, asked) ? id : undefined;
     },
     /** Puts all chats into the bin. What was written and not sent goes for good. */
-    binAll() {
-      unsent.forgetAll();
-      return engine.binAll();
-    },
-    removeAll() {
-      unsent.forgetAll();
-      return engine.removeAll();
-    },
+    binAll: () => toAll(() => { unsent.forgetAll(); return engine.binAll(); }),
+    removeAll: () => toAll(() => { unsent.forgetAll(); return engine.removeAll(); }),
+    emptyBin: () => toAll(engine.emptyBin),
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
     unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),

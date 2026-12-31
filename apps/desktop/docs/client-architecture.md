@@ -205,6 +205,9 @@ once per backend version.
 - Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can
   undo for 30 days. The service deletes it then, not the client. A chat in the
   bin can be read, and saves nothing until it is restored.
+- What is done to all chats (`toAll` in `store.ts`) begins with the service's own
+  list, as a device may not know every chat. Without a connection nothing is done.
+  It counts as done only once the service has done it for each chat.
 - Deleting a message (`ChatStorage.erase`) is final. Only its place in the tree
   stays, for the messages after it. Images that no other message has and every
   summary that covers it go in the same step.

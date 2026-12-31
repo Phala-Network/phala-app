@@ -77,6 +77,8 @@ export interface ChatStorage {
   sync?(): Promise<void>;
   /** Sends what was deleted or restored without a connection. `changes` does too, but one that waits already would do it late. */
   deliver?(): Promise<void>;
+  /** The same, and waits for it. Rejects unless the service has done all of it. */
+  delivered?(): Promise<void>;
   /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. */
   records(chats: readonly string[], known?: (id: string) => number, here?: boolean): Promise<ChatRecord[]>;
   /**

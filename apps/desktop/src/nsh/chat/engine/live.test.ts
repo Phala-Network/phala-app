@@ -130,6 +130,7 @@ test("a list from this device is called behind until the service is heard, or ca
     expect(engine.state().history.behind).toBe(true);
     answer();
     await until(() => !engine.state().history.behind);
+    expect(Boolean(engine.state().history.unheard)).toBe(!reached);
     engine.dispose();
   }
 });

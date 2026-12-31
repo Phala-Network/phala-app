@@ -12,7 +12,7 @@ export function SettingRow(props: { title: string; description?: string; mark?: 
         <Text class="text-sm font-medium text-foreground">{props.title}</Text>
         <If when={props.description}><Text class="text-sm text-muted-foreground">{props.description}</Text></If>
       </View>
-      <If when={props.children}>{(buttons) => <View class="max-w-full flex-row flex-wrap items-center gap-2">{buttons()}</View>}</If>
+      <View class="max-w-full flex-row flex-wrap items-center gap-2">{props.children}</View>
     </View>
   );
 }

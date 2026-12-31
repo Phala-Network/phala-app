@@ -1,4 +1,4 @@
-import { cleanup, context, keyboardFrame, platform, safeArea, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
+import { cleanup, computed, context, keyboardFrame, platform, safeArea, Scroll, Text, View, type JSX, type ViewRef } from "nsh";
 import { Dialog as SystemSheet, Sheet as BottomSheet } from "nsh/base";
 import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
@@ -108,21 +108,24 @@ export function SheetScroll(props: { children?: JSX.Element; place?: Place }): J
 }
 
 export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Element; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
+  // Each reading of a prop builds its elements anew.
+  const footer = computed(() => props.footer);
   return <>
     <SheetScroll place={props.place}>{props.children}</SheetScroll>
-    <If when={props.footer}>
-      {(footer) => <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1.5": isLow() }}>
+    <If when={footer()}>
+      <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1.5": isLow() }}>
         {/* Beside the button, and not in the content, which may be scrolled away. */}
         <If when={props.problem}>{(problem) => <Text role="alert" class="min-w-0 flex-1 basis-60 text-sm text-destructive">{problem()}</Text>}</If>
         <View class="max-w-full flex-row flex-wrap items-center justify-end gap-2">{footer()}</View>
-      </View>}
+      </View>
     </If>
   </>;
 }
 
 export function Sheet(props: FrameProps & { /** A button that closes it, unless given. None with `null`, where everything takes effect at once. */ footer?: JSX.Element | null; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
+  const footer = computed(() => { const own = props.footer; return own === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : own; });
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
-    <SheetContent place={props.place} problem={props.problem} footer={props.footer === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : props.footer}>
+    <SheetContent place={props.place} problem={props.problem} footer={footer()}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

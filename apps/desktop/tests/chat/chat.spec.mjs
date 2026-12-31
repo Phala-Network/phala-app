@@ -2474,9 +2474,11 @@ for (const [check, who, atStart, reason, results] of [
   });
 }
 
-for (const [what, answer] of [
-  ["cannot be loaded", (route) => route.fulfill({ status: 404 })],
-  ["is of another build", async (route) => {
+for (const [what, file, answer] of [
+  ["cannot be loaded", "report.*.js", (route) => route.fulfill({ status: 404 })],
+  ["has no program", "hardware.*.wasm", (route) => route.fulfill({ status: 404 })],
+  ["has a broken program", "hardware.*.wasm", (route) => route.fulfill({ contentType: "application/wasm", body: "\0asm" })],
+  ["is of another build", "report.*.js", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace(/(build:")[0-9a-f]{64}"/, `$1${"0".repeat(64)}"`) });
   }],
@@ -2487,7 +2489,7 @@ for (const [what, answer] of [
     await expect(reply(page, "Encrypted")).toBeVisible();
     const device = await record(context);
     let asked = 0;
-    const works = await standIn(page, "**/report.*.js", (route) => { asked++; return answer(route); });
+    const works = await standIn(page, `**/${file}`, (route) => { asked++; return answer(route); });
     await page.reload();
     await expect(lock(page, "Not verified")).toBeVisible();
     expect(asked).toBeGreaterThan(0);

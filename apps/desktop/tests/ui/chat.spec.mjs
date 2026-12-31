@@ -230,6 +230,33 @@ test("a notice stays while the keyboard or the pointer is on it", async ({ page 
   await expect(undo).toHaveCount(0);
 });
 
+test("the keyboard passes the sidebar in one step, and a chat in the list with its menu in one stop", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const field = page.getByRole("textbox", { name: "Message" });
+  // The last control of the page, after which the keyboard starts over.
+  await page.getByRole("button", { name: "Dictate" }).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Skip to the chat" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(field).toBeFocused();
+  const chat = page.getByRole("button", { name: "Tip calculator", exact: true });
+  const options = page.getByRole("button", { name: "Options for Tip calculator" });
+  await chat.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Action items from Monday's meeting", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowRight");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(chat).toBeFocused();
+});
+
 test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -261,7 +288,7 @@ test("a finger that rests on a chat opens its menu, and the row is not lit any m
   const row = page.getByRole("button", { name: "Tip calculator", exact: true });
   await expect(row).toBeVisible();
   // The row around its button, and around what has the hint, is what lights up.
-  const lit = () => row.evaluate((button) => getComputedStyle(button.parentElement.parentElement).backgroundColor);
+  const lit = () => row.evaluate((button) => getComputedStyle(button.closest("[role=toolbar]").parentElement).backgroundColor);
   const before = await lit();
   const { x, y } = await row.boundingBox();
   const touch = await context.newCDPSession(page);
@@ -278,7 +305,8 @@ test("a finger that rests on a chat opens its menu, and the row is not lit any m
 test("the keyboard keeps its place when a chat leaves the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Options for Flat sourdough" }).press("Enter");
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).press("ArrowRight");
+  await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "Archive" }).press("Enter");
   await expect(page.getByRole("button", { name: "Water cycle diagram", exact: true })).toBeFocused();
   await page.getByRole("button", { name: "Undo" }).press("Enter");
@@ -1152,9 +1180,9 @@ test("a chat in the list shows when it last changed, under the pointer and where
   await page.mouse.move(0, 0);
   await expect(shown).toHaveCount(0);
   await chat("Flat sourdough").focus();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowRight");
   await expect(shown).toHaveCount(0);
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("ArrowLeft");
   await expect(chat("Flat sourdough")).toBeFocused();
   await expect(shown).toHaveCount(1);
 });

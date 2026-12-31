@@ -5,7 +5,7 @@ import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untrack
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
-import { IconButton, icons, isMobileApp } from "../ui";
+import { Button, IconButton, icons, isMobileApp } from "../ui";
 import { HistoryStep } from "../ui/HistoryStep";
 import { Notifications } from "../ui/Notifications";
 import { windowMaterial } from "../ui/platform";
@@ -84,6 +84,8 @@ export function ChatLayout(props: {
   settings: () => JSX.Element;
   onSettingsClose: () => void;
   onCreate: () => void;
+  /** Puts the focus into the message field, where there is one. */
+  onSkip: () => void;
   /** Another page of the app around the chat, in its place. */
   page?: AppPage;
   /** Before the title, and what belongs to it. Only where the page draws its header. */
@@ -113,6 +115,14 @@ export function ChatLayout(props: {
       <If when={props.attention} else={<If when={props.unread}><UnreadDot class="absolute right-1 top-1" /></If>}><AttentionDot class="absolute right-1 top-1" /></If>
     </View>
   );
+  let region: ViewRef | undefined;
+  /** The page takes the focus, and is no stop of its own. */
+  const landed = signal(false);
+  const skip = () => {
+    if (!props.page) return props.onSkip();
+    landed.set(true);
+    requestAnimationFrame(() => region?.focus());
+  };
   return (
     <View class="flex-1" classList={{ "bg-background": !(props.wide && windowMaterial()) }} style={{ paddingTop: isMobileApp && !props.wide ? 0 : insets().top }}>
       <If when={props.wide} else={<>
@@ -141,10 +151,16 @@ export function ChatLayout(props: {
       </>}>
         <View class="min-h-0 flex-1 flex-row">
           <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 border-r border-border" classList={{ hidden: away() }}>
-            <SidebarTop>{toggle("list")}</SidebarTop>
+            <SidebarTop>
+              {/* The first stop of the keyboard: past the whole sidebar. Over the name, and seen only with the focus. */}
+              <View class="absolute top-2 opacity-0 focus-within:opacity-100" style={{ left: titleBar().left + 8, pointerEvents: "none" }}>
+                <Button variant="primary" label={t(props.page ? "page.skipToPage" : "page.skipToChat")} onPress={skip} />
+              </View>
+              {toggle("list")}
+            </SidebarTop>
             {props.list()}
           </View>
-          <View role="region" accessibilityLabel={title()} class="min-w-0 flex-1 bg-background">
+          <View ref={(view) => { region = view; }} focusable={landed()} onBlur={() => landed.set(false)} role="region" accessibilityLabel={title()} class="min-w-0 flex-1 bg-background">
             <Bar edge={away()}>
               <If when={away()}>{toggle("page")}<IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={() => props.onCreate()} /></If>
               {heading()}{trailing()}

@@ -81,6 +81,7 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },
   { keys: KEYS.search, text: "list.search" },
+  { keys: "right", text: "keys.chatMenu" },
   { keys: KEYS.find, text: "find.title" },
   { keys: KEYS.sidebar, text: "keys.sidebar" },
   { keys: KEYS.settings, text: "common.settings" },

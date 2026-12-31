@@ -469,6 +469,16 @@ test("the sidebar goes away by key and stays away", async ({ page }) => {
   await expect(search(page)).toBeHidden();
 });
 
+test("the keyboard passes the sidebar to a page of Protection", async ({ page }) => {
+  await open(page);
+  await place(page).click({ force: true });
+  await button(page, "Agents").click();
+  await button(page, "Skip to the page").press("Enter");
+  await expect(page.getByRole("region", { name: "Agents" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("switch", { name: "Claude Code connection" })).toBeFocused();
+});
+
 test("the button of the sidebar keeps the focus on its way to the page and back", async ({ page }) => {
   await open(page);
   const toggle = button(page, "Show or hide the sidebar");

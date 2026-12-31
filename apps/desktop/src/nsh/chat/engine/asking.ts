@@ -58,6 +58,8 @@ export function createAsking(options: AskingOptions) {
 
   /** `seen` is the list that was edited, when that took a while: what changed since stays changed. */
   const setMemory = (change: Pick<ChatSettings, "remember" | "memories">, seen?: readonly Memory[]) => {
+    // It could never be stored.
+    if (state().history.settingsUnreadable) return;
     if (seen && change.memories) change = { ...change, memories: mergeItems(seen, change.memories, state().settings.memories ?? []) };
     const before = state().settings.memories;
     publish({ ...state(), settings: { ...state().settings, ...change } });

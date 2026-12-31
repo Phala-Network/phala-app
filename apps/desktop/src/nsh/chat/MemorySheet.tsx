@@ -7,6 +7,7 @@ import { MAX_MEMORIES, MAX_MEMORY } from "./engine/memory";
 import type { Memory } from "./engine/types";
 import { sentences, t } from "./i18n";
 import { MessageInput } from "./MessageInput";
+import { SettingsState } from "./SettingsSheet";
 import type { ChatStore } from "./store";
 
 /** As one line, which is how a model reads it. */
@@ -40,7 +41,7 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
   const end = (id: string) => { changed = id; editing.set(undefined); };
   const save = ({ id, text: before }: Memory) => {
     const text = inOneLine(edited());
-    if (!text || isKnown(text, id)) return;
+    if (!text || unknown() || isKnown(text, id)) return;
     if (text === before) return end(id);
     // The service merges lists of things that only come and go, so a changed one is a new one, and new ones are last.
     const next = made(text);
@@ -53,6 +54,7 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
     change(memories().filter(({ id }) => id !== memory.id));
     // A deleted id stays deleted, so it comes back as a new one.
     notify(t("memory.deleted", { text: memory.text }), "success", { label: t("common.undo"), onPress: () => {
+      if (unknown()) return;
       if (isFull()) notify(t("memory.full", { count: MAX_MEMORIES }), "danger");
       else if (!isKnown(memory.text)) change([...memories(), { ...memory, id: crypto.randomUUID() }]);
     } });
@@ -77,6 +79,7 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
     <Sheet open title={t("memory.list")} onClose={props.onClose} footer={<Button label={labels.done()} onPress={done} />}>
       <View class="gap-4">
         <Muted text={t("memory.listAbout")} />
+        <SettingsState store={store} />
         <View class="gap-2">
           <View class="flex-row items-end gap-2">
             <View class="min-w-0 flex-1">
@@ -86,19 +89,19 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
           </View>
           <If when={isFull()} else={<Twice shown={isKnown(inOneLine(added()))} />}><Muted text={t("memory.full", { count: MAX_MEMORIES })} /></If>
         </View>
-        <If when={memories().length} else={<Muted text={t(unknown() ? "settings.loading" : "memory.none")} />}>
+        <If when={memories().length} else={<If when={!unknown()}><Muted text={t("memory.none")} /></If>}>
           <View role="group" accessibilityLabel={t("memory.list")}>
             <Each of={[...memories()].reverse()} key={({ id }) => id}>
               {(memory) => (
                 <If when={editing() === memory().id} else={
                   <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5 last:border-b-0">
                     <Text class="min-w-0 flex-1 select-text text-sm leading-5 text-foreground">{memory().text}</Text>
-                    <IconButton ghost label={t("memory.edit", { text: memory().text })} icon={icons.pencil} onPress={() => edit(memory())}
+                    <IconButton ghost label={t("memory.edit", { text: memory().text })} icon={icons.pencil} disabled={unknown()} onPress={() => edit(memory())}
                       ref={(button) => {
                         rows.ref(() => memory().id)(button);
                         if (changed === memory().id) { changed = undefined; requestAnimationFrame(() => button.focus()); }
                       }} />
-                    <IconButton ghost label={t("memory.delete", { text: memory().text })} icon={icons.trash} onPress={() => remove(memory())} />
+                    <IconButton ghost label={t("memory.delete", { text: memory().text })} icon={icons.trash} disabled={unknown()} onPress={() => remove(memory())} />
                   </View>
                 }>
                   <View class="gap-2 border-b border-border py-3 last:border-b-0">
@@ -108,7 +111,7 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
                     <Twice shown={isKnown(inOneLine(edited()), memory().id)} />
                     <View class="flex-row justify-end gap-2">
                       <Button label={t("common.cancel")} onPress={() => end(memory().id)} />
-                      <Button variant="primary" label={t("common.save")} disabled={!inOneLine(edited()) || isKnown(inOneLine(edited()), memory().id)} onPress={() => save(memory())} />
+                      <Button variant="primary" label={t("common.save")} disabled={unknown() || !inOneLine(edited()) || isKnown(inOneLine(edited()), memory().id)} onPress={() => save(memory())} />
                     </View>
                   </View>
                 </If>

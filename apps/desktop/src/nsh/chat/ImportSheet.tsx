@@ -9,6 +9,7 @@ import type { Conversation, WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { readExportFile } from "./import-file";
 import { SettingRow } from "./SettingRow";
+import { SettingsState } from "./SettingsSheet";
 import type { ChatStore } from "./store";
 
 /** The file is read whole, which a phone has less room for. */
@@ -19,8 +20,6 @@ const SHOWN = 8;
 interface Found extends ImportedChats {
   /** The chats that are not here yet, the newest first. */
   fresh: Conversation[];
-  /** How many memories the file has that are not here yet. `memories` are those there is room for. */
-  unknown: number;
   /** Projects not here yet whose instructions every reply in them would get. */
   instructed: WholeProject[];
 }
@@ -48,8 +47,6 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
     // One that was brought here is known by both names, as it may come back from either side.
     const here = new Set(store.engine.state().conversations.flatMap(({ id, imported }) => [originOf({ id }), originOf({ id, imported })]));
     const fresh = read.chats.filter((chat) => !here.has(originOf(chat)) && here.add(originOf(chat)));
-    const { instructions, memories = [] } = store.settings();
-    const unknown = read.memories.filter(({ text }) => !memories.some((memory) => memory.text === text));
     const { projects } = store.engine.state();
     const instructed = read.projects.filter((project) => project.instructions && !projects.some(({ id, name, instructions }) => id === project.id || (name === project.name && instructions === project.instructions)));
     batch(() => {
@@ -57,15 +54,24 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
       withMemories.set(false);
       withProjects.set(new Set());
     });
-    found.set({ ...read, instructed, instructions: read.instructions === instructions ? "" : read.instructions, memories: unknown.slice(0, Math.max(0, MAX_MEMORIES - memories.length)), unknown: unknown.length, fresh: fresh.sort((a, b) => b.updatedAt - a.updatedAt) });
+    found.set({ ...read, instructed, fresh: fresh.sort((a, b) => b.updatedAt - a.updatedAt) });
   };
 
-  const settingsTaken = () => withInstructions() || withMemories();
+  /** Nothing goes over settings that nobody here has seen. */
+  const settingsKnown = () => store.settingsState() === "ready";
+  /** What of the file is not in the settings, as they are now. */
+  const newInstructions = () => { const { instructions = "" } = found() ?? {}; return instructions === store.settings().instructions ? "" : instructions; };
+  const unknown = () => (found()?.memories ?? []).filter(({ text }) => !store.settings().memories?.some((memory) => memory.text === text));
+  /** Those of them there is room for. */
+  const newMemories = () => unknown().slice(0, Math.max(0, MAX_MEMORIES - (store.settings().memories?.length ?? 0)));
+  const takesInstructions = () => settingsKnown() && withInstructions() && Boolean(newInstructions());
+  const takesMemories = () => settingsKnown() && withMemories() && newMemories().length > 0;
+  const settingsTaken = () => takesInstructions() || takesMemories();
 
-  const save = async ({ fresh, projects, instructed, instructions, memories }: Found) => {
+  const save = async ({ fresh, projects, instructed }: Found) => {
     const settings = settingsTaken();
-    if (withInstructions()) store.engine.setInstructions(instructions);
-    if (withMemories()) store.engine.setMemory({ memories: [...store.settings().memories ?? [], ...memories] });
+    if (takesInstructions()) store.engine.setInstructions(newInstructions());
+    if (takesMemories()) store.engine.setMemory({ memories: [...store.settings().memories ?? [], ...newMemories()] });
     const { imported, refused, whole } = await store.importChats(fresh, projects.map((project) =>
       instructed.includes(project) && !withProjects().has(project.id) ? { ...project, instructions: "" } : project));
     notify([
@@ -103,20 +109,21 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
           </View>
         }>
           {(chats) => <Preview found={chats()} days={store.settings().autoDeleteDays} >
-            <If when={chats().instructions || chats().unknown || chats().instructed.length}>
+            <If when={newInstructions() || unknown().length || chats().instructed.length}>
               <Section title={t("import.settings")}>
-                <If when={chats().instructions}>
-                  <SettingRow title={t("settings.instructions")} last={!chats().unknown && !chats().instructed.length}
-                    description={paragraphs(store.settings().instructions && t("import.instructionsReplace"), chats().instructions)}>
-                    <Switch label={t("settings.instructions")} checked={withInstructions()} onToggle={withInstructions.set} />
+                <If when={newInstructions()}>
+                  <SettingRow title={t("settings.instructions")} last={!unknown().length && !chats().instructed.length}
+                    description={paragraphs(store.settings().instructions && t("import.instructionsReplace"), newInstructions())}>
+                    <Switch label={t("settings.instructions")} disabled={!settingsKnown()} checked={takesInstructions()} onToggle={withInstructions.set} />
                   </SettingRow>
                 </If>
-                <If when={chats().unknown}>
+                <If when={unknown().length}>
                   <SettingRow title={t("memory.title")} last={!chats().instructed.length}
-                    description={paragraphs(chats().memories.length < chats().unknown ? t("import.memoriesFull", { count: chats().memories.length, all: chats().unknown }) : t("import.memories", { count: chats().unknown }), ...chats().memories.map(({ text }) => text))}>
-                    <Switch label={t("memory.title")} disabled={!chats().memories.length} checked={withMemories()} onToggle={withMemories.set} />
+                    description={paragraphs(newMemories().length < unknown().length ? t("import.memoriesFull", { count: newMemories().length, all: unknown().length }) : t("import.memories", { count: unknown().length }), ...newMemories().map(({ text }) => text))}>
+                    <Switch label={t("memory.title")} disabled={!settingsKnown() || !newMemories().length} checked={takesMemories()} onToggle={withMemories.set} />
                   </SettingRow>
                 </If>
+                <If when={newInstructions() || unknown().length}><SettingsState store={store} /></If>
                 <Each of={chats().instructed} key={({ id }) => id}>
                   {(project, index) => (
                     <SettingRow title={t("import.projectInstructions", { name: project().name })} description={project().instructions} last={index() === chats().instructed.length - 1}>

@@ -92,7 +92,7 @@ function Group(props: { title: string; bare?: boolean; children?: JSX.Element })
 }
 
 /** Why the settings cannot be changed yet. */
-function SettingsState(props: { store: ChatStore }) {
+export function SettingsState(props: { store: ChatStore }) {
   const state = () => props.store.settingsState();
   return (
     <If when={state() !== "ready"}>

@@ -87,7 +87,6 @@ export function createService(platform: ServicePlatform, addresses: readonly str
       throw new Unanswered();
     }
   };
-  const oneOf = (listed: readonly { url: string }[]) => listed[Math.floor(Math.random() * listed.length)]?.url;
   /** The first that answers. Only the last one gets the time of a slow connection. */
   const firstOf = async <T>(urls: readonly string[], ask: (url: string, patience?: number) => Promise<T>): Promise<T> => {
     const [first, ...others] = [...urls.filter(answers), ...urls.filter((url) => !answers(url))];
@@ -159,7 +158,8 @@ export function createService(platform: ServicePlatform, addresses: readonly str
       const from = await instance();
       const listed = await twice(() => list(from));
       if (listed.find(({ url }) => url === from)?.accepting !== false) return false;
-      const next = oneOf(listed.filter(({ url, accepting }) => url !== from && accepting && answers(url)));
+      const others = shuffled(listed.filter(({ url, accepting }) => url !== from && accepting)).map(({ url }) => url);
+      const next = await firstOf(others, async (url) => { await list(url, FIRST_CONTACT); return url; }).catch(() => undefined);
       if (next) home = Promise.resolve(next);
       return Boolean(next);
     },

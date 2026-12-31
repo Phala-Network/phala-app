@@ -166,9 +166,14 @@ test("a machine that is down is passed over, whichever it is, and used again aft
   world.down = [a];
   await ask();
   expect(world.proofs).toEqual(["b.example"]);
-  // It drains, and the only other one is known to be down: nothing is gained by going there.
+  // It drains, and the only other one is still down.
   world.accepting = [a];
   expect(await service.leaveDraining()).toBe(false);
+  // That one is back, and is tried though it was passed over a moment ago.
+  world.down = [];
+  expect(await service.leaveDraining()).toBe(true);
+  await ask();
+  expect(world.proofs).toEqual(["b.example", "a.example"]);
   end();
 });
 

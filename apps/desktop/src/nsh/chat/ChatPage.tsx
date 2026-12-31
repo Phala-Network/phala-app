@@ -1,6 +1,6 @@
 import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
-import { hasHistoryStep } from "../ui/HistoryStep";
+import { hasMenu } from "../ui/Layer";
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
@@ -230,14 +230,14 @@ export function ChatPage(props: {
   const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => {
     // A sheet of the iPhone that comes while the side menu still slides out is over it, goes with it, and ends the app when it comes again.
     // The menu takes presses until it is gone, so a second one waits, too.
-    if (platform.os === "ios" && hasHistoryStep()) afterMenu = () => open(...chosen); else open(...chosen);
+    if (platform.os === "ios" && hasMenu()) afterMenu = () => open(...chosen); else open(...chosen);
     navigation.menu.set(false);
   };
   let afterMenu: (() => void) | undefined;
   effect(() => {
     // Opened again on its way out: nobody waits for that sheet any more.
     if (navigation.menu()) afterMenu = undefined;
-    if (hasHistoryStep()) return;
+    if (hasMenu()) return;
     const open = afterMenu;
     afterMenu = undefined;
     if (open) untracked(open);

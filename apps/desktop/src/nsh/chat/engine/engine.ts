@@ -124,50 +124,51 @@ export function createChatEngine(options: EngineOptions) {
   const texts = new Map<string, Promise<string>>();
 
   const first = empty();
-  let state: ChatState = {
+  let latest: ChatState = {
     conversations: [first], projects: [], selectedId: first.id, channel: { state: "verifying" },
     settings: { instructions: "" }, reconnecting: [], history: { state: "loading", unreadable: 0 },
   };
+  const state = () => latest;
   let check: AbortController | undefined;
 
   const publish = (next: ChatState) => {
-    state = next;
-    if (!lifetime.signal.aborted) options.onChange(state);
+    latest = next;
+    if (!lifetime.signal.aborted) options.onChange(latest);
   };
-  const find = (id: string) => state.conversations.find((conversation) => conversation.id === id);
+  const find = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   const change = (id: string, update: (conversation: Conversation) => Conversation) => publish({
-    ...state,
-    conversations: state.conversations.map((conversation) => conversation.id === id ? update(conversation) : conversation),
+    ...state(),
+    conversations: state().conversations.map((conversation) => conversation.id === id ? update(conversation) : conversation),
   });
   const updateReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) =>
     change(id, (conversation) => changeReply(conversation, replyId, update));
 
   const records = createRecords({
-    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state.selectedId,
+    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state().selectedId,
     onUnsaved: (unsaved) => {
-      if (Boolean(state.history.unsaved) !== unsaved) publish({ ...state, history: { ...state.history, unsaved: unsaved || undefined } });
+      if (Boolean(state().history.unsaved) !== unsaved) publish({ ...state(), history: { ...state().history, unsaved: unsaved || undefined } });
     },
   });
   const { save } = records;
 
   const load = async () => {
-    publish({ ...state, history: { ...state.history, state: "loading", unreadable: 0 } });
+    publish({ ...state(), history: { ...state().history, state: "loading", unreadable: 0 } });
     // First, so that none of these runs is followed.
     const stops = await options.device.keys().catch(() => []);
     for (const key of stops) if (key.startsWith(stopKey)) void cancel(key.slice(stopKey.length));
     try {
       const { conversations, projects, unfinished, settings, unreadable } = await records.load();
       // A chat started meanwhile stays.
-      const known = new Set(state.conversations.map(({ id }) => id));
+      const known = new Set(state().conversations.map(({ id }) => id));
       publish({
-        ...state, settings, projects, history: { ...state.history, state: "ready", unreadable },
-        conversations: [...state.conversations, ...conversations.filter(({ id }) => !known.has(id))],
+        ...state(), settings, projects, history: { ...state().history, state: "ready", unreadable },
+        conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       renewDates();
       void watch();
       await Promise.all(unfinished.map((id) => read(id).then(() => catchUp(id))));
     } catch {
-      publish({ ...state, history: { ...state.history, state: "failed", unreadable: 0 } });
+      publish({ ...state(), history: { ...state().history, state: "failed", unreadable: 0 } });
     }
   };
 
@@ -190,22 +191,22 @@ export function createChatEngine(options: EngineOptions) {
   const take = async (changes: readonly HeadChange[]) => {
     const { added, projects, gone, settings } = await records.take(changes);
     const isListed = ({ id }: { id: string }) => Boolean(find(id));
-    const goneHere = state.conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
+    const goneHere = state().conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
     if (goneHere.length) drop(goneHere);
     publish({
-      ...state, settings: settings ?? state.settings,
-      conversations: [...state.conversations, ...added.filter((conversation) => !isListed(conversation))],
-      projects: [...state.projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
+      ...state(), settings: settings ?? state().settings,
+      conversations: [...state().conversations, ...added.filter((conversation) => !isListed(conversation))],
+      projects: [...state().projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
     });
-    const { selectedId } = state;
+    const { selectedId } = state();
     if (find(selectedId)?.body) void read(selectedId);
     else if (changes.some(({ chat }) => chat === selectedId)) goOnWith(selectedId);
   };
 
   /** Another device may have changed the setting, or written while it did not know of the change. What fails is done at the next start. */
   const renewDates = () => {
-    const { autoDeleteDays } = state.settings;
-    if (state.conversations.every((chat) => chat.temporary || !(chat.body || chat.messages.length) || dateFits(chat, autoDeleteDays, now()))) return;
+    const { autoDeleteDays } = state().settings;
+    if (state().conversations.every((chat) => chat.temporary || !(chat.body || chat.messages.length) || dateFits(chat, autoDeleteDays, now()))) return;
     void records.renewDates(autoDeleteDays, now()).catch(() => {});
   };
 
@@ -216,7 +217,7 @@ export function createChatEngine(options: EngineOptions) {
     if (reply?.role === "assistant" && reply.run.state === "over") noteEnd(id, reply.id);
   };
 
-  const projectOf = ({ project }: Conversation) => state.projects.find(({ id }) => id === project);
+  const projectOf = ({ project }: Conversation) => state().projects.find(({ id }) => id === project);
   /** The documents every reply of this chat reads. */
   const filesFor = (conversation: Conversation | undefined): Promise<FilePart[]> | undefined => {
     const project = conversation && projectOf(conversation);
@@ -228,7 +229,7 @@ export function createChatEngine(options: EngineOptions) {
     })) : undefined;
   };
   const instructionsFor = (conversation: Conversation) =>
-    [state.settings.instructions, projectOf(conversation)?.instructions, state.settings.remember && !conversation.temporary && memoryText(state.settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
+    [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** Reads the messages of chats, once, and goes on with the runs they still wait for. */
   const read = async (...ids: string[]): Promise<void> => {
@@ -236,7 +237,7 @@ export function createChatEngine(options: EngineOptions) {
     if (unread.size) {
       const task = records.messages([...unread]).catch(() => undefined).then((found) => {
         for (const id of unread) reading.delete(id);
-        publish({ ...state, conversations: state.conversations.map((conversation) => {
+        publish({ ...state(), conversations: state().conversations.map((conversation) => {
           if (!unread.has(conversation.id)) return conversation;
           const { messages, compactions } = found?.get(conversation.id) ?? {};
           return messages ? { ...conversation, body: undefined, compactions, messages: messages.map((message) =>
@@ -261,10 +262,10 @@ export function createChatEngine(options: EngineOptions) {
     check?.abort();
     const { signal } = (check = new AbortController());
     let proof: ChannelProof | undefined;
-    publish({ ...state, channel: { state: "verifying" } });
+    publish({ ...state(), channel: { state: "verifying" } });
     try {
       await transport.verify(signal, (found) => {
-        if (!signal.aborted) publish({ ...state, channel: { state: "verifying", proof: (proof = found) } });
+        if (!signal.aborted) publish({ ...state(), channel: { state: "verifying", proof: (proof = found) } });
       }, again);
       if (signal.aborted) return;
       // A transport that forgets a check must not open the channel.
@@ -272,22 +273,22 @@ export function createChatEngine(options: EngineOptions) {
       if (!CHANNEL_CHECKS.every((id) => checks.some((made) => made.id === id)) || checks.some(({ passed }) => !passed)) {
         throw new ChatError("verification", "Not every check was made.");
       }
-      publish({ ...state, channel: { state: "verified", proof } });
+      publish({ ...state(), channel: { state: "verified", proof } });
       reconnect();
-      for (const { id } of state.conversations) prove(id);
+      for (const { id } of state().conversations) prove(id);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof ChatError && error.kind === "network") {
-        publish({ ...state, channel: { state: "unreachable", detail: error.message, proof } });
+        publish({ ...state(), channel: { state: "unreachable", detail: error.message, proof } });
       } else fail(error instanceof ChatError ? error.message : "The secure hardware could not be verified.", proof);
     }
   };
   /** Without a proof, what was checked earlier counts no more. */
-  const fail = (detail: string, proof?: ChannelProof) => publish({ ...state, channel: { state: "failed", detail, proof } });
+  const fail = (detail: string, proof?: ChannelProof) => publish({ ...state(), channel: { state: "failed", detail, proof } });
 
   const setReconnecting = (replyId: string, value: boolean) => {
-    if (state.reconnecting.includes(replyId) === value) return;
-    publish({ ...state, reconnecting: value ? [...state.reconnecting, replyId] : state.reconnecting.filter((id) => id !== replyId) });
+    if (state().reconnecting.includes(replyId) === value) return;
+    publish({ ...state(), reconnecting: value ? [...state().reconnecting, replyId] : state().reconnecting.filter((id) => id !== replyId) });
   };
 
   /** Checks the receipts of the replies read so far. A reply that goes on meanwhile is checked again at its end. */
@@ -383,7 +384,7 @@ export function createChatEngine(options: EngineOptions) {
     suggestTitle(id, replyId);
     const status = replyOf(id, replyId)?.status;
     if (status && status !== "stopped") {
-      if (id !== state.selectedId) change(id, (conversation) => ({ ...conversation, unread: true }));
+      if (id !== state().selectedId) change(id, (conversation) => ({ ...conversation, unread: true }));
       options.onReply?.(id, status === "done");
     }
     save(id);
@@ -461,7 +462,7 @@ export function createChatEngine(options: EngineOptions) {
             return transport.start({ ...turn, store }, attempt.signal);
           }) : records.start(id, replyId, async (store) => {
             attempt.signal.throwIfAborted();
-            const deleteAt = deleteDate(find(id)!, state.settings.autoDeleteDays, now());
+            const deleteAt = deleteDate(find(id)!, state().settings.autoDeleteDays, now());
             const result = await transport.start({ ...turn, store: { ...store, deleteAt } }, attempt.signal);
             change(id, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
             return result;
@@ -522,8 +523,8 @@ export function createChatEngine(options: EngineOptions) {
   };
 
   const setMemory = (change: Pick<ChatSettings, "remember" | "memories">) => {
-    publish({ ...state, settings: { ...state.settings, ...change } });
-    records.saveSettings(change, ({ memories }) => { if (change.memories && change.memories === state.settings.memories) publish({ ...state, settings: { ...state.settings, memories } }); });
+    publish({ ...state(), settings: { ...state().settings, ...change } });
+    records.saveSettings(change, ({ memories }) => { if (change.memories && change.memories === state().settings.memories) publish({ ...state(), settings: { ...state().settings, memories } }); });
   };
 
   /** Asks what to keep of the question, once for each. Nobody waits for it, and a failure keeps nothing. */
@@ -531,10 +532,10 @@ export function createChatEngine(options: EngineOptions) {
     const conversation = find(id);
     const reply = replyOf(id, replyId);
     const question = conversation?.messages.find((message) => message.id === reply?.parentId);
-    if (!conversation || !reply || reply.compaction || conversation.temporary || !state.settings.remember || question?.role !== "user" || versionsOf(conversation, reply).length > 1) return;
+    if (!conversation || !reply || reply.compaction || conversation.temporary || !state().settings.remember || question?.role !== "user" || versionsOf(conversation, reply).length > 1) return;
     const text = ownWords(textOf(question));
     if (!text) return;
-    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(state.settings.memories ?? []), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(state().settings.memories ?? []), messages: [{ ...question, parts: [{ type: "text", text }] }] };
     let answer = "";
     try {
       await answered(transport.start(turn, lifetime.signal));
@@ -548,7 +549,7 @@ export function createChatEngine(options: EngineOptions) {
     } catch {
       return;
     }
-    const { remember: on, memories = [] } = state.settings;
+    const { remember: on, memories = [] } = state().settings;
     const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }));
     if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
   };
@@ -561,7 +562,7 @@ export function createChatEngine(options: EngineOptions) {
 
   /** Where a run writes, once its chat is read. */
   const placeOf = (runId: string) => {
-    for (const { id, messages } of state.conversations) {
+    for (const { id, messages } of state().conversations) {
       const reply = messages.find((message) => message.role === "assistant" && message.run.id === runId);
       if (reply) return { id, replyId: reply.id };
     }
@@ -694,7 +695,7 @@ export function createChatEngine(options: EngineOptions) {
       ?? conversation?.compactions?.find((compaction) => compaction.id === replyId);
   };
   /** The one gate before a request: nothing leaves without a proven channel. */
-  const open = () => state.channel.state === "verified";
+  const open = () => state().channel.state === "verified";
   const streaming = (id: string) => Boolean(find(id)?.messages.some((message) => message.role === "assistant" && message.status === "streaming"));
   /** Whether a new run may start here. While one is still open, its stream is tried again instead. */
   const free = (id: string) => {
@@ -709,8 +710,8 @@ export function createChatEngine(options: EngineOptions) {
   const show = (conversations: readonly Conversation[], selectedId: string) => {
     for (const { id, temporary } of conversations) if (temporary && id !== selectedId) discard(id);
     publish({
-      ...state, selectedId,
-      conversations: (conversations === state.conversations ? state.conversations : conversations)
+      ...state(), selectedId,
+      conversations: (conversations === state().conversations ? state().conversations : conversations)
         .filter(({ id, temporary, messages, body }) => id === selectedId || (!temporary && (body || messages.length))),
     });
     void read(selectedId);
@@ -724,19 +725,19 @@ export function createChatEngine(options: EngineOptions) {
   /** Opens a new chat in place of the open one. */
   const leave = () => {
     const next = empty();
-    show([next, ...state.conversations], next.id);
+    show([next, ...state().conversations], next.id);
   };
   /** Forgets chats here, and ends what goes on in them. */
   const drop = (ids: readonly string[]) => {
     ids.forEach(discard);
-    const rest = state.conversations.filter(({ id }) => !ids.includes(id));
-    const next = ids.includes(state.selectedId) ? empty() : undefined;
-    publish({ ...state, conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state.selectedId });
+    const rest = state().conversations.filter(({ id }) => !ids.includes(id));
+    const next = ids.includes(state().selectedId) ? empty() : undefined;
+    publish({ ...state(), conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state().selectedId });
   };
   const messageOf = (id: string, messageId: string) => find(id)?.messages.find((message) => message.id === messageId);
 
   return {
-    state: () => state,
+    state,
 
     /** Reads the saved chats. Call it once at the start, and again after it failed. */
     load,
@@ -745,7 +746,7 @@ export function createChatEngine(options: EngineOptions) {
     verify,
 
     /** Reads the messages of these chats, as for a search or an export. */
-    async readAll(ids: readonly string[] = state.conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id)) {
+    async readAll(ids: readonly string[] = state().conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id)) {
       for (let from = 0; from < ids.length; from += AT_ONCE) await read(...ids.slice(from, from + AT_ONCE));
     },
 
@@ -762,7 +763,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time. Nothing of it stays here. */
     async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>) => void) {
-      const ids = state.conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
+      const ids = state().conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
       for (let from = 0; from < ids.length && !signal.aborted; from += AT_ONCE) {
         const texts = await records.texts(ids.slice(from, from + AT_ONCE));
         if (!signal.aborted) onRead(texts);
@@ -773,22 +774,22 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Opens a new chat; the one already open when nothing is written in it. */
     create(kind: NewChat = {}) {
-      const selected = find(state.selectedId);
+      const selected = find(state().selectedId);
       if (selected && !selected.messages.length && !selected.body && Boolean(selected.temporary) === Boolean(kind.temporary) && selected.project === kind.project) return;
       const conversation = empty(kind);
-      show([conversation, ...state.conversations], conversation.id);
+      show([conversation, ...state().conversations], conversation.id);
     },
 
     /** Adds a new chat without opening it, as opening it would end a temporary one. Without a message it does not stay. */
     add(): string {
       const conversation = empty();
-      publish({ ...state, conversations: [conversation, ...state.conversations] });
+      publish({ ...state(), conversations: [conversation, ...state().conversations] });
       return conversation.id;
     },
 
     /** Other conversations keep streaming. */
     select(id: string) {
-      if (find(id)) show(state.conversations, id);
+      if (find(id)) show(state().conversations, id);
     },
 
     /** Its reply was read without opening the chat. */
@@ -816,33 +817,33 @@ export function createChatEngine(options: EngineOptions) {
     async saveProject({ files, ...draft }: ProjectDraft, id?: string): Promise<Project> {
       const added = new Map(files.flatMap((file) => file.text === undefined ? [] : [[file.id, file.text] as const]));
       const project = await records.saveProject({
-        createdAt: now(), ...state.projects.find((project) => project.id === id), id: id ?? newId(), name: draft.name.trim(), instructions: draft.instructions.trim(),
+        createdAt: now(), ...state().projects.find((project) => project.id === id), id: id ?? newId(), name: draft.name.trim(), instructions: draft.instructions.trim(),
         files: files.map(({ text: _, ...file }) => file),
       }, added);
-      publish({ ...state, projects: [...state.projects.filter((other) => other.id !== project.id), project] });
+      publish({ ...state(), projects: [...state().projects.filter((other) => other.id !== project.id), project] });
       return project;
     },
 
     /** Deletes a project for good, with its instructions and files. Its chats stay. */
     removeProject(id: string) {
-      publish({ ...state, projects: state.projects.filter((project) => project.id !== id) });
+      publish({ ...state(), projects: state().projects.filter((project) => project.id !== id) });
       records.remove(id);
     },
 
     /** Lets the models of the open chat search the web, or no longer. */
     setSearch(on: boolean) {
-      change(state.selectedId, (conversation) => ({ ...conversation, search: on || undefined }));
-      save(state.selectedId);
+      change(state().selectedId, (conversation) => ({ ...conversation, search: on || undefined }));
+      save(state().selectedId);
     },
 
     /** How long this model thinks in the open chat; empty for as usual. */
     setThinking(model: string, level: string) {
-      change(state.selectedId, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
-      save(state.selectedId);
+      change(state().selectedId, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
+      save(state().selectedId);
     },
 
     /** The projects with the texts of their files, for an export. Rejects when one cannot be read. */
-    wholeProjects: (): Promise<WholeProject[]> => Promise.all(state.projects.map(async (project) => ({
+    wholeProjects: (): Promise<WholeProject[]> => Promise.all(state().projects.map(async (project) => ({
       ...project, files: await Promise.all(project.files.map(async (file) => ({ ...file, text: await records.projectFile(project.id, file.id) }))),
     }))),
 
@@ -858,7 +859,7 @@ export function createChatEngine(options: EngineOptions) {
       let over = false;
       /** Not one by one, as each change draws the list again. A live update may have listed some already. */
       const list = () => {
-        publish({ ...state, conversations: [...state.conversations, ...fresh.filter(({ id }) => !find(id))] });
+        publish({ ...state(), conversations: [...state().conversations, ...fresh.filter(({ id }) => !find(id))] });
         fresh = [];
       };
       /** False when the service takes no more. */
@@ -874,7 +875,7 @@ export function createChatEngine(options: EngineOptions) {
       const places = new Map<string, string>();
       for (const { id, files, ...project } of projects) {
         if (over || signal.aborted) break;
-        const same = state.projects.find((here) => here.id === id) ?? state.projects.find(({ name, instructions }) => name === project.name && instructions === project.instructions);
+        const same = state().projects.find((here) => here.id === id) ?? state().projects.find(({ name, instructions }) => name === project.name && instructions === project.instructions);
         await tried(project.name, async () => { places.set(id, (same ?? await this.saveProject({ ...project, files: files.map((file) => ({ ...file, id: newId() })) })).id); });
       }
       const waiting = [...chats];
@@ -900,7 +901,7 @@ export function createChatEngine(options: EngineOptions) {
       const conversation = find(id);
       if (!conversation || conversation.temporary || Boolean(conversation.archived) === archived) return;
       change(id, (current) => ({ ...current, archived: archived || undefined, pinned: archived ? undefined : current.pinned }));
-      if (archived && id === state.selectedId) leave();
+      if (archived && id === state().selectedId) leave();
       save(id);
     },
 
@@ -910,15 +911,15 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || conversation.temporary || conversation.binnedUntil) return false;
       // The service tells the exact time.
       change(id, (current) => ({ ...current, binnedUntil: now() + BIN }));
-      if (id === state.selectedId) leave();
+      if (id === state().selectedId) leave();
       return records.bin(id);
     },
 
     /** Puts every chat into the bin, those this version cannot read included. */
     binAll() {
       publish({
-        ...state, history: { ...state.history, unreadable: 0 },
-        conversations: state.conversations.map((conversation) => conversation.binnedUntil || conversation.temporary ? conversation : { ...conversation, binnedUntil: now() + BIN }),
+        ...state(), history: { ...state().history, unreadable: 0 },
+        conversations: state().conversations.map((conversation) => conversation.binnedUntil || conversation.temporary ? conversation : { ...conversation, binnedUntil: now() + BIN }),
       });
       leave();
       records.binAll();
@@ -940,7 +941,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Deletes the chats in the bin for good. */
     emptyBin() {
-      drop(state.conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id));
+      drop(state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id));
       records.emptyBin();
     },
 
@@ -953,15 +954,15 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Deletes every conversation, those this version cannot read included. Settings stay. */
     removeAll() {
-      for (const { id } of state.conversations) discard(id);
+      for (const { id } of state().conversations) discard(id);
       const next = empty();
-      publish({ ...state, conversations: [next], selectedId: next.id, history: { ...state.history, unreadable: 0 } });
+      publish({ ...state(), conversations: [next], selectedId: next.id, history: { ...state().history, unreadable: 0 } });
       records.removeAll();
     },
 
     setInstructions(instructions: string) {
       const change = { instructions: instructions.trim() };
-      publish({ ...state, settings: { ...state.settings, ...change } });
+      publish({ ...state(), settings: { ...state().settings, ...change } });
       records.saveSettings(change);
     },
 
@@ -971,13 +972,13 @@ export function createChatEngine(options: EngineOptions) {
     /** Deletes each chat for good so many days after its last message, or never. Rejects when it could not be set. */
     async setAutoDelete(days: number | undefined) {
       await records.autoDelete(days, now());
-      publish({ ...state, settings: { ...state.settings, autoDeleteDays: days } });
+      publish({ ...state(), settings: { ...state().settings, autoDeleteDays: days } });
       // A message may have been sent meanwhile.
       renewDates();
     },
 
     /** Sends to a conversation, the selected one unless another is named. Returns whether it was accepted. */
-    send(draft: Draft, model: string, to = state.selectedId): boolean {
+    send(draft: Draft, model: string, to = state().selectedId): boolean {
       const conversation = find(to);
       const parts = draftParts(draft);
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
@@ -991,11 +992,11 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     /** Stops a conversation's reply, else the selected one's, and keeps what arrived. */
-    stop: (id = state.selectedId) => stop(id),
+    stop: (id = state().selectedId) => stop(id),
 
     /** Asks again, for another version of a reply. With a wish, the model reads the reply and what should be different. */
     retry(replyId: string, model: string, wish?: string) {
-      const id = state.selectedId;
+      const id = state().selectedId;
       const reply = replyOf(id, replyId);
       if (!reply?.parentId || messageOf(id, reply.parentId)?.erased || !free(id)) return;
       const path = activePath(find(id)!);
@@ -1008,7 +1009,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Goes on with a reply that ended early, in a run of its own. */
     resume(replyId: string) {
-      const id = state.selectedId;
+      const id = state().selectedId;
       const reply = replyOf(id, replyId);
       if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
@@ -1018,7 +1019,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Sends another version of a message. Its attachments stay. */
     edit(messageId: string, text: string, model: string) {
-      const id = state.selectedId;
+      const id = state().selectedId;
       const original = messageOf(id, messageId);
       if (original?.role !== "user") return;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
@@ -1033,7 +1034,7 @@ export function createChatEngine(options: EngineOptions) {
      * version. With nothing left the chat goes too. Rejects when it could not be done.
      */
     async erase(messageId: string, following: boolean) {
-      const id = state.selectedId;
+      const id = state().selectedId;
       const conversation = find(id);
       if (!conversation || !messageOf(id, messageId)) return;
       if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
@@ -1067,7 +1068,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Opens a new chat that starts with a copy of this one, as it is shown, up to a reply. */
     branch(replyId: string, title: string) {
-      const id = state.selectedId;
+      const id = state().selectedId;
       const conversation = find(id);
       const path = conversation ? activePath(conversation) : [];
       const at = path.findIndex((message) => message.id === replyId);
@@ -1084,14 +1085,14 @@ export function createChatEngine(options: EngineOptions) {
       const compactions = (conversation.compactions ?? []).filter((compaction) => isUsable(compaction) && copies.has(compaction.parentId!))
         .map((compaction) => ({ ...compaction, id: newId(), parentId: copies.get(compaction.parentId!)! }));
       const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking };
-      show([next, ...state.conversations], next.id);
+      show([next, ...state().conversations], next.id);
       save(next.id);
       renewDates();
     },
 
     /** Shows the version `step` places after (or, negative, before) this one. */
     switchVersion(messageId: string, step: number) {
-      const id = state.selectedId;
+      const id = state().selectedId;
       const conversation = find(id);
       const message = messageOf(id, messageId);
       if (!conversation || !message || streaming(id)) return;

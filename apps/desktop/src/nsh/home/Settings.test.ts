@@ -107,6 +107,50 @@ test("every sheet opens from the settings of Chat, in their window, and stays un
   }
 }, 90_000);
 
+test("the settings stay with the open chats when these are opened anew", async () => {
+  const signedIn = async (app: App) => { await app.press("role:button[Continue with Phala]"); await app.waitFor("text:· Alex's workspace", { timeout: 10_000 }); };
+  const WAYS: Record<string, (app: App, choose: (item: string) => Promise<unknown>) => Promise<unknown>> = {
+    "a new recovery code": async (app) => {
+      await app.press("role:button[Replace]");
+      if (!app.dialogs().length) await app.press("role:button[Make a new code]");
+      await app.press("role:button[I wrote it down]");
+    },
+    "another account": async (app, choose) => {
+      await app.press("role:tab[Chat]");
+      await app.type("label:Custom instructions", "Of the first account");
+      await app.press("label:/^Account: /");
+      await choose("Switch account");
+      await signedIn(app);
+      // The part that is open is that of the other account, too.
+      if (!app.shows("role:tab[Chat]")) await app.keyboard.press("mod+,");
+      await app.waitUntil(() => app.value("label:Custom instructions") === "");
+      await app.press("role:tab[Account]");
+    },
+    "signing in again": async (app) => {
+      await app.press("role:button[Sign out]");
+      if (!app.dialogs().length) await app.press("role:alertdialog >> role:button[Sign out]");
+      await app.waitFor("text:Sign in to Chat to change its settings.");
+      if (app.shows("role:button[Sign In]")) await app.press("role:button[Sign In]");
+      await signedIn(app);
+    },
+  };
+  for (const platform of ["macos", "windows"] as const) for (const [way, replace] of Object.entries(WAYS)) {
+    const app = await start(platform);
+    const system = platform === "macos";
+    app.onDialog(({ buttons }) => buttons.at(-1)!);
+    await app.keyboard.press("mod+,");
+    await app.press("role:tab[Account]");
+    await replace(app, (item) => system ? app.chooseMenuItem(item) : app.press(`text:${item}`));
+    await app.waitUntil(() => app.count("role:dialog") === 0);
+    if (!app.shows("role:tab[Account]")) await app.keyboard.press("mod+,");
+    await app.waitFor("role:tab[Account]");
+    const account = way === "a new recovery code" ? "RedPill" : "Phala";
+    expect([platform, way, app.shows("text:Open your chats to change their settings."), app.shows(`text:${account} · alex@example.com`)]).toEqual([platform, way, false, true]);
+    await app.press("role:button[Change]");
+    await app.waitFor("role:dialog[Paid by]");
+  }
+}, 90_000);
+
 test("an editor in one window keeps what is written when another opens in the other window", async () => {
   const app = await start("macos");
   await app.keyboard.press("mod+1");

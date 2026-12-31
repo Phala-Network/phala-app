@@ -97,7 +97,7 @@ function Chat(props: {
   const vault = sampleVault({ vault: props.account.id, transport, storage });
   const open = () => {
     const state = vault.state();
-    return state.state === "open" && !state.canAddPasskey;
+    return state.state === "open" && !state.canAddPasskey ? state.session : undefined;
   };
   const restart = async () => {
     await store.removeAll();
@@ -125,17 +125,21 @@ function Chat(props: {
   );
   return (
     <If when={open()} else={<VaultPage vault={vault} accounts={props.accounts} corner={corner()} />}>
-      <ChatPage
-        store={store}
-        accounts={props.accounts}
-        account={props.account}
-        vault={vault}
-        appearance={props.appearance}
-        active={props.active}
-        show={props.show}
-        sample={t("demo.sample")}
-        corner={corner()}
-      />
+      <Each of={[open()!]}>
+        {() => (
+          <ChatPage
+            store={store}
+            accounts={props.accounts}
+            account={props.account}
+            vault={vault}
+            appearance={props.appearance}
+            active={props.active}
+            show={props.show}
+            sample={t("demo.sample")}
+            corner={corner()}
+          />
+        )}
+      </Each>
     </If>
   );
 }

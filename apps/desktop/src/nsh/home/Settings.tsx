@@ -58,7 +58,7 @@ export function SettingsPanes(props: SettingsProps & { width: number; inset: (co
         <Button label={t(props.signedOut() ? "shell.signIn" : "settings.openChat")} onPress={props.openChat} />
       </View>
     }>
-      {(settings) => <ChatPart settings={settings()} pane={pane} />}
+      {(settings) => <Each of={[settings()]}>{(open) => <ChatPart settings={open()} pane={pane} />}</Each>}
     </If>
   );
   return (

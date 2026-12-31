@@ -120,7 +120,7 @@ export function ChatPage(props: {
   /** After something that took the focused button away. On a phone it would bring up the keyboard. */
   const backToMessage = () => { if (platform.desktop) focusMessage(); };
   noticeField.focus = backToMessage;
-  cleanup(() => { noticeAbove.set(0); noticeField.focus = undefined; });
+  cleanup(() => { if (noticeField.focus === backToMessage) { noticeAbove.set(0); noticeField.focus = undefined; } });
   let find: (() => void) | undefined;
   let editLast: ((back: () => void) => void) | undefined;
   const retry = (reply: AssistantMessage, wish?: string) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); };

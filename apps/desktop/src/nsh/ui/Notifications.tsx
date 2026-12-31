@@ -21,6 +21,8 @@ export const windowInUse = signal("main");
 const sheets = signal<readonly { place: string }[]>([]);
 /** The height at the bottom of the chat page that a notice must not cover: the message field. */
 export const noticeAbove = signal(0);
+/** The height of a notice over the foot of a list, which leaves that much room at its end. */
+export const noticeOver = signal(0);
 /** Where the focus goes from a notice that is dismissed. */
 export const noticeField: { focus?: () => void } = {};
 
@@ -79,7 +81,11 @@ export function Notifications(props: { inSheet?: boolean; /** Over the foot of w
       </If>
     </ToastStack>
   );
-  if (props.over) return <If when={current()}><View class="absolute inset-x-0 bottom-0 px-3 pb-2" style={{ pointerEvents: "box-none" }}>{stack()}</View></If>;
+  const Over = () => {
+    cleanup(() => noticeOver.set(0));
+    return <View class="absolute inset-x-0 bottom-0 px-3 pb-2" style={{ pointerEvents: "box-none" }} onLayout={({ bounds }) => noticeOver.set(bounds.size.height)}>{stack()}</View>;
+  };
+  if (props.over) return <If when={current()}><Over /></If>;
   if (props.inSheet) return <If when={current()}><View class="px-4 pt-3 md:px-5">{stack()}</View></If>;
   return (
     <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.noField ? 0 : noticeAbove()) }}>

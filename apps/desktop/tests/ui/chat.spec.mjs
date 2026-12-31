@@ -995,6 +995,18 @@ test("the chats of a phone stay where they are when one is archived and can be h
   await expect(list.getByRole("button", { name: "Options for Flat sourdough" })).toHaveCount(1);
 });
 
+test("the last chat on a phone can be reached while a notice shows", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  await list.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await expect(list.getByRole("button", { name: "Undo" })).toBeVisible();
+  await list.getByRole("button", { name: /^Options for / }).last().click({ timeout: 5000 });
+  await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeVisible();
+});
+
 test("shared links offer to end them all only while there are some", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

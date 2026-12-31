@@ -254,7 +254,7 @@ export function ChatSettings(props: ChatSettingsProps) {
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>
           </If>
-          <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && countText("auto.next", next()!.count, { date: next()!.date }))}>
+          <SettingRow title={t("auto.title")} description={sentences(Boolean(days()) && t("auto.about"), next() && countText("auto.next", next()!.count, { date: next()!.date }))}>
             <Select compact disabled={unknown()} label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>

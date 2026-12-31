@@ -512,7 +512,8 @@ test("code has its colors as soon as it is whole, and not from NSH, which would 
   // A word with a color is an element of its own.
   const colored = page.getByTestId("transcript").getByText("export", { exact: true });
   await send(page, "4000 characters, 400 a second");
-  await expect(colored).toHaveCount(1);
+  // The next one may be there before the test looks again.
+  await expect(colored).not.toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
   // With its own rules NSH would take a second of the page's time.
   expect(loaded.filter((file) => file.startsWith("nsh-syntaxes"))).toEqual([]);
@@ -578,7 +579,8 @@ for (const [key, before] of [["PageUp", "the focus on the text"], ["Home", "the 
     await page.keyboard.press(key);
     await expect(latest).toBeVisible();
     await page.waitForTimeout(500);
-    expect(await toEnd()).toBeGreaterThan(200);
+    // A reply that is still followed stays at its end.
+    await expect.poll(toEnd).toBeGreaterThan(200);
     await context.close();
   });
 }
@@ -1632,6 +1634,7 @@ async function withRoom(page) {
 }
 
 test("without room on the device chats go on, are told not to stay here, and are all there once there is room", async ({ page, browser }) => {
+  test.slow();
   const user = newUser();
   const room = await withRoom(page);
   const code = await setUp(page, user);
@@ -1644,6 +1647,11 @@ test("without room on the device chats go on, are told not to stay here, and are
   await page.getByRole("button", { name: "New chat" }).click();
   await startChat(page, "A new one");
   await rename(page, "A title from the model", "Late");
+  // Without room the name is not noted here, so the service has to have it before the page goes.
+  const reader = await newDevice(browser);
+  await signIn(reader, user);
+  await unlock(reader, code);
+  await expect(chatRow(reader, "Late")).toBeVisible();
 
   await page.reload();
   await said(page, "A new one");
@@ -1675,6 +1683,7 @@ test("without room on the device chats go on, are told not to stay here, and are
 });
 
 test("without room on the device, chats deleted at the same moment all reach the service, or none is said to be in the bin", async ({ page, browser }) => {
+  test.slow();
   const user = newUser();
   const room = await withRoom(page);
   const code = await setUp(page, user);

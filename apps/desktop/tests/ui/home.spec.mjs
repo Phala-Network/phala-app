@@ -428,6 +428,18 @@ test("on a phone the list is a menu, which Escape closes", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
 });
 
+test("on a phone a page shows without the menu above it before Chat is open", async ({ page }) => {
+  await open(page, { scene: "first", width: 390 });
+  await page.goto("https://home.test/?scene=first&theme=light&lang=en&page=models");
+  await expect(page.getByRole("region", { name: "Models" })).toBeVisible();
+  expect((await page.getByRole("region", { name: "Models" }).boundingBox()).y).toBe(0);
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await button(page, "Open sidebar").click();
+  await page.getByRole("navigation").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+});
+
 test("the sidebar goes away by key and stays away", async ({ page }) => {
   await open(page);
   await expect(box(page)).toBeFocused();

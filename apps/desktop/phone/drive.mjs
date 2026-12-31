@@ -135,6 +135,12 @@ await test("the list is a side menu, and its menu moves a chat to the bin and ba
   const binned = "The quadratic formula";
   await hold(binned);
   await shot("chat-menu");
+  if (platform === "android") {
+    // The row is no longer lit.
+    phone.back();
+    await shot("chat-menu-closed");
+    await hold(binned);
+  }
   await press("Move to the bin");
   // At once: the offer goes away after a few seconds, which a picture can take.
   await press("Undo");

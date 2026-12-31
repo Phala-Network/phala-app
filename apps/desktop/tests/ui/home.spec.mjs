@@ -168,6 +168,15 @@ test("the switch in the sidebar turns Protection off and on, and leaves the page
   await expect(main(page)).toBeChecked();
 });
 
+test("a press on the switch of the sidebar while it is off duty does nothing", async ({ page }) => {
+  await open(page, { scene: "stopped" });
+  await expect(beside(page)).toBeDisabled();
+  const { x, y, width, height } = await beside(page).boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(box(page)).toBeVisible();
+  await expect(place(page)).toHaveAttribute("aria-expanded", "false");
+});
+
 // Every state of protection: whether the switch is green, whether it is on, the words under the name, and the mark.
 const STATES = {
   protected: [true, true, "", false],

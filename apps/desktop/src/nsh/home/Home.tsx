@@ -12,7 +12,7 @@ import { ProtectionStatus, ProtectionSwitch } from "../pages/protection";
 import { lastPage, navigate, page, protectionPages, setSettingsWindow, state, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
-import { Icon, icons, pressRow, TONE_TEXT, toneColor } from "../ui";
+import { Icon, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
 import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { Usage, usageSelection } from "../Usage";
@@ -86,7 +86,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
           <If when={needsAttention()}>
             <View accessible role="image" accessibilityLabel={protectionWord()} tooltip={protectionWord()}><Icon source={icons.triangleAlert} size={14} color={toneColor("warning")} /></View>
           </If>
-          <ProtectionSwitch small />
+          <RowControl><ProtectionSwitch small /></RowControl>
         </View>
       </View>
       {/* The name of the row says it, too. */}

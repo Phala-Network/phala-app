@@ -595,7 +595,7 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   expect(code.scrolls).toBe(true);
   const copy = await page.getByRole("button", { name: "Copy code" }).boundingBox();
   expect(code.top).toBeGreaterThanOrEqual(copy.y + copy.height);
-  const formula = await scroller(page.getByLabel(/text\{cost\}/));
+  const formula = await scroller(page.getByLabel(/text\{cost\}/).last());
   expect(await formula.evaluate((node) => { node.scrollLeft = 9999; return node.scrollLeft; })).toBeGreaterThan(0);
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
 });

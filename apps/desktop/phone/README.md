@@ -35,7 +35,7 @@ workflows. Nothing was tested on a real phone yet.
 | Dictation: recording and its permission, with sample text | yes | yes | no |
 | Writing down speech on the phone itself | not offered | needs iOS 26 and a real iPhone | no |
 | Reading a reply aloud | not offered: no engine is proven to stay on the phone | yes, and on a Mac | no |
-| App lock, and nothing in the app switcher | yes | yes, turning it off again open | no |
+| App lock, and nothing in the app switcher | yes | locks yes; the switcher and turning it off open | no |
 | Notification that opens its chat, by the app itself | yes | yes | no |
 | Copying the recovery code; that the clipboard history leaves it out is not shown | yes | yes | no |
 

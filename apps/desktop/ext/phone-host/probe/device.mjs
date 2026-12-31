@@ -236,10 +236,8 @@ function ios(app) {
       try { simctl("terminate", udid, app); } catch { /* It was not running. */ }
     },
     background: () => simctl("launch", udid, "com.apple.Preferences"),
-    appSwitcher() {
-      axe("button", "home");
-      axe("button", "home");
-    },
+    // Together: two calls are too far apart for a double press.
+    appSwitcher: () => axe("batch", "--step", "button home", "--step", "button home"),
     setUpLock() {
       simctl("spawn", udid, "notifyutil", "-s", "com.apple.BiometricKit.enrollmentChanged", "1");
       simctl("spawn", udid, "notifyutil", "-p", "com.apple.BiometricKit.enrollmentChanged");

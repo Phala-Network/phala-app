@@ -77,12 +77,12 @@ pub(crate) async fn dispatch(
         Command::CancelChatLogin { id } => {
             respond::<rpc::CancelChatLogin, crate::Error>(Ok(runtime.cancel_chat_login(&id).await))
         }
-        Command::GetChatBalance { provider, key } => respond::<rpc::GetChatBalance, _>(
-            crate::account_login::account_balance(&provider, &key).await,
-        ),
+        Command::GetChatBalance { provider, key } => {
+            respond::<rpc::GetChatBalance, _>(account_login::account_balance(&provider, &key).await)
+        }
         Command::EndChatKey { provider, key } => respond::<rpc::EndChatKey, _>(
             runtime
-                .end_key(provider, &key, crate::account_login::PHALA_API)
+                .end_key(provider, &key, account_login::PHALA_API)
                 .await,
         ),
         Command::ActivateProfile { profile_id } => {

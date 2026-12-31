@@ -3,6 +3,27 @@
 version = 4
 
 [[package]]
+name = "account-login"
+version = "0.17.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "httpdate",
+ "oauth2",
+ "private-ai-proxy-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "aci-client"
 version = "0.17.0"
 dependencies = [
@@ -4436,6 +4457,7 @@ version = "0.17.0"
 name = "private-ai-proxy-runtime"
 version = "0.17.0"
 dependencies = [
+ "account-login",
  "aci-protocol 0.1.0 (git+https://github.com/Dstack-TEE/private-ai-gateway?rev=401472efcf1a779a29a129383a9fd3eee6c750c2)",
  "argon2 0.6.0",
  "async-stream",
@@ -4448,13 +4470,11 @@ dependencies = [
  "governor",
  "hex",
  "hmac 0.13.0",
- "httpdate",
  "indexmap",
  "libc",
  "mime",
  "netwatcher",
  "notify-debouncer-mini",
- "oauth2",
  "objc2-core-foundation",
  "objc2-io-kit",
  "private-ai-proxy-agent-bridge",

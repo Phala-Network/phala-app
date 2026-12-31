@@ -542,7 +542,7 @@ jobs:
         run: |
           host="$(rustc -vV | sed -n 's/^host: //p')"
           cargo test --release --locked --package private-ai-proxy-core --target "$host" --lib
-          cargo test --release --locked --package private-ai-proxy-runtime --target "$host" --lib
+          cargo test --release --locked --package private-ai-proxy-runtime --package account-login --target "$host" --lib
 
       # verify-windows-x64 already tested these libraries on x64.
       - name: Test Windows desktop libraries
@@ -554,7 +554,7 @@ jobs:
           if [[ '${{ matrix.cli_arch }}' == arm64 ]]; then
             cargo test --release --locked --package private-ai-proxy-agent-bridge --lib
             cargo test --release --locked --package private-ai-proxy-core --lib
-            cargo test --release --locked --package private-ai-proxy-runtime --lib
+            cargo test --release --locked --package private-ai-proxy-runtime --package account-login --lib
           fi
           cargo test --release --locked --manifest-path ext/pap-host/Cargo.toml --lib
 

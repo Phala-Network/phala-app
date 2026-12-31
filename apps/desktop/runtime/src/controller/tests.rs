@@ -202,7 +202,7 @@ fn test_runtime_with(
 
 #[test]
 fn completed_authorization_is_staged_until_explicit_save_and_bound_to_its_provider() {
-    use crate::account_login::{Authorization, Credential, PendingLogin};
+    use account_login::{Authorization, Credential, PendingLogin};
     use desktop_core::account::LoginPresentation;
     use desktop_core::contracts::{ProfileAuth, ServiceProvider};
     let executor = tokio::runtime::Runtime::new().unwrap();
@@ -377,7 +377,7 @@ impl StandInPhala {
 /// Every sign-in makes a new key of Phala, and only this app knows it.
 #[test]
 fn cancelling_a_sign_in_ends_its_key_and_no_key_of_a_profile() {
-    use crate::account_login::tests;
+    use account_login::test_support;
     use desktop_core::contracts::{ProfileAuth, ServiceProvider};
     let executor = tokio::runtime::Runtime::new().unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -409,7 +409,8 @@ fn cancelling_a_sign_in_ends_its_key_and_no_key_of_a_profile() {
         let runtime = &runtime;
         async move {
             let (base, _server) = phala.serve().await;
-            *runtime.account_login.lock().await = Some(tests::phala_login(base, tests::valid()));
+            *runtime.account_login.lock().await =
+                Some(test_support::phala_login(base, test_support::valid()));
             phala.asked.notified().await;
             let users = Arc::strong_count(runtime);
             // It does not wait for the answer, which only comes afterwards.

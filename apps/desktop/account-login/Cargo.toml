@@ -1,0 +1,33 @@
+[package]
+name = "account-login"
+version.workspace = true
+description = "Sign-in to Phala and RedPill, their keys and balances, for every app that is not a web page"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[features]
+# For the tests of other crates alone: a sign-in at a stand-in for Phala.
+test-support = []
+
+[dependencies]
+desktop-core = { package = "private-ai-proxy-core", path = "../core" }
+httpdate = "1"
+oauth2 = { version = "5", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls-no-provider"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+sha2 = "0.11"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+axum = "0.8"
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "test-util"] }

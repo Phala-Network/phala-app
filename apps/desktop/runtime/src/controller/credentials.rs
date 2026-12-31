@@ -136,7 +136,7 @@ impl DesktopRuntime {
                 continue;
             }
             if record.revoke {
-                match crate::account_login::transition_credential(
+                match account_login::transition_credential(
                     &record.provider,
                     &record.key,
                     &record.action,
@@ -149,7 +149,7 @@ impl DesktopRuntime {
                         }
                         continue;
                     }
-                    Ok(crate::account_login::CredentialTransition::Unavailable)
+                    Ok(account_login::CredentialTransition::Unavailable)
                         if record.action == "activate" =>
                     {
                         self.report_error(Text::AccountDeviceEnded);

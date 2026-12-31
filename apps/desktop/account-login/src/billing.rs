@@ -1,8 +1,4 @@
 use super::*;
-use agent_bridge::proxy::VerifiedService;
-use axum::body::{to_bytes, Body};
-use axum::http::{header, HeaderValue, Request};
-use std::sync::Arc;
 
 pub async fn account_details(key: &str) -> Result<AccountLoginDetails, Error> {
     let account = response(client()?.get(ACCOUNT_URL).bearer_auth(key)).await?;
@@ -17,7 +13,7 @@ pub(super) fn amount(value: &Value, field: &str) -> Result<String, Error> {
     Ok(text)
 }
 
-pub(crate) async fn account_balance(
+pub async fn account_balance(
     provider: &ServiceProvider,
     secret: &str,
 ) -> Result<Option<AccountBalance>, Error> {
@@ -106,79 +102,4 @@ pub(super) fn parse_account_balance(
             ..plan
         },
     }))
-}
-
-pub(crate) async fn key_usage(
-    service: Arc<dyn VerifiedService>,
-    key: &str,
-) -> Result<Option<AccountBalance>, Error> {
-    let unavailable = |reason: &'static str| {
-        tracing::debug!(reason, "Key usage unavailable");
-        Error::from(reason)
-    };
-    timeout(Duration::from_secs(35), async {
-        let mut bearer = HeaderValue::from_str(&format!("Bearer {key}"))
-            .map_err(|_| unavailable("cannot build request"))?;
-        bearer.set_sensitive(true);
-        let request = Request::get("/v1/usage")
-            .header(header::AUTHORIZATION, bearer)
-            .body(Body::empty())
-            .map_err(|_| unavailable("cannot build request"))?;
-        let response = service.call(request, None).await;
-        let status = response.status();
-        if !status.is_success() {
-            tracing::debug!(status = status.as_u16(), "Key usage unavailable");
-            return match status {
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-                    Ok(None)
-                }
-                _ => Err("Key usage request failed".into()),
-            };
-        }
-        let bytes = to_bytes(response.into_body(), 65_536)
-            .await
-            .map_err(|_| unavailable("cannot read response body"))?;
-        let balance = serde_json::from_slice(&bytes)
-            .map_err(|_| "invalid JSON")
-            .and_then(|data| parse_key_usage(&data).ok_or("no usable data"))
-            .inspect_err(|&reason| tracing::debug!(reason, "Key usage unavailable"))
-            .ok();
-        Ok(balance)
-    })
-    .await
-    .map_err(|_| unavailable("request timed out"))?
-}
-
-pub(super) fn parse_key_usage(data: &Value) -> Option<AccountBalance> {
-    let subscription_inactive = data["isValid"].as_bool() == Some(false)
-        && data["status"].as_str() == Some("subscription_inactive");
-    let quota = &data["quota"];
-    let (balance_usd, used_percent, resets_at, plan_name) = if subscription_inactive {
-        (None, None, None, None)
-    } else if quota["unit"].as_str() == Some("%") {
-        let used = quota["used"].as_u64().filter(|percent| *percent <= 100)?;
-        let reset = data["rate_limits"][0]["reset_at"]
-            .as_str()
-            .and_then(desktop_core::account::subscription_reset_at)
-            .map(str::to_owned);
-        (None, Some(used as u8), reset, string(data, "planName").ok())
-    } else if data["unit"].as_str() == Some("USD") {
-        let remaining = data["remaining"].as_number()?;
-        (Some(remaining.to_string()), None, None, None)
-    } else {
-        return None;
-    };
-    Some(AccountBalance {
-        balance_usd,
-        can_top_up: false,
-        organization_id: None,
-        granted_usd: None,
-        scope: AccountScope::default(),
-        used_percent,
-        resets_at,
-        plan_name,
-        subscription_inactive,
-        funding: None,
-        overflow_to_credits: None,
-    })
 }

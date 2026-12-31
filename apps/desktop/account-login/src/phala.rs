@@ -1,4 +1,4 @@
-use axum::http::header::RETRY_AFTER;
+use reqwest::header::RETRY_AFTER;
 
 use super::*;
 

@@ -1,15 +1,17 @@
-//! Account authorization stays in the runtime; only presentation crosses IPC.
+//! Sign-in to Phala and RedPill, their keys and balances. Only what the user sees of
+//! a sign-in leaves the native side.
 mod billing;
+mod error;
 mod http;
 mod phala;
 mod redpill;
-pub use billing::account_details;
 #[cfg(test)]
 use billing::*;
-pub(crate) use billing::{account_balance, key_usage};
+pub use billing::{account_balance, account_details};
+pub use error::Error;
 use http::*;
 use phala::*;
-pub(crate) use redpill::transition_credential;
+pub use redpill::transition_credential;
 use redpill::*;
 
 use std::{
@@ -17,8 +19,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use axum::http::{HeaderMap, StatusCode};
-use reqwest::Client;
+use reqwest::{header::HeaderMap, Client, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -28,8 +29,6 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
-
-use crate::Error;
 
 use desktop_core::account::LoginPresentation;
 #[cfg(test)]
@@ -46,19 +45,19 @@ const ISSUER: &str = "https://clerk.redpill.ai";
 const VERIFICATION_ORIGIN: &str = "https://accounts.redpill.ai";
 const KEY_URL: &str = "https://service.redpill.ai/api/oauth/key";
 const ACCOUNT_URL: &str = "https://service.redpill.ai/api/oauth/account";
-pub(crate) const PHALA_API: &str = "https://cloud-api.phala.com";
+pub const PHALA_API: &str = "https://cloud-api.phala.com";
 /// RedPill gives the same key again for the same installation. No profile can have this ID,
 /// so none shares its key with the chat, and ends it.
-pub(crate) const CHAT_INSTALLATION: &str = "the chat";
+pub const CHAT_INSTALLATION: &str = "the chat";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Clone)]
-pub(crate) struct Credential {
+pub struct Credential {
     pub key: String,
     pub auth: ProfileAuth,
 }
 
-pub(crate) enum Authorization {
+pub enum Authorization {
     Inference(Credential),
     Redpill {
         access_token: String,
@@ -214,7 +213,7 @@ impl Making {
     }
 }
 
-pub(crate) struct PendingLogin {
+pub struct PendingLogin {
     pub presentation: LoginPresentation,
     profile: ConfidentialProfileInput,
     state: LoginState,
@@ -226,7 +225,7 @@ pub(crate) struct PendingLogin {
 }
 
 impl PendingLogin {
-    pub(crate) fn new(
+    pub fn new(
         presentation: LoginPresentation,
         profile: ConfidentialProfileInput,
         worker: JoinHandle<Result<Authorization, Error>>,
@@ -390,13 +389,13 @@ impl PendingLogin {
 }
 
 #[derive(Debug)]
-pub(crate) enum CredentialTransition {
+pub enum CredentialTransition {
     Applied,
     Unavailable,
 }
 
 /// Tells RedPill that a new key is kept; it drops the others.
-pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
+pub async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
     match transition_credential(&provider, key, "activate").await? {
         CredentialTransition::Applied => Ok(()),
         CredentialTransition::Unavailable => Err(Error::refused(Text::AccountSignInEnded)),
@@ -405,11 +404,7 @@ pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(),
 
 /// Ends a key at its provider, or fails: one of the chat, or of a cancelled sign-in to a
 /// profile. One that is gone already is fine.
-pub(crate) async fn end_key(
-    provider: ServiceProvider,
-    key: &str,
-    phala: &str,
-) -> Result<(), Error> {
+pub async fn end_key(provider: ServiceProvider, key: &str, phala: &str) -> Result<(), Error> {
     let http = client()?;
     let (revoke, account) = match provider {
         // RFC 7009. A server that takes only the keys of the web sign-in answers the same, and
@@ -448,7 +443,7 @@ async fn end_at(
     ended.then_some(()).ok_or_else(failed)
 }
 
-pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {
+pub async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {
     profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)
         .map_err(Error::refused)?
         .remote_url;
@@ -530,5 +525,50 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
     })
 }
 
+/// A sign-in at a stand-in for Phala.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::*;
+
+    pub fn valid() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(900)
+    }
+
+    /// A sign-in at the Phala that is at `base`.
+    pub fn phala_login(base: String, expires: SystemTime) -> PendingLogin {
+        let api = base.clone();
+        let making = Making::default();
+        let seen = making.clone();
+        let worker = tokio::spawn(async move {
+            phala(
+                client().unwrap(),
+                "test-device".into(),
+                0,
+                expires,
+                &seen,
+                &base,
+            )
+            .await
+            .map(Authorization::Inference)
+        });
+        let presentation = LoginPresentation {
+            id: "login".into(),
+            url: String::new(),
+            user_code: None,
+        };
+        let profile = ConfidentialProfileInput {
+            id: "chat".into(),
+            name: "Chat".into(),
+            provider: ServiceProvider::Phala,
+            remote_url: String::new(),
+        };
+        PendingLogin {
+            making,
+            phala: api,
+            ..PendingLogin::new(presentation, profile, worker)
+        }
+    }
+}
+
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

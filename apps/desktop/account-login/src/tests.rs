@@ -1,4 +1,4 @@
-use super::*;
+use super::{test_support::*, *};
 use std::sync::Arc;
 
 use axum::{
@@ -159,162 +159,6 @@ fn redpill_balance_keeps_credit_balance_and_only_accepts_valid_subscription_usag
     assert_eq!(malformed.used_percent, None);
     assert_eq!(malformed.resets_at, None);
     assert_eq!(malformed.balance_usd.as_deref(), Some("12.50"));
-}
-
-#[test]
-fn key_subscription_usage_reads_plan_percent_and_weekly_reset() {
-    let reset = "2026-12-07T08:00:00.000Z";
-    let balance = parse_key_usage(&json!({
-        "mode": "quota_limited", "isValid": true, "status": "active", "planName": "Pro",
-        "quota": {"limit": 100, "used": 20, "remaining": 80, "unit": "%"},
-        "rate_limits": [{"window": "7d", "limit": 100, "used": 20, "remaining": 80, "reset_at": reset}]
-    }))
-    .unwrap();
-    assert_eq!(balance.used_percent, Some(20));
-    assert_eq!(balance.resets_at.as_deref(), Some(reset));
-    assert_eq!(balance.plan_name.as_deref(), Some("Pro"));
-    assert_eq!(balance.balance_usd, None);
-    assert_eq!(balance.scope, AccountScope::default());
-    assert!(!balance.subscription_inactive);
-}
-
-#[test]
-fn key_balance_uses_top_level_usd_and_never_allows_top_up() {
-    let balance = parse_key_usage(&json!({
-        "mode": "quota_limited", "isValid": true, "status": "active", "planName": "Balance",
-        "unit": "USD", "remaining": 12.25,
-        "quota": {"limit": 30, "used": 4.1, "remaining": 25.9, "unit": "USD"}
-    }))
-    .unwrap();
-    assert_eq!(balance.balance_usd.as_deref(), Some("12.25"));
-    assert_eq!(balance.plan_name, None);
-    assert_eq!(balance.used_percent, None);
-    assert_eq!(balance.scope, AccountScope::default());
-    assert!(!balance.can_top_up);
-
-    assert!(parse_key_usage(&json!({
-        "mode": "unrestricted", "isValid": true, "status": "active", "planName": "Balance",
-        "unit": "USD"
-    }))
-    .is_none());
-}
-
-#[test]
-fn lapsed_key_subscription_has_no_usage_or_balance() {
-    let balance = parse_key_usage(&json!({
-        "isValid": false, "status": "subscription_inactive",
-        "expires_at": "2026-11-30T08:00:00.000Z"
-    }))
-    .unwrap();
-    assert!(balance.subscription_inactive);
-    assert_eq!(balance.used_percent, None);
-    assert_eq!(balance.balance_usd, None);
-}
-
-#[tokio::test(start_paused = true)]
-async fn key_usage_distinguishes_absent_usage_from_failed_refreshes() {
-    use agent_bridge::proxy::{ForwardContext, VerifiedResponse, VerifiedService, VerifierRefusal};
-    use axum::{body::Body, http::Request, response::IntoResponse, Extension};
-
-    enum UsageBody {
-        Text(&'static str),
-        VerifierUnavailable,
-        Oversized,
-        Interrupted,
-        Pending,
-    }
-
-    struct UsageService(StatusCode, UsageBody);
-    impl VerifiedService for UsageService {
-        fn call(
-            self: Arc<Self>,
-            request: Request<Body>,
-            context: Option<ForwardContext>,
-        ) -> VerifiedResponse {
-            assert!(context.is_none());
-            assert_eq!(request.method(), "GET");
-            assert_eq!(request.uri(), "/v1/usage");
-            assert_eq!(request.headers()["authorization"], "Bearer test-key");
-            assert!(request.headers()["authorization"].is_sensitive());
-            Box::pin(async move {
-                let body = match self.1 {
-                    UsageBody::Text(text) => Body::from(text),
-                    UsageBody::VerifierUnavailable => {
-                        return (
-                            self.0,
-                            Extension(VerifierRefusal::NotSent),
-                            "Verification changed before the request was sent",
-                        )
-                            .into_response();
-                    }
-                    UsageBody::Oversized => Body::from(format!(
-                        r#"{{"unit":"USD","remaining":5,"padding":"{}"}}"#,
-                        "x".repeat(65_536)
-                    )),
-                    UsageBody::Interrupted => Body::from_stream(futures_util::stream::iter([
-                        Ok(r#"{"unit":"USD","remaining":5}"#),
-                        Err(std::io::Error::other("interrupted")),
-                    ])),
-                    UsageBody::Pending => Body::from_stream(futures_util::stream::pending::<
-                        Result<&'static str, std::io::Error>,
-                    >()),
-                };
-                (self.0, body).into_response()
-            })
-        }
-    }
-
-    use UsageBody::*;
-    for (case, status, body) in [
-        ("denied key", StatusCode::UNAUTHORIZED, Text("Unavailable")),
-        ("forbidden key", StatusCode::FORBIDDEN, Text("Unavailable")),
-        ("missing route", StatusCode::NOT_FOUND, Text("Unavailable")),
-        ("non-JSON body", StatusCode::OK, Text("Unavailable")),
-        ("unknown shape", StatusCode::OK, Text(r#"{"usage":[]}"#)),
-        (
-            "missing percent used",
-            StatusCode::OK,
-            Text(r#"{"quota":{"unit":"%"}}"#),
-        ),
-        (
-            "percent used above 100",
-            StatusCode::OK,
-            Text(r#"{"quota":{"unit":"%","used":101}}"#),
-        ),
-        (
-            "non-numeric USD remaining",
-            StatusCode::OK,
-            Text(r#"{"unit":"USD","remaining":"5"}"#),
-        ),
-    ] {
-        let result = key_usage(Arc::new(UsageService(status, body)), "test-key").await;
-        assert!(matches!(result, Ok(None)), "{case}: {result:?}");
-    }
-
-    for (case, status, body) in [
-        (
-            "redirect",
-            StatusCode::FOUND,
-            Text(r#"{"unit":"USD","remaining":5}"#),
-        ),
-        (
-            "control plane unavailable",
-            StatusCode::SERVICE_UNAVAILABLE,
-            Text("Unavailable"),
-        ),
-        ("bad gateway", StatusCode::BAD_GATEWAY, Text("Unavailable")),
-        (
-            "verifier unavailable",
-            StatusCode::SERVICE_UNAVAILABLE,
-            VerifierUnavailable,
-        ),
-        ("timeout", StatusCode::OK, Pending),
-        ("oversized body", StatusCode::OK, Oversized),
-        ("interrupted body", StatusCode::OK, Interrupted),
-    ] {
-        let result = key_usage(Arc::new(UsageService(status, body)), "test-key").await;
-        assert!(result.is_err(), "{case}: {result:?}");
-    }
 }
 
 async fn serve_test_app(app: Router) -> (String, AbortOnDropHandle<()>) {
@@ -606,10 +450,6 @@ fn workspace_and_balance_responses_are_validated() {
         amount(&json!({"balance": "-1.25"}), "balance").unwrap(),
         "-1.25"
     );
-}
-
-pub(crate) fn valid() -> SystemTime {
-    SystemTime::now() + Duration::from_secs(900)
 }
 
 fn broken_answer() -> axum::response::Response {
@@ -1151,41 +991,6 @@ async fn a_key_has_ended_only_when_the_provider_says_so() {
     let redpill = |path| end_at(client().unwrap().delete(format!("{base}/{path}")), None);
     assert!(redpill("key").await.is_ok());
     assert!(redpill("away").await.is_err());
-}
-
-/// A sign-in at a Phala that answers with `app`.
-pub(crate) fn phala_login(base: String, expires: SystemTime) -> PendingLogin {
-    let api = base.clone();
-    let making = Making::default();
-    let seen = making.clone();
-    let worker = tokio::spawn(async move {
-        phala(
-            client().unwrap(),
-            "test-device".into(),
-            0,
-            expires,
-            &seen,
-            &base,
-        )
-        .await
-        .map(Authorization::Inference)
-    });
-    let presentation = LoginPresentation {
-        id: "login".into(),
-        url: String::new(),
-        user_code: None,
-    };
-    let profile = ConfidentialProfileInput {
-        id: "chat".into(),
-        name: "Chat".into(),
-        provider: ServiceProvider::Phala,
-        remote_url: String::new(),
-    };
-    PendingLogin {
-        making,
-        phala: api,
-        ..PendingLogin::new(presentation, profile, worker)
-    }
 }
 
 /// Phala has made the key by then, and only its owner can end it.

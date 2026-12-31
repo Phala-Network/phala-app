@@ -64,7 +64,7 @@ pub struct RuntimeOptions {
 
 pub struct DesktopRuntime {
     balances: crate::balance_cache::BalanceCache,
-    account_login: tokio::sync::Mutex<Option<crate::account_login::PendingLogin>>,
+    account_login: tokio::sync::Mutex<Option<account_login::PendingLogin>>,
     account_save: Mutex<
         Option<(
             String,

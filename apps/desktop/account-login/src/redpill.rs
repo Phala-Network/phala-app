@@ -91,7 +91,7 @@ pub(super) fn issued_funding(
 /// The device authorization grant (RFC 8628) Clerk advertises in discovery.
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-pub(crate) async fn transition_credential(
+pub async fn transition_credential(
     provider: &ServiceProvider,
     key: &str,
     action: &str,

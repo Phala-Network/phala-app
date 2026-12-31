@@ -5,7 +5,7 @@ use desktop_core::protocol::ChatKey;
 use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
 use super::*;
-use crate::account_login::PendingLogin;
+use account_login::PendingLogin;
 
 fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResult {
     // Hold the read guard through the closure check so a final send cannot
@@ -67,7 +67,7 @@ impl DesktopRuntime {
             return Err(Error::account(Text::AccountSignInOpen));
         }
         self.cancel_pending(&mut slot).await?;
-        let pending = crate::account_login::begin(profile).await?;
+        let pending = account_login::begin(profile).await?;
         let presentation = pending.presentation.clone();
         *slot = Some(pending);
         Ok(presentation)
@@ -77,7 +77,7 @@ impl DesktopRuntime {
         self: &Arc<Self>,
         id: String,
     ) -> Result<Option<AccountLoginDetails>, Error> {
-        self.pending_login().await?.poll(&id).await
+        Ok(self.pending_login().await?.poll(&id).await?)
     }
 
     pub fn begin_account_save(
@@ -197,7 +197,7 @@ impl DesktopRuntime {
         let made = pending.credential(
             &id,
             &profile,
-            crate::account_login::CHAT_INSTALLATION,
+            account_login::CHAT_INSTALLATION,
             workspace_id,
             funding,
             None,
@@ -209,7 +209,7 @@ impl DesktopRuntime {
             .key;
         // From here on the chat has it, and ends it if it is of no use.
         *slot = None;
-        let active = crate::account_login::keep_key(profile.provider, &key).await;
+        let active = account_login::keep_key(profile.provider, &key).await;
         Ok(ChatKey {
             key,
             account_id,
@@ -236,7 +236,7 @@ impl DesktopRuntime {
         if snapshot.holds_key(key) {
             return Ok(());
         }
-        crate::account_login::end_key(provider, key, phala).await
+        Ok(account_login::end_key(provider, key, phala).await?)
     }
 
     pub async fn account_details(&self, profile_id: String) -> Result<AccountLoginDetails, Error> {
@@ -252,7 +252,7 @@ impl DesktopRuntime {
         let key = snapshot
             .profile_key(&profile_id)
             .ok_or(Error::refused(Text::ProfileSignedOut))?;
-        crate::account_login::account_details(key).await
+        Ok(account_login::account_details(key).await?)
     }
 
     pub async fn account_balance(
@@ -265,7 +265,7 @@ impl DesktopRuntime {
                     .get(format!("login:{id}"), async {
                         let (provider, secret) =
                             self.pending_login().await?.balance_credential(&id).await?;
-                        crate::account_login::account_balance(&provider, &secret).await
+                        Ok(account_login::account_balance(&provider, &secret).await?)
                     })
                     .await
             }
@@ -290,7 +290,7 @@ impl DesktopRuntime {
                         .balances
                         .get(
                             format!("profile:{profile_id}:{credential}:{url}"),
-                            crate::account_login::key_usage(service.clone(), key),
+                            crate::key_usage::key_usage(service.clone(), key),
                         )
                         .await;
                     if !self
@@ -304,10 +304,9 @@ impl DesktopRuntime {
                 }
                 let key = key.ok_or(Error::refused(Text::ProfileSignedOut))?;
                 self.balances
-                    .get(
-                        format!("profile:{profile_id}:{credential}"),
-                        crate::account_login::account_balance(&profile.provider, key),
-                    )
+                    .get(format!("profile:{profile_id}:{credential}"), async {
+                        Ok(account_login::account_balance(&profile.provider, key).await?)
+                    })
                     .await
             }
         }

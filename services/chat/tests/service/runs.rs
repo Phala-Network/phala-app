@@ -146,6 +146,7 @@ async fn a_killed_instance_leaves_an_interrupted_reply(pool: PgPool) {
     assert_eq!(there.put_run(run, &start).await.status, 201);
     let mut events = there.follow(run, 0).await;
     while events.event().await.unwrap()["cursor"].as_i64().unwrap() < 30 {}
+    until_saved(&device, &chat, reply, "word10").await;
     drop(doomed);
 
     assert_eq!(device.ended(run).await["state"], "interrupted");
@@ -439,6 +440,11 @@ async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn a_start_that_waits_longer_than_a_lease_still_holds_one(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
+    // Well within the time that a request waits for a vault.
+    let lease = Duration::from_secs(2);
+    let short = move |config: &mut Config| config.timing.lease = lease;
+    let instance = Instance::start_with(&upstream, &pool, short).await;
+    let device = device.at(instance.address).await;
     let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
     let mut busy = pool.begin().await.unwrap();
     sqlx::query("select from vaults for update")
@@ -447,7 +453,7 @@ async fn a_start_that_waits_longer_than_a_lease_still_holds_one(pool: PgPool) {
         .unwrap();
     let path = format!("/v1/runs/{run}");
     let release = async {
-        tokio::time::sleep(quick_timing().lease + Duration::from_millis(500)).await;
+        tokio::time::sleep(lease + Duration::from_millis(500)).await;
         busy.commit().await.unwrap();
     };
     let (started, ()) = tokio::join!(device.put(&path, &start), release);

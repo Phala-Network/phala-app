@@ -1,7 +1,5 @@
 //! Copies of chats that anybody with their link may read.
 
-use std::time::Instant;
-
 use crate::*;
 
 const MIB: usize = 1024 * 1024;
@@ -240,7 +238,7 @@ async fn an_address_is_used_once(pool: PgPool) {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        let done = tokio::time::timeout(Duration::from_secs(10), done);
+        let done = tokio::time::timeout(PATIENCE, done);
         done.await.expect("the upkeep removes it");
     };
     for end in ["one", "all", "removed", "expiry", "date", "chat", "vault"] {
@@ -380,11 +378,12 @@ async fn readers_never_hold_up_an_owner(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    // An owner who waited for readers would be refused at some point.
     let served = async || {
-        let asked = Instant::now();
-        a_chat(&device).await;
+        for _ in 0..5 {
+            a_chat(&device).await;
+        }
         assert_eq!(start(&device, "quick").await.1, 201);
-        assert!(asked.elapsed() < Duration::from_secs(3));
     };
     // They take what they can and read nothing of it.
     let mut unread = Vec::new();
@@ -405,11 +404,10 @@ async fn readers_never_hold_up_an_owner(pool: PgPool) {
         .execute(&mut *busy)
         .await
         .unwrap();
-    let whole = open(&device.instance, id).await.bytes();
-    let whole = tokio::time::timeout(Duration::from_secs(3), whole).await;
-    assert!(whole.unwrap().unwrap() == copy);
+    let whole = open(&device.instance, id).await.bytes().await;
+    assert!(whole.unwrap() == copy);
     busy.rollback().await.unwrap();
-    // The table does not answer, and many strangers wait for it.
+    // The table does not answer, and many strangers wait for it, again and again.
     let mut busy = pool.begin().await.unwrap();
     sqlx::query("lock table shares in access exclusive mode")
         .execute(&mut *busy)
@@ -418,12 +416,14 @@ async fn readers_never_hold_up_an_owner(pool: PgPool) {
     let waiting: Vec<_> = (0..60)
         .map(|_| {
             let instance = device.instance.clone();
-            tokio::spawn(async move { open(&instance, Uuid::new_v4()).await.status() })
+            tokio::spawn(async move {
+                loop {
+                    assert_eq!(open(&instance, Uuid::new_v4()).await.status(), 503);
+                }
+            })
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(300)).await;
     served().await;
-    for waited in waiting {
-        assert_eq!(waited.await.unwrap(), 503);
-    }
+    still_wait(waiting);
 }

@@ -30,7 +30,7 @@ use crate::allowances::{Budget, Room};
 use crate::error::{Error, ErrorKind};
 use crate::proof::Proof;
 use crate::routes::REQUEST_LIMIT;
-use crate::{App, now, routes, shares};
+use crate::{App, now, routes, shares, sizes};
 
 /// Adds the chunks' framing, the encapsulated key and the inner header section.
 const SEALED_LIMIT: usize = REQUEST_LIMIT + REQUEST_LIMIT / 16 + 64 * 1024;
@@ -179,9 +179,11 @@ async fn sealed_request(
         outside.serve(request, replay).await
     });
     let response = async move {
-        serving
+        let response = serving
             .await
-            .unwrap_or_else(|_| Error::from(ErrorKind::Service).into_response())
+            .unwrap_or_else(|_| Error::from(ErrorKind::Service).into_response());
+        // What the API answers has its content filled and counted already.
+        sizes::fill_head(sizes::fill_content(response).await)
     };
     (
         [

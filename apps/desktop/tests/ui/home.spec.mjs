@@ -462,6 +462,18 @@ test("on a phone the list is a menu, which Escape closes", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Copy reply" }).first()).toBeVisible();
 });
 
+test("on a phone a place closes the menu above the chats, also the one that is open", async ({ page }) => {
+  await open(page, { width: 390 });
+  const menu = page.getByRole("dialog", { name: "Chats" });
+  for (const press of [() => place(menu).click(NAME), () => button(menu, "Models").click()]) {
+    for (let time = 0; time < 2; time++) {
+      await button(page, "Open sidebar").click();
+      await press();
+      await expect(menu).toBeHidden();
+    }
+  }
+});
+
 test("on a phone a page shows without the menu above it before Chat is open", async ({ page }) => {
   await open(page, { scene: "first", width: 390 });
   await page.goto("https://home.test/?scene=first&theme=light&lang=en&page=models");
@@ -471,6 +483,12 @@ test("on a phone a page shows without the menu above it before Chat is open", as
   await button(page, "Open sidebar").click();
   await page.getByRole("navigation").getByRole("button", { name: "Models", exact: true }).click();
   await expect(page.getByRole("navigation")).toHaveCount(0);
+  // The first press opens Protection, the second finds it open.
+  for (let press = 0; press < 2; press++) {
+    await button(page, "Open sidebar").click();
+    await place(page).click(NAME);
+    await expect(page.getByRole("navigation")).toHaveCount(0);
+  }
   await button(page, "Open sidebar").click();
   await page.getByRole("navigation").getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();

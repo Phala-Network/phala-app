@@ -252,6 +252,7 @@ texts! {
     ProfileDeletedWhileProtected "profileDeletedWhileProtected" "Stop protection before deleting a profile",
     CredentialDeletedWhileProtected "credentialDeletedWhileProtected" "Stop protection before deleting a profile credential",
     ApiKeyMissing "apiKeyMissing" "Enter an API key",
+    ApiKeyMalformed "apiKeyMalformed" "The API key must be a single token without spaces",
     ProfileApiKeyMissing "profileApiKeyMissing" "Enter an API key for this profile",
 
     // The addresses the service listens on.

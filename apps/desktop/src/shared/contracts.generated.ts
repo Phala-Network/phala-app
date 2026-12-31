@@ -588,6 +588,7 @@ export const SERVICE_TEXTS = {
   "profileDeletedWhileProtected": "Stop protection before deleting a profile",
   "credentialDeletedWhileProtected": "Stop protection before deleting a profile credential",
   "apiKeyMissing": "Enter an API key",
+  "apiKeyMalformed": "The API key must be a single token without spaces",
   "profileApiKeyMissing": "Enter an API key for this profile",
   "addressInUse": "Cannot listen on %{address}: %{reason}",
   "localApiBlocked": "The Local API is unavailable: %{reason}. Free the port or choose another with `phala-ai settings set local-api.port <port>`.",

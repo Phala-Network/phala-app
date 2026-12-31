@@ -76,7 +76,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         query={query()}
         onQueryChange={({ query: next }) => query.set(next)}
         items={results().map((result) => ({
-          id: rowId(result), label: [result.conversation.title, result.snippet].filter(Boolean).join(", "), group: query().trim() ? undefined : t("search.recent"),
+          id: rowId(result), label: [result.conversation.title, result.snippet].filter(Boolean).join(", "), group: query().trim() ? undefined : t("list.recent"),
         }))}
         placeholder={t("search.placeholder")}
         accessibilityLabel={t("list.chats")}

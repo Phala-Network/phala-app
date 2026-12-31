@@ -57,7 +57,7 @@ export function BarTitle(props: { text: string }) {
 }
 
 /** Something needs the user. The label beside it says so in words. */
-export const AttentionDot = (props: { class?: string }) => <View accessibilityElementsHidden class={`size-2 rounded-full bg-warning ${props.class ?? ""}`} />;
+const AttentionDot = (props: { class?: string }) => <View accessibilityElementsHidden class={`size-2 rounded-full bg-warning ${props.class ?? ""}`} />;
 
 /** Above a sidebar: whose app this is, after the buttons of the window, and what puts the sidebar away. */
 export function SidebarTop(props: { children?: JSX.Element }) {

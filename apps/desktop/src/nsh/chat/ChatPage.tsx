@@ -53,7 +53,6 @@ export function ChatPage(props: {
   vault?: VaultStore;
   /** Says that everything shown is sample data, beside each encryption state. */
   sample?: string;
-  /** Prompts a new chat offers. */
   /** Shown at the top right. */
   corner?: JSX.Element;
   /** Whether the page is the one shown, where there are others. */

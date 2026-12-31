@@ -5,7 +5,7 @@ import { Sheet } from "../ui";
 import { t, type TextKey } from "./i18n";
 import { enterSends } from "./preferences";
 
-export interface Commands {
+interface Commands {
   search: () => void;
   /** Finds text in the open chat. */
   find: () => void;
@@ -83,7 +83,7 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: KEYS.search, text: "list.search" },
   { keys: "right", text: "keys.chatMenu" },
   { keys: KEYS.find, text: "find.title" },
-  { keys: KEYS.sidebar, text: "keys.sidebar" },
+  { keys: KEYS.sidebar, text: "page.sidebar" },
   { keys: KEYS.settings, text: "common.settings" },
   { keys: KEYS.shortcuts, text: "keys.title" },
 ];

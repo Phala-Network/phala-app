@@ -1,6 +1,6 @@
 import { cleanup, computed, context, keyboardFrame, platform, safeArea, Scroll, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Dialog as SystemSheet, Sheet as BottomSheet } from "nsh/base";
-import { Button, IconButton } from "./Button";
+import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { icons } from "./icons";
 import { labels } from "./labels";
@@ -158,10 +158,9 @@ export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Eleme
   </>;
 }
 
-export function Sheet(props: FrameProps & { /** A button that closes it, unless given. None with `null`, where everything takes effect at once. */ footer?: JSX.Element | null; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
-  const footer = computed(() => { const own = props.footer; return own === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : own; });
+export function Sheet(props: FrameProps & { /** What there is to do or to refuse. Where everything takes effect at once there is none: the head has the button that closes it. */ footer?: JSX.Element; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} tall={props.tall} onClose={props.onClose}>
-    <SheetContent place={props.place} problem={props.problem} footer={footer()}>
+    <SheetContent place={props.place} problem={props.problem} footer={props.footer}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

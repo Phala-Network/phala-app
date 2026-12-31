@@ -13,7 +13,7 @@ import { serviceReason, t } from "../i18n";
 const LOCAL_API_MIN_PORT = 1024;
 
 /** The endpoint and token agents and tools use, and the listener behind them. */
-export function LocalApi(props: { onClose: () => void }): JSX.Element {
+export function LocalApi(): JSX.Element {
   const { key: clientKey, visible, toggle, unavailable, error, rotate: rotateKey } = clientKeyView();
   const keyOps = operation();
   const draft = listenerForm(() => state().localApi);
@@ -57,7 +57,7 @@ export function LocalApi(props: { onClose: () => void }): JSX.Element {
   return <SheetContent footer={
     <>
       <Button label={t("common.useDefault")} disabled={frozen() || saving.busy()} onPress={() => draft.set(listenerDraft(DEFAULT_LOCAL_API_CONFIG))} />
-      <If when={changed() || saving.busy()} else={<Button label={t("common.done")} onPress={props.onClose} />}>
+      <If when={changed() || saving.busy()}>
         <Button label={t("common.revert")} disabled={saving.busy()} onPress={() => { draft.set(listenerDraft(state().localApi)); saving.clear(); }} />
         <Button label={saving.busy() ? t("common.saving") : t("common.save")} variant="primary" loading={saving.busy()} disabled={frozen() || saving.busy()} onPress={() => void save()} />
       </If>

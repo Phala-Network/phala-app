@@ -1952,8 +1952,8 @@ async function addBalance(page, user) {
 async function switchToPlan(page, user) {
   await paidBy(page, user, "Default");
   await expect(page.getByRole("radio", { name: "Default · Balance, $12.40" })).toBeChecked();
-  await page.getByRole("radio", { name: /^Studio, / }).click();
-  await expect(page.getByRole("radio", { name: /^Studio, / })).toBeChecked();
+  await page.getByRole("radio", { name: /^Studio · / }).click();
+  await expect(page.getByRole("radio", { name: /^Studio · / })).toBeChecked();
   await closeSheet(page);
 }
 
@@ -2000,7 +2000,7 @@ test("RedPill: leaving the provider's page changes nothing, and signing out also
 
   await addBalance(page, user);
   await paidBy(page, user, "Default");
-  await page.getByRole("button", { name: "Remove: Studio, Plan" }).click();
+  await page.getByRole("button", { name: "Remove: Studio · Pro plan" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("radio")).toHaveCount(1);
   await closeSheet(page);
@@ -2023,7 +2023,7 @@ test("Phala: a way to pay is chosen on its page, and signing out ends every key"
   await expect(page.getByText("You said: workspace credits")).toBeVisible();
   await paidBy(page, user, "Workspace");
   await expect(page.getByRole("radio")).toHaveCount(2);
-  await page.getByRole("radio", { name: /^Studio, / }).click();
+  await page.getByRole("radio", { name: /^Studio · / }).click();
   await closeSheet(page);
   await send(page, "Who pays?");
   await expect(page.getByText("You said: studio subscription")).toBeVisible();
@@ -2090,8 +2090,8 @@ test("another tab pays with the new choice and shows it, also while the provider
   await standIn(tab, "**/phala/self", () => {});
 
   await paidBy(page, user, "Workspace");
-  await page.getByRole("radio", { name: /^Studio, / }).click();
-  await page.getByRole("button", { name: "Remove: Workspace, Balance" }).click();
+  await page.getByRole("radio", { name: /^Studio · / }).click();
+  await page.getByRole("button", { name: "Remove: Workspace · Balance" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("radio")).toHaveCount(1);
 

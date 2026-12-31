@@ -835,6 +835,14 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   await page.evaluate(() => window.keyboard([312, 40]));
   for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 474);
   expect(await page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+  // A finger that moves the page has it until it lets go, also when the keyboard changes meanwhile.
+  const finger = (type, touches) => page.evaluate(([type, touches]) => document.body.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: Array(touches) })), [type, touches]);
+  await finger("touchstart", 1);
+  await page.evaluate(() => window.keyboard([350, 40]));
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => visualViewport.offsetTop)).toBe(40);
+  await finger("touchend", 0);
+  await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
 });
 
 test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {

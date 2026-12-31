@@ -37,20 +37,32 @@ export const createHost = (player) => {
  */
 function keepFieldInView() {
   const view = window.visualViewport;
+  if (!view) return;
   let settled;
+  let touched = false;
+  /** Something changed while a finger was moving the page. */
+  let waits = false;
   const settle = () => {
     clearTimeout(settled);
     settled = setTimeout(() => {
+      waits = touched;
       const field = document.activeElement;
-      // Without a keyboard nothing is covered, and whoever has zoomed in moves the page alone.
-      if (view.height >= innerHeight || view.scale > 1.01 || !field?.matches("input, textarea, [contenteditable]")) return;
+      // Without a keyboard nothing is covered: only `innerHeight` is a whole number, so a zoomed page may differ a little. Whoever has zoomed in with two fingers moves the page alone.
+      if (touched || innerHeight - view.height < 2 || view.scale > 1.01 || !field?.matches("input, textarea, [contenteditable]")) return;
       if (view.offsetTop) document.getElementById("app").scrollIntoView();
       // The app hears of it first, and has the new room a frame later.
       requestAnimationFrame(() => requestAnimationFrame(() => field.scrollIntoView({ block: "nearest" })));
     }, 150);
   };
-  view?.addEventListener("resize", settle);
+  view.addEventListener("resize", settle);
   document.addEventListener("focusin", settle);
+  // The end of a touch is not told of a button that went away with the press, but `pointerup` is.
+  for (const type of ["touchstart", "touchend", "touchcancel", "pointerup"]) {
+    document.addEventListener(type, ({ touches }) => {
+      touched = touches?.length > 0;
+      if (waits && !touched) settle();
+    }, { capture: true, passive: true });
+  }
 }
 
 /**

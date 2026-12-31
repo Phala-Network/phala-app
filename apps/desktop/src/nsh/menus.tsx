@@ -206,7 +206,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
       },
       {
         label: t("menus.view"),
-        submenu: [...pages.map((target, index) => page(target, index + 1)), { type: "separator" }, { role: "toggleFullScreen" }],
+        submenu: [chat && { label: titleOf("chat"), onSelect: () => show("chat") }, ...pages.map((target, index) => page(target, index + 1)), { type: "separator" }, { role: "toggleFullScreen" }],
       },
       chat?.menu(() => show("chat")),
       {

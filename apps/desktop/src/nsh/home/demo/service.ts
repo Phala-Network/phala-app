@@ -41,6 +41,17 @@ const PROTECTED = phase("protected", "Protected", "success", "stop", "Stop Prote
 const STOPPED = phase("notProtected", "Not protected", "neutral", "start", "Start Protection");
 const VERIFYING = phase("verifying", "Verifying…", "neutral", "stop", "Cancel Verification");
 const FAILED = phase("verificationFailed", "Verification failed", "danger", "stop", "Stop Protection");
+/** The others, with the words of `Protection::of` in core/src/protection.rs. */
+const OTHERS: Partial<Record<string, Protection>> = Object.fromEntries([
+  phase("reconnecting", "Reconnecting…", "neutral", "stop", "Cancel Reconnection"),
+  phase("verifyingConfiguration", "Verifying configuration…", "neutral", "start", "Start Protection"),
+  phase("configurationVerified", "Configuration verified", "neutral", "start", "Start Protection"),
+  phase("apiKeyRequired", "API key needed", "warning", "stop", "Stop Protection"),
+  phase("interrupted", "Protection interrupted", "danger", "stop", "Stop Protection"),
+  phase("appUpdated", "Restart required", "warning", "stop", "Stop Protection"),
+  phase("localApiUnavailable", "Local API unavailable", "danger", "stop", "Stop Protection"),
+  { ...LOADING_STATE.protection },
+].map((protection) => [protection.phase, protection]));
 const NEW = phase("profileRequired", "Not protected", "neutral", "setUpProfile", "Add Profile…");
 
 const CHECKS = ["Hardware attestation is genuine", "Attestation is bound to this session", "Service keys are current", "Published service configuration matches the attestation", "Private key stays inside the enclave", "Connection uses the attested key"]
@@ -189,13 +200,17 @@ const platform: UiPlatform = {
   presentAccountLogin: () => undefined,
 };
 
-/** What the preview opens with. Call it before the app is mounted. */
-export function setScene(chosen: Scene, theme: typeof appearance) {
+/** What the preview opens with. `named`: a phase of protection, also one that the app does not know. Call it before the app is mounted. */
+export function setScene(chosen: Scene, theme: typeof appearance, named?: string | null) {
   appearance = theme;
   scene = chosen;
   tools = toolsOf(scene);
   if (scene === "off") tools = tools.map((tool) => ({ ...tool, connected: false }));
   state = scene === "stopped" ? { ...UNAVAILABLE_STATE, profiles: [ACCOUNT], activeProfileId: ACCOUNT.id } : stateOf(scene);
+  if (named) {
+    const known = [PROTECTED, STOPPED, VERIFYING, FAILED, NEW].find((protection) => protection.phase === named) ?? OTHERS[named];
+    state = withProtection(state, known ?? phase(named as Protection["phase"], "Something new", "neutral", "stop", "Stop Protection"));
+  }
 }
 
 /** In place of the one in `native.ts`. */

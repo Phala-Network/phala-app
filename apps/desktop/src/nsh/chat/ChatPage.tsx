@@ -1,4 +1,4 @@
-import { announce, cleanup, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, View, windowSize, type JSX } from "nsh";
+import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { noticeAbove, noticeField } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
@@ -89,15 +89,25 @@ export function ChatPage(props: {
   const title = () => selected().temporary ? t("page.temporary") : selected().title || t("page.newChat");
 
   const queued = () => store.unsent.queue().find(({ id }) => id === store.unsent.editing());
-  const endEditing = () => { editing.set(undefined); wishing.set(undefined); store.unsent.editing.set(undefined); };
+  /** What is written in the field instead of the draft, for the message, reply or queued message with this id. */
+  const changed = signal<{ id: string; text: string } | undefined>(undefined);
+  const textFor = (id: string, before: string) => {
+    const now = changed();
+    return { text: now?.id === id ? now.text : before, write: (text: string) => changed.set({ id, text }) };
+  };
+  const endEditing = () => { changed.set(undefined); editing.set(undefined); wishing.set(undefined); store.unsent.editing.set(undefined); };
   const change = (): Editing | undefined => {
     const message = editing();
-    if (message) return { text: textOf(message), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => store.engine.edit(message.id, text, store.model()) };
+    if (message) return { ...textFor(message.id, textOf(message)), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => store.engine.edit(message.id, text, store.model()) };
     const reply = wishing();
-    if (reply) return { text: "", attachments: [], note: t("again.note"), save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
+    if (reply) return { ...textFor(reply.id, ""), attachments: [], note: t("again.note"), save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
     const item = queued();
-    return item && { text: item.text, attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
+    return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
+
+  // What is being changed belongs to the open chat. It stays while another page of the app shows.
+  const open = computed(() => selected().id);
+  effect(() => { open(); untracked(endEditing); });
 
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
@@ -151,7 +161,7 @@ export function ChatPage(props: {
     const state = props.vault?.state();
     return state?.state === "open" && state.reading;
   };
-  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || store.unsent.any(), links: store.links, onSaveCode: () => savingCode.set(true) });
+  const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any(), links: store.links, onSaveCode: () => savingCode.set(true) });
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
   if (props.vault) {
@@ -167,7 +177,7 @@ export function ChatPage(props: {
   const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => { navigation.menu.set(false); open(...chosen); };
   const list = () => <>
     <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around?.places} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
-      onSearch={instead(() => searching.set(true))} onChosen={() => { endEditing(); navigation.openChat(); }} />
+      onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
     {around?.foot()}
     <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(signOut)}
       onShortcuts={hasKeyboard() ? instead(() => shortcuts.set(true)) : undefined} />

@@ -1,5 +1,6 @@
 import { cleanup, signal, Text, View } from "nsh";
-import { protectionPending, report, state, toggleProtection } from "../session";
+import { backendUnavailable, protectionPending, report, state, toggleProtection } from "../session";
+import { standingOf } from "../../shared/lib/protection";
 import { Button, Icon, icons, Muted, Switch, TONE_TEXT, toneColor } from "../ui";
 import { elapsed } from "./format";
 import { serviceText, t } from "../i18n";
@@ -25,12 +26,15 @@ export function SessionTime(props: { since: number; prominent?: boolean }) {
 /** Without a profile there is nothing to switch yet: the action adds one. */
 const setup = () => state().protection.action.operation === "setUpProfile" && state().protection.action.enabled;
 
-/** The one switch of Protection, wherever it stands. `failing`: it is on, but nothing gets through. */
-export function ProtectionSwitch(props: { small?: boolean; failing?: boolean }) {
+/** Protection as the user has to take it. Without the background service nothing it said before holds. */
+export const standing = () => backendUnavailable() ? "stuck" : standingOf(state().protection.phase);
+
+/** The one switch of Protection, wherever it stands. It is green only while protected, also where it is on to be stopped. */
+export function ProtectionSwitch(props: { small?: boolean }) {
   const action = () => state().protection.action;
   return (
     <If when={!setup()}>
-      <Switch label={t("protection.switch")} checked={action().operation === "stop"} small={props.small} failing={props.failing}
+      <Switch label={t("protection.switch")} checked={action().operation === "stop"} small={props.small} waiting={standing() !== "protected"}
         disabled={!action().enabled || protectionPending()} busy={protectionPending()} onToggle={toggle} />
     </If>
   );

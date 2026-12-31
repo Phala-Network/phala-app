@@ -27,7 +27,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     await wait(500, new AbortController().signal);
     batch(() => { busy.set(false); error.set(task() ?? undefined); });
   };
-  const make = () => state.set({ state: "saveCode", code: CODE });
+  const make = async () => state.set({ state: "saveCode", code: CODE });
   const amend = (change: Partial<Extract<VaultState, { state: "open" }>>) => {
     const current = state();
     if (current.state === "open") state.set({ ...current, ...change });

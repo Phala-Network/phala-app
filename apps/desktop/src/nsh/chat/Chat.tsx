@@ -10,7 +10,7 @@ import type { ServicePlatform } from "./service/channel";
 import { type ChatHost, createChatStore } from "./store";
 import { forgetSelected, lastSelected, rememberSelected } from "./tab";
 import { type ChatSession, createVaultStore, type Passkeys, type VaultDevice, type VaultStore } from "./vault-store";
-import { VaultPage } from "./VaultPage";
+import { askLoss, VaultPage } from "./VaultPage";
 
 const MODEL = "chat.model";
 
@@ -51,7 +51,7 @@ function OpenChat(props: Shown & { accounts: AccountStore; account: Account; vau
 function Unlocked(props: Shown & { accounts: AccountStore; account: Account; model: string }) {
   const { setup, account, accounts } = props;
   const vault = createVaultStore({
-    account: account.id, name: account.email ?? account.name, address: setup.address, platform: setup.platform, device: setup.device, passkeys: setup.passkeys,
+    account: account.id, name: account.email ?? account.name, address: setup.address, platform: setup.platform, device: setup.device, passkeys: setup.passkeys, askLoss,
   });
   const session = () => {
     const state = vault.state();

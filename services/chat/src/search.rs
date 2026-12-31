@@ -2,6 +2,7 @@
 //! provider outside verified hardware. What comes back is written by strangers.
 
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::time::Duration;
 
 use reqwest::{Client, StatusCode, Url};
@@ -34,6 +35,8 @@ const TEXT_LENGTH: usize = 3000;
 const KEY_LENGTH: usize = 16;
 /// So many digits are a phone number, a card or an account.
 const NUMBER_LENGTH: usize = 7;
+/// Of an email address or a handle, narrow and wide.
+const AT: [char; 2] = ['@', '＠'];
 
 pub struct SearchConfig {
     pub address: Url,
@@ -243,23 +246,24 @@ pub fn sources(first: usize, pages: &[Page]) -> Vec<Source> {
 /// looks like an address, a long number or a key. This is a filter and no
 /// guarantee: nothing recognises a name.
 fn leaving(query: &str) -> (String, bool) {
-    let words: Vec<&str> = query.split_whitespace().collect();
-    let mut kept: Vec<&str> = Vec::new();
-    // A number may be written in several words, which stand at the end of `kept`.
+    let mut kept: Vec<Range<usize>> = Vec::new();
+    // A number may be written in several pieces, which stand at the end of `kept`.
     let (mut pieces, mut digits) = (0, 0);
-    for word in &words {
-        if word.contains('@') || is_key(word) {
+    for place in split(query) {
+        let piece = &query[place.clone()];
+        if piece.contains(AT) || is_key(piece) {
             (pieces, digits) = (0, 0);
             continue;
         }
-        let count = word.chars().filter(|char| char.is_numeric()).count();
-        // A number does not go on across a word or a date, but may begin in one,
-        // such as `AB123`.
-        if word.contains(char::is_alphabetic) || is_date(word) {
+        let count = piece.chars().filter(|char| char.is_numeric()).count();
+        // A number does not go on across a word or what is public, but may begin in
+        // a word, such as `AB123`.
+        let public = is_public(piece);
+        if piece.contains(char::is_alphabetic) || public {
             (pieces, digits) = (0, 0);
         }
-        kept.push(word);
-        if (count == 0 && pieces == 0) || is_date(word) {
+        kept.push(place);
+        if (count == 0 && pieces == 0) || public {
             continue;
         }
         pieces += 1;
@@ -270,14 +274,63 @@ fn leaving(query: &str) -> (String, bool) {
             pieces = 0;
         }
     }
-    let left = begin(&kept.join(" "), QUERY_LENGTH);
+    let mut left = String::new();
+    let mut end = 0;
+    for place in kept {
+        if place.start != end && !left.is_empty() {
+            left.push(' ');
+        }
+        end = place.end;
+        left.push_str(&query[place]);
+    }
+    let left = begin(&left, QUERY_LENGTH);
     let left = if left.contains(char::is_alphanumeric) {
         left.trim_end().to_owned()
     } else {
         String::new()
     };
-    let shortened = left != words.join(" ");
+    let all: Vec<&str> = query.split_whitespace().collect();
+    let shortened = left != all.join(" ");
     (left, shortened)
+}
+
+/// Where the words of a query are. Chinese, Japanese, Korean, Thai and Lao put
+/// words next to a number or an address without a space, so what they write is a
+/// piece of its own. An address with such letters stays whole.
+fn split(query: &str) -> Vec<Range<usize>> {
+    let mut places: Vec<Range<usize>> = Vec::new();
+    let mut end = 0;
+    for word in query.split_whitespace() {
+        // Each word is found behind the one before it.
+        let start = end + query[end..].find(word).unwrap_or_default();
+        end = start + word.len();
+        let chars: Vec<char> = word.chars().collect();
+        let whole = word.contains("://")
+            || chars.windows(2).any(|pair| {
+                (AT.contains(&pair[0]) && is_unspaced(pair[1]))
+                    || (is_unspaced(pair[0]) && AT.contains(&pair[1]))
+            });
+        let mut before = None;
+        for (offset, char) in word.char_indices() {
+            let unspaced = is_unspaced(char);
+            let goes_on = whole || before == Some(unspaced);
+            before = Some(unspaced);
+            let char_end = start + offset + char.len_utf8();
+            match places.last_mut() {
+                Some(place) if goes_on && offset > 0 => place.end = char_end,
+                _ => places.push(start + offset..char_end),
+            }
+        }
+    }
+    places
+}
+
+/// A letter of a script that puts no space between a word and a number.
+fn is_unspaced(char: char) -> bool {
+    char.is_alphabetic()
+        && matches!(char, '\u{0e00}'..='\u{0eff}' | '\u{3005}'..='\u{30ff}'
+            | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
+            | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
 }
 
 fn is_key(word: &str) -> bool {
@@ -289,9 +342,34 @@ fn is_key(word: &str) -> bool {
         })
 }
 
+/// Digits that say nothing of a person: a date, an amount such as `1,250,000`, the
+/// number of a known weakness, an error code such as `0x80070005`.
+fn is_public(word: &str) -> bool {
+    let word = word.trim_matches(|char: char| !char.is_alphanumeric());
+    let digits = |text: &str| text.chars().all(|char| char.is_ascii_digit());
+    let mut groups = word.split(',');
+    let amount = groups.next().is_some_and(|first| first.len() <= 3)
+        && word.contains(',')
+        && digits(&word.replace(',', ""))
+        && groups.all(|group| group.len() == 3);
+    let mut parts = word.splitn(3, '-');
+    let weakness = parts
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("cve"))
+        && parts
+            .next()
+            .is_some_and(|year| year.len() == 4 && digits(year))
+        && parts
+            .next()
+            .is_some_and(|n| (4..=7).contains(&n.len()) && digits(n));
+    let code = word
+        .strip_prefix("0x")
+        .is_some_and(|code| code.len() <= 8 && code.chars().all(|char| char.is_ascii_hexdigit()));
+    amount || weakness || code || is_date(word)
+}
+
 /// A day, a year, or years such as `2024-2026`.
 fn is_date(word: &str) -> bool {
-    let word = word.trim_matches(|char: char| !char.is_alphanumeric());
     let numbers: Option<Vec<(usize, u32)>> = word
         .split(['-', '.', '/', '–'])
         .map(|number| Some((number.len(), number.parse().ok()?)))
@@ -324,6 +402,19 @@ mod tests {
             ("server 192.168.100.200 down", "server down"),
             ("jo@example.com", ""),
             ("555 - 123 - 4567 ?", ""),
+            ("电话13812345678归属地", "电话 归属地"),
+            ("电话：138-1234-5678，归属地", "电话 归属地"),
+            (
+                "我的邮箱是jo@example.com收不到验证码",
+                "我的邮箱是 收不到验证码",
+            ),
+            ("邮箱 张三@example.com 收不到", "邮箱 收不到"),
+            ("邮箱 jo＠example.com 收不到", "邮箱 收不到"),
+            ("打不开 https://jo:密码x@example.com/", "打不开"),
+            ("密钥a1B2c3D4e5F6g7H8i9泄露", "密钥 泄露"),
+            ("第1 234 567号", "第 号"),
+            ("call 555,123,4567", "call"),
+            ("wallet 0x80070005a1", "wallet"),
         ] {
             assert_eq!(leaving(query), (left.to_owned(), true), "{query}");
         }
@@ -334,6 +425,12 @@ mod tests {
             "budget 2024-2026 (Germany)",
             "iphone 17 pro 256 GB",
             "schönes Wetter 北京",
+            "2026年12月31日北京天气预报",
+            "1998年到2024年，GDP增长5.5%",
+            "CVE-2024-3094 xz backdoor",
+            "漏洞CVE-2024-3094影响版本",
+            "Windows error 0x80070005",
+            "$1,250,000 mortgage",
         ] {
             assert_eq!(leaving(query), (query.to_owned(), false), "{query}");
         }

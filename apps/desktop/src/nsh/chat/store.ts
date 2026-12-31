@@ -257,8 +257,10 @@ export function createChatStore(options: ChatStoreOptions) {
     const chat = conversationOf(id);
     if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
     const queues = unsent.writing(id);
-    const waits = !queues && !readyIn(chat);
-    if (waits && !proving()) return undefined;
+    const canGo = readyIn(chat);
+    if (!queues && !canGo && !proving()) return undefined;
+    // One that overtook the first message of a new chat would leave that behind.
+    const waits = !queues && (!canGo || unsent.going(id));
     if (unsent.draft(id).reading.length) {
       unsent.sendWhenRead(id);
       return "waits";

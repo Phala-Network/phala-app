@@ -346,3 +346,19 @@ test("a message goes nowhere when the proof is lost while it is noted, and waits
   await pass();
   expect([turns.length, waiting(), store.unsent.hold()]).toEqual([0, ["On its way"], "closed"]);
 });
+
+test("a message with a picture stays when a model that reads text only is chosen while it is noted", async () => {
+  const { store, asked, turns, waiting, release } = await noted();
+  store.chooseModel("first");
+  await release();
+  expect([turns.length, waiting(), store.unsent.hold(), asked.includes("picture")]).toEqual([0, ["On its way"], "images", false]);
+});
+
+test("a message sent while the first of a new chat is noted goes after it, in the same chat", async () => {
+  const { store, turns, waiting, shown, send, release } = await noted();
+  expect(send("Second")).toBe("proving");
+  expect([turns.length, waiting()]).toEqual([0, ["On its way", "Second"]]);
+  await release();
+  expect([shown(), turns.length, waiting()]).toEqual([["On its way", "Second"], 2, []]);
+  expect(store.unsent.any()).toBe(false);
+});

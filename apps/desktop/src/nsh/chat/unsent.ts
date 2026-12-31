@@ -322,6 +322,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
 
     /** Whether the chat takes no message yet, so the next one waits. */
     writing: (chat?: string) => isOpen(lastReply(place(chat))),
+    /** Whether a message to the chat is being noted, and goes in a moment. */
+    going: (chat?: string) => Boolean(queues()[place(chat)]?.some(({ id }) => leaving().has(id))),
     /** The messages that wait for the reply of the open chat. */
     queue, editing,
     /** Why they do not go on by themselves, if they do not. */
@@ -345,7 +347,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       changeDraft(to, () => NO_DRAFT);
       return true;
     }),
-    /** Keeps the draft on this device until the connection is proven and the models are known. Then it goes by itself, before those that were held. */
+    /** Keeps the draft on this device until the connection is proven, the models are known and those sent before it have gone. Then it goes by itself, before those that were held. */
     sendWhenProven: (chat = state().selectedId) => batch(() => {
       const key = place(chat);
       const { text, attachments } = drafts()[key] ?? NO_DRAFT;

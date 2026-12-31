@@ -1,7 +1,7 @@
 import { announce, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { type ActionSection, ActionMenu, Button, Icon, icons, LIT_QUIET } from "../ui";
 import type { Queued } from "./engine/drafts";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import type { ChatStore } from "./store";
 
 /** The proof is often there sooner, in milliseconds. Then the queue would only flash. */
@@ -12,7 +12,8 @@ export function Queue(props: { store: ChatStore }) {
   const { unsent } = props.store;
   const about = () => {
     const hold = unsent.hold();
-    return hold ? t(`queue.${hold}`) : unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
+    if (hold) return hold === "images" ? t("queue.images") : countText(`queue.${hold}`, unsent.queue().length);
+    return unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
   };
   const shown = signal(false);
   effect(() => {

@@ -1994,7 +1994,7 @@ test("a message sent while the hardware is checked waits on the device, also ove
   held = [];
   await page.reload();
   await expect(queue.getByText("Early words")).toBeVisible();
-  await expect(queue.getByText("These messages were not sent yet.")).toBeVisible();
+  await expect(queue.getByText("This message was not sent yet.")).toBeVisible();
   expect(posts).toEqual([]);
   await send(page, "Second words");
   await expect.poll(() => held.length).toBeGreaterThan(0);
@@ -2026,7 +2026,7 @@ test("a message sent while the hardware is checked stays with the user when the 
   const queue = page.getByRole("group", { name: "Queued messages" });
   await expect(queue.getByText("Private words")).toBeVisible();
   answer();
-  await expect(queue.getByText("Not verified, so these messages were not sent.")).toBeVisible();
+  await expect(queue.getByText("Not verified, so this message was not sent.")).toBeVisible();
   await expect(queue.getByRole("button", { name: "Send next" })).toBeDisabled();
   await expect(page.getByRole("button", { name: /^Not verified\. About this conversation/ })).toBeVisible();
   await queue.getByRole("button", { name: "Options for Private words" }).click();

@@ -25,6 +25,6 @@ await start((appearance) => (<>
   <Text role="button" class="absolute top-0 z-50" onPress={() => found.set(problemsSoFar().join("\n") || "No key left")}>{found()}</Text>
   <Chat appearance={appearance} setup={{
     addresses: service.addresses, platform: nativePlatform(host, nativeReleases(host, service.releases)), device: nativeVaultDevice(files, host), host: {},
-    accounts: { restore: async () => account, signIn: refuse, signOut: refuse, openBilling: refuse, openKeys: refuse },
+    accounts: { restore: async () => account, signIn: refuse, signOut: async () => [], openBilling: refuse, openKeys: refuse },
   }} />
 </>));

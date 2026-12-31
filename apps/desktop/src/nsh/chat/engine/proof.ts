@@ -13,6 +13,8 @@ interface ProofOptions {
   reconnect: () => void;
 }
 
+const told = ({ kind, message }: ChatError) => ({ detail: message, ...(kind === "clock" && { clock: true }) });
+
 export type Proof = ReturnType<typeof createProof>;
 
 export function createProof({ transport, chats, records, answered, reconnect }: ProofOptions) {
@@ -40,16 +42,16 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
       }
       publish({ ...state(), channel: { state: "verified", proof } });
       reconnect();
-      for (const { id } of state().conversations) prove(id);
+      proveAll();
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof ChatError && error.kind === "network") {
         publish({ ...state(), channel: { state: "unreachable", detail: error.message, proof } });
-      } else fail(error instanceof ChatError ? error.message : "The secure hardware could not be verified.", proof);
+      } else fail(error instanceof ChatError ? error : new ChatError("verification", "The secure hardware could not be verified."), proof);
     }
   };
   /** Without a proof, what was checked earlier counts no more. */
-  const fail = (detail: string, proof?: ChannelProof) => publish({ ...state(), channel: { state: "failed", detail, proof } });
+  const fail = (error: ChatError, proof?: ChannelProof) => publish({ ...state(), channel: { state: "failed", ...told(error), proof } });
 
   /** Checks the receipts of the replies read so far. A reply that goes on meanwhile is checked again at its end. */
   const prove = (id: string) => {
@@ -57,6 +59,8 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
     const { messages = [], compactions = [] } = find(id) ?? {};
     for (const message of [...messages, ...compactions]) if (message.role === "assistant") void proveReply(id, message);
   };
+  /** Also those that could not be checked before. */
+  const proveAll = () => { for (const { id } of state().conversations) prove(id); };
   const proveReply = async (id: string, reply: AssistantMessage) => {
     const { id: replyId, model, run, responses } = reply;
     const receipts = receiptsToCheck(reply);
@@ -64,12 +68,12 @@ export function createProof({ transport, chats, records, answered, reconnect }: 
     checking.add(run.id);
     if (receipts.length === responses.length) updateReply(id, replyId, (current) => ({ ...current, verification: { state: "verifying" } }));
     const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, model, lifetime.signal)).catch((error): Verification =>
-      ({ state: "unreachable", detail: error instanceof ChatError ? error.message : undefined }))));
+      ({ state: "unreachable", ...(error instanceof ChatError && told(error)) }))));
     checking.delete(run.id);
     if (lifetime.signal.aborted || replyOf(id, replyId)?.run.id !== run.id) return;
     updateReply(id, replyId, (current) => ({ ...current, verification: weakest(responses, found) }));
     save(id);
   };
 
-  return { verify, fail, prove, abandon: () => check?.abort() };
+  return { verify, fail, prove, proveAll, abandon: () => check?.abort() };
 }

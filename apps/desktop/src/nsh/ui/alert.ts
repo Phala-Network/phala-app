@@ -17,7 +17,7 @@ export async function choose<Id extends string>(question: { title: string; descr
   const { title, description, cancel } = question;
   const actions = question.answers.map(({ id, label, destructive }): AlertDialogAction => ({ id, label, role: destructive ? "destructive" : "default" }));
   const chosen = canAsk
-    ? (await AlertDialog.show({ title, description, actions: [{ label: cancel, role: "cancel", id: "cancel" }, ...actions] })).action
+    ? (await AlertDialog.show({ title, description, closeOnEscape: true, actions: [{ label: cancel, role: "cancel", id: "cancel" }, ...actions] })).action
     : await askChoice({ title, description, cancel, actions });
   return question.answers.find(({ id }) => id === chosen)?.id;
 }
@@ -29,6 +29,7 @@ export const confirmed = async ({ confirm, ...question }: { title: string; descr
 /** Asks for a short text. `undefined` when the user changed their mind. */
 export async function ask(question: { title: string; label: string; value: string; confirm: string; cancel: string }): Promise<string | undefined> {
   const { action, value } = await AlertDialog.show({
+    closeOnEscape: true,
     title: question.title,
     input: { defaultValue: question.value, placeholder: question.label, selectTextOnFocus: true, required: true },
     actions: [{ label: question.cancel, role: "cancel", id: "cancel" }, { label: question.confirm, id: "confirm" }],

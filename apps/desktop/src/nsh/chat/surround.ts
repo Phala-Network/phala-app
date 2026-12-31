@@ -12,8 +12,8 @@ export interface AppPage {
 }
 
 export interface Surround {
-  /** The other places of the app, under New chat and Search. */
-  places: () => JSX.Element;
+  /** The other places of the app, under New chat and Search. `onChosen`: one was pressed, also the open one. */
+  places: (onChosen: () => void) => JSX.Element;
   /** Between the list and the account. */
   foot: () => JSX.Element;
   /** What shows in place of the open chat. Keep each page one object: a new one is mounted anew. */

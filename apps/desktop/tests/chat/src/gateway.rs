@@ -204,7 +204,7 @@ impl Gateway {
 }
 
 /// What replies are made of: text in two scripts, a list, code, a table, a formula and emoji.
-const PROSE: &str = concat!(include_str!("prose.md"), "\n");
+const PROSE: &str = concat!(include_str!("prose.txt"), "\n");
 
 /// `echo` repeats the last message at once, `slow` counts to 60 in twelve seconds
 /// and `long` to 60 in four minutes, with a pause of 80 seconds after 30.

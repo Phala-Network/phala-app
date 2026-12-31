@@ -1,11 +1,13 @@
-import { cleanup, Clipboard, computed, effect, platform, signal, Text, untracked, View, type JSX } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
+import { colorCode } from "./code-colors";
 import { citeSources, displayMath, openCode } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
+import { Formula } from "./Formula";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
 import { openLink } from "./open-link";
@@ -17,6 +19,9 @@ const BEFORE = 5;
 const COLORED = 200;
 /** The least width of a table's column. NSH takes half of the longest text, so that one column can fill a phone. */
 const COLUMN = 136;
+/** What a formula stands between: `$`, `\(`, `\[`, or the fence of a block of code. With more of them, words for all formulas could take too long. */
+const MATH_MARKS = /\$|\\[()[\]]|```|~~~/g;
+const MOST_MATH_MARKS = 300;
 
 /**
  * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
@@ -38,15 +43,6 @@ const colorNext = (resting: () => boolean) => {
     colorNext(resting);
   });
 };
-
-/**
- * In a browser NSH colors code between two frames, and prepares each rule of a
- * language when it first needs it: up to half a second for TypeScript, and seconds
- * on a slow phone. So there code gets its colors once its reply has ended.
- */
-const COLORS_LAST = platform.os === "web";
-/** How long after the end of a reply, in ms. */
-const RESTED = 400;
 
 /** Which long code blocks of a reply are shown whole. */
 export interface CodeFolds {
@@ -95,20 +91,26 @@ interface MarkdownProps {
   folds?: CodeFolds;
   saveFile?: SaveFile;
   found?: Found;
+  /** What stands in the finished text in place of this code, if anything does. */
+  instead?: (code: string) => (() => JSX.Element) | undefined;
 }
 
 function Written(props: MarkdownProps & { caret: boolean }) {
+  const inWords = computed(() => !props.streaming && (props.text.match(MATH_MARKS)?.length ?? 0) <= MOST_MATH_MARKS);
+  const width = signal(Infinity);
   return (
     <FoundText
       found={props.found}
       selectable
-      renderCodeBlock={(block) => <CodeBlock block={block} flowing={props.streaming} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
+      onLayout={({ bounds }) => width.set(bounds.size.width)}
+      renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} instead={props.streaming ? undefined : props.instead} />}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
       markdown={citeSources(displayMath(props.text), props.sources ?? [])}
       options={{ streaming: props.streaming }}
       streamingCaret={props.caret ? <Caret /> : undefined}
+      renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={width()} />}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{
@@ -164,15 +166,18 @@ function OpenCode(props: { language: string; fence: string; code: string }) {
   );
 }
 
-function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is being written. */ flowing: boolean; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
+function CodeBlock(props: Parameters<typeof WrittenCode>[0] & Pick<MarkdownProps, "instead">) {
+  return <If when={props.instead?.(props.block.code)} else={<WrittenCode {...props} />}>{(other) => other()()}</If>;
+}
+
+function WrittenCode(props: { block: TextViewCodeBlock; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
   const { code, language } = props.block;
   const lines = code.split("\n");
   const long = Boolean(props.folds) && lines.length > FOLD_OVER;
   const open = () => !long || Boolean(props.folds?.isOpen(code));
   /** A folded block starts at the line looked for, with a few before it. */
   const from = () => Math.max(0, Math.min((props.folds?.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
-  const flowed = COLORS_LAST && untracked(() => props.flowing);
-  const moving = () => Boolean(props.folds?.moving()) || (flowed && props.flowing);
+  const moving = () => Boolean(props.folds?.moving());
   const colored = signal(untracked(() => !moving()));
   if (!untracked(colored)) {
     const color = () => colored.set(true);
@@ -180,22 +185,23 @@ function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is b
     cleanup(() => uncolored.delete(color));
     effect(() => {
       if (moving()) return;
-      const rested = setTimeout(() => colorNext(() => !untracked(moving)), flowed ? RESTED : 0);
+      const rested = setTimeout(() => colorNext(() => !untracked(moving)), 0);
       cleanup(() => clearTimeout(rested));
     });
   }
   // One whose end is to come is made anew in each frame.
-  const shown = () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : language;
+  const block = colorCode(
+    () => open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
+    () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : language,
+  );
   return (
-    <View class="gap-2">
+    // In a browser NSH 0.10 is not told to draw when only a TextView changes in a frame's callback. A change of a View tells it.
+    <View class="gap-2" testID={block.colored() ? "code-colored" : "code"}>
       <CodeFrame language={language} code={code} writing={props.writing}>
         <TextView
           selectable
           codeBlockLanguageLabel={false}
-          document={{ blocks: [{
-            type: "codeBlock", ...props.block, code: open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
-            language: shown(),
-          }] }}
+          document={block.document()}
           classes={CODE_CLASSES}
         />
       </CodeFrame>

@@ -28,15 +28,16 @@ export const isMemoryAsk = (instructions = "") => instructions.startsWith(ASK);
 /** What of a message is the user's own. */
 export const ownWords = (text: string) => passagesOf(text).filter(({ quote }) => !quote).map((passage) => passage.text).join("\n\n");
 
-/** The list with what the model answered. The same list when it is nothing. */
-export function withAnswer(memories: readonly Memory[], answer: string, make: (text: string) => Memory): readonly Memory[] {
+/** The list with what the model answered about `asked`, the list as it was then. The same list when it is nothing. */
+export function withAnswer(memories: readonly Memory[], answer: string, make: (text: string) => Memory, asked = memories): readonly Memory[] {
   let next = memories;
   for (const line of answer.split("\n")) {
     const [, change, said = ""] = /^\s*(?:ADD|CHANGE\s+(\d+)\.?)\s+(.+?)\s*$/.exec(line) ?? [];
     if (!said || said.length > MAX_MEMORY || next.some(({ text }) => text === said)) continue;
-    const old = change === undefined ? undefined : memories[Number(change) - 1];
+    const old = change === undefined ? undefined : asked[Number(change) - 1];
     if (change !== undefined && !old) continue;
-    if (old) next = next.map((memory) => memory.id === old.id ? make(said) : memory);
+    // What replaces one deleted meanwhile is new.
+    if (old && memories.some(({ id }) => id === old.id)) next = next.map((memory) => memory.id === old.id ? make(said) : memory);
     else if (next.length < MAX_MEMORIES) next = [...next, make(said)];
   }
   return next;

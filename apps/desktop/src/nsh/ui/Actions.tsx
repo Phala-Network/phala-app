@@ -3,7 +3,7 @@
 // A browser gives an app no menu, so there, and at a button of Windows and
 // Linux, the shared one shows.
 import { View, type JSX } from "nsh";
-import { ContextMenu, MenuButton, type MenuButtonItem } from "nsh/base";
+import { Button, ContextMenu, MenuButton, type MenuButtonItem } from "nsh/base";
 import { isAvailable as isDesktopApp, Menu as DesktopMenu, type MenuItem as DesktopItem } from "nsh/desktop";
 import { HistoryStep } from "./HistoryStep";
 import type { IconSource } from "./icons";
@@ -90,9 +90,9 @@ export function ActionMenu(props: {
   if (hasSystemMenu) {
     const menu = createSystemMenu(() => desktopItems(props.sections));
     return (
-      <View ref={menu.ref} role="button" focusable accessibilityLabel={props.label} tooltip={props.tooltip} accessibilityState={{ expanded: menu.open() }} onPress={() => void menu.show()} class={props.class}>
+      <Button ref={menu.ref} accessibilityLabel={props.label} tooltip={props.tooltip} accessibilityState={{ expanded: menu.open() }} onPress={() => void menu.show()} class={props.class}>
         {props.children}
-      </View>
+      </Button>
     );
   }
   return (

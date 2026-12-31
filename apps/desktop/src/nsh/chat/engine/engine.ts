@@ -15,7 +15,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "thinking"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "thinking" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -89,7 +89,7 @@ export function createChatEngine(options: EngineOptions) {
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect,
-    contextLength: options.contextLength, searches: options.searches, thinking: options.thinking,
+    contextLength: options.contextLength, searches: options.searches, thinking: options.thinking, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -115,6 +115,7 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
 
+  let created = false;
   let watching = false;
   let resting = false;
   /** Ends the rest of `watch`. */
@@ -222,6 +223,8 @@ export function createChatEngine(options: EngineOptions) {
     prove(id);
   };
 
+  const goOn = () => { reconnect(); proof.proveAll(); };
+
   /** Shows a conversation. Leaving a temporary one, or one never written in, drops it. */
   const show = (conversations: readonly Conversation[], selectedId: string) => {
     for (const { id, temporary } of conversations) if (temporary && id !== selectedId) discard(id);
@@ -285,16 +288,18 @@ export function createChatEngine(options: EngineOptions) {
       return readTo;
     },
 
-    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time. Nothing of it stays here. */
-    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>) => void) {
+    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time, and tells how many chats are left. Nothing of it stays here. */
+    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>, left: number) => void) {
       const ids = state().conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
-      for (let from = 0; from < ids.length && !signal.aborted; from += AT_ONCE) {
-        const texts = await records.texts(ids.slice(from, from + AT_ONCE));
-        if (!signal.aborted) onRead(texts);
+      onRead(new Map(), ids.length);
+      while (ids.length && !signal.aborted) {
+        const texts = await records.texts(ids.splice(0, AT_ONCE));
+        if (!signal.aborted) onRead(texts, ids.length);
       }
     },
 
-    reconnect,
+    /** The connection is back: goes on with what waited for it. */
+    reconnect: goOn,
 
     /** While nobody looks, asks for no changes and leaves the replies to the service. What was missed comes at once afterwards. */
     rest(value: boolean) {
@@ -302,16 +307,20 @@ export function createChatEngine(options: EngineOptions) {
       resting = value;
       if (value) return;
       wake();
-      reconnect();
+      goOn();
     },
 
     /** Opens a new chat; the one already open when nothing is written in it. */
     create(kind: NewChat = {}) {
+      created = true;
       const selected = find(state().selectedId);
       if (selected && !selected.messages.length && !selected.body && Boolean(selected.temporary) === Boolean(kind.temporary) && selected.project === kind.project) return;
       const conversation = empty(kind);
       show([conversation, ...state().conversations], conversation.id);
     },
+
+    /** Whether a new chat was asked for since the app opened. */
+    created: () => created,
 
     /** Adds a new chat without opening it, as opening it would end a temporary one. Without a message it does not stay. */
     add(): string {
@@ -375,6 +384,9 @@ export function createChatEngine(options: EngineOptions) {
       change(state().selectedId, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
       save(state().selectedId);
     },
+
+    /** The text of a file of a project. Rejects when it cannot be read. */
+    projectFile: (project: string, file: string) => records.projectFile(project, file),
 
     /** The projects with the texts of their files, for an export. Rejects when one cannot be read. */
     wholeProjects: (): Promise<WholeProject[]> => Promise.all(state().projects.map(async (project) => ({
@@ -631,7 +643,7 @@ export function createChatEngine(options: EngineOptions) {
       });
       const compactions = (conversation.compactions ?? []).filter((compaction) => isUsable(compaction) && copies.has(compaction.parentId!))
         .map((compaction) => ({ ...compaction, id: newId(), parentId: copies.get(compaction.parentId!)! }));
-      const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking };
+      const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking, names: conversation.names };
       show([next, ...state().conversations], next.id);
       save(next.id);
       renewDates();

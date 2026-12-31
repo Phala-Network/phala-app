@@ -14,6 +14,9 @@ import type { Reading } from "./unsent";
 const MAX_NAME = 80;
 const MAX_FILES = 20;
 
+/** The chats of a project that are in the list, the newest first. */
+export const chatsOf = (store: ChatStore, { id }: Project) => store.conversations().filter(({ archived, project }) => !archived && project === id).sort((a, b) => b.updatedAt - a.updatedAt);
+
 export const textSizeOf = ({ files }: Pick<Project, "files">) => files.reduce((size, { textSize }) => size + textSize, 0);
 
 /** What can be done with a project. */
@@ -38,12 +41,15 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
   const reading = signal<Reading | undefined>(undefined);
   const problems = signal<readonly string[]>([]);
   const saving = signal(false);
+  const failed = signal(false);
 
   const add = async () => {
     problems.set([]);
     const problem = (text: string) => problems.update((all) => [...all, text]);
-    const sources = await pickFiles(MAX_FILES - files().length).catch(() => { problem(t("attach.unread")); return []; });
-    for (const source of sources) {
+    const room = MAX_FILES - files().length;
+    const sources = await pickFiles(room).catch(() => { problem(t("attach.unread")); return []; });
+    if (sources.length > room) problem(t("project.tooMany", { count: MAX_FILES }));
+    for (const source of sources.slice(0, room)) {
       const abort = new AbortController();
       const mark = { id: crypto.randomUUID(), name: source.name, cancel: () => abort.abort() };
       reading.set(mark);
@@ -67,16 +73,17 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
   const save = async () => {
     if (!name().trim() || saving() || reading()) return;
     saving.set(true);
+    failed.set(false);
     try {
       props.onSaved(await store.engine.saveProject({ name: name(), instructions: instructions(), files: files() }, project));
       props.onClose();
     } catch {
-      problems.set([t("project.failed")]);
+      failed.set(true);
       saving.set(false);
     }
   };
   return (
-    <Sheet open title={t(project ? "project.edit" : "project.new")} onClose={props.onClose} footer={<>
+    <Sheet open title={t(project ? "project.edit" : "project.new")} onClose={props.onClose} problem={failed() ? t("project.failed") : undefined} footer={<>
       <Button label={t("common.cancel")} onPress={props.onClose} />
       <Button variant="primary" label={t(project ? "common.save" : "project.create")} loading={saving()} disabled={!name().trim() || Boolean(reading())} onPress={() => void save()} />
     </>}>
@@ -132,7 +139,7 @@ export function MoveSheet(props: { store: ChatStore; conversation: Conversation;
   );
 }
 
-/** What a new chat of a project says about it. */
+/** What a project does for its chats. */
 export function projectAbout({ instructions, files }: Project): string {
   if (files.length) return t(instructions ? "project.aboutBoth" : "project.aboutFiles");
   return t(instructions ? "project.aboutInstructions" : "project.aboutEmpty");

@@ -50,6 +50,7 @@
   "page.home": "New chat",
   "page.protection": "Protection",
   "home.entry": "Protection: %{state}",
+  "home.pages": "Pages of Protection",
   "home.sample": "Sample data",
   "home.sampleOnly": "This is a preview with sample data. It changes nothing here.",
   "session.ended": "Your session ended. Sign in again.",

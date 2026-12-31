@@ -7,11 +7,11 @@ for (const width of [1280, 800]) {
     await app.press("text:Tip calculator");
     await app.waitFor("role:button[Open A stamp]");
     await app.press("role:button[Open A stamp]");
-    await app.waitFor("text:Preview: A stamp");
+    await app.waitFor("text:Source");
     await app.keyboard.press("mod+shift+u");
     await app.waitFor("text:Another page");
-    expect(app.texts()).not.toContain("Preview: A stamp");
+    expect(app.texts()).not.toContain("Source");
     await app.keyboard.press("mod+shift+u");
-    await app.waitFor("text:Preview: A stamp");
+    await app.waitFor("text:Source");
   }, 60_000);
 }

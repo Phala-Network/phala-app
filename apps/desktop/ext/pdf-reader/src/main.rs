@@ -1,6 +1,7 @@
 //! `phala-pdf-reader <bytes>`: reads a PDF from standard input and writes one
-//! JSON line per page, until the text is longer than `<bytes>`. The file comes
-//! from anywhere, so the program gives up files, network and other programs
+//! JSON line per page, until the text is longer than `<bytes>`.
+//! `phala-pdf-reader picture <side>`: reads a picture and writes it with at most
+//! `<side>` pixels on its longer side. The file comes from anywhere, so the program gives up files, network and other programs
 //! before it looks at it. The app that starts it limits its time.
 
 use std::io::{Read, Write};
@@ -12,7 +13,12 @@ const MEMORY: usize = 1024 * 1024 * 1024;
 static ALLOCATOR: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, MEMORY);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut left: usize = std::env::args().nth(1).ok_or("no limit")?.parse()?;
+    let mut arguments = std::env::args().skip(1);
+    let first = arguments.next().ok_or("no limit")?;
+    if first == "picture" {
+        return shrink(arguments.next().ok_or("no limit")?.parse()?);
+    }
+    let mut left: usize = first.parse()?;
     let mut file = Vec::new();
     std::io::stdin().read_to_end(&mut file)?;
     give_up_rights()?;
@@ -40,6 +46,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })?;
     reader.join().map_err(|_| "stopped")?;
+    Ok(())
+}
+
+fn shrink(side: u32) -> Result<(), Box<dyn std::error::Error>> {
+    let mut file = Vec::new();
+    std::io::stdin().read_to_end(&mut file)?;
+    give_up_rights()?;
+    let small = pdf_reader::shrink(&file, side, MEMORY as u64 * 3 / 4)?;
+    std::io::stdout().write_all(&small)?;
     Ok(())
 }
 

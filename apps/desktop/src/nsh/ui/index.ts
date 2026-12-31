@@ -1,5 +1,5 @@
 export { type Action, ActionArea, ActionMenu, type ActionSection } from "./Actions";
-export { Button, IconButton, LIT, LIT_PLACE, LIT_QUIET, pressRow, PressTarget, RowControl } from "./Button";
+export { Button, FoldButton, IconButton, LIT, LIT_PLACE, LIT_QUIET, pressRow, PressTarget, RowControl } from "./Button";
 export { Card, CardHeader, Section, SECTION_TITLE, SURFACE } from "./Card";
 export { Badge, Detail, Divider, Empty, Label, Muted, StateLabel, Stat, TEE, TeeMark, TONE_TEXT, toneColor, Value } from "./Display";
 export { Dialog } from "./Dialog";
@@ -14,6 +14,7 @@ export { applyPlatform, isMobileApp, isPhone } from "./platform";
 export { LeadText } from "./LeadText";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 export { popup, SWAP } from "./motion";
+export { heightLeft, isLow } from "./room";
 export { createRows } from "./rows";
 export { PICKER, PICKER_LIST, PickerItem, Segmented, Select } from "./Selection";
 export { Rise, StartMark } from "./Start";

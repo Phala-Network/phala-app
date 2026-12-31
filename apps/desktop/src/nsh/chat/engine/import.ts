@@ -1,10 +1,12 @@
 // Chats from the exports of ChatGPT and Claude, and from our own. What the first two leave unsaid was
 // learned from LibreChat (MIT, https://github.com/danny-avila/LibreChat, packages/api/src/conversations
 // and packages/api/src/import): which nodes ChatGPT never showed, and how the messages follow each other.
+import { withoutMetadata } from "../image-metadata";
+import { fromBase64, toBase64 } from "../service/bytes";
 import { MAX_MEMORY } from "./memory";
 import { cleanTitle } from "./reply";
 import { reveal, textOf } from "./tree";
-import { type AssistantMessage, type Conversation, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
+import { type AssistantMessage, type Conversation, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
 
@@ -125,7 +127,7 @@ function ownProject({ id, name, instructions, files, createdAt }: Row): WholePro
  * With new ids, as nothing may be stored twice under one. Receipts stay behind: nothing here can
  * tell whether one belongs to the text beside it. Nor does a file decide what a chat may do.
  */
-function ownChat(chat: Row, { newId, now }: ImportOptions): Conversation | undefined {
+function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversation | undefined {
   const id = words(chat.id);
   const found = rows(chat.messages).filter((message) => words(message.id) && (message.role === "user" || message.role === "assistant"));
   if (!id || !found.length) return undefined;
@@ -133,7 +135,7 @@ function ownChat(chat: Row, { newId, now }: ImportOptions): Conversation | undef
   const messages = found.map((message): Message => {
     const base = {
       id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, createdAt: Number(message.createdAt) || now, erased: message.erased === true || undefined,
-      parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" || part.type === "file" ? { ...part, id: newId() } : part),
+      parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : part),
     };
     if (message.role === "user") return { role: "user", ...base };
     const { model, status, truncated, finishReason, error } = message as unknown as AssistantMessage;
@@ -150,6 +152,17 @@ function ownChat(chat: Row, { newId, now }: ImportOptions): Conversation | undef
     imported: { ...(words(origin.from) && words(origin.id) ? { from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },
     chosen: Object.fromEntries(Object.entries(row(chat.chosen)).flatMap(([parent, child]) => ids.has(child) && (!parent || ids.has(parent)) ? [[ids.get(parent) ?? "", ids.get(child)!]] : [])),
   };
+}
+
+/** Without metadata, as when it is added to a message: the file may be older than that rule. */
+function ownImage(part: ImagePart, id: string, missing: ImportOptions["missing"]): MessagePart {
+  try {
+    const picture = withoutMetadata(fromBase64(part.dataUrl.slice(part.dataUrl.indexOf(",") + 1)));
+    if (picture) return { ...part, id, dataUrl: `data:${picture.type};base64,${toBase64(picture.bytes)}` };
+  } catch {
+    // Damaged, or no picture.
+  }
+  return { type: "text", text: missing(part.name) };
 }
 
 /** Whether a part can be shown. One of a kind that this version does not know may stay. */

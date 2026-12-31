@@ -27,7 +27,7 @@ import { followNotices } from "./reply-notice";
 import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
 import { ImportSheet } from "./ImportSheet";
-import { type AppearanceSetting, SettingsSheet } from "./SettingsSheet";
+import { type AppearanceSetting, type SettingsList, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
 import { LinksSheet } from "./share/LinksSheet";
 import { ShareSheet } from "./share/ShareSheet";
 import { ArchiveSheet, BinSheet } from "./ShelfSheet";
@@ -167,6 +167,16 @@ export function ChatPage(props: {
     const state = props.vault?.state();
     return state?.state === "open" && state.reading;
   };
+  /** The lists that open from the settings, and from elsewhere too. */
+  const lists = { memory, links, archive, bin };
+  /** Where the settings were left for one of them, to come back there. */
+  const place: SettingsPlace = { offset: 0 };
+  const forgetPlace = () => { place.offset = 0; place.list = undefined; };
+  const closeSettings = () => { forgetPlace(); settings.set(false); };
+  const openList = (list: SettingsList) => { place.list = list; settings.set(false); lists[list].set(true); };
+  /** A chat was chosen in a list. */
+  const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
+  const closeList = (list: SettingsList) => { lists[list].set(false); if (place.list) settings.set(true); };
   const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any(), links: store.links, onSaveCode: () => savingCode.set(true) });
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
@@ -290,17 +300,17 @@ export function ChatPage(props: {
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
       <If when={sharing()}>{(conversation) => <ShareSheet store={store} conversation={conversation()} onLinks={() => { sharing.set(undefined); links.set(true); }} onClose={() => sharing.set(undefined)} />}</If>
-      <If when={links()}><LinksSheet store={store} onClose={() => links.set(false)} /></If>
+      <If when={links()}><LinksSheet store={store} onClose={() => closeList("links")} /></If>
       <If when={project()}>
         {(shown) => (
           <ProjectSheet store={store} project={shown().project} onClose={() => project.set(undefined)}
             onSaved={({ id }) => { if (!shown().project) { endEditing(); store.engine.create({ project: id }); navigation.openChat(); } }} />
         )}
       </If>
-      <If when={memory()}><MemorySheet store={store} onClose={() => memory.set(false)} /></If>
-      <If when={archive()}><ArchiveSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => archive.set(false)} /></If>
+      <If when={memory()}><MemorySheet store={store} onClose={() => closeList("memory")} /></If>
+      <If when={archive()}><ArchiveSheet store={store} onChosen={openChosen} onClose={() => closeList("archive")} /></If>
       <If when={importing()}><ImportSheet store={store} onClose={() => importing.set(false)} /></If>
-      <If when={bin()}><BinSheet store={store} onChosen={() => { endEditing(); navigation.openChat(); }} onClose={() => bin.set(false)} /></If>
+      <If when={bin()}><BinSheet store={store} onChosen={openChosen} onClose={() => closeList("bin")} /></If>
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
@@ -312,7 +322,7 @@ export function ChatPage(props: {
       <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
       <If when={savingCode() ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onClose={() => savingCode.set(false)} />}</If>
       <If when={settings()}>
-        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { settings.set(false); importing.set(true); }} onSaveCode={() => { settings.set(false); savingCode.set(true); }} onPayer={() => { settings.set(false); paying.set(true); }} onSignOut={signOut} onMemory={() => { settings.set(false); memory.set(true); }} onLinks={() => { settings.set(false); links.set(true); }} onArchive={() => { settings.set(false); archive.set(true); }} onBin={() => { settings.set(false); bin.set(true); }} onClose={() => settings.set(false)} />
+        <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onImport={() => { closeSettings(); importing.set(true); }} onSaveCode={() => { closeSettings(); savingCode.set(true); }} onPayer={() => { closeSettings(); paying.set(true); }} onSignOut={signOut} onOpen={openList} place={place} onClose={closeSettings} />
       </If>
     </View>
   );

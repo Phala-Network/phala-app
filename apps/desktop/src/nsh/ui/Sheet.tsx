@@ -73,9 +73,13 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   );
 }
 
-export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element }): JSX.Element {
+/** How far a sheet is scrolled, for one that comes back where it was. */
+type Place = { offset: number };
+
+export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; place?: Place }): JSX.Element {
+  const { place } = props;
   return <>
-    <Scroll class="min-h-0 shrink">
+    <Scroll class="min-h-0 shrink" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
       <View class="px-4 py-4 md:px-5">{props.children}</View>
     </Scroll>
     <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
@@ -84,9 +88,9 @@ export function SheetContent(props: { children?: JSX.Element; footer: JSX.Elemen
   </>;
 }
 
-export function Sheet(props: FrameProps & { footer?: JSX.Element }): JSX.Element {
+export function Sheet(props: FrameProps & { footer?: JSX.Element; place?: Place }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
-    <SheetContent footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
+    <SheetContent place={props.place} footer={props.footer ?? <Button label={labels.done()} onPress={props.onClose} />}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

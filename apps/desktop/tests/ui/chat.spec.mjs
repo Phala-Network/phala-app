@@ -139,6 +139,24 @@ test("the keyboard keeps its place when a chat leaves the list", async ({ page }
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
+test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const opener = settings.getByRole("button", { name: "Open: What is remembered" });
+  await opener.scrollIntoViewIfNeeded();
+  const { y } = await opener.boundingBox();
+  await opener.press("Enter");
+  await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
+  await expect(settings).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await expect.poll(async () => Math.round((await opener.boundingBox()).y - y)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("of 2,000 chats only those near the screen are drawn, and a search reads them all", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

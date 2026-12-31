@@ -6,6 +6,7 @@ import { idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
 import { decode, encode, recordsOf } from "../engine/stored";
 import { ChatError, type Conversation } from "../engine/types";
+import { createChatStore } from "../store";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { deletionsWaiting, vaultChats } from "./chats";
 import { holdKey, newAccountKey, wrapChatKey } from "./keys";
@@ -1084,4 +1085,42 @@ test("the note of a newer version is left as it is", async () => {
   await pause();
   expect([await copy.getItem(key), next.chat().title]).toEqual([newer, "Mine"]);
   next.engine.dispose();
+});
+
+test("what is done to all chats is done to those that only the service has, or not at all, and is not called done before the service did it", async () => {
+  /** More than are asked for at once. */
+  const mine = [10, 20, 30, 40, 50, 60];
+  for (const task of ["binAll", "removeAll", "emptyBin"] as const) {
+    const { tab, rows, connection } = await devices([]);
+    const elsewhere = tab();
+    const add = async (chat: number) => {
+      for (const record of recordsOf(aChat(chat))) await elsewhere.write(record);
+      if (task === "emptyBin") await elsewhere.bin(id(chat));
+      await pause();
+    };
+    for (const chat of mine) await add(chat);
+    const copy = sharedCopy(memoryValues(), async () => {});
+    const store = createChatStore({ account: VAULT, storage: tab(copy), device: memoryValues(), transport: idleService(), online: () => true });
+    await store.loaded;
+    await pause();
+    store.unsent.writeDraft((draft) => ({ ...draft, text: "Not sent" }));
+    const listed = () => store.engine.state().conversations.filter(({ title }) => title).map((chat) => [chat.id, Boolean(chat.binnedUntil)]);
+    const undone = () => [...rows.values()].filter((row) => row.id !== VAULT && !(task === "binAll" ? row.binned_until : row.deleted)).length;
+
+    connection.up = false;
+    await add(70);
+    const before = listed();
+    expect([task, before.length, await store[task](), listed(), undone(), await deletionsWaiting(copy), store.unsent.draft().text])
+      .toEqual([task, 6, "unasked", before, 7, 0, "Not sent"]);
+
+    // It breaks once the service has done some of it.
+    connection.up = true;
+    connection.answer = (method) => { if (method !== "GET") connection.up = false; };
+    expect([await store[task](), undone() > 0]).toEqual(["left", true]);
+    connection.answer = undefined;
+    connection.up = true;
+    expect([await store[task](), undone()]).toEqual(["done", 0]);
+    expect(store.unsent.draft().text).toBe(task === "emptyBin" ? "Not sent" : "");
+    store.engine.dispose();
+  }
 });

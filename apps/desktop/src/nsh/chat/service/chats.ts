@@ -534,6 +534,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     while (chat ? due.has(chat) || busy.has(chat) : before.size || due.size || busy.size) await new Promise<void>((resolve) => { listeners.push(resolve); });
   };
 
+  const allDelivered = async () => {
+    await deliverAll();
+    await delivered();
+    if ((await allWaiting(copy)).length) throw failure ?? new Unanswered();
+  };
+
   /** What this tab last told of each chat. */
   let told: Map<string, string> | undefined;
   /** The chats that had a note then. Another tab may have made it, or taken it back. */
@@ -603,7 +609,9 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await sync();
       return news();
     },
+    sync: () => sync(),
     deliver: deliverAll,
+    delivered: allDelivered,
     async records(chats, known = () => 0, here) {
       // Not with a request for each.
       const asked = chats.length === 1 ? chats[0] : ALL;
@@ -765,9 +773,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     }),
     async wrapFor(next) {
       // The service wants the key of every chat it has, also of one whose deletion waits.
-      await deliverAll();
-      await delivered();
-      if ((await allWaiting(copy)).length) throw failure ?? new Unanswered();
+      await allDelivered();
       await sync();
       return Object.fromEntries(await Promise.all((await look(undefined, chatsIn)).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));
     },

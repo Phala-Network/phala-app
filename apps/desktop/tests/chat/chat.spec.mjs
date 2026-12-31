@@ -108,6 +108,7 @@ test("a chat is there again after a reload, and on a second device with the reco
 
 const said = (page, text) => expect(page.getByText(`You said: ${text}`)).toBeVisible();
 const NOT_HERE = "This chat is not in this account.";
+const NOT_ASKED = "This chat is not on this device, and the service could not be asked for it. Check your connection and try again.";
 
 async function startChat(page, text) {
   await send(page, text);
@@ -1738,7 +1739,7 @@ test("a page shows the sign-in again once the user deleted what the browser keep
   await expect(page.getByText("You said: Before")).toHaveCount(0);
 });
 
-test("all chats deleted for good without a connection are gone at once, and later on every device", async ({ page, browser }) => {
+test("all chats are deleted for good only with a connection, and then those of other devices too", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);
   const chats = [(await startChat(page, "First")).split("#")[1]];
@@ -1750,22 +1751,23 @@ test("all chats deleted for good without a connection are gone at once, and late
   await expect(chatRow(other, "A title from the model")).toHaveCount(2);
 
   const connect = await cutOff(page);
-  await (await openData(page, user)).getByRole("button", { name: "Delete", exact: true }).click();
-  await page.getByRole("button", { name: "Delete for good now" }).click();
-  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
-  for (const chat of chats) await expect.poll(async () => (await keptOf(page, chat)).filter((key) => !key.includes("waiting/"))).toEqual([]);
-  await page.reload();
-  await expect(page.getByText("The service could not be reached").first()).toBeVisible();
-  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
-  await expect(chatRow(other, "A title from the model")).toHaveCount(2);
   await other.getByRole("button", { name: "New chat" }).click();
   const later = await startChat(other, "Came later");
+  await page.goto(later);
+  await expect(page.getByText(NOT_ASKED).last()).toBeVisible();
+  await expect(page.getByText(NOT_HERE)).toHaveCount(0);
+  const sheet = await openData(page, user);
+  await sheet.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Delete for good now" }).click();
+  const refused = page.getByRole("alert", { name: /so nothing was deleted/ });
+  await expect(refused).toBeVisible({ timeout: 45_000 });
+  await expect(chatRow(other, "A title from the model")).toHaveCount(3);
+  for (const chat of chats) expect((await keptOf(page, chat)).length).toBeGreaterThan(0);
 
   connect();
-  await page.getByRole("button", { name: "Try again" }).click();
-  for (const each of [other, page]) await expect(chatRow(each, "A title from the model")).toHaveCount(1, { timeout: 60_000 });
-  await page.goto(later);
-  await said(page, "Came later");
+  await sheet.getByRole("button", { name: "Try again" }).click();
+  await expect(refused).toHaveCount(0);
+  for (const each of [other, page]) await expect(chatRow(each, "A title from the model")).toHaveCount(0, { timeout: 60_000 });
   for (const chat of chats) await expect.poll(() => keptOf(page, chat)).toEqual([]);
 });
 

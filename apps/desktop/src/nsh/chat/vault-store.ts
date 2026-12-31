@@ -113,6 +113,8 @@ export type VaultTrouble =
   | "passkeyRefused"
   /** The passkey cannot protect a key: a recovery code can. */
   | "passkeyUnfit"
+  /** The service could not be asked for the chats, so nothing was deleted. */
+  | "deletionUnasked"
   /** No answer came, not even to a second try. */
   | "deletionUnknown"
   /** Another device made or changed something meanwhile. The state is fresh already. */
@@ -583,6 +585,13 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     deleteAll: (onDeleted: () => void) => act(async () => {
       const key = await device.readKey(account);
       if (!key) return;
+      // Without a connection nothing is sent, so that it is known that nothing was deleted.
+      try {
+        await listVaults(service);
+      } catch (failure) {
+        if (failure instanceof ChatError && failure.kind === "network") return "deletionUnasked";
+        throw failure;
+      }
       if (!await deleteVault(service, key)) return "deletionUnknown";
       onDeleted();
       await forget(key);

@@ -118,9 +118,21 @@ export async function keepDraftsAgain(store: ChatStore) {
   }
 }
 
+/** Never says that it is done unless it is for every chat of the account. */
+async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin") {
+  const bins = task === "binAll";
+  // The service is asked first, and may take a moment.
+  const end = notify(t(bins ? "bin.moving" : "delete.deleting"), "neutral");
+  const result = await store[task]();
+  end();
+  if (result === "done") return;
+  const message = result === "unasked" ? t(bins ? "bin.allUnasked" : "delete.allUnasked") : t(bins ? "bin.allLeft" : "delete.allLeft");
+  notify(message, "danger", { label: t("common.tryAgain"), onPress: () => void toAll(store, task) });
+}
+
 export async function emptyBin(store: ChatStore) {
   if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), t("delete.how")), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
-  if (!await store.engine.emptyBin()) notify(t("vault.error.failed"), "danger");
+  await toAll(store, "emptyBin");
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
@@ -130,7 +142,7 @@ export async function binAll(store: ChatStore) {
     title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, t("delete.how")), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
-  if (answer && !await (answer === "bin" ? store.binAll() : store.removeAll())) notify(t("vault.error.failed"), "danger");
+  if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll");
 }
 
 /** Asks first when that deletes chats soon. */

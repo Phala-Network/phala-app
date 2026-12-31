@@ -363,6 +363,8 @@ export interface ChatState {
     unreadable: number;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
     behind?: boolean;
+    /** The service could not be asked the last time: a chat of another device may be missing. */
+    unheard?: boolean;
     /** The last change could not be saved. */
     unsaved?: boolean;
   };

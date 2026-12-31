@@ -3,7 +3,7 @@ import { effect, mount } from "nsh";
 import { expect, test } from "nsh/test";
 import { memoryValues, plainStorage } from "./engine/storage";
 import { ChatError } from "./engine/types";
-import type { SealedReply, ServicePlatform } from "./service/channel";
+import { type SealedReply, type ServicePlatform, Unanswered } from "./service/channel";
 import { type AccountKey, holdKey, type KeyWrap, newAccountKey } from "./service/keys";
 import { newRecoveryCode, wrapWithCode } from "./service/recovery";
 import { createVaultStore, type VaultDevice, type VaultState, type VaultStore } from "./vault-store";
@@ -109,12 +109,13 @@ async function byHand({ read = false } = {}) {
   const vaultNow = () => kept?.vault;
   /** Something that another tab does just before a key is written here. */
   const otherTab: { writes?: () => void } = {};
-  const asked: { path: string; answer: (status: number, value: object) => void }[] = [];
+  const asked: { path: string; answer: ((status: number, value: object) => void) & { /** No answer comes. */ lost: () => void } }[] = [];
   const platform = {
     openChannel: () => ({
       confirm: async () => {},
-      send: ({ path }) => new Promise<SealedReply>((resolve) => {
-        asked.push({ path, answer: (status, value) => resolve({ status, body: new Response(JSON.stringify(value)).body! }) });
+      send: ({ path }) => new Promise<SealedReply>((resolve, reject) => {
+        const answer = (status: number, value: object) => resolve({ status, body: new Response(JSON.stringify(value)).body! });
+        asked.push({ path, answer: Object.assign(answer, { lost: () => reject(new Unanswered()) }) });
       }),
     }),
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
@@ -404,6 +405,28 @@ test("a new code whose answer was lost is asked for after another try, as one th
   await until(() => store.state().state === "locked");
   expect(store.state()).toMatchObject({ replaced: {} });
   await until(() => !store.busy());
+  end();
+});
+
+test("all chats and their key are deleted only when the service can be asked, and nothing is sent when it cannot", async () => {
+  const { store, next, list, vault, until, asked, end } = await byHand();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  let told = 0;
+  const press = () => void store.deleteAll(() => { told++; });
+  press();
+  // Asked twice, as an answer may be lost.
+  for (let tries = 0; tries < 2; tries++) (await next("/v1/vaults")).lost();
+  await until(() => !store.busy());
+  expect([store.error(), store.state().state, vault(), told, asked]).toEqual(["deletionUnasked", "open", FIRST, 0, []]);
+  press();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, {});
+  await until(() => told);
+  (await next("/v1/vaults"))(200, list());
+  await until(() => store.state().state === "new");
+  expect([store.error(), vault()]).toEqual([undefined, undefined]);
   end();
 });
 

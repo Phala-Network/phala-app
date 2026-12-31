@@ -123,7 +123,10 @@ export function createChatEngine(options: EngineOptions) {
   /** Ends the rest of `watch`. */
   let wake = () => {};
   /** The service was heard, or cannot be: the list is as good as it gets for now. */
-  const listed = () => { if (state().history.behind) publish({ ...state(), history: { ...state().history, behind: undefined } }); };
+  const listed = (unheard?: true) => {
+    const { history } = state();
+    if (history.behind || history.unheard !== unheard) publish({ ...state(), history: { ...history, behind: undefined, unheard } });
+  };
   /** Shows what other devices change, as long as this engine lives. */
   const watch = async () => {
     if (watching || !storage.changes) return;
@@ -145,7 +148,7 @@ export function createChatEngine(options: EngineOptions) {
         if (!renewed) renewDates();
         renewed = true;
       } catch {
-        if (state().channel.state !== "verifying") listed();
+        if (state().channel.state !== "verifying") listed(true);
         await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts++)));
       }
     }
@@ -463,7 +466,13 @@ export function createChatEngine(options: EngineOptions) {
       return records.bin(id);
     },
 
-    /** Puts every chat into the bin, those this version cannot read included. Those that could not go there are back in the list. Tells whether all went. */
+    /**
+     * Brings the list to what the service has, before anything is done to all chats: this device may
+     * not know them all. Tells whether the service could be asked.
+     */
+    sync: records.sync,
+
+    /** Puts every chat into the bin, those this version cannot read included. Those that could not go there are back in the list. Tells whether all went, at the service too. */
     async binAll() {
       const before = new Set(kept(state().conversations.filter(({ binnedUntil }) => !binnedUntil)));
       const { unreadable } = state().history;
@@ -473,7 +482,7 @@ export function createChatEngine(options: EngineOptions) {
       });
       leave();
       const left = await records.binAll([...before]);
-      if (left) {
+      if (left?.size) {
         publish({
           ...state(), history: { ...state().history, unreadable },
           conversations: state().conversations.map((conversation) => left.has(conversation.id) && before.has(conversation.id) ? { ...conversation, binnedUntil: undefined } : conversation),
@@ -496,7 +505,7 @@ export function createChatEngine(options: EngineOptions) {
       return result;
     },
 
-    /** Deletes the chats in the bin for good. Those that could not be deleted are back in it. Tells whether all were. */
+    /** Deletes the chats in the bin for good. Those that could not be deleted are back in it. Tells whether all were, at the service too. */
     async emptyBin() {
       const chats = state().conversations.filter(({ binnedUntil }) => binnedUntil);
       drop(chats.map(({ id }) => id));
@@ -510,14 +519,14 @@ export function createChatEngine(options: EngineOptions) {
       records.remove(id);
     },
 
-    /** Deletes every conversation, those this version cannot read included. Settings stay. Those that could not be deleted are back. Tells whether all were. */
+    /** Deletes every conversation, those this version cannot read included. Settings stay. Those that could not be deleted are back. Tells whether all were, at the service too. */
     async removeAll() {
       const { conversations: chats, history: { unreadable } } = state();
       for (const { id } of chats) discard(id);
       const next = empty();
       publish({ ...state(), conversations: [next], selectedId: next.id, history: { ...state().history, unreadable: 0 } });
       const left = await records.removeAll(kept(chats));
-      if (left) publish({ ...state(), history: { ...state().history, unreadable } });
+      if (left?.size) publish({ ...state(), history: { ...state().history, unreadable } });
       return putBack(chats, left);
     },
 

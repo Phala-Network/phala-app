@@ -318,6 +318,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     return ended;
   };
 
+  /** The same, once the service has done it too: with none left here, it still may not have. What is saved meanwhile does not wait for that. */
+  const eachDelivered = async (each: ReturnType<typeof eachChat>) =>
+    await each ?? await storage.delivered?.().then(() => undefined, () => new Set<string>());
+
   /** By what is stored now: another device may have written in a chat. */
   const setDates = async (days: number | undefined, now: number) => {
     const dates = (await chatHeads()).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
@@ -645,14 +649,24 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return storage.restore(id, writes).then(() => "restored", (error) => error instanceof ChatError && error.kind === "notFound" ? "gone" : "failed");
     },
 
+    /** Brings the list here to what the service has. Tells whether it could be asked. */
+    sync: async () => {
+      try {
+        await storage.sync?.();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     /** Puts every chat into the bin. */
-    binAll: (known: readonly string[]) => eachChat(known, async (chat, after) => {
+    binAll: (known: readonly string[]) => eachDelivered(eachChat(known, async (chat, after) => {
       const binnedUntil = await storage.bin(chat, after);
       update(chat, (conversation) => ({ ...conversation, binnedUntil }));
-    }, ({ binnedUntil }) => !binnedUntil),
+    }, ({ binnedUntil }) => !binnedUntil)),
 
     /** Deletes what is in the bin for good. */
-    emptyBin: (known: readonly string[]) => eachChat(known, storage.remove, ({ binnedUntil }) => binnedUntil !== undefined),
+    emptyBin: (known: readonly string[]) => eachDelivered(eachChat(known, storage.remove, ({ binnedUntil }) => binnedUntil !== undefined)),
 
     /** Deletes a chat, or a project with its files. */
     remove(id: string) {
@@ -687,12 +701,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** Deletes every chat for good. */
     async removeAll(known: readonly string[]) {
-      const left = await eachChat(known, storage.remove);
-      if (!left) {
+      const each = eachChat(known, storage.remove);
+      if (!await each) {
         unsaved.clear();
         onUnsaved(false);
       }
-      return left;
+      return eachDelivered(each);
     },
 
     /** Whether a change in the list or in the settings may not be stored yet. */

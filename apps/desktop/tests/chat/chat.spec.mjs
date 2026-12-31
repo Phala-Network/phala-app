@@ -1766,6 +1766,8 @@ test("all chats are deleted for good only with a connection, and then those of o
 
   connect();
   await sheet.getByRole("button", { name: "Try again" }).click();
+  // It asks again, as there may be new chats since.
+  await page.getByRole("button", { name: "Delete for good now" }).click();
   await expect(refused).toHaveCount(0);
   for (const each of [other, page]) await expect(chatRow(each, "A title from the model")).toHaveCount(0, { timeout: 60_000 });
   for (const chat of chats) await expect.poll(() => keptOf(page, chat)).toEqual([]);

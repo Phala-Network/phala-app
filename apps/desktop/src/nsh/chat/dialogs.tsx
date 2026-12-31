@@ -118,8 +118,8 @@ export async function keepDraftsAgain(store: ChatStore) {
   }
 }
 
-/** Never says that it is done unless it is for every chat of the account. */
-async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin") {
+/** Never says that it is done unless it is for every chat of the account. `question` is what the user was asked before it: the offer to try again can stay for hours, and there may be new chats by then. */
+async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin", question: (store: ChatStore) => Promise<void>) {
   const bins = task === "binAll";
   // The service is asked first, and may take a moment.
   const end = notify(t(bins ? "bin.moving" : "delete.deleting"), "neutral");
@@ -127,12 +127,12 @@ async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin"
   end();
   if (result === "done") return;
   const message = result === "unasked" ? t(bins ? "bin.allUnasked" : "delete.allUnasked") : t(bins ? "bin.allLeft" : "delete.allLeft");
-  notify(message, "danger", { label: t("common.tryAgain"), onPress: () => void toAll(store, task) });
+  notify(message, "danger", { label: t("common.tryAgain"), onPress: () => void question(store) });
 }
 
 export async function emptyBin(store: ChatStore) {
   if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), t("delete.how")), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
-  await toAll(store, "emptyBin");
+  await toAll(store, "emptyBin", emptyBin);
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
@@ -142,7 +142,7 @@ export async function binAll(store: ChatStore) {
     title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, t("delete.how")), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
-  if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll");
+  if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll", binAll);
 }
 
 /** Asks first when that deletes chats soon. */

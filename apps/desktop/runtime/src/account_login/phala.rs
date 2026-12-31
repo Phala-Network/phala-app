@@ -6,7 +6,7 @@ use super::*;
 /// for disconnected after 35 seconds without a request.
 const MAX_PAUSE: u64 = 30;
 
-/// Waits for the user's approval until the device code expires.
+/// Waits for the user's approval, then for the account, until the device code expires.
 pub(super) async fn phala(
     client: Client,
     device: String,
@@ -14,12 +14,21 @@ pub(super) async fn phala(
     expires: SystemTime,
     base: &str,
 ) -> Result<Credential, Error> {
-    let left = expires
-        .duration_since(SystemTime::now())
-        .unwrap_or_default();
-    timeout(left, phala_at(client, device, interval, expires, base))
+    let left = || {
+        expires
+            .duration_since(SystemTime::now())
+            .unwrap_or_default()
+    };
+    let key = timeout(
+        left(),
+        approved_key(&client, device, interval, expires, base),
+    )
+    .await
+    .map_err(|_| Error::account(Text::AccountExpired))??;
+    // The key exists by now, and nothing here will use it.
+    timeout(left(), key_account(&client, key, interval, base))
         .await
-        .map_err(|_| Error::account("Account: Authorization expired; sign in again."))?
+        .map_err(|_| Error::account(Text::AccountAnswerLost))?
 }
 
 /// Repeats a request while the service is out of reach or temporarily
@@ -73,13 +82,13 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 /// crate speaks, so the polling is written out here. Phala's CLI polls the
 /// same way (`extractRfc8628Error`,
 /// https://github.com/Phala-Network/phala-cloud/blob/main/cli/src/commands/login/error-handling.ts).
-pub(super) async fn phala_at(
-    client: Client,
+pub(super) async fn approved_key(
+    client: &Client,
     device: String,
     mut interval: u64,
     expires: SystemTime,
     base: &str,
-) -> Result<Credential, Error> {
+) -> Result<String, Error> {
     let mut lost = false;
     loop {
         tokio::time::sleep(Duration::from_secs(interval)).await;
@@ -98,55 +107,65 @@ pub(super) async fn phala_at(
                 // Phala answers the same for a used code as for an expired one. Unlike
                 // the timer, the wall clock counts the time the computer sleeps.
                 Some("expired_token") if lost && SystemTime::now() < expires => {
-                    return Err(Error::account(
-                        "Account: Sign-in was approved, but the answer was lost. Sign in again, and delete the newest unused key \"private-ai-proxy\" in the Phala console.",
-                    ));
+                    return Err(Error::account(Text::AccountAnswerLost));
                 }
                 _ => return Err(account_error(status, &data)),
             }
         }
-        let key = desktop_core::config::validate_api_key(&string(&data, "access_token")?)?;
-        let (status, metadata, _) = answered(
-            client
-                .get(desktop_core::endpoint(
-                    base,
-                    &["api", "v1", "private_ai", "self"],
-                )?)
-                .timeout(Duration::from_secs(5))
-                .bearer_auth(&key),
-            interval,
-        )
-        .await?;
-        if !status.is_success() {
-            return Err(account_error(status, &metadata));
-        }
-        let workspace = string(
-            metadata
-                .get("workspace")
-                .ok_or(Error::account("Account: Missing workspace identity"))?,
-            "name",
-        )?;
-        let account = string(
-            metadata
-                .get("user")
-                .ok_or(Error::account("Account: Missing account identity"))?,
-            "username",
-        )?;
-        let auth = ProfileAuth::OAuth {
-            account_id: account.clone(),
-            account_name: Some(account),
-            images: None,
-            funding: None,
-            overflow_to_credits: None,
-            scope: Some(Box::new(AccountScope {
-                workspace: Some(workspace),
-                workspace_slug: Some(string(
-                    metadata.get("workspace").ok_or("Missing workspace")?,
-                    "slug",
-                )?),
-                ..AccountScope::default()
-            })),
-        };
-        return Ok(Credential { key, auth });
+        return Ok(desktop_core::config::validate_api_key(&string(
+            &data,
+            "access_token",
+        )?)?);
     }
+}
+
+/// The account that `key` belongs to.
+async fn key_account(
+    client: &Client,
+    key: String,
+    interval: u64,
+    base: &str,
+) -> Result<Credential, Error> {
+    let (status, metadata, _) = answered(
+        client
+            .get(desktop_core::endpoint(
+                base,
+                &["api", "v1", "private_ai", "self"],
+            )?)
+            .timeout(Duration::from_secs(5))
+            .bearer_auth(&key),
+        interval,
+    )
+    .await?;
+    if !status.is_success() {
+        return Err(account_error(status, &metadata));
+    }
+    let workspace = string(
+        metadata
+            .get("workspace")
+            .ok_or(Error::account("Account: Missing workspace identity"))?,
+        "name",
+    )?;
+    let account = string(
+        metadata
+            .get("user")
+            .ok_or(Error::account("Account: Missing account identity"))?,
+        "username",
+    )?;
+    let auth = ProfileAuth::OAuth {
+        account_id: account.clone(),
+        account_name: Some(account),
+        images: None,
+        funding: None,
+        overflow_to_credits: None,
+        scope: Some(Box::new(AccountScope {
+            workspace: Some(workspace),
+            workspace_slug: Some(string(
+                metadata.get("workspace").ok_or("Missing workspace")?,
+                "slug",
+            )?),
+            ..AccountScope::default()
+        })),
+    };
+    Ok(Credential { key, auth })
 }

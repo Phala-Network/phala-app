@@ -3,9 +3,12 @@ use desktop_core::{
     brand::PRODUCT_NAME,
     config::NotificationPreferences,
     contracts::{AppState, VerificationStatus},
+    text::Message,
 };
 use nsh_core::{notifications::Notification, t};
 use std::time::{Duration, Instant};
+
+use crate::shown;
 
 #[derive(Default)]
 pub struct Observer {
@@ -65,7 +68,7 @@ impl Observer {
 /// Why a notification is due. Its text is made when it shows, in the app's language.
 #[derive(Debug, PartialEq)]
 pub enum Alert {
-    Protection { cause: String },
+    Protection { cause: Message },
     ServiceStopped { port: u16 },
     LocalApi { port: u16 },
     Verification { agent: Option<&'static str> },
@@ -95,10 +98,14 @@ impl Alert {
 
     pub fn notification(self) -> Notification {
         let (id, title, body) = match self {
-            Self::Protection { cause } => ("protection", t!("app.notify.protection"), cause),
+            Self::Protection { cause } => (
+                "protection",
+                t!("app.notify.protection"),
+                first_line(&shown(&cause)),
+            ),
             Self::ServiceStopped { port } => (
                 "service-stopped",
-                t!("app.service.Background service stopped"),
+                t!("app.service.serviceStoppedTitle"),
                 t!(
                     "app.notify.serviceStoppedText",
                     port = port,
@@ -107,7 +114,7 @@ impl Alert {
             ),
             Self::LocalApi { port } => (
                 "local-api",
-                t!("app.service.Local API unavailable"),
+                t!("app.service.localApiUnavailable"),
                 t!("app.notify.localApiText", port = port),
             ),
             Self::Verification { agent } => (
@@ -123,25 +130,32 @@ impl Alert {
     }
 }
 
-/// The service's own words, in one short line.
-fn cause(state: &AppState) -> String {
-    const MAX_CHARS: usize = 160;
-    match state
-        .error
-        .as_deref()
-        .and_then(|error| error.lines().next())
-    {
-        Some(cause) if cause.chars().count() > MAX_CHARS => {
-            format!("{}…", cause.chars().take(MAX_CHARS - 1).collect::<String>())
+/// Why protection failed, or how it stands where the service names no cause.
+fn cause(state: &AppState) -> Message {
+    state.error.message().unwrap_or_else(|| {
+        let protection = state.protection();
+        Message {
+            text: protection.title,
+            code: protection.title_code,
         }
-        Some(cause) => cause.to_owned(),
-        None => state.protection().title,
+    })
+}
+
+/// A notification has room for one short line.
+fn first_line(text: &str) -> String {
+    const MAX_CHARS: usize = 160;
+    let line = text.lines().next().unwrap_or_default();
+    if line.chars().count() > MAX_CHARS {
+        format!("{}…", line.chars().take(MAX_CHARS - 1).collect::<String>())
+    } else {
+        line.to_owned()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use desktop_core::text::Text;
     #[test]
     fn categories_deduplicate_and_respect_foreground_and_master_switch() {
         let mut state = AppState {
@@ -156,7 +170,7 @@ mod tests {
         };
         state.status = VerificationStatus::Error;
         assert!(observer.next(&state, true, config, now).is_empty());
-        state.endpoint_error = Some("private detail".into());
+        state.endpoint_error = "private detail".into();
         assert_eq!(observer.next(&state, true, config, now).len(), 1);
         assert!(observer
             .next(&state, true, config, now + Duration::from_secs(120))
@@ -205,10 +219,10 @@ mod tests {
     #[test]
     fn a_protection_alert_says_the_cause_in_one_short_line() {
         let state = AppState {
-            error: Some(format!("{}\nsecond line", "x".repeat(200))),
+            error: Message::from(format!("{}\nsecond line", "x".repeat(200))).into(),
             ..AppState::default()
         };
-        let text = cause(&state);
+        let text = first_line(&cause(&state));
         assert_eq!(text.chars().count(), 160, "{text}");
         assert!(text.ends_with('…') && !text.contains("second line"));
     }
@@ -246,6 +260,12 @@ mod tests {
             let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
             for call in code.split("\"app.").skip(1) {
                 let key = call.split('"').next().unwrap();
+                // The service's texts have their English and their test elsewhere.
+                if let Some(code) = key.strip_prefix("service.") {
+                    let known = Text::ALL.iter().any(|(known, _)| *known == code);
+                    assert!(known || code == "{code}", "{code}");
+                    continue;
+                }
                 found += 1;
                 for texts in &locales {
                     assert!(texts[key].is_string(), "{key}");

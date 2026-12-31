@@ -11,6 +11,7 @@ import {
   WEB_DISTRIBUTION,
   type AppState,
   type ProfileBackup,
+  type TextCode,
   type UiEvent,
   type UiEventPayloads,
   type UiMethod,
@@ -20,10 +21,9 @@ import {
 } from "../shared/contracts";
 import { createDesktopApi, type Backend, type UiParams, type UiPlatform, type UiTransport, type WebSession } from "../shared/backends/create-api";
 import { shouldReload } from "../shared/lib/build-version";
-import { AuthoredError, SessionEndedError } from "../shared/lib/error-message";
+import { AuthoredError, ServiceError, SessionEndedError } from "../shared/lib/error-message";
+import { t } from "./i18n";
 
-const sessionEnded = "Your web UI session ended. Sign in again.";
-const signedOut = "You signed out. Sign in again to continue.";
 /** Dispatches each event of the stream as a `MessageEvent` of its name. */
 const listeners = new EventTarget();
 const endListeners = new Set<(notice: string) => void>();
@@ -58,7 +58,7 @@ export function createBackend(): Backend {
 }
 
 const unavailable = async (): Promise<never> => {
-  throw new AuthoredError("This is only available in the desktop app");
+  throw new AuthoredError(t("web.desktopOnly"));
 };
 
 const platform: UiPlatform = {
@@ -90,10 +90,10 @@ const platform: UiPlatform = {
   relaunch: undefined,
   copyText: async (text) => {
     // Absent outside secure contexts, such as plain HTTP on a network address.
-    if (!window.isSecureContext) throw new AuthoredError("Copying needs 127.0.0.1 or HTTPS in this browser. Select and copy the text instead.");
+    if (!window.isSecureContext) throw new AuthoredError(t("web.copyInsecure"));
     // NSH owns the focused document. The app's own browser realm cannot write to the clipboard.
     if (await Clipboard.writeText(text) === "failed") {
-      throw new AuthoredError("The browser could not copy the text. Check clipboard permissions and try again.");
+      throw new AuthoredError(t("web.copyFailed"));
     }
   },
   selectProfileBackup,
@@ -111,10 +111,10 @@ const platform: UiPlatform = {
   requestNotificationPermission: async () => ({ permission: "unsupported", alertsEnabled: false }),
   openNotificationSettings: async () => undefined,
   revealSettingsFile: async () => {
-    throw new AuthoredError("The web UI cannot show files on the host");
+    throw new AuthoredError(t("web.noFiles"));
   },
   openWebUi: async () => {
-    throw new AuthoredError("The web UI is already open in this browser");
+    throw new AuthoredError(t("web.alreadyOpen"));
   },
   openAboutLink: async (target) => openAllowed(ABOUT_LINKS[target]),
   openAgentWebsite: async (agentId) => openAllowed(AGENTS.find((agent) => agent.id === agentId)?.website),
@@ -183,18 +183,18 @@ async function installUpdate(): Promise<void> {
       const bootstrap = await request<WebBootstrap>("/api/bootstrap", { signal: deadline });
       if (bootstrap.version !== appInfo().version) {
         if (reloadIfUpgraded(bootstrap)) return;
-        throw new AuthoredError("The new version is installed. Reload this page to use it.");
+        throw new AuthoredError(t("web.updateInstalled"));
       }
       // The same instance means only this page's connection was lost.
       if ((await call("get_state", {}, deadline)).backendInstance !== backendInstance) {
-        throw new AuthoredError("The update was not installed; the previous version is running again. Run `phala-ai update` on the host to see why.");
+        throw new AuthoredError(t("web.updateNotInstalled"));
       }
     } catch (error) {
       // Includes the end of the session, which returns the page to sign-in.
       if (error instanceof AuthoredError) throw error;
     }
   }
-  throw new AuthoredError("The update did not finish. Run `phala-ai status` and `phala-ai update` on the host.");
+  throw new AuthoredError(t("web.updateNotFinished"));
 }
 
 async function signIn(password: string): Promise<void> {
@@ -206,7 +206,7 @@ async function signIn(password: string): Promise<void> {
 async function signOut(): Promise<void> {
   const started = sessionId;
   await answer(await send("/api/session", { method: "DELETE" }), started);
-  if (started === sessionId) endSession(signedOut);
+  if (started === sessionId) endSession(t("web.signedOut"));
 }
 
 function endSession(notice: string): void {
@@ -247,16 +247,16 @@ function send(path: string, init?: RequestInit): Promise<Response> {
 
 async function read<T>(response: Response, started: number): Promise<T> {
   const value = await (await answer(response, started)).json();
-  if (started !== sessionId) throw new SessionEndedError(sessionEnded);
+  if (started !== sessionId) throw new SessionEndedError(t("web.sessionEnded"));
   return value;
 }
 
 /** A failed answer is `{"error": {code, message}}` with the status of its code. */
 async function answer(response: Response, started: number): Promise<Response> {
-  if (started !== sessionId) throw new SessionEndedError(sessionEnded);
+  if (started !== sessionId) throw new SessionEndedError(t("web.sessionEnded"));
   if (response.status === 401) {
-    endSession(sessionEnded);
-    throw new SessionEndedError(sessionEnded);
+    endSession(t("web.sessionEnded"));
+    throw new SessionEndedError(t("web.sessionEnded"));
   }
   if (!response.ok) throw errorFrom(await response.json().catch(() => undefined));
   return response;
@@ -267,7 +267,7 @@ function errorFrom(payload: unknown): Error {
   if (payload && typeof payload === "object" && "error" in payload) {
     const error = payload.error;
     if (error && typeof error === "object" && "message" in error && typeof error.message === "string") {
-      return new AuthoredError(error.message);
+      return new ServiceError(error.message, "messageCode" in error ? error.messageCode as TextCode : undefined);
     }
   }
   return new Error("Web UI request failed");
@@ -362,7 +362,7 @@ function selectProfileBackup(): Promise<ProfileBackup | null> {
         return;
       }
       if (file.size > 256 * 1024) {
-        reject(new AuthoredError("Profile configuration file is too large"));
+        reject(new AuthoredError(t("web.backupTooLarge")));
         return;
       }
       void parseProfileBackup(file).then(resolve, reject);
@@ -377,9 +377,9 @@ async function parseProfileBackup(file: File): Promise<ProfileBackup> {
   try {
     parsed = JSON.parse(await file.text());
   } catch {
-    throw new AuthoredError("Could not read the profile configuration file");
+    throw new AuthoredError(t("web.backupUnreadable"));
   }
-  if (!isProfileBackup(parsed)) throw new AuthoredError("The profile configuration file is invalid");
+  if (!isProfileBackup(parsed)) throw new AuthoredError(t("web.backupInvalid"));
   return parsed;
 }
 

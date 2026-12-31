@@ -7,7 +7,7 @@ import { returnPath } from "../shared/lib/return-path";
 import { unavailableState } from "../shared/lib/protection";
 import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
-import { errorText, serviceText, t } from "./i18n";
+import { errorText, t } from "./i18n";
 
 export { notify };
 export const isWeb = platform.os === "web";
@@ -276,7 +276,7 @@ export function initialize() {
     end = session?.onEnded((message) => {
       connectionStatus.set("signIn");
       disconnect();
-      notify(serviceText(message), "neutral");
+      notify(message, "neutral");
     });
     await connect();
   }

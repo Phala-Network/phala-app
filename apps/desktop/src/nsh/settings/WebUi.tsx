@@ -4,10 +4,10 @@ import { api, applyState, isWeb, notify, state } from "../session";
 import { Button, SheetContent, Field } from "../ui";
 import { DEFAULT_WEB_UI_CONFIG, WEB_UI_PASSWORD_MIN_LENGTH, type WebUiConfig, type WebUiStatus } from "../../shared/contracts";
 import { AuthoredError } from "../../shared/lib/error-message";
-import { listenerDraft, listenerPort, localAddressKind } from "../../shared/lib/local-api-config";
+import { listenerDraft, localAddressKind } from "../../shared/lib/local-api-config";
 import { Code, confirm, failure, Notice, SectionTitle, operation, Row, Toggle } from "./controls";
-import { ListenerFields, listenerAddress, listenerChanged, listenerForm } from "./Listener";
-import { serviceText, t } from "../i18n";
+import { ListenerFields, listenerAddress, listenerChanged, listenerForm, portToSave } from "./Listener";
+import { serviceReason, t } from "../i18n";
 
 const WEB_UI_MIN_PORT = 1;
 
@@ -24,7 +24,7 @@ function sameConfig(left: WebUiConfig, right: WebUiConfig): boolean {
 /** One scannable line for the listener, as the original Settings row. */
 export function webUiSummary(status: WebUiStatus): string {
   if (!status.enabled) return t("webUi.off");
-  if (!status.url) return status.error ? serviceText(status.error) : t("overview.starting");
+  if (!status.url) return status.error ? serviceReason(status.error, status.errorCode) : t("overview.starting");
   const network = localAddressKind(status.listenAddress) !== "loopback";
   return `${listenerAddress(status.listenAddress, status.port)} · ${network ? t("webUi.network") : t("webUi.local")}`;
 }
@@ -59,7 +59,7 @@ export function WebUi(props: { onClose: () => void }): JSX.Element {
   const save = () => saving.run(async () => {
     const current = draft();
     const typed = passwordDraft();
-    const port = listenerPort(current, WEB_UI_MIN_PORT);
+    const port = portToSave(current, WEB_UI_MIN_PORT);
     const passwordChanged = typed !== undefined && typed !== (savedPassword() ?? "");
     if (passwordChanged && [...typed].length < WEB_UI_PASSWORD_MIN_LENGTH) {
       throw new AuthoredError(t("webUi.tooShort", { count: WEB_UI_PASSWORD_MIN_LENGTH }));

@@ -1,6 +1,8 @@
 use super::*;
 
-pub(super) fn bind_local_api(listen: &mut ResolvedListen) -> Result<std::net::TcpListener, String> {
+pub(super) fn bind_local_api(
+    listen: &mut ResolvedListen,
+) -> Result<std::net::TcpListener, Message> {
     let listener = proxy::bind_std(listen.bind)?;
     listen.record_bound_port(&listener)?;
     Ok(listener)
@@ -156,7 +158,7 @@ impl DesktopRuntime {
             )
             .inspect_err(|error| {
                 self.manager
-                    .set_endpoint(resolved.config.clone(), Err(error.to_string()));
+                    .set_endpoint(resolved.config.clone(), Err(error.clone().into()));
             })?;
         self.manager
             .set_endpoint(resolved.config, Ok(resolved.endpoint));
@@ -179,7 +181,7 @@ impl DesktopRuntime {
             Ok(()) => error,
             Err(restore_error) => {
                 self.manager
-                    .set_endpoint(previous.config.clone(), Err(restore_error.to_string()));
+                    .set_endpoint(previous.config.clone(), Err(restore_error.clone().into()));
                 format!("{error}; {restore_error}").into()
             }
         }

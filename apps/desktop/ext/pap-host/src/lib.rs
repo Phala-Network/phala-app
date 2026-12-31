@@ -24,6 +24,7 @@ use desktop_core::{
     maintenance,
     protocol::{rpc, BUILD_VERSION},
     supervisor,
+    text::{self, Message, Text, TextCode},
     ui_api::{self, blocking, Backend, Event, Host, Method, StateEventProjection},
 };
 use distribution::CAPABILITIES;
@@ -115,13 +116,24 @@ impl PapHost {
     }
 }
 
+/// A text of the service or this host in the app's language. Call it on the
+/// engine thread, which has the language.
+fn shown(message: &Message) -> String {
+    match &message.code {
+        Some(TextCode { code, values }) if Text::ALL.iter().any(|(known, _)| known == code) => {
+            text::fill(&t!(&format!("app.service.{code}")), values)
+        }
+        _ => message.text.clone(),
+    }
+}
+
 const FAILED: &str = "The background operation could not complete.";
 const INVALID: &str = "Invalid desktop request.";
 static PREFERENCES: Mutex<Option<NotificationPreferences>> = Mutex::new(None);
 static ALERTS: Mutex<Vec<alerts::Alert>> = Mutex::new(Vec::new());
 static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
-static NOTICE: tokio::sync::Mutex<Option<oneshot::Receiver<Option<String>>>> =
+static NOTICE: tokio::sync::Mutex<Option<oneshot::Receiver<Option<Message>>>> =
     tokio::sync::Mutex::const_new(None);
 
 fn runtime() -> Result<&'static Runtime, String> {
@@ -158,7 +170,7 @@ impl Host for Native {
     fn background_at_login(&self) -> bool {
         CAPABILITIES.background_at_login && supervisor::enabled()
     }
-    fn set_background_at_login(&self, enabled: bool) -> Result<(), String> {
+    fn set_background_at_login(&self, enabled: bool) -> Result<(), Message> {
         if !CAPABILITIES.background_at_login {
             return Err("Background startup is unavailable in this distribution".into());
         }
@@ -334,20 +346,20 @@ fn authorize(name: &str) -> Result<(), String> {
 fn field<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T, String> {
     serde_json::from_value(params[name].clone()).map_err(|_| INVALID.into())
 }
-async fn browse(url: &str) -> Result<(), String> {
+async fn browse(url: &str) -> Result<(), Message> {
     if open_url(url.to_owned()).await {
         Ok(())
     } else {
-        Err("Cannot open the page in your browser".into())
+        Err(Text::PageNotOpened.into())
     }
 }
-async fn open_notification_settings() -> Result<(), String> {
+async fn open_notification_settings() -> Result<(), Message> {
     if cfg!(target_os = "macos") {
         browse("x-apple.systempreferences:com.apple.Notifications-Settings.extension").await
     } else if cfg!(windows) {
         browse("ms-settings:notifications").await
     } else {
-        Err("Open Notifications in your desktop environment's settings.".into())
+        Err(Text::NotificationSettingsManual.into())
     }
 }
 async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
@@ -397,6 +409,12 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
         "relaunch_app" => {
             prepare_exit().await;
             desktop::restart();
+        }
+        "take_supervision_notice" => {
+            if let Some(notice) = NOTICE.lock().await.take() {
+                let notice = notice.await.ok().flatten();
+                return Ok(json!(notice.map(|notice| shown(&notice))));
+            }
         }
         "save_file" => {
             let dialog = SaveDialog::new().file_name(field::<String>(&params, "name")?);
@@ -481,7 +499,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
     Ok(Value::Null)
 }
 /// Writes where the user chooses. NSH's `writeFile` stops at 8 MiB.
-async fn save(dialog: SaveDialog, content: String) -> Result<(), String> {
+async fn save(dialog: SaveDialog, content: String) -> Result<(), Message> {
     if let Some(path) = pick_save_path(dialog)
         .await
         .map_err(|_| "Cannot open save panel")?
@@ -494,7 +512,7 @@ async fn save(dialog: SaveDialog, content: String) -> Result<(), String> {
             })
             .await
             .map_err(|_| FAILED)?
-            .map_err(|_| "Could not save the file. Check that the folder is writable.")?;
+            .map_err(|_| Text::FileNotSaved)?;
     }
     Ok(())
 }
@@ -515,11 +533,6 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
                 None
             };
             return Ok(json!(cli::registration(client, installed).await?));
-        }
-        "take_supervision_notice" => {
-            if let Some(notice) = NOTICE.lock().await.take() {
-                return Ok(json!(notice.await.ok().flatten()));
-            }
         }
         "stop_all_and_quit" => {
             blocking(move || client.shutdown()).await?;
@@ -548,7 +561,8 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
         }
         "reveal_settings_file" => {
             return Ok(json!(
-                blocking(move || Ok(client.state()?.config_files.config_path)).await?
+                blocking(move || client.state().map(|state| state.config_files.config_path))
+                    .await?
             ))
         }
         "open_web_ui" => {
@@ -557,7 +571,7 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
                     .state()?
                     .web_ui
                     .url
-                    .ok_or_else(|| "The web UI is not listening".into()))
+                    .ok_or_else(|| Message::from("The web UI is not listening")))
                 .await?
             ))
         }

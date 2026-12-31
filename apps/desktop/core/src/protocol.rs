@@ -22,6 +22,7 @@ use crate::{
     config::{Appearance, Config, NotificationPreferences, UpdateChannel, WebUiConfig},
     contracts::*,
     maintenance::{ImportResult, ProfileBackup},
+    text::{Message, Text, TextCode},
     usage::{UsagePage, UsageQuery},
 };
 
@@ -438,9 +439,6 @@ impl ErrorCode {
     }
 }
 
-const OPERATION_FAILED: &str = "The operation could not complete. Check the protection status and supplied configuration before retrying.";
-const BUSY: &str = "Another operation is in progress. Retry after it completes.";
-
 /// An API error: a stable code and a message authored for the user. Other
 /// failures convert from their text into [`ErrorCode::OperationFailed`], which
 /// never carries OS, SQL or provider details. It displays as the message; the
@@ -450,13 +448,22 @@ const BUSY: &str = "Another operation is in progress. Retry after it completes."
 pub struct Error {
     pub code: ErrorCode,
     pub message: String,
+    /// The message's own code, beside the one that says what kind of failure it is.
+    #[serde(
+        default,
+        rename = "messageCode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub message_code: Option<TextCode>,
 }
 
 impl Error {
-    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+    pub fn new(code: ErrorCode, message: impl Into<Message>) -> Self {
+        let message = message.into();
         Self {
             code,
-            message: message.into(),
+            message: message.text,
+            message_code: message.code,
         }
     }
 
@@ -468,21 +475,30 @@ impl Error {
         Self::new(ErrorCode::MethodNotFound, "Unknown management method")
     }
 
-    pub fn invalid_state(message: impl Into<String>) -> Self {
+    pub fn invalid_state(message: impl Into<Message>) -> Self {
         Self::new(ErrorCode::InvalidState, message)
     }
 
-    pub fn account(message: impl Into<String>) -> Self {
+    pub fn account(message: impl Into<Message>) -> Self {
         Self::new(ErrorCode::AccountError, message)
     }
 
     /// Another operation holds what this one needs.
     pub fn busy() -> Self {
-        Self::new(ErrorCode::Busy, BUSY)
+        Self::new(ErrorCode::Busy, Text::Busy)
     }
 
     pub fn internal() -> Self {
-        Self::new(ErrorCode::OperationFailed, OPERATION_FAILED)
+        Self::new(ErrorCode::OperationFailed, Text::OperationFailed)
+    }
+}
+
+impl From<Error> for Message {
+    fn from(error: Error) -> Self {
+        Self {
+            text: error.message,
+            code: error.message_code,
+        }
     }
 }
 

@@ -10,10 +10,10 @@ use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 use std::time::Duration;
 
-const DOWNLOAD: &str = "Cannot download the update. Check your connection and retry.";
-const VERIFY: &str = "The update could not be verified.";
+const DOWNLOAD: Text = Text::UpdateNotDownloaded;
+const VERIFY: Text = Text::UpdateNotVerified;
 const CONFIG: &str = "The update configuration is invalid.";
-const INSTALL: &str = "Cannot install the verified update.";
+const INSTALL: Text = Text::UpdateInstallFailed;
 const KEY: Option<&str> = option_env!("TAURI_UPDATER_PUBLIC_KEY");
 
 #[derive(Deserialize, serde::Serialize)]
@@ -40,7 +40,7 @@ pub(super) static PENDING: tokio::sync::Mutex<Option<Pending>> =
 
 pub(super) async fn forget(pending: &mut Option<Pending>) {
     *pending = None;
-    if blocking(|| stage::clear(&stage::dir()?).map_err(|_| INSTALL.into()))
+    if blocking(|| stage::clear(&stage::dir()?).map_err(|_| Message::from(INSTALL)))
         .await
         .is_err()
     {
@@ -79,11 +79,11 @@ fn restore(
 }
 
 impl Pending {
-    fn install(&self, client: &Client, restart: bool) -> Result<(), String> {
+    fn install(&self, client: &Client, restart: bool) -> Result<(), Message> {
         if target().as_ref() != Some(&self.target)
             || updates::installation().desktop_package_managed()
         {
-            return Err("The installation changed. Check for updates again.".into());
+            return Err(Text::UpdateInstallationChanged.into());
         }
         let bytes = stage::package(&stage::dir()?).map_err(|_| VERIFY)?;
         verify(&bytes, &self.signature, KEY.ok_or(CONFIG)?, &self.version)?;
@@ -142,7 +142,7 @@ pub(super) async fn execute(
         .await?
         .update_channel
         .unwrap_or_else(|| updates::build_channel(BUILD_VERSION));
-    let installation = blocking(|| Ok(updates::installation())).await?;
+    let installation = blocking(|| Ok::<_, Message>(updates::installation())).await?;
     let managed = installation.desktop_package_managed();
     if managed
         || pending
@@ -159,7 +159,10 @@ pub(super) async fn execute(
             .ok_or("Check for updates before restarting")?
             .clone();
         let result = blocking(move || saved.install(&client, true)).await;
-        if result.is_ok() || result.as_ref().err().map(String::as_str) == Some(VERIFY) {
+        if result
+            .as_ref()
+            .map_or_else(|error| *error == VERIFY, |()| true)
+        {
             forget(&mut pending).await;
         }
         result?;
@@ -186,7 +189,7 @@ pub(super) async fn execute(
         info.channel = notice.channel;
         info.version = notice.version;
         info.upgrade_commands = notice.commands;
-    } else if let Some(target) = blocking(|| Ok(target())).await? {
+    } else if let Some(target) = blocking(|| Ok::<_, Message>(target())).await? {
         let key = KEY.filter(|s| !s.is_empty()).ok_or(CONFIG)?;
         info.enabled = true;
         let http = reqwest::Client::builder()
@@ -199,7 +202,8 @@ pub(super) async fn execute(
         if pending.is_none() {
             let platform = target.clone();
             *pending =
-                blocking(move || Ok(restore(&stage::dir()?, channel, &platform, key))).await?;
+                blocking(move || stage::dir().map(|dir| restore(&dir, channel, &platform, key)))
+                    .await?;
         }
         let manifest = match manifest(&http, url.as_str()).await {
             Ok(manifest) => manifest,
@@ -291,7 +295,7 @@ pub(super) async fn notify_ready() {
     }
 }
 
-async fn manifest(http: &reqwest::Client, url: &str) -> Result<Manifest, String> {
+async fn manifest(http: &reqwest::Client, url: &str) -> Result<Manifest, Message> {
     let mut response = http
         .get(url)
         .timeout(Duration::from_secs(30))
@@ -311,7 +315,7 @@ async fn manifest(http: &reqwest::Client, url: &str) -> Result<Manifest, String>
 
 // Tauri wraps both minisign text documents in base64. The signed comment
 // binds the package to the version displayed by the unsigned feed.
-fn verify(bytes: &[u8], signature: &str, key: &str, version: &str) -> Result<(), String> {
+fn verify(bytes: &[u8], signature: &str, key: &str, version: &str) -> Result<(), Message> {
     let decode = |text: &str| {
         STANDARD
             .decode(text.trim())
@@ -338,7 +342,7 @@ async fn download(
     version: &str,
     key: &'static str,
     release: stage::StagedRelease,
-) -> Result<(), String> {
+) -> Result<(), Message> {
     use tokio::io::AsyncWriteExt;
     let mut response = http
         .get(&artifact.url)
@@ -381,12 +385,12 @@ async fn download(
     blocking(move || {
         let bytes = std::fs::read(&path).map_err(|_| DOWNLOAD)?;
         verify(&bytes, &signature, key, &version)?;
-        stage::save(&stage::dir()?, &release, &bytes).map_err(|_| DOWNLOAD.into())
+        stage::save(&stage::dir()?, &release, &bytes).map_err(|_| Message::from(DOWNLOAD))
     })
     .await?;
     progress(DownloadEvent::Finished)
 }
-fn progress(payload: updates::DownloadEvent) -> Result<(), String> {
+fn progress(payload: updates::DownloadEvent) -> Result<(), Message> {
     const DOWNLOAD_EVENT: &str = "pap://download";
     let mut events = EVENTS.lock().map_err(|_| FAILED)?;
     if matches!(payload, updates::DownloadEvent::Started { .. }) {
@@ -439,8 +443,8 @@ fn target() -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn install(target: &str, bytes: &[u8], _restart: bool) -> Result<(), String> {
-    fn elevated(program: &str, argument: &str, path: &std::path::Path) -> Result<(), String> {
+fn install(target: &str, bytes: &[u8], _restart: bool) -> Result<(), Message> {
+    fn elevated(program: &str, argument: &str, path: &std::path::Path) -> Result<(), Message> {
         let status = std::process::Command::new("pkexec")
             .args([program, argument])
             .arg(path)
@@ -465,7 +469,7 @@ fn install(target: &str, bytes: &[u8], _restart: bool) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn install(_target: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
+fn install(_target: &str, bytes: &[u8], restart: bool) -> Result<(), Message> {
     let dir = tempfile::tempdir().map_err(|_| INSTALL)?;
     let path = dir.path().join("update.exe");
     std::fs::write(&path, bytes).map_err(|_| INSTALL)?;
@@ -481,7 +485,7 @@ fn install(_target: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn installation() -> Result<nsh_updater::install::Installation, String> {
+fn installation() -> Result<nsh_updater::install::Installation, Message> {
     let exe = std::env::current_exe().map_err(|_| INSTALL)?;
     let root = exe
         .ancestors()
@@ -492,7 +496,7 @@ fn installation() -> Result<nsh_updater::install::Installation, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn install(_target: &str, bytes: &[u8], _restart: bool) -> Result<(), String> {
+fn install(_target: &str, bytes: &[u8], _restart: bool) -> Result<(), Message> {
     let installation = installation()?;
     let mut archive = tempfile::NamedTempFile::new().map_err(|_| INSTALL)?;
     archive.write_all(bytes).map_err(|_| INSTALL)?;

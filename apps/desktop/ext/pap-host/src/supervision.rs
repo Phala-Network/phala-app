@@ -2,19 +2,27 @@
 
 use std::{io, path::Path};
 
-use desktop_core::{client::Client, paths, supervisor};
-pub(crate) fn at_startup(client: &Client) -> Option<String> {
+use desktop_core::{
+    client::Client,
+    paths, supervisor,
+    text::{Message, Text},
+};
+
+pub(crate) fn at_startup(client: &Client) -> Option<Message> {
     match supervisor::automatic_blockers() {
         supervisor::AutomaticBlockers::Eligible => {}
         blockers @ supervisor::AutomaticBlockers::Environment(_) if !supervisor::enabled() => {
-            return supervisor::automatic_skip_notice(blockers);
+            return supervisor::automatic_skip_notice(blockers).map(Message::from);
         }
         _ => return None,
     }
-    match supervisor::enable().and_then(|enabled| client.handoff_to_supervisor().map(|_| enabled)) {
+    let enabled = supervisor::enable()
+        .map_err(Message::from)
+        .and_then(|enabled| client.handoff_to_supervisor().map(|_| enabled));
+    match enabled {
         Ok(true) => notice_once(
             "login-service-auto-enable-notice-shown",
-            "Phala now runs in the background so protection survives restarts; turn off in Settings.",
+            Text::RunsInBackground,
         ),
         Ok(false) => None,
         Err(error) => {
@@ -24,7 +32,7 @@ pub(crate) fn at_startup(client: &Client) -> Option<String> {
     }
 }
 
-fn notice_once(marker: &str, message: &str) -> Option<String> {
+fn notice_once(marker: &str, message: Text) -> Option<Message> {
     let data = paths::app_data_dir().ok()?;
     match record_notice(&data, marker) {
         Ok(first) => first.then(|| message.into()),

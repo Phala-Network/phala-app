@@ -79,7 +79,7 @@ async fn main() {
         error.exit()
     });
     let json = global.json;
-    let aci = |result: Result<i32, String>| result.map_err(CallError::Local);
+    let aci = |result: Result<i32, String>| result.map_err(CallError::from);
     let (result, failure_code) = match command {
         Command::Aci(Aci::Verify(a)) => (aci(verify::run(a).await), 1),
         Command::Aci(Aci::Audit(a)) => (aci(audit::run(a).await), 1),
@@ -124,7 +124,7 @@ fn machine_output(flags: &[&str]) -> bool {
 fn json_error(error: CallError) -> serde_json::Value {
     let (code, message) = match error {
         CallError::Api(error) => (serde_json::json!(error.code), error.message),
-        CallError::Local(message) => (serde_json::json!("command_failed"), message),
+        CallError::Local(message) => (serde_json::json!("command_failed"), message.text),
     };
     serde_json::json!({ "error": { "code": code, "message": message } })
 }

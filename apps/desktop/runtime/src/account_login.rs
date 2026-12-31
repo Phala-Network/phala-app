@@ -34,6 +34,7 @@ use desktop_core::contracts::{
     AccountBalance, AccountFunding, AccountImages, AccountLoginDetails, AccountScope,
     AccountWorkspace, ConfidentialProfileInput, ProfileAuth, ServiceProvider,
 };
+use desktop_core::text::Text;
 
 const REDPILL_CLIENT_ID: &str = "cGrHCOWG3S91oa0A";
 const ISSUER: &str = "https://clerk.redpill.ai";

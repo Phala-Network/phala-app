@@ -104,37 +104,49 @@ pub(super) fn protocol_error(data: &Value) -> Option<&str> {
 }
 
 pub(super) fn account_error(status: StatusCode, data: &Value) -> Error {
-    let message = match protocol_error(data) {
-        Some("org_required") => "Select an organization on the sign-in page and try again.",
-        Some("keys_permission_required" | "organization_permission_required") => "Your organization must grant key-management permission before you can sign in.",
-        Some("rate_limited") => "Balance refresh is temporarily limited. Try again in a minute.",
-        Some("balance_unavailable") => "Balance is temporarily unavailable. Try refreshing later.",
-        Some("billing_permission_required") => "Your account does not have permission to view this balance.",
-        Some("account_mapping_conflict") => "Account setup conflicts with an existing account. Contact RedPill support.",
-        Some("account_setup_unavailable" | "account_service_unavailable" | "organization_unavailable" | "authorization_unavailable") => "Account setup is temporarily unavailable. Try signing in again.",
-        Some("device_disabled") => "This device key was disabled. Manage it in RedPill Keys before signing in again.",
-        Some("subscription_keys_disabled") => "Subscription keys are currently unavailable. Choose Balance to continue.",
-        Some("subscription_personal_org_only") => "Subscriptions work only in your personal organization. Choose Balance or switch to your personal organization.",
-        Some("no_active_subscription") => "This account has no active API subscription. Choose Balance or renew your subscription.",
-        Some("subscription_key_limit_reached") => "This subscription has reached its key limit. Free a key slot in RedPill Keys or choose Balance.",
-        Some("device_migration_required" | "device_credential_mismatch") => "This device credential needs repair in RedPill Keys.",
-        Some("invalid_authorization" | "invalid_identity" | "credentials_required" | "device_unavailable") => "Your authorization is no longer valid. Sign in again.",
-        Some("key_store_unavailable") => "The credential service is unavailable. Retry saving; your previous credential is unchanged.",
-        Some("account_unavailable") => "This account is unavailable. Contact your organization administrator.",
-        Some("not_available") => "Account sign-in is not enabled for this provider.",
-        Some("access_denied") => "Authorization was declined.",
-        Some("expired_token") => "Authorization expired; sign in again.",
+    Error::account(match protocol_error(data) {
+        Some("org_required") => Text::AccountOrganizationRequired,
+        Some("keys_permission_required" | "organization_permission_required") => {
+            Text::AccountKeysPermissionRequired
+        }
+        Some("rate_limited") => Text::AccountBalanceLimited,
+        Some("balance_unavailable") => Text::AccountBalanceUnavailable,
+        Some("billing_permission_required") => Text::AccountBalanceForbidden,
+        Some("account_mapping_conflict") => Text::AccountConflict,
+        Some(
+            "account_setup_unavailable"
+            | "account_service_unavailable"
+            | "organization_unavailable"
+            | "authorization_unavailable",
+        ) => Text::AccountSetupUnavailable,
+        Some("device_disabled") => Text::AccountDeviceDisabled,
+        Some("subscription_keys_disabled") => Text::AccountSubscriptionKeysUnavailable,
+        Some("subscription_personal_org_only") => Text::AccountSubscriptionPersonalOnly,
+        Some("no_active_subscription") => Text::AccountNoSubscription,
+        Some("subscription_key_limit_reached") => Text::AccountSubscriptionKeyLimit,
+        Some("device_migration_required" | "device_credential_mismatch") => {
+            Text::AccountDeviceCredentialBroken
+        }
+        Some(
+            "invalid_authorization"
+            | "invalid_identity"
+            | "credentials_required"
+            | "device_unavailable",
+        ) => Text::AccountAuthorizationInvalid,
+        Some("key_store_unavailable") => Text::AccountCredentialServiceUnavailable,
+        Some("account_unavailable") => Text::AccountUnavailable,
+        Some("not_available") => Text::AccountSignInUnavailable,
+        Some("access_denied") => Text::AccountDeclined,
+        Some("expired_token") => Text::AccountExpired,
         _ => return rejected(status),
-    };
-    Error::account(format!("Account: {message}"))
+    })
 }
 
 /// A refusal the account service did not explain.
 fn rejected(status: StatusCode) -> Error {
-    Error::account(format!(
-        "Account: Service rejected the request (HTTP {}). Retry or contact support.",
-        status.as_u16()
-    ))
+    Error::account(Text::AccountRejected {
+        status: status.as_u16().to_string(),
+    })
 }
 
 pub(super) async fn response(request: reqwest::RequestBuilder) -> Result<Value, Error> {

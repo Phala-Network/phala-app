@@ -103,7 +103,7 @@ impl DesktopRuntime {
         }
         if !local_service && !self.recovery.online() {
             self.recovery.wait();
-            self.report_error("Network unavailable. Connect to a network; protection will resume automatically after verification.");
+            self.report_error(Text::NetworkUnavailable);
             return Ok(());
         }
         let resumed = (|| {
@@ -152,16 +152,13 @@ impl DesktopRuntime {
         let config = settings_config::resolve_runtime_config(config)?;
         let state = self.state();
         if config.remote_url != state.config.remote_url {
-            return Err(Error::invalid_state(
-                "Select or verify the Confidential AI profile before starting",
-            ));
+            return Err(Error::invalid_state(Text::ProfileToVerify));
         }
-        let profile = find_profile(&state, &state.active_profile_id).ok_or_else(|| {
-            Error::invalid_state("Create a Confidential AI profile before starting")
-        })?;
-        let key = self.load_profile_key(&profile.id)?.ok_or_else(|| {
-            Error::invalid_state("Add a credential to the active Confidential AI profile")
-        })?;
+        let profile = find_profile(&state, &state.active_profile_id)
+            .ok_or_else(|| Error::invalid_state(Text::ProfileToCreate))?;
+        let key = self
+            .load_profile_key(&profile.id)?
+            .ok_or_else(|| Error::invalid_state(Text::ProfileWithoutCredential))?;
         self.proxy.set_api_key(Some(key));
         self.manager.set_api_key_saved(true);
         match self.manager.clone().start(config) {

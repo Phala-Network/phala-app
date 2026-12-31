@@ -6,6 +6,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use desktop_core::protocol;
 use tokio::net::TcpListener;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -668,7 +669,7 @@ async fn phala_mock(
 #[tokio::test]
 async fn phala_polling_uses_the_device_authorization_contract() {
     let (base, calls, _server) = phala_mock(&["authorization_pending"]).await;
-    let credential = phala_at(client().unwrap(), "test-device".into(), 0, valid(), &base)
+    let credential = phala(client().unwrap(), "test-device".into(), 0, valid(), &base)
         .await
         .unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -683,14 +684,11 @@ async fn phala_polling_uses_the_device_authorization_contract() {
 async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     let (base, calls, _server) = phala_mock(&["slow_down", "access_denied"]).await;
     let started = Instant::now();
-    let error = phala_at(Client::new(), "test-device".into(), 0, valid(), &base)
+    let error = approved_key(&Client::new(), "test-device".into(), 0, valid(), &base)
         .await
         .err()
         .unwrap();
-    assert_eq!(
-        error,
-        crate::Error::account("Account: Authorization was declined.")
-    );
+    assert_eq!(error, crate::Error::account(Text::AccountDeclined));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     // RFC 8628 §3.5.
     assert!(started.elapsed() >= Duration::from_secs(5));
@@ -699,7 +697,7 @@ async fn phala_slow_down_adds_five_seconds_to_later_polls() {
 #[tokio::test]
 async fn phala_sign_in_survives_broken_connections() {
     let (base, calls, _server) = phala_mock(&["broken", "authorization_pending", "broken"]).await;
-    phala_at(client().unwrap(), "test-device".into(), 0, valid(), &base)
+    phala(client().unwrap(), "test-device".into(), 0, valid(), &base)
         .await
         .unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
@@ -710,14 +708,11 @@ async fn phala_pauses_grow_while_connections_break() {
     let (base, _, _server) =
         phala_mock(&["broken", "broken", "broken", "broken", "access_denied"]).await;
     let started = Instant::now();
-    let error = phala_at(Client::new(), "test-device".into(), 5, valid(), &base)
+    let error = approved_key(&Client::new(), "test-device".into(), 5, valid(), &base)
         .await
         .err()
         .unwrap();
-    assert_eq!(
-        error,
-        crate::Error::account("Account: Authorization was declined.")
-    );
+    assert_eq!(error, crate::Error::account(Text::AccountDeclined));
     assert_eq!(started.elapsed().as_secs(), 5 + 10 + 20 + 30 + 30);
 }
 
@@ -725,7 +720,7 @@ async fn phala_pauses_grow_while_connections_break() {
 async fn phala_asks_again_only_after_temporary_server_errors() {
     let (base, _, _server) = phala_mock(&["503", "temporarily_unavailable", "500"]).await;
     let started = Instant::now();
-    let error = phala_at(Client::new(), "test-device".into(), 5, valid(), &base)
+    let error = approved_key(&Client::new(), "test-device".into(), 5, valid(), &base)
         .await
         .err()
         .unwrap();
@@ -753,12 +748,35 @@ async fn phala_names_a_key_whose_answer_was_lost() {
         ),
     ] {
         let (base, _, _server) = phala_mock(answers).await;
-        let error = phala_at(client().unwrap(), "test-device".into(), 0, expires, &base)
+        let error = approved_key(&client().unwrap(), "test-device".into(), 0, expires, &base)
             .await
             .err()
             .unwrap();
         assert!(error.to_string().starts_with(message), "{error}");
     }
+}
+
+/// The key arrived but its account never did: the key stays unused at Phala.
+#[tokio::test]
+async fn phala_names_a_key_whose_account_stays_unknown() {
+    let key = || async { axum::Json(json!({"access_token":"sk-test-credential"})) };
+    let app = Router::new()
+        .route("/api/v1/auth/device/token", axum::routing::post(key))
+        .route(
+            "/api/v1/private_ai/self",
+            get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let _server = AbortOnDropHandle::new(tokio::spawn(
+        async move { axum::serve(listener, app).await },
+    ));
+    let expires = SystemTime::now() + Duration::from_secs(2);
+    let error = phala(client().unwrap(), "test-device".into(), 0, expires, &base)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error, crate::Error::account(Text::AccountAnswerLost));
 }
 
 #[tokio::test]
@@ -774,10 +792,7 @@ async fn phala_stops_asking_at_expiry_and_on_cancel() {
     .await
     .err()
     .unwrap();
-    assert_eq!(
-        error,
-        crate::Error::account("Account: Authorization expired; sign in again.")
-    );
+    assert_eq!(error, crate::Error::account(Text::AccountExpired));
     let asked = calls.load(std::sync::atomic::Ordering::SeqCst);
 
     let worker = tokio::spawn(async move {
@@ -997,12 +1012,10 @@ fn account_errors_name_what_the_user_can_do() {
             json!({ "error": code }),
             json!({ "detail": { "error": code } }),
         ] {
-            let error = account_error(StatusCode::BAD_REQUEST, &data);
-            assert_eq!(
-                desktop_core::protocol::Error::from(error),
-                desktop_core::protocol::Error::account(format!("Account: {message}")),
-                "{data}"
-            );
+            let error = protocol::Error::from(account_error(StatusCode::BAD_REQUEST, &data));
+            assert_eq!(error.code, protocol::ErrorCode::AccountError, "{data}");
+            assert_eq!(error.message, format!("Account: {message}"), "{data}");
+            assert!(error.message_code.is_some(), "{data}");
         }
     }
     assert_eq!(

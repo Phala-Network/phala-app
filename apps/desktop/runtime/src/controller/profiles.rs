@@ -78,8 +78,8 @@ impl DesktopRuntime {
             Some(key) => settings_config::validate_api_key(&key).map_err(Error::invalid_state)?,
             None if !profile_changed => stored_key
                 .map(str::to_owned)
-                .ok_or_else(|| Error::invalid_state("Enter an API key"))?,
-            None => return Err(Error::invalid_state("Enter an API key for this profile")),
+                .ok_or_else(|| Error::invalid_state(Text::ApiKeyMissing))?,
+            None => return Err(Error::invalid_state(Text::ProfileApiKeyMissing)),
         };
         let config = StartConfig {
             remote_url: candidate.remote_url.clone(),
@@ -248,9 +248,7 @@ impl DesktopRuntime {
         // without a credential: refuse before anything changes. The app opens
         // the profile's setup instead.
         if reconnect && self.load_profile_key(&profile_id)?.is_none() {
-            return Err(Error::invalid_state(
-                "This profile has no credential. Add one before switching to it while protection is on.",
-            ));
+            return Err(Error::invalid_state(Text::ProfileSwitchWithoutCredential));
         }
         if reconnect {
             self.pause_protection()?;
@@ -275,9 +273,7 @@ impl DesktopRuntime {
     pub async fn delete_profile(&self, profile_id: String) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.manager.is_running()? {
-            return Err(Error::invalid_state(
-                "Stop protection before deleting a profile",
-            ));
+            return Err(Error::invalid_state(Text::ProfileDeletedWhileProtected));
         }
         let previous = self.state();
         let affects_active = previous.active_profile_id == profile_id;
@@ -326,9 +322,7 @@ impl DesktopRuntime {
     pub async fn clear_api_key(&self) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.manager.is_running()? {
-            return Err(Error::invalid_state(
-                "Stop protection before deleting a profile credential",
-            ));
+            return Err(Error::invalid_state(Text::CredentialDeletedWhileProtected));
         }
         let state = self.state();
         if state.active_profile_id.is_empty() {

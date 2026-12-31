@@ -23,7 +23,7 @@ import { Usage, usageSelection, type UsageCache } from "./Usage";
 import { RestartButton } from "./settings/Updates";
 import { checkForUpdates, checks, startUpdates } from "./settings/update-state";
 import { createMenuNavigation, Settings, WorkspaceDialog } from "./Settings";
-import { errorText, serviceText, t } from "./i18n";
+import { errorText, serviceReason, t } from "./i18n";
 
 const compact = () => windowSize().width <= 620;
 /** Chat has a list of its own beside it, so the navigation only shows icons. */
@@ -134,7 +134,7 @@ function PageContent(props: { children: JSX.Element }) {
       <View class="gap-4 py-4" style={{ paddingLeft: pageInset(), paddingRight: pageInset() }}>
         <If when={page() !== "overview" && backendUnavailable()}>
           <Card title={t("shell.serviceDown")}>
-            <Muted text={serviceText(state().error ?? "") || t("shell.serviceDownText")} />
+            <Muted text={state().error ? serviceReason(state().error ?? "", state().errorCode) : t("shell.serviceDownText")} />
             <Button label={t("shell.reconnect")} loading={startingBackend()} onPress={() => void startBackend()} />
           </Card>
         </If>

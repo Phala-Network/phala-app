@@ -25,10 +25,6 @@ export function hardwareName(value: string): string {
   return value.toLowerCase() === "tdx" ? "Intel TDX" : value.toUpperCase();
 }
 
-export function trustName(value: string): string {
-  return value === "hardware_verified" ? "Hardware verified" : value.replaceAll("_", " ");
-}
-
 export function shorten(value: string, length: number): string {
   if (value.length <= length) {
     return value;

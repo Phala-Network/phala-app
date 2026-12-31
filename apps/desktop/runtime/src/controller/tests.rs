@@ -579,12 +579,12 @@ fn account_save_rejects_concurrent_work_and_recovers_after_interruption() {
     };
     assert!(matches!(begin(&first), AccountSaveResult::Running));
     assert!(
-        matches!(begin(&next), AccountSaveResult::Failed { error } if error.contains("Another save"))
+        matches!(begin(&next), AccountSaveResult::Failed { error } if error.as_deref().unwrap().contains("Another save"))
     );
     drop(sender);
     for result in [runtime.account_save_result(&first).unwrap(), begin(&first)] {
         assert!(
-            matches!(result, AccountSaveResult::Failed { error } if error.contains("interrupted"))
+            matches!(result, AccountSaveResult::Failed { error } if error.as_deref().unwrap().contains("interrupted"))
         );
     }
     let _entered = executor.enter();
@@ -1610,7 +1610,7 @@ fn only_live_protection_allows_agent_projection() {
     state.api_key_saved = false;
     assert!(!state.is_protected());
     state.api_key_saved = true;
-    state.endpoint_error = Some("Listener unavailable".to_string());
+    state.endpoint_error = "Listener unavailable".into();
     assert!(!state.is_protected());
 }
 
@@ -2319,7 +2319,7 @@ fn web_settings_apply_even_if_rebinding_or_restarting_protection_fails() {
     .unwrap();
     executor.block_on(runtime.apply_settings_files());
     let state = runtime.state();
-    assert!(state.error.unwrap().contains("Add a credential"));
+    assert!(state.error.as_deref().unwrap().contains("Add a credential"));
     assert!(!state.web_ui.enabled && state.web_ui.url.is_none());
 }
 

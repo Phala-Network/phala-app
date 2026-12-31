@@ -204,7 +204,7 @@ impl Projector {
                 let clear_attention =
                     !record.suspended && record.attention.is_some() && status.authorized;
                 if clear_attention {
-                    record.attention = None;
+                    record.attention = AttentionField::default();
                 }
                 // Journals from before catalog membership was recorded need
                 // the IDs even when the catalog revision has not changed.
@@ -231,12 +231,11 @@ impl Projector {
                 {
                     self.reproject(agent, &mut store, catalog)
                 } else if !record.suspended && (!status.installed || !status.authorized) {
-                    let attention = status.attention.clone().or_else(|| {
-                        Some(
-                            "Configuration changed outside the app; reconnect to apply it again"
-                                .to_string(),
-                        )
-                    });
+                    let attention = if status.attention.is_some() {
+                        status.attention.clone()
+                    } else {
+                        Text::AgentConfigChanged.into()
+                    };
                     let changed = store
                         .get(agent.id())
                         .is_some_and(|record| record.attention != attention);
@@ -274,13 +273,13 @@ impl Projector {
                 if let Err(error) = result {
                     if let ConnectFailure::Conflict(message) = &error {
                         if let Some(record) = store.get_mut(agent.id()) {
-                            record.attention = Some(message.to_string());
+                            record.attention = message.message().into();
                             record.catalog_revision =
                                 catalog.map(|catalog| catalog.revision.clone());
                         }
                         self.save_store(&store)?;
                     }
-                    failures.push((agent.id().to_string(), error.message()));
+                    failures.push((agent.id().to_string(), error.error().to_string()));
                 }
             }
             Ok(failures)
@@ -314,8 +313,8 @@ impl Projector {
                     failures.push((
                         agent.id().to_string(),
                         match suspended {
-                            Ok(()) => error.message(),
-                            Err(suspend) => format!("{}; {suspend}", error.message()),
+                            Ok(()) => error.error().to_string(),
+                            Err(suspend) => format!("{}; {suspend}", error.error()),
                         },
                     ));
                 }
@@ -655,7 +654,7 @@ impl Projector {
             } else {
                 record.disabled = true;
                 record.cleanup_pending = false;
-                record.attention = None;
+                record.attention = AttentionField::default();
             }
         }
         self.save_store(store)

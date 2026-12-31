@@ -120,7 +120,7 @@ pub(super) async fn transition_at(
         .bearer_auth(key)
         .send()
         .await
-        .map_err(|_| Error::account("Account: Credential update failed; retry the operation."))?;
+        .map_err(|_| Error::account(Text::AccountKeyUpdateFailed))?;
     if matches!(
         response.status(),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
@@ -128,9 +128,7 @@ pub(super) async fn transition_at(
         return Ok(CredentialTransition::Unavailable);
     }
     if !response.status().is_success() {
-        return Err(Error::account(
-            "Account: Credential update failed; retry or manage the key in your provider console.",
-        ));
+        return Err(Error::account(Text::AccountKeyUpdateRefused));
     }
     Ok(CredentialTransition::Applied)
 }

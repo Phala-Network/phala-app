@@ -4,7 +4,8 @@ import { Select } from "nsh/base";
 import { api } from "../session";
 import { Field, Muted } from "../ui";
 import type { ListenConfig } from "../../shared/contracts";
-import { listenerDraft, localAddressKind, type ListenerDraft } from "../../shared/lib/local-api-config";
+import { AuthoredError } from "../../shared/lib/error-message";
+import { listenerDraft, listenerPort, localAddressKind, type ListenerDraft } from "../../shared/lib/local-api-config";
 import { Notice } from "./controls";
 import { t } from "../i18n";
 
@@ -18,6 +19,13 @@ export function listenerAddress(address: string, port: number): string {
 export function listenerForm<T extends ListenConfig>(saved: () => T) {
   const config = computed(saved, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return linkedSignal(() => listenerDraft(config()));
+}
+
+/** The port to save; throws what to fix first, which the forms show instead of the browser's validation. */
+export function portToSave(draft: ListenerDraft, minPort: number): number {
+  const port = listenerPort(draft, minPort);
+  if (typeof port === "string") throw new AuthoredError(t(`listener.invalid.${port}`, { min: minPort }));
+  return port;
 }
 
 export function listenerChanged(draft: ListenerDraft, saved: ListenConfig): boolean {

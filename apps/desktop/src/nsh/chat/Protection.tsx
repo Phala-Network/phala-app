@@ -1,7 +1,8 @@
 // What protects a chat, in plain words. A line shows a check only when this
 // device made it; whatever rests on the service's word says so.
-import { Clipboard, locale, platform, Text, View, type JSX } from "nsh";
+import { Clipboard, platform, Text, View, type JSX } from "nsh";
 import type { Tone } from "../../shared/contracts";
+import { formatTimestamp } from "../../shared/lib/intl";
 import { Button, Detail, Disclosure, Icon, icons, Section, Sheet, toneColor, TONE_TEXT, Value, type IconSource } from "../ui";
 import { notify } from "../ui/Notifications";
 import { type AssistantMessage, CHANNEL_CHECKS, type Verification } from "./engine/types";
@@ -31,7 +32,6 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
     // The first one without a result is the one going on.
     return channel().state === "verifying" && CHANNEL_CHECKS.find((other) => !made(other)) === id ? "waiting" : "none";
   };
-  const time = (at: number) => new Date(at).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
   const why = () => t(`protect.why.${proof()?.checks.find(({ passed }) => !passed)?.id ?? "unknown"}`);
   return (
     <Sheet open title={t("protect.title")} onClose={props.onClose}>
@@ -40,7 +40,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
           <Sample text={props.sample} />
           <If when={channel().state === "failed"} else={
             <State verification={channel()} title={t(`channel.${channel().state as "verifying"}.title`)} text={t(`channel.${channel().state as "verifying"}.text`)}>
-              <If when={channel().state === "verified" ? proof() : undefined}>{(current) => <Text class="text-sm text-muted-foreground">{t("protect.at", { time: time(current().at) })}</Text>}</If>
+              <If when={channel().state === "verified" ? proof() : undefined}>{(current) => <Text class="text-sm text-muted-foreground">{t("protect.at", { time: formatTimestamp(current().at) })}</Text>}</If>
               <If when={channel().state === "unreachable"}>
                 <View class="flex-row pt-1"><Button variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.connect()} /></View>
               </If>

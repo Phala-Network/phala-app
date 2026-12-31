@@ -3,7 +3,7 @@ import { Button, createRows, IconButton, icons, Muted, PressTarget, Sheet } from
 import { labels } from "../ui/labels";
 import { binDate, deleteForGood, emptyBin, restore } from "./dialogs";
 import type { Conversation } from "./engine/types";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import type { ChatStore } from "./store";
 
 interface ShelfProps {
@@ -16,7 +16,7 @@ interface ShelfProps {
 export function BinSheet(props: ShelfProps) {
   const { store } = props;
   return (
-    <Shelf {...props} title={t("bin.title")} about={`${t("bin.about")} ${t("delete.how")}`} none={t("bin.none")} chats={store.bin()}
+    <Shelf {...props} title={t("bin.title")} about={sentences(t("bin.about"), t("delete.how"))} none={t("bin.none")} chats={store.bin()}
       detail={(chat) => t("bin.until", { date: binDate(chat) })} back={t("bin.restore")} backLabel={({ title }) => t("bin.restoreChat", { title })} onBack={({ id }) => void restore(store, id)}
       action={(chat, onLeave) => <IconButton ghost label={t("bin.deleteChat", { title: chat.title })} icon={icons.trash} onPress={() => void deleteForGood(store, chat, onLeave)} />}
       footer={<>

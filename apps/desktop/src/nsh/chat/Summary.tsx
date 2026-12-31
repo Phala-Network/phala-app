@@ -35,7 +35,7 @@ export function Summary(props: { compaction: AssistantMessage; modelName: string
             <If when={proofOf(props.compaction)}>
               {(verification) => <ReplyLock message={props.compaction} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} />}
             </If>
-            <If when={tokens()}><Text class="text-xs text-muted-foreground">{t("compact.cost", { count: tokens().toLocaleString(t("language.tag")) })}</Text></If>
+            <If when={tokens()}><Text class="text-xs text-muted-foreground">{t("compact.cost", { count: tokens() })}</Text></If>
           </View>
         </View>
       </If>

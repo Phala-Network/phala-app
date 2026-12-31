@@ -874,7 +874,7 @@ test("a delayed profile switch cannot close the next sheet", async ({ page }) =>
   await button("Local API").click();
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Local API settings");
   activation.resolve();
-  await expect(page.getByText("Using Home", { exact: true })).toBeAttached();
+  await expect(page.getByText("Using Home", { exact: true }).first()).toBeAttached(); // The message, or what screen readers are told.
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Local API settings");
 });
 

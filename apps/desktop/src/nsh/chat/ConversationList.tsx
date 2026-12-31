@@ -1,11 +1,12 @@
 import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox } from "nsh/base";
+import { inLanguage } from "../../shared/lib/intl";
 import { ActionArea, ActionMenu, Button, createRows, Icon, IconButton, icons, Muted, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
 import type { Conversation, Project } from "./engine/types";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import { projectActions } from "./Projects";
 import type { ChatStore } from "./store";
 
@@ -13,7 +14,7 @@ import type { ChatStore } from "./store";
 const REVEALED = "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100";
 
 /** The list says only what is newer, so the time itself shows under the pointer. */
-const exactly = (time: number) => new Date(time).toLocaleString(t("language.tag"), { dateStyle: "long", timeStyle: "short" });
+const exactly = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }));
 
 function toggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(ids);
@@ -149,7 +150,7 @@ export function ConversationList(props: {
           <Group title={t("list.recent")} chats={groups().recent} />
         </View>
         <If when={history().unreadable}>
-          {(count) => <View class="px-3 pt-3"><Muted text={count() === 1 ? t("list.unreadableOne") : t("list.unreadable", { count: count() })} /></View>}
+          {(count) => <View class="px-3 pt-3"><Muted text={countText("list.unreadable", count())} /></View>}
         </If>
       </Scroll>
       <If when={history().unsaved}>
@@ -200,7 +201,7 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
   const selected = () => props.wide && !props.elsewhere && props.store.selected().id === props.conversation.id;
   return (
     <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={{ "bg-accent": selected(), "hover:bg-muted": !selected() }}>
-      <PressTarget ref={props.ref} tooltip={<Text class="text-xs">{exactly(props.conversation.updatedAt)}</Text>} accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
+      <PressTarget ref={props.ref} tooltip={<Text class="text-xs">{exactly().format(props.conversation.updatedAt)}</Text>} accessibilityLabel={props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title} accessibilityState={{ current: selected() ? "page" : undefined }}
         onPress={() => { props.store.engine.select(props.conversation.id); props.onChosen?.(); }}
         class="h-full min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-nav) pl-3">
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>

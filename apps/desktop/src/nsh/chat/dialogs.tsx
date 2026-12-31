@@ -1,4 +1,5 @@
 import { announce, signal } from "nsh";
+import { inLanguage } from "../../shared/lib/intl";
 import { Button, Field, Sheet } from "../ui";
 import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
@@ -7,11 +8,12 @@ import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
 import { withFollowing } from "./engine/tree";
 import type { Conversation, Message } from "./engine/types";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { modelName } from "./models";
 import type { ChatStore } from "./store";
 
-export const dayOf = (time: number) => new Date(time).toLocaleDateString(t("language.tag"), { month: "long", day: "numeric" });
+const dayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "long", day: "numeric" }));
+export const dayOf = (time: number) => dayFormat().format(time);
 
 /** The day a chat in the bin is deleted for good. Automatic deletion may come first. */
 export const binDate = ({ binnedUntil, deleteAt }: Conversation) => dayOf(Math.min(binnedUntil ?? Infinity, deleteAt ?? Infinity));
@@ -65,7 +67,7 @@ export function archiveConversations(store: ChatStore, chats: readonly Conversat
 }
 
 export async function deleteForGood(store: ChatStore, { id, title }: Conversation, onLeave: () => void) {
-  if (!await confirmed({ title: t("delete.oneTitle"), description: `${t("delete.one", { title })} ${t("delete.how")}`, confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
+  if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), t("delete.how")), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
   onLeave();
   store.remove(id);
 }
@@ -77,9 +79,9 @@ export async function deleteMessage(store: ChatStore, message: Message) {
   const following = count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
   if (!temporary) await store.links.fresh();
-  const about = temporary ? t("erase.temporary") : [t("erase.about"), store.links.warning([chat]), t("delete.how")].filter(Boolean).join(" ");
+  const about = temporary ? t("erase.temporary") : sentences(t("erase.about"), store.links.warning([chat]), t("delete.how"));
   const answer = await choose({
-    title: t("erase.title"), description: only ? `${about} ${t("erase.chat")}` : following ? `${about} ${t("erase.mention")}` : about, cancel: t("common.cancel"),
+    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : following && t("erase.mention")), cancel: t("common.cancel"),
     answers: [
       { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
       ...following ? [{ id: "following" as const, label: t("erase.following", { count }), destructive: true }] : [],
@@ -108,14 +110,14 @@ export async function keepDraftsAgain(store: ChatStore) {
 }
 
 export async function emptyBin(store: ChatStore) {
-  if (await confirmed({ title: t("bin.emptyTitle"), description: `${t("bin.emptyAbout")} ${t("delete.how")}`, confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
+  if (await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), t("delete.how")), confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
   await store.links.fresh();
   const answer = await choose({
-    title: t("delete.allTitle"), description: [t("delete.all", { date: dayOf(Date.now() + BIN) }), store.links.warning(), t("delete.how")].filter(Boolean).join(" "), cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), store.links.warning(), t("delete.how")), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer === "bin") store.binAll();
@@ -128,7 +130,7 @@ export async function setAutoDelete(store: ChatStore, days: number | undefined) 
   if (days) await store.links.fresh();
   const soon = days ? store.conversations().filter((chat) => overdue(chat, days, now)) : [];
   if (soon.length && !await confirmed({
-    title: t("auto.confirmTitle", { count: soon.length }), description: [t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }), store.links.warning(soon.map(({ id }) => id)), t("delete.how")].filter(Boolean).join(" "),
+    title: t("auto.confirmTitle", { count: soon.length }), description: sentences(t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }), store.links.warning(soon.map(({ id }) => id)), t("delete.how")),
     confirm: t("auto.confirm"), cancel: t("common.cancel"),
   })) return;
   try {

@@ -23,6 +23,8 @@ const FAR = 200;
 const NEAR = 60;
 /** How quickly the page goes after the end: most of the way in this many ms. */
 const GLIDE = 80;
+/** The keys that scroll back. */
+const BACK = ["pageup", "home", "up", "shift+space"];
 /** The room above and below the messages, `py-3`. */
 const PADDING = 12;
 /** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
@@ -149,6 +151,8 @@ export function Transcript(props: {
     height();
     if (following()) follow();
   });
+  // After a click into the text they scroll the page without a focus on it.
+  effect(() => { if (following()) for (const key of BACK) keymap.bind(key, () => following.set(false), { when: "notEditing", passThrough: true }); });
   const hold = () => { held = true; };
   const release = () => { held = false; follow(); };
   cleanup(() => cancelAnimationFrame(frame));
@@ -264,7 +268,7 @@ export function Transcript(props: {
           estimatedItemSize={160}
           initialScrollAtEnd
           keyboardDismissMode="interactive"
-          // The reader's own scrolling has to be seen before the next step of the glide.
+          // The next step of the glide would end the reader's own scrolling before it shows in the position.
           scrollEventThrottle={following() ? 0 : 100}
           onWheel={({ delta }) => { if (delta.y < 0) following.set(false); }}
           onScrollDragStart={hold}

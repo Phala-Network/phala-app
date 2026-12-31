@@ -407,6 +407,30 @@ test("a reply flows in, is followed evenly, and is there at once when it is open
   await context.close();
 });
 
+for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {
+  test(`${key} leaves a reply that is followed${focused ? "" : ", after a click into the text"}`, async ({ browser }) => {
+    const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });
+    watch(context);
+    const page = await context.newPage();
+    await setUp(page, newUser());
+    await useModel(page, "Writer");
+    await send(page, "4000 characters, 300 a second");
+    const latest = page.getByRole("button", { name: "Go to the latest message" });
+    const transcript = page.getByTestId("transcript");
+    const toEnd = () => transcript.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop);
+    await latest.click();
+    // Far enough down that a page back is away from the end.
+    await expect.poll(() => transcript.evaluate((list) => list.scrollTop)).toBeGreaterThan(500);
+    if (focused) await transcript.focus();
+    else await page.mouse.click(700, 200);
+    await page.keyboard.press(key);
+    await expect(latest).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await toEnd()).toBeGreaterThan(200);
+    await context.close();
+  });
+}
+
 test("a new question goes to the other instance while one is drained for an update", async ({ page, request }) => {
   await setUp(page, newUser());
   const sealed = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().includes("ohttp"));

@@ -159,4 +159,28 @@ async fn sign_ins() {
     );
     assert!(provider.end_keys().await.is_empty());
     assert!(provider.ended().is_empty());
+
+    assert_eq!(first().await, Ok(Finished::InUse));
+    // The next sign-in was given up too, before the first one had its key.
+    let making = async {
+        for id in ["old", "newer"] {
+            cancel_login(id.to_owned(), async { Ok::<_, String>(None) }).await?;
+        }
+        made("redpill", "slow", "1", true).await
+    };
+    let old = finish_login(alex("old", "2/credits"), making);
+    assert_eq!(old.await, Ok(Finished::Cancelled));
+    // The next one is done when the key of the one given up comes.
+    let late = async {
+        let next = finish_login(
+            alex("next", "2/credits"),
+            made("redpill", "next", "1", true),
+        );
+        assert_eq!(next.await, Ok(Finished::InUse));
+        Ok::<_, String>(Some(credential("redpill", "late")))
+    };
+    cancel_login("given up".to_owned(), late).await.unwrap();
+    assert_eq!(payers().await.unwrap(), ["2/credits", "1/credits"]);
+    assert!(provider.end_keys().await.is_empty());
+    assert_eq!(provider.ended(), ["slow", "late"]);
 }

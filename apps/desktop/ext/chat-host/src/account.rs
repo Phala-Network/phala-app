@@ -2,7 +2,7 @@
 
 use std::{
     future::Future,
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use serde::Serialize;
@@ -57,8 +57,12 @@ impl KeyLeft {
 
 /// A sign-in goes alone: a provider can give the key again that it is just asked to end.
 static KEYS: RwLock<()> = RwLock::const_new(());
-/// The sign-in that the user cancelled last.
-static CANCELLED: Mutex<String> = Mutex::new(String::new());
+/// The sign-ins that the user cancelled. One can still get its key after the next began.
+static CANCELLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn cancelled() -> MutexGuard<'static, Vec<String>> {
+    CANCELLED.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The system's key store can keep its caller waiting.
 async fn blocking<T: Send + 'static>(
@@ -89,7 +93,7 @@ pub async fn finish_login<E: From<String>>(
             Ok(Finished::Ended)
         } else if account != format!("{}-{}", credential.issuer, made.account_id) {
             Err("The sign-in is another person's.".to_owned())
-        } else if *CANCELLED.lock().unwrap_or_else(PoisonError::into_inner) == id {
+        } else if cancelled().contains(&id) {
             Ok(Finished::Cancelled)
         } else {
             sign_in::keep_sign_in(account, name.clone(), payer, credential.clone())
@@ -109,7 +113,7 @@ pub async fn cancel_login<E: From<String>>(
     id: String,
     cancelling: impl Future<Output = Result<Option<Credential>, E>>,
 ) -> Result<(), E> {
-    *CANCELLED.lock().unwrap_or_else(PoisonError::into_inner) = id;
+    cancelled().push(id);
     if let Some(credential) = cancelling.await? {
         let key = GivenUp {
             credential,

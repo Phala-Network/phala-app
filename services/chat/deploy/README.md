@@ -11,7 +11,6 @@
 - **A public image and no scripts:** the machine pulls the image without a login. SPEC §6 allows no pre-launch script, which a private image would need. Phala Cloud adds scripts of its own unless it is asked not to: `phala deploy --no-pre-launch-script`, and `init_scripts: []` in a request to its API.
 - **Images only by digest:** each `image:` of the compose ends with `@sha256:…`. The proof covers the compose, not what a name leads to: an image that is replaced under its name runs another program with the same fingerprint, while `source` still names the commit of the old one. So a new program is always a new compose and a new release, and never a new image under an old name. [check-compose.sh](../release-list/check-compose.sh) refuses a release with an image that has no digest, and with any setting that ours do not use.
 - **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is. While old and new instances run side by side, a client may learn of a new feature from a new one (`GET /v1/features`) and use it at an old one, which refuses what it does not know with `invalidRequest`, before anything is started or stored. The same start works once all are new.
-- **The release that hides vault ids in the notices of changes** (migration 0004): its instances and older ones do not understand each other's notices. While both run, another device may see a change up to 50 s later, when its waiting request ends, or at once after a reload. If a chat is deleted while a reply is under way at an instance of the other kind, that reply ends at the next renewal of the leases, within about 8 s. Nothing is lost, and it ends when all are new.
 - **Another instance, or a new address:** publish the clients with it first. Their settings name every instance (`addresses`, a list), and the web app can reach no others. Clients pass over an instance that does not answer as long as another one does, so a restart of one is not noticed by a page that is opened meanwhile.
 - **Stopping:** only by the platform's graceful shutdown or by an update. Both ask the service to end, and it has 75 s for the replies under way; a longer one is kept up to its last save and marked as interrupted. A hard stop cuts the power: every reply under way breaks off, and what came after its last save is lost.
 
@@ -78,9 +77,7 @@ Without `computer` in the settings nothing of this exists. With it, `"computer":
 
 **Computers are updated first**, or together with the chat service, never after it: a computer that does not know a request of a newer chat service answers with an error, which ends the step as `lost`.
 
-The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A spending alert or a quota on the workspace is a condition for switching it on:** its own limit does not stop somebody who has its key.
-
-For a test, add a machine by its address:
+The service makes no machines, and deletes none. Add a machine by its address:
 
 ```sql
 insert into computers (address) values ('<host>:<port>');

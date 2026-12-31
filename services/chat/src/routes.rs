@@ -606,7 +606,7 @@ async fn changes(
         let _ = tokio::time::timeout_at(until, async {
             loop {
                 match changed.recv().await {
-                    Ok(change) if !change.is_of(member.vault.id) => {}
+                    Ok(vault) if vault != member.vault.id => {}
                     // Something may have been missed: look.
                     Ok(_) | Err(RecvError::Lagged(_)) => return,
                     Err(RecvError::Closed) => std::future::pending().await,

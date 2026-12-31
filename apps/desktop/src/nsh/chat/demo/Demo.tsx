@@ -18,20 +18,18 @@ import { samples } from "./samples";
 import { type SampleVaultState, sampleVault } from "./vault";
 
 const MODEL = "chat.model";
-/** The sample chat with enough questions to summarise. */
-const LONG = "sample-house";
 
 const STATES: readonly DemoState[] = [
-  "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "summarised", "tooLong",
-  "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long", "unread", "unsaved",
+  "normal", "checkFailed", "unreachable", "offline", "outOfCredit", "modelGone", "unverified", "cutOff",
+  "loading", "long", "unread", "unsaved",
 ];
 
-const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked", "failed", "tampered", "stopped"];
+const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked"];
 
 /** These show in a reply, so choosing one asks a question. */
-const IN_REPLY: readonly DemoState[] = ["outOfCredit", "summarised", "tooLong", "unverified", "cutOff", "lost"];
+const IN_REPLY: readonly DemoState[] = ["outOfCredit", "unverified", "cutOff"];
 /** These change what is stored, so the page starts over. */
-const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long", "unread"];
+const IN_STORAGE: readonly DemoState[] = ["loading", "long", "unread"];
 
 function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onVault?: (state: SampleVaultState) => void; onSignOut?: () => void; onRestart?: () => void }) {
   return (
@@ -112,10 +110,7 @@ function Chat(props: {
     if (IN_REPLY.includes(state)) {
       // Coming from "Offline", the page checks the hardware by itself as well.
       while (store.channel().state === "verifying") await wait(50, new AbortController().signal);
-      if (state === "summarised" || state === "tooLong") {
-        store.engine.select(LONG);
-        await store.engine.readAll([LONG]);
-      } else store.engine.create();
+      store.engine.create();
       store.engine.send({ text: samples.quadratic.prompt }, store.model());
     } else if (state === "modelGone") store.engine.select("sample-kyoto");
   };

@@ -4,7 +4,7 @@ import { DocumentError } from "./document";
 
 const MAX_ENTRIES = 50_000;
 
-export interface Zip {
+interface Zip {
   names: readonly string[];
   /** A file, unpacked, or nothing when there is none of this name. */
   read: (path: string) => Promise<Uint8Array | undefined>;

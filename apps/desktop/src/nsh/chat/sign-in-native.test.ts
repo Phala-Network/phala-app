@@ -6,7 +6,7 @@ import { nativeSignIn } from "./sign-in-native";
 type Api = Parameters<typeof nativeSignIn>[0];
 
 /** RedPill with a plan and two workspaces, and the native side that keeps the keys. */
-function device() {
+function device(changed: Partial<Api> = {}) {
   const saved = new Map<string, string>();
   const files: SealedValues = {
     open: async () => ({ state: "ready", items: [...saved] }),
@@ -38,6 +38,7 @@ function device() {
     usePayer: async (id: string) => { state.held = [id, ...state.held.filter((other) => other !== id)]; },
     removePayer: async (id: string) => { state.held = state.held.filter((other) => other !== id); },
     balance: async () => ({ balanceUsd: "12.40", planName: "Pro", usedPercent: 62, resetsAt: "2027-01-04T00:00:00Z" }),
+    ...changed,
   } as unknown as Api;
   return { state, start: () => nativeSignIn(api, files) };
 }
@@ -114,4 +115,26 @@ test("cancelling while a key is made changes nothing, and where it comes too lat
   expect(await late).toBe(true);
   expect(store.account()).toMatchObject({ id: "redpill-2", paying: "2/credits" });
   expect(state.held).toEqual(["2/credits"]);
+});
+
+test("a key that still comes after the cancel is there before the clean-up looks for it", async () => {
+  const happened: string[] = [];
+  const { start } = device({
+    pollAccountLogin: async () => null,
+    // Only the first call has something to wait for.
+    cancel: async () => {
+      if (happened.push("cancel") > 1) return;
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      happened.push("key");
+    },
+    endKeys: async () => { happened.push("clean-up"); return []; },
+  });
+  const store = createAccountStore(start(), { forget: async () => {} });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  happened.length = 0;
+  const signingIn = store.signIn("phala");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  store.cancel();
+  expect(await signingIn).toBe(false);
+  expect(happened.filter((one) => one !== "cancel")).toEqual(["key", "clean-up"]);
 });

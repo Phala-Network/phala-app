@@ -3,7 +3,7 @@
 //! system's key store.
 
 use std::{
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -100,8 +100,14 @@ fn now() -> u64 {
 
 /// What this run of the app knows. Without a key store it is all there is.
 static HELD: Mutex<Option<Kept>> = Mutex::new(None);
+/// Given up while the sign-in could not be read, so that nobody knows whether they are in use.
+static UNREAD: Mutex<Vec<Dropped>> = Mutex::new(Vec::new());
 /// One change at a time, each on what the one before left.
 static CHANGE: Mutex<()> = Mutex::new(());
+
+fn unread() -> MutexGuard<'static, Vec<Dropped>> {
+    UNREAD.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn hold(kept: Option<Kept>) {
     *HELD.lock().unwrap_or_else(PoisonError::into_inner) = kept;
@@ -204,7 +210,14 @@ pub fn keep_sign_in(account: String, payer: String, credential: Credential) -> R
 /// Gives up a key that was made and is not taken into use, unless it was here before.
 pub fn give_up_key(credential: Credential) -> Result<(), String> {
     let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = sign_in_or_none()?;
+    let Ok(mut kept) = sign_in_or_none() else {
+        unread().push(Dropped {
+            credential,
+            after: 0,
+            told: false,
+        });
+        return Ok(());
+    };
     let mut dropped = kept.dropped.iter();
     if kept.holds(&credential) || dropped.any(|one| *one.credential.token == *credential.token) {
         return Ok(());
@@ -265,7 +278,8 @@ pub fn remove_payer(payer: &str) -> Result<(), String> {
 
 /// The given-up keys that no reply can be using any more.
 pub fn keys_to_end() -> Vec<Credential> {
-    let dropped = sign_in().map_or_else(|_| Vec::new(), |kept| kept.dropped);
+    let mut dropped = sign_in().map_or_else(|_| Vec::new(), |kept| kept.dropped);
+    dropped.extend(unread().iter().cloned());
     let due = dropped.into_iter().filter(|one| one.after <= now());
     due.map(|one| one.credential).collect()
 }
@@ -273,16 +287,25 @@ pub fn keys_to_end() -> Vec<Credential> {
 /// Forgets a given-up key that its provider has deleted. Of another one it tells
 /// whether the user does not know yet that it is left.
 pub fn key_ended(key: &Credential, ended: bool) -> Result<bool, String> {
+    let this = |one: &Dropped| *one.credential.token == *key.token;
     let mut news = false;
-    change(|kept| {
-        let this = |one: &Dropped| *one.credential.token == *key.token;
-        kept.dropped.retain(|one| !(ended && this(one)));
-        for one in kept.dropped.iter_mut().filter(|one| this(one)) {
+    let mut update = |dropped: &mut Vec<Dropped>| {
+        dropped.retain(|one| !(ended && this(one)));
+        for one in dropped.iter_mut().filter(|one| this(one)) {
             news = !one.told;
             one.told = true;
         }
-        Ok(())
-    })?;
+    };
+    let mut unread = unread();
+    if unread.iter().any(this) {
+        update(&mut unread);
+    } else {
+        drop(unread);
+        change(|kept| {
+            update(&mut kept.dropped);
+            Ok(())
+        })?;
+    }
     Ok(news)
 }
 
@@ -430,5 +453,16 @@ mod tests {
         let kept = keep_sign_in("one".to_owned(), "plan".to_owned(), credential("seventh"));
         assert!(kept.is_err());
         assert_eq!(token("one"), before);
+
+        // The key store is locked: a key that comes now is told, and not ended before it is
+        // known whether it is in use.
+        hold(None);
+        give_up_key(credential("eighth")).unwrap();
+        assert!(holds_key(&credential("eighth")).is_err());
+        assert_eq!(tokens(keys_to_end()), ["eighth"]);
+        assert!(key_ended(&credential("eighth"), false).unwrap());
+        assert!(!key_ended(&credential("eighth"), false).unwrap());
+        assert!(!key_ended(&credential("eighth"), true).unwrap());
+        assert!(keys_to_end().is_empty());
     }
 }

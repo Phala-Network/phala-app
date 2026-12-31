@@ -80,7 +80,9 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       // The app has one sign-in at a time, and the one before may still leave a key to end.
       await cancelling;
       const { id } = await api.beginAccountLogin(profile);
-      const cancel = () => (cancelling = api.cancel(id).catch(console.error));
+      let cancelled: Promise<void> | undefined;
+      // Once: it lasts until a key that is still on its way is there to be ended.
+      const cancel = () => (cancelling = cancelled ??= api.cancel(id).catch(console.error));
       signal.addEventListener("abort", cancel, { once: true });
       try {
         signal.throwIfAborted();

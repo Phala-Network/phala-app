@@ -176,16 +176,18 @@ impl DesktopRuntime {
         let ProfileAuth::OAuth { account_id, .. } = details.auth else {
             return Err("The sign-in gave no account.".into());
         };
-        let key = pending
-            .credential(
-                &id,
-                &profile,
-                crate::account_login::CHAT_INSTALLATION,
-                workspace_id,
-                funding,
-                None,
-            )
-            .await?
+        let made = pending.credential(
+            &id,
+            &profile,
+            crate::account_login::CHAT_INSTALLATION,
+            workspace_id,
+            funding,
+            None,
+        );
+        // Signing out waits for it. RedPill ends a key by itself that nobody activates.
+        let key = tokio::time::timeout(std::time::Duration::from_secs(10), made)
+            .await
+            .map_err(|_| "The provider did not answer in time.")??
             .key;
         // From here on the chat has it, and ends it if it is of no use.
         *slot = None;

@@ -39,6 +39,17 @@ pub const BUILD_VERSION: &str = match option_env!("PAP_BUILD_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// A new key of the chat.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatKey {
+    pub key: String,
+    /// Who signed in, as the provider names them.
+    pub account_id: String,
+    /// Whether the provider lets it work. If not, it has to be ended.
+    pub active: bool,
+}
+
 /// `GET /api/version`: which backend answers, like Docker's `/version`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,8 +210,13 @@ commands! {
         id: String,
         profile: ConfidentialProfileInput,
         workspace_id: Option<i64>,
-    } -> String;
-    /// Ends that key at the provider.
+        funding: Option<AccountFunding>,
+    } -> ChatKey;
+    /// Cancels a sign-in of the chat. A key that was made by then comes back, to be ended.
+    CancelChatLogin { id: String } -> Option<(ServiceProvider, String)>;
+    /// What is left to pay with one of the chat's keys.
+    GetChatBalance { provider: ServiceProvider, key: String } -> Option<AccountBalance>;
+    /// Ends that key at the provider, unless a profile uses it too.
     EndChatKey { provider: ServiceProvider, key: String } -> ();
     ActivateProfile { profile_id: String } -> AppStateWire;
     DeleteProfile { profile_id: String } -> AppStateWire;

@@ -5,6 +5,8 @@ import type { AssistantMessage, Conversation, Message } from "./types";
 
 /** The share of what a model reads at which a chat is summarised, and that a summary may read itself. */
 const FULL = 0.75;
+/** The share that has to be new since the last summary before the next one is worth its price. */
+const NEW = 0.1;
 /** So many questions at the end stay as they are, with their replies. */
 const KEPT = 2;
 
@@ -44,8 +46,23 @@ function tokensOf(message: Message): number | undefined {
 }
 
 /**
+ * How much the messages after one, down to another, added. A reply that was counted
+ * with a new summary has less than the one before it, and then adds nothing here.
+ */
+function growth(path: readonly Message[], after: number, to: number): number {
+  let [grown, before] = [0, tokensOf(path[after]!) ?? 0];
+  for (const message of path.slice(after + 1, to + 1)) {
+    const tokens = tokensOf(message) ?? before;
+    grown += Math.max(0, tokens - before);
+    before = tokens;
+  }
+  return grown;
+}
+
+/**
  * The last message to summarise now, a finished reply. Nothing while the chat has
- * room, unless it was `refused` as too long, nor when no part fits the model.
+ * room or too little is new since the last summary, unless it was `refused` as too
+ * long, nor when no part fits the model.
  */
 export function nextToCover(conversation: Conversation, contextLength: number | undefined, refused: boolean): string | undefined {
   if (!contextLength) return undefined;
@@ -61,5 +78,6 @@ export function nextToCover(conversation: Conversation, contextLength: number | 
     return tokens - (used && message.createdAt < used.compaction.createdAt ? saved : 0) <= full ? [{ at, id: message.id }] : [];
   });
   const kept = path.flatMap(({ role, erased }, at) => role === "user" && !erased ? [at] : []).at(-KEPT) ?? 0;
-  return (fitting.findLast(({ at }) => at < kept) ?? (refused ? fitting.at(-1) : undefined))?.id;
+  const next = fitting.findLast(({ at }) => at < kept) ?? (refused ? fitting.at(-1) : undefined);
+  return next && used && !refused && growth(path, used.at, next.at) < contextLength * NEW ? undefined : next?.id;
 }

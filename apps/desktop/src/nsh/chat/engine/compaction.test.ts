@@ -69,6 +69,17 @@ test("a chat that gets long is summarised but for its last two questions, and mo
   ]);
 });
 
+test("a chat that stays full is summarised again only once enough is new", async () => {
+  const replies = [770, 760, 800];
+  const { engine, turns } = await start(chatWith(600, 640, 680), (turn) => turn.compaction ? 610 : replies.shift()!);
+  for (const n of [4, 5, 6]) {
+    engine.send({ text: `Question ${n}` }, "m");
+    await settle();
+  }
+  // Up to the third reply only 40 of 1000 tokens are new, up to the fourth 130.
+  expect(turns.map((turn) => turn.compaction && turn.store!.reply.parentId)).toEqual([undefined, "a2", undefined, undefined, turns[0]!.store!.reply.id]);
+});
+
 test("a question the model refused as too long is sent again once enough is summarised", async () => {
   const { engine, turns, now } = await start(chatWith(600, 1200, 1800, 2400), (turn) => turn.compaction ? 610 : (turn.summary && turn.messages[0]!.id === "q4") ? 700 : "tooLong");
   engine.send({ text: "Question 5" }, "m");

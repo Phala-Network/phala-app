@@ -1,7 +1,8 @@
 import { cleanup, keymap, platform, signal, untracked, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Muted, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
-import { type Account, type AccountStore, allowance } from "./account-store";
+import { type Account, type AccountStore, payerOf } from "./account-store";
+import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
@@ -38,6 +39,7 @@ export function SettingsSheet(props: {
   vault?: VaultStore;
   onImport: () => void;
   onSaveCode: () => void;
+  onPayer: () => void;
   onSignOut: () => void;
   onMemory: () => void;
   onLinks: () => void;
@@ -72,8 +74,8 @@ export function SettingsSheet(props: {
             mark={<AccountAvatar account={props.account} />}>
             <Button label={t("common.signOut")} onPress={() => { props.onClose(); props.onSignOut(); }} />
           </SettingRow>
-          <SettingRow title={t("common.pair", { name: t("account.workspace"), value: props.account.workspace })} description={t("account.workspaceAbout")} />
-          <SettingRow title={t("settings.plan")} description={allowance(props.account)} last>
+          <SettingRow title={t("common.pair", { name: t("payer.title"), value: payerOf(props.account).workspace })} description={aboutPayer(payerOf(props.account))} last>
+            <If when={props.accounts.severalPayers}><Button label={t("payer.change")} onPress={props.onPayer} /></If>
             <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
           </SettingRow>
         </Section>

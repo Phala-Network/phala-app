@@ -12,7 +12,7 @@ import { AuthoredError } from "../../shared/lib/error-message";
 import { serviceHost } from "../../shared/lib/format";
 import { formatMoney } from "../../shared/lib/intl";
 import { activeProfile, profileIsAvailable } from "../../shared/lib/protection";
-import { followBalance, weeklyUsage } from "../pages/account-balance";
+import { followBalance, weeklyUsage, whatIsLeft } from "../pages/account-balance";
 import { openAllowed } from "../web-links";
 import { confirm, failure, List, Notice, operation, Row, Toggle } from "./controls";
 import { countText, t } from "../i18n";
@@ -135,6 +135,7 @@ export function Profiles(props: { onClose: () => void }): JSX.Element {
                     <Text class="text-sm font-medium text-card-foreground">{profile().name}</Text>
                     <If when={profileScope(profile())}>{(scope) => <Text class="text-sm text-card-foreground">{scope()}</Text>}</If>
                     <Text class="text-sm text-muted-foreground">{`${serviceHost(profile().remoteUrl)} · ${profileIsAvailable(profile(), state()) ? t("settings.ready") : connectionRequirement(profile())}`}</Text>
+                    <If when={profile().auth.kind === "oauth" && profile().credentialSaved}><ProfileLeft profile={profile()} /></If>
                   </View>
                   <If when={profile().id === state().activeProfileId}><Icon source={icons.check} color={toneColor("success")} /></If>
                 </PressTarget>
@@ -233,6 +234,16 @@ function accountLogin(onError: (error: unknown) => void) {
     /** The saved profile took the authorization. */
     consume: () => { stop(); login.set(undefined); details.set(undefined); },
   };
+}
+
+/** What its account has left to pay with, once the provider has said it. */
+function ProfileLeft(props: { profile: ConfidentialProfile }): JSX.Element {
+  const balance = resource(() => props.profile.id, (profileId) => api.getAccountBalance({ kind: "profile", profileId }));
+  const left = () => {
+    const value = balance.error() ? undefined : balance();
+    return value ? whatIsLeft(props.profile, value) : undefined;
+  };
+  return <If when={left()}>{(text) => <Text class="text-sm text-muted-foreground">{text()}</Text>}</If>;
 }
 
 function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew: boolean; startAfterSave: boolean; onClose: () => void }): JSX.Element {

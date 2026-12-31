@@ -89,7 +89,7 @@ function stateOf(chosen: Scene): AppState {
   const profiles = fresh ? [] : chosen === "old" ? OLD : [ACCOUNT];
   const protection = fresh ? NEW : chosen === "off" || chosen === "idle" ? STOPPED : chosen === "fault" ? FAILED : PROTECTED;
   return withProtection({
-    ...LOADING_STATE, backendConnected: true, backendInstance: "sample", sequence: 1, clientKeyAvailable: true, profiles, activeProfileId: profiles[0]?.id ?? "",
+    ...LOADING_STATE, backendConnected: true, backendInstance: "sample", sequence: 1, clientKeyAvailable: true, apiKeySaved: !fresh, profiles, activeProfileId: profiles[0]?.id ?? "",
     catalog: fresh ? undefined : { revision: "sample", fetchedAt: now(), models: MODELS, removed: [] },
     configFiles: { ...LOADING_STATE.configFiles, configPath: "~/Library/Application Support/phala/config.toml" },
   }, protection);
@@ -110,7 +110,7 @@ function withProtection(state: AppState, protection: Protection): AppState {
   };
 }
 
-const BALANCE: AccountBalance = { balanceUsd: "12.40", canTopUp: true, organizationId: "sample", grantedUsd: null, scope, usedPercent: 38, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), planName: "Pro", subscriptionInactive: false };
+const BALANCE: AccountBalance = { balanceUsd: "12.40", canTopUp: true, organizationId: "sample", grantedUsd: null, scope, usedPercent: 38, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), planName: "Pro", subscriptionInactive: false, funding: null, overflowToCredits: null };
 const elsewhere = async (): Promise<never> => { throw new AuthoredError("This is a preview with sample data. It changes nothing here."); };
 
 let scene: Scene = "home";

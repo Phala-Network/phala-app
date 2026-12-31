@@ -908,9 +908,11 @@ paths:
 
         When to ask for a compaction: after a reply whose last call's `usage` (input and output,
         the last of `responses`) is over three quarters of the model's `context_length`, for all but the last two questions
-        and their replies. The next message then never has to wait. After
-        `contextTooLong`, for example with a smaller model, the client compacts a
-        part that fits and then sends again.
+        and their replies. The next message then never has to wait. While a compaction
+        counts, the next one waits until the messages it would newly cover have added a
+        tenth of `context_length`: else a chat that stays that full would pay for one with
+        every reply. After `contextTooLong`, for example with a smaller model, the client
+        compacts a part that fits at once and then sends again.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/RunStart"}}}

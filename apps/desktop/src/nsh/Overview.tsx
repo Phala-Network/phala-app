@@ -6,7 +6,7 @@ import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
-import { followBalance, weeklyUsage } from "./pages/account-balance";
+import { followBalance, showsPlan, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { LocalApiExamples } from "./pages/local-api-examples";
@@ -209,7 +209,6 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   }));
   const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
   followBalance(() => props.enabled, balances);
-  const funding = () => props.profile.auth.kind === "oauth" ? props.profile.auth.funding : undefined;
   const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
   const openBilling = async (value: AccountBalance) => {
     const slug = scopeSlug(value);
@@ -223,7 +222,7 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   return (
     <If when={balance()}>
       {(value) => (
-        <If when={value().subscriptionInactive || funding() === "subscription" || value().balanceUsd == null} else={
+        <If when={showsPlan(props.profile, value())} else={
           <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) }) : undefined}>
             <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>

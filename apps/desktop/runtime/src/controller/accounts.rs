@@ -1,6 +1,7 @@
 use desktop_core::contracts::{
     AccountBalance, AccountBalanceTarget, AccountFunding, AccountLoginDetails, AccountSaveResult,
 };
+use desktop_core::protocol::ChatKey;
 use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
 use super::*;
@@ -135,7 +136,14 @@ impl DesktopRuntime {
         let credential = slot
             .as_mut()
             .ok_or("Account sign-in is no longer active.")?
-            .credential(&id, &profile, workspace_id, funding, overflow_to_credits)
+            .credential(
+                &id,
+                &profile,
+                &profile.id,
+                workspace_id,
+                funding,
+                overflow_to_credits,
+            )
             .await?;
         let saved = self
             .persist_configuration(
@@ -158,18 +166,53 @@ impl DesktopRuntime {
         id: String,
         profile: ConfidentialProfileInput,
         workspace_id: Option<i64>,
-    ) -> Result<String, Error> {
+        funding: Option<AccountFunding>,
+    ) -> Result<ChatKey, Error> {
         let mut slot = self.account_login.lock().await;
         let pending = slot
             .as_mut()
             .ok_or("Account sign-in is no longer active.")?;
-        let credential = pending
-            .credential(&id, &profile, workspace_id, None, None)
-            .await?;
-        crate::account_login::keep_key(profile.provider, &credential.key).await?;
-        pending.mark_saved();
+        let details = pending.poll(&id).await?.ok_or("Finish signing in first.")?;
+        let ProfileAuth::OAuth { account_id, .. } = details.auth else {
+            return Err("The sign-in gave no account.".into());
+        };
+        let made = pending.credential(
+            &id,
+            &profile,
+            crate::account_login::CHAT_INSTALLATION,
+            workspace_id,
+            funding,
+            None,
+        );
+        // Signing out waits for it. RedPill ends a key by itself that nobody activates.
+        let key = tokio::time::timeout(std::time::Duration::from_secs(10), made)
+            .await
+            .map_err(|_| "The provider did not answer in time.")??
+            .key;
+        // From here on the chat has it, and ends it if it is of no use.
         *slot = None;
-        Ok(credential.key)
+        let active = crate::account_login::keep_key(profile.provider, &key).await;
+        Ok(ChatKey {
+            key,
+            account_id,
+            active: active.is_ok(),
+        })
+    }
+
+    pub async fn cancel_chat_login(&self, id: &str) -> Option<(ServiceProvider, String)> {
+        let mut slot = self.account_login.lock().await;
+        let pending = slot.take_if(|pending| pending.presentation.id == id)?;
+        drop(slot);
+        pending.unused_key().await
+    }
+
+    pub async fn end_chat_key(&self, provider: ServiceProvider, key: &str) -> Result<(), Error> {
+        let snapshot = self.settings.cleanup_snapshot()?;
+        let snapshot = snapshot.ok_or("The profiles cannot be read now.")?;
+        if snapshot.holds_key(key) {
+            return Ok(());
+        }
+        crate::account_login::end_key(provider, key).await
     }
 
     pub async fn account_details(&self, profile_id: String) -> Result<AccountLoginDetails, Error> {

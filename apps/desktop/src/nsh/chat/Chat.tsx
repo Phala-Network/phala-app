@@ -1,9 +1,13 @@
 // Chat with the real service: sign in, open the chats, and talk.
 import { signal, Storage, View } from "nsh";
-import { type Account, type AccountService, createAccountStore, type AccountStore } from "./account-store";
+import { SERVICE_PROVIDERS } from "../../shared/contracts";
+import { notify } from "../ui/Notifications";
+import { type Account, type AccountProvider, type AccountService, createAccountStore, type AccountStore } from "./account-store";
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
 import { STOPS } from "./engine/engine";
+import { t } from "./i18n";
+import { ChoosePayerSheet } from "./Payers";
 import { CODE_OFFERED } from "./RecoveryCode";
 import type { AppearanceSetting } from "./SettingsSheet";
 import type { ServicePlatform } from "./service/channel";
@@ -66,25 +70,41 @@ function Unlocked(props: Shown & { accounts: AccountStore; account: Account; mod
 
 export function Chat(props: Shown) {
   const { device } = props.setup;
+  const tellKeysLeft = ([provider, ...others]: readonly AccountProvider[]) => {
+    if (!provider) return;
+    const [first, second] = [provider, ...others].map((one) => SERVICE_PROVIDERS[one].label);
+    notify(second ? t("signOut.keysLeft", { first, second }) : t("signOut.keyLeft", { provider: first }), "danger", {
+      label: t("signOut.openKeys"),
+      onPress: () => {
+        void props.setup.accounts.openKeys(provider).catch(console.error);
+        // Each has a page of its own.
+        tellKeysLeft(others);
+      },
+    });
+  };
   const accounts = createAccountStore(props.setup.accounts, {
     async forget(account) {
       await Promise.all([device.forget(account), forgetNotes()]);
     },
     clearsAllCopies: device.clearsAllCopies,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
+    onKeysLeft: tellKeysLeft,
   });
   const model = signal<string | undefined>(undefined);
   void Storage.getItem(MODEL).catch(() => null).then((saved) => model.set(saved ?? ""));
   const ready = () => !accounts.loading() && !accounts.leaving() && model() !== undefined;
   return (
-    <If when={ready()} else={<View class="flex-1 bg-background" />}>
-      <Each of={[accounts.account()]} key={(account) => account?.id ?? ""}>
-        {(account) => (
-          <If when={account()} else={<SignInPage account={accounts} />}>
-            {(signedIn) => <Unlocked {...props} accounts={accounts} account={signedIn()} model={model()!} />}
-          </If>
-        )}
-      </Each>
-    </If>
+    <>
+      <If when={ready()} else={<View class="flex-1 bg-background" />}>
+        <Each of={[accounts.account()]} key={(account) => account?.id ?? ""}>
+          {(account) => (
+            <If when={account()} else={<SignInPage account={accounts} />}>
+              {(signedIn) => <Unlocked {...props} accounts={accounts} account={signedIn()} model={model()!} />}
+            </If>
+          )}
+        </Each>
+      </If>
+      <ChoosePayerSheet store={accounts} />
+    </>
   );
 }

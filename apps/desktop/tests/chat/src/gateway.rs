@@ -12,7 +12,7 @@ use axum::{
     Json, Router,
     body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::{HeaderName, StatusCode, header},
+    http::{HeaderMap, HeaderName, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -206,7 +206,7 @@ impl Gateway {
 /// `forged` signs its receipt wrongly, `unproven` gives none and `poor` has no credit. For `small` a character
 /// is a token, and it tells how the first question it reads begins. `curious` searches
 /// for the question if it may, and then repeats what it found.
-async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
+async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap();
     let last = request["messages"]
         .as_array()
@@ -220,6 +220,19 @@ async fn completions(State(gateway): State<Gateway>, body: Bytes) -> Response {
             .collect::<Vec<_>>()
             .join(" "),
         text => text.as_str().unwrap_or_default().to_owned(),
+    };
+    // Tells what the key pays with: `sign_in` writes it into the key.
+    let asked = if asked == "Who pays?" {
+        let key = headers[header::AUTHORIZATION].to_str().unwrap();
+        let mut parts = key.split('.').skip(1);
+        let (place, funding) = (parts.next(), parts.next());
+        format!(
+            "{} {}",
+            place.unwrap_or_default(),
+            funding.unwrap_or_default()
+        )
+    } else {
+        asked
     };
     let model = request["model"].as_str().unwrap_or_default().to_owned();
     if request["stream"] != true {

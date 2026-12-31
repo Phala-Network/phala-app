@@ -1,17 +1,18 @@
-// Sign-in in the desktop app: the browser flow of its profiles, with a key of the
-// chat's own. The key never comes here: `ext/pap-host/src/chat.rs`.
+// Sign-in in the desktop app: the browser flow of its profiles, with keys of the
+// chat's own. No key ever comes here: `ext/pap-host/src/chat.rs`.
 import { AuthoredError } from "../../shared/lib/error-message";
-import { type AccountLoginDetails, type AccountWorkspace, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
-import type { Account, AccountProvider, AccountService } from "./account-store";
+import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
+import type { Account, AccountService, Funding, PayerFacts, PayerPlace } from "./account-store";
 import type { SealedValues } from "./device-native";
+import { choosePayer, payerId } from "./payer-choice";
 
 /** The desktop app's side of it. */
-type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "cancelAccountLogin" | "openTopUp"> & NonNullable<DesktopApi["chatSignIn"]>;
+type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]>;
 
 interface Kept {
   account: Account;
-  /** Whose billing page to open, as the provider's addresses name it. */
-  billing?: string;
+  /** Whose billing page to open for each way to pay, as the provider's addresses name it. */
+  billing: Readonly<Record<string, string>>;
 }
 
 const PLACE = "chat account";
@@ -20,33 +21,71 @@ const POLL_MS = 1_000;
 
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
 
-function keptOf(provider: AccountProvider, { auth }: AccountLoginDetails, workspace: AccountWorkspace | undefined): Kept {
-  if (auth.kind !== "oauth") throw new AuthoredError("The sign-in gave no account.");
-  const { scope } = auth;
+function factsOf(balance: AccountBalance | null, funding: Funding | undefined): PayerFacts {
+  if (!balance) return {};
+  const { balanceUsd, planName, usedPercent, resetsAt, overflowToCredits } = balance;
   return {
-    account: {
-      id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? SERVICE_PROVIDERS[provider].label,
-      workspace: workspace?.name ?? scope?.workspace ?? "",
+    balance: balanceUsd === null ? undefined : { amount: Number(balanceUsd), currency: "USD" },
+    plan: funding !== "subscription" ? undefined : {
+      name: planName ?? undefined, usedPercent: usedPercent ?? undefined, resetsAt: resetsAt ? new Date(resetsAt) : undefined, overflows: overflowToCredits || undefined,
     },
-    billing: (provider === "phala" ? scope?.workspaceSlug : scope?.organizationSlug) ?? undefined,
   };
 }
 
 export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountService {
   let kept: Kept | undefined;
+  let cancelling: Promise<void> | undefined;
+  /** By the id of the payer. Read from the provider, and never stored. */
+  const facts = new Map<string, PayerFacts>();
+  const shown = (): Account | undefined => kept && {
+    ...kept.account, payers: kept.account.payers.map((payer) => ({ ...payer, ...facts.get(payer.id) })),
+  };
+  const signedIn = (): Account => {
+    const account = shown();
+    if (!account) throw new Error("Nobody is signed in.");
+    return account;
+  };
+  /** The keys have changed by now, so it is shown in any case. */
+  const save = async (next: Kept) => {
+    kept = next;
+    try {
+      // Without a key store the user signs in again with the next start.
+      if ((await files.open(PLACE)).state === "keyMissing") await files.clear(PLACE);
+      if ((await files.open(PLACE)).state === "ready") await files.set(PLACE, ACCOUNT, JSON.stringify(kept));
+    } catch (failure) {
+      console.error(failure);
+    }
+  };
+  const change = async (make: (account: Account) => Partial<Account>): Promise<Account> => {
+    if (kept) await save({ ...kept, account: { ...kept.account, ...make(kept.account) } });
+    return signedIn();
+  };
   return {
     async restore() {
       const { state, items } = await files.open(PLACE);
       if (state === "locked") throw new Error("This device does not give its keys now.");
       const saved = items?.find(([key]) => key === ACCOUNT)?.[1];
-      kept = saved ? JSON.parse(saved) : undefined;
-      return kept?.account;
+      if (!saved) return undefined;
+      const { account, billing }: Kept = JSON.parse(saved);
+      // The keys say what there is, and which one pays.
+      const held = await api.payers();
+      const payers = account.payers.filter(({ id }) => held.includes(id));
+      const paying = payers.find(({ id }) => id === held[0]);
+      kept = paying && { account: { ...account, payers, paying: paying.id }, billing };
+      return shown();
     },
-    async signIn(provider, signal) {
+    async signIn(provider, signal, choose, adding) {
       const { label, presetUrl } = SERVICE_PROVIDERS[provider];
       const profile: ConfidentialProfileInput = { id: "chat", name: label, provider, remoteUrl: presetUrl ?? "" };
+      // The app has one sign-in at a time, and the one before may still leave a key to end.
+      await cancelling;
       const { id } = await api.beginAccountLogin(profile);
+      let cancelled: Promise<void> | undefined;
+      // Once: it lasts until a key that is still on its way is there to be ended.
+      const cancel = () => (cancelling = cancelled ??= api.cancel(id).catch(console.error));
+      signal.addEventListener("abort", cancel, { once: true });
       try {
+        signal.throwIfAborted();
         let details: AccountLoginDetails | null = null;
         while (!details) {
           await pause();
@@ -54,29 +93,71 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
           details = await api.pollAccountLogin(id);
         }
         signal.throwIfAborted();
-        const { workspaces } = details;
-        const workspace = workspaces.find(({ isDefault }) => isDefault) ?? workspaces[0];
-        const next = keptOf(provider, details, workspace);
-        await api.finish(id, next.account.id, profile, workspace?.id);
-        kept = next;
+        const { auth, workspaces } = details;
+        if (auth.kind !== "oauth") throw new AuthoredError("The sign-in gave no account.");
+        const person = { id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? label };
+        const same = kept?.account.id === person.id ? kept : undefined;
+        let payer: PayerPlace;
+        let workspaceId: number | undefined;
+        if (provider === "redpill") {
+          const left = await api.getAccountBalance({ kind: "login", id }).catch(() => null);
+          // Only who has a plan is told how much of it is used.
+          const chosen = await choosePayer({ workspaces, hasPlan: left ? left.usedPercent !== null : undefined }, same?.account, choose, adding);
+          signal.throwIfAborted();
+          if (!chosen) {
+            await cancel();
+            return undefined;
+          }
+          payer = { id: chosen.id, workspace: chosen.workspace, funding: chosen.funding };
+          workspaceId = Number(chosen.place);
+        } else {
+          const funding = auth.funding ?? undefined;
+          payer = { id: payerId(auth.scope?.workspaceSlug ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
+        }
+        const used = await api.finish({ id, account: person.id, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
+        if (!used) return undefined;
+        const slug = provider === "phala" ? auth.scope?.workspaceSlug : auth.scope?.organizationSlug;
+        const others = same?.account.payers.filter((other) => other.id !== payer.id) ?? [];
+        if (!same) facts.clear();
+        await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
       } catch (error) {
-        await api.cancelAccountLogin(id).catch(() => undefined);
+        await cancel();
         throw error;
+      } finally {
+        signal.removeEventListener("abort", cancel);
       }
-      // Without a key store the user signs in again with the next start.
-      if ((await files.open(PLACE)).state === "keyMissing") await files.clear(PLACE);
-      if ((await files.open(PLACE)).state === "ready") await files.set(PLACE, ACCOUNT, JSON.stringify(kept));
-      return kept.account;
+      return shown();
+    },
+    payers: {
+      async use(id) {
+        await api.usePayer(id);
+        return change(() => ({ paying: id }));
+      },
+      async remove(id) {
+        await api.removePayer(id);
+        return change(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) }));
+      },
+      end: () => api.endKeys(),
+      async refresh() {
+        await Promise.all(kept?.account.payers.map(async ({ id, funding }) => {
+          // Old numbers are worse than none.
+          facts.set(id, factsOf(await api.balance(id).catch(() => null), funding));
+        }) ?? []);
+        return shown();
+      },
     },
     async signOut() {
       kept = undefined;
-      // The key ends also where the file stays.
+      facts.clear();
+      // The keys end also where the file stays.
       const done = await Promise.allSettled([files.clear(PLACE), api.signOut()]);
       const failed = done.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
+      return done[1].status === "fulfilled" ? done[1].value : [];
     },
     async openBilling() {
-      if (kept) await api.openTopUp(kept.account.provider, kept.billing);
+      if (kept) await api.openTopUp(kept.account.provider, kept.billing[kept.account.paying]);
     },
+    openKeys: (provider) => api.openApiKeyPage(provider),
   };
 }

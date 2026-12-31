@@ -95,8 +95,8 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-l-0 border-t-0`,
         tableHead: "bg-transparent",
         tableCell: "border-r-0",
-        // The line of its menu is room enough above it.
-        table: props.found ? "-mt-3 pt-7 pointer-coarse:pt-(--touch)" : "-mt-3",
+        // For a finger its menu has a line of its own, which is room enough above it.
+        table: `group/table pointer-coarse:-mt-3 ${props.found ? "pointer-coarse:pt-(--touch)" : ""}`,
       }}
     />
   );
@@ -151,6 +151,9 @@ function CodeBlock(props: { block: TextViewCodeBlock; /** It is made anew with e
   );
 }
 
+/** With a mouse, at the end of the head line, between the last title and the edge of the page, where the pointer or the keyboard is at the table. */
+const AT_HEAD = "pointer-fine:absolute pointer-fine:-right-3 pointer-fine:top-full pointer-fine:mt-1.5 pointer-fine:z-10 opacity-0 group-hover/table:opacity-100 focus:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100";
+
 /** Copying gives a table to documents and cells to spreadsheets. */
 function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   const save = async (saveFile: SaveFile) => {
@@ -165,7 +168,7 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   return (
     <View class="flex-row items-center justify-end" onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <If when={wide()}><Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("table.wide")}</Text></If>
-      <ActionMenu align="end" label={t("table.options")} class={`size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
+      <ActionMenu align="end" label={t("table.options")} class={`${AT_HEAD} size-6 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
         sections={[{ actions: [
           { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },
           ...(props.saveFile ? [{ label: t("table.save"), icon: icons.download, symbol: "square.and.arrow.down", onSelect: () => void save(props.saveFile!) }]

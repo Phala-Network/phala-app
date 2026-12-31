@@ -315,8 +315,8 @@ export function Reply(props: {
     const timer = setTimeout(() => slow.set(true), 500);
     return () => clearTimeout(timer);
   });
-  /** The last reply shows what can be done with it, and one that is read aloud how to stop that. */
-  const revealed = () => props.last || reading() ? "" : REVEALED;
+  /** The last reply shows what can be done with it, one that is read aloud how to stop that, and one without a proof that it lacks it. */
+  const revealed = () => props.last || reading() || (proof() && proof()?.state !== "verified") ? "" : REVEALED;
   return (
     <View class="group/message gap-2 py-2">
       <View class="min-h-8 justify-center">
@@ -361,25 +361,23 @@ export function Reply(props: {
         )}
       </If>
       <If when={!streaming() || proof()}>
-        <View class="-ml-2 flex-row flex-wrap items-center">
+        <View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
           <If when={!streaming()}>
-            <View class={`flex-row items-center ${revealed()}`}>
-              <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
-              <If when={text()}>
-                <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
-                  onPress={() => void copyReply(props.message)} />
-              </If>
-              <If when={reading() || (text() && props.aloud.available(props.message))}>
-                <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
-                  onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
-              </If>
-              <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
-              <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
-            </View>
+            <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
+            <If when={text()}>
+              <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
+                onPress={() => void copyReply(props.message)} />
+            </If>
+            <If when={reading() || (text() && props.aloud.available(props.message))}>
+              <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+                onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
+            </If>
+            <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
+            <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
           </If>
           <If when={proof()}>
             {(verification) => (
-              <View class={verification().state === "verified" ? revealed() : ""} classList={{ invisible: verification().state === "verifying" && !slow() }}>
+              <View classList={{ invisible: verification().state === "verifying" && !slow() }}>
                 <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />
               </View>
             )}

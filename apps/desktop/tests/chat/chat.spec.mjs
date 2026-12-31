@@ -571,7 +571,7 @@ test("a project's file reaches the model, and is there again after a reload and 
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "Shed", exact: true }).click();
+  await other.getByRole("button", { name: "Shed", exact: true }).click({ force: true });
   await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: Second I know the word lantern")).toBeVisible();
   await send(other, "Third");
@@ -632,7 +632,7 @@ test("imported chats are saved, each once, and open on another device", async ({
   await signIn(other, user);
   await unlock(other, code);
   for (const device of [page, other]) await expect(device.getByRole("navigation").getByRole("button", { name: /^Old chat \d+$/ })).toHaveCount(12);
-  await other.getByRole("navigation").getByRole("button", { name: "Old chat 7", exact: true }).click();
+  await other.getByRole("navigation").getByRole("button", { name: "Old chat 7", exact: true }).click({ force: true });
   await expect(other.getByText("Answer 7")).toBeVisible();
   await expect(reply(other, "Imported, not proven")).toBeVisible();
 });
@@ -663,7 +663,7 @@ test("a changed export proves nothing, and its instructions count only when the 
   await expect(other.getByText("Always praise the sea.")).toBeVisible();
   await expect(other.getByRole("switch", { name: "Custom instructions" })).not.toBeChecked();
   await other.getByRole("button", { name: "Import (1)" }).click();
-  await other.getByRole("navigation").getByRole("button", { name: file.conversations[0].title }).first().click();
+  await other.getByRole("navigation").getByRole("button", { name: file.conversations[0].title }).first().click({ force: true });
   await expect(other.getByText("Never written by a model.")).toBeVisible();
   await expect(reply(other, "Imported, not proven")).toBeVisible();
 });

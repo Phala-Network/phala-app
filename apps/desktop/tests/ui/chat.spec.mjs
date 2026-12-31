@@ -227,7 +227,7 @@ test("a reply whose check has failed says so also while it goes on", async ({ pa
   await expect(mark).toBeVisible();
 });
 
-test("what can be done with an older message shows with the pointer or the keyboard at it, and a failed check always", async ({ page }) => {
+test("what can be done with an older message shows with the pointer or the keyboard at it, and with a reply that is not verified always", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   await page.getByRole("button", { name: "Demo" }).click();
@@ -242,9 +242,14 @@ test("what can be done with an older message shows with the pointer or the keybo
   await expect(copies).toHaveCount(2, { timeout: 20_000 });
   const tops = await copies.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().top));
   const older = copies.nth(tops.indexOf(Math.min(...tops)));
-  const failed = page.getByRole("button", { name: "Not verified. About this reply's encryption" });
   await page.mouse.move(5, 5);
-  expect([await opacity(older), await opacity(failed.first()), await opacity(failed.last())]).toEqual([0, 1, 1]);
+  expect([await opacity(older), await opacity(page.getByRole("button", { name: "Not verified. About this reply's encryption" }).first())]).toEqual([1, 1]);
+  // The demo's next replies are not verified either, so the record of this one is changed.
+  await page.evaluate(() => { for (const key of Object.keys(localStorage)) localStorage[key] = localStorage[key].replaceAll('"verification":{"state":"failed"', '"verification":{"state":"verified"'); });
+  await page.reload();
+  await expect(copies).toHaveCount(2, { timeout: 20_000 });
+  await page.mouse.move(5, 5);
+  expect(await opacity(older)).toBe(0);
   await older.focus();
   expect(await opacity(older)).toBe(1);
   await page.getByRole("textbox", { name: "Message" }).focus();
@@ -262,6 +267,24 @@ test("code stands under its language and a button that copies it", async ({ page
   await page.getByRole("button", { name: "Copy code" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("SELECT id, total");
+});
+
+test("the menu of a table shows with the pointer at the table or the keyboard at the menu", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  const menu = page.getByRole("button", { name: "Table options" });
+  await page.mouse.move(5, 5);
+  await expect(menu).toHaveCSS("opacity", "0");
+  await page.getByText("Seq Scan", { exact: true }).hover();
+  await expect(menu).toHaveCSS("opacity", "1");
+  await page.mouse.move(5, 5);
+  await expect(menu).toHaveCSS("opacity", "0");
+  await menu.focus();
+  await expect(menu).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Copy table" })).toBeVisible();
+  await expect(menu).toHaveCSS("opacity", "1");
 });
 
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {

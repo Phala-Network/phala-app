@@ -80,7 +80,8 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       // The app has one sign-in at a time, and the one before may still leave a key to end.
       await cancelling;
       const { id, userCode } = await api.beginAccountLogin(profile);
-      if (userCode) showCode?.(userCode);
+      // RedPill's page takes the code from its address and never shows it.
+      if (userCode && provider === "phala") showCode?.(userCode);
       let cancelled: Promise<void> | undefined;
       let answerLost = false;
       const isLost = (error: unknown) => error instanceof ServiceError && error.code?.code === "accountAnswerLost";

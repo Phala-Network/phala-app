@@ -1,4 +1,4 @@
-import { announce, cleanup, createMotion, effect, keyboardFrame, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, createMotion, effect, keyboardFrame, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Hint, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
@@ -18,7 +18,7 @@ import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
 import { turnSearchOn } from "./WebSearch";
 import { EDIT_LAST_KEYS, REGENERATE_KEYS } from "./shortcuts";
-import type { ComposerDraft } from "./unsent";
+import type { ComposerDraft, Reading } from "./unsent";
 
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
 const LONG_PASTE = 4000;
@@ -56,50 +56,73 @@ const showAdded = (id: string, view: ViewRef) => {
 
 const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length + reading.length;
 
-/** Adds the files that `choose` gives to the draft of the chat that is open now. */
-async function addAttachments(store: ChatStore, choose: (limit: number) => Promise<Source[]>) {
+/** Whether the user is back in the app since a picker opened, where the app loses the focus to it. */
+const back = signal(false);
+
+/** Adds the files that `choose` gives to the draft of the chat that is open now. `name` stands for them until they are there. */
+async function addAttachments(store: ChatStore, name: string, choose: (limit: number) => Promise<Source[]>) {
   problems.set([]);
-  const add = (problem: string) => problems.update((all) => [...all, problem]);
   const { id: chat } = store.selected();
   /** As it is by now. One that was never written in is gone once the user left it, and its draft belongs to the new chat. */
   const conversation = () => store.engine.state().conversations.find(({ id }) => id === chat) ?? store.selected();
+  /** Ends the mark, and with it the waiting: the message was to have this file too. */
+  const end = (id: string) => {
+    const isOpen = store.unsent.draft().reading.some((item) => item.id === id);
+    const isThere = store.unsent.writeReading(id, (draft) => ({ ...draft, goesTo: undefined, reading: draft.reading.filter((item) => item.id !== id) }));
+    return (problem: string) => { if (isOpen) problems.update((all) => [...all, problem]); else if (isThere) notify(problem, "neutral"); };
+  };
+  const limit = MAX_ATTACHMENTS - countOf(store.unsent.draft());
+  // Marked before anything is awaited: a picker answers only once it has made the pictures smaller, and until then a message would go without them.
+  const mark = crypto.randomUUID();
+  back.set(false);
+  added.add(mark);
+  store.unsent.writeDraft((draft) => ({ ...draft, reading: [...draft.reading, { id: mark, name, picking: true, cancel: () => end(mark) }] }));
+  let sources: Source[];
   try {
-    // Marked before anything is awaited: the user may open another chat while a dialog is up.
-    const limit = MAX_ATTACHMENTS - countOf(store.unsent.draft());
-    const sources = await choose(limit);
-    if (sources.length > limit) add(t("attach.tooMany", { count: MAX_ATTACHMENTS }));
-    for (const source of sources.slice(0, limit)) {
-      const id = crypto.randomUUID();
-      const abort = new AbortController();
-      // The message was to have this file too.
-      const end = () => store.unsent.writeReading(id, (draft) => ({ ...draft, goesTo: undefined, reading: draft.reading.filter((item) => item.id !== id) }));
-      added.add(id);
-      store.unsent.writeDraft((draft) => ({ ...draft, reading: [...draft.reading, { id, name: source.name, cancel: () => { abort.abort(); end(); } }] }));
-      queue = queue.then(async () => {
-        if (abort.signal.aborted) return;
-        const result = await readSource(source, {
-          signal: abort.signal, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf,
-          onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
-        });
-        const isOpen = store.unsent.draft().reading.some((item) => item.id === id);
-        if (typeof result === "string") {
-          end();
-          if (isOpen) add(result);
-          else notify(result, "neutral");
-          return;
-        }
-        if (isOpen) added.add(result.id);
-        // It takes the place of its own mark.
-        store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
-      }).catch(() => {});
-    }
+    sources = await choose(limit);
   } catch (error) {
-    add(t((error as { code?: string }).code === "EACCES" ? "attach.noCamera" : "attach.unread"));
+    end(mark)(t((error as { code?: string }).code === "EACCES" ? "attach.noCamera" : "attach.unread"));
+    return;
+  }
+  const waited = store.unsent.waitsFor(mark);
+  if (!sources.length) {
+    // The user gave up, or a picker left out what it could not read, which it does not tell.
+    const tell = end(mark);
+    if (waited) tell(t("composer.unsent"));
+    return;
+  }
+  const isOpen = store.unsent.draft().reading.some((item) => item.id === mark);
+  const taken = sources.slice(0, limit).map((source) => ({ source, id: crypto.randomUUID(), abort: new AbortController() }));
+  for (const { id } of taken) added.add(id);
+  const isThere = store.unsent.writeReading(mark, (draft) => ({
+    ...draft, goesTo: sources.length > limit ? undefined : draft.goesTo,
+    reading: draft.reading.flatMap((item): readonly Reading[] | Reading => item.id === mark ? taken.map(({ source, id, abort }) => ({ id, name: source.name, cancel: () => { abort.abort(); end(id); } })) : item),
+  }));
+  if (!isThere) return;
+  if (sources.length > limit) {
+    const problem = t("attach.tooMany", { count: MAX_ATTACHMENTS });
+    if (isOpen) problems.update((all) => [...all, problem]);
+    else notify(problem, "neutral");
+  }
+  for (const { source, id, abort } of taken) {
+    queue = queue.then(async () => {
+      if (abort.signal.aborted) return;
+      const result = await readSource(source, {
+        signal: abort.signal, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf,
+        onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
+      });
+      if (typeof result === "string") return end(id)(result);
+      if (store.unsent.draft().reading.some((item) => item.id === id)) added.add(result.id);
+      // It takes the place of its own mark.
+      store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
+    }).catch(() => {});
   }
 }
 
-export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttachments(store, async () =>
+export const receive = (store: ChatStore, { files, uris }: Incoming) => addAttachments(store, t("attach.files"), async () =>
   [...files.map(sourceOf), ...await Promise.all(uris.map(sourceOfUri))]);
+
+export const addPhoto = (store: ChatStore) => addAttachments(store, t("attach.photo"), () => takeOne(store.takePhoto!));
 
 /** What the field changes instead of the draft. */
 export interface Editing {
@@ -151,7 +174,16 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
   const wrongModel = () => store.unreadable(attachments());
-  const reading = () => props.editing ? [] : store.unsent.draft().reading;
+  let left = false;
+  effect(() => {
+    if (lifecycle() !== "active") left = true;
+    else if (left) {
+      left = false;
+      back.set(true);
+    }
+  });
+  /** What a picker is to give shows once the user is back from it, or has sent the message. */
+  const reading = () => props.editing ? [] : store.unsent.draft().reading.filter(({ picking }) => !picking || back() || waits());
   const written = () => !wrongModel() && Boolean(text().trim() || attachments().length || reading().length);
   /** It was sent, and goes once its files are read. */
   const waits = () => !props.editing && Boolean(store.unsent.draft().goesTo);
@@ -184,7 +216,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     if (props.editing) props.editing.save(text());
     else {
       // What an input method is still composing would change the message while it waits.
-      if (reading().length) input?.commitComposition();
+      if (store.unsent.draft().reading.length) input?.commitComposition();
       const gone = store.sendDraft();
       if (!gone) return;
       if (gone === "waits") {
@@ -294,7 +326,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {
                   if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
-                  void addAttachments(store, async () => [sourceOf(new File([pasted], pastedName(), { type: "text/plain" }))]);
+                  void addAttachments(store, t("attach.files"), async () => [sourceOf(new File([pasted], pastedName(), { type: "text/plain" }))]);
                   announce(t("paste.added"));
                 } else if (!props.editing) void receive(store, { files, uris });
               }}
@@ -317,9 +349,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           <If when={!props.editing}>
             <ActionMenu placement="top" label={t("composer.attach")} tooltip={<Hint label={t("composer.attach")} />} class={`size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
               sections={[{ actions: [
-                ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addAttachments(store, () => takeOne(store.takePhoto!)) }] : []),
-                { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, pickImages) },
-                { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, pickFiles) },
+                ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addPhoto(store) }] : []),
+                { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, t("attach.images"), pickImages) },
+                { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, t("attach.files"), pickFiles) },
               ] }, ...(store.features().search ? [{ actions: [
                 { label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe", disabled: !canSearch(), onSelect: () => searches() ? store.engine.setSearch(false) : void turnSearchOn(store) },
               ] }] : [])]}>

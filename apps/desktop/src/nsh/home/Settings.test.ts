@@ -67,7 +67,7 @@ test("a dialog of the settings shows in their window once, and goes with it", as
 test("the question before signing out shows in the window that asked, once, and goes with it", async () => {
   const app = await start("macos");
   // With an active link there is something to tick, which the system's alert cannot hold.
-  await app.press("text:Kyoto in four days");
+  await app.press("text:The quadratic formula");
   await app.press("role:button[Share…]");
   await app.press("role:button[Create link]");
   await app.waitFor("text:The link is ready.");

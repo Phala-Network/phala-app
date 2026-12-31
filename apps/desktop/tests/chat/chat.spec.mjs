@@ -562,6 +562,22 @@ test("the build says what its server has to send", async ({ page }) => {
   expect((await page.request.get(SHARE_PAGE)).headers()["content-security-policy"]).toContain("frame-src 'none';");
   const list = await page.request.get("/list/metadata/timestamp.json");
   expect(list.headers()["cache-control"]).toBe("no-store");
+  // The check of the hardware runs in a worker. Only a file of the app can be one, whatever scripts may do.
+  expect(headers["content-security-policy"]).toContain("worker-src 'self';");
+  expect(errors).toEqual([]);
+  const ran = await page.evaluate((elsewhere) => Promise.all([
+    URL.createObjectURL(new Blob(["postMessage(1)"], { type: "text/javascript" })), "data:text/javascript,postMessage(1)", elsewhere,
+  ].map((address) => new Promise((resolve) => {
+    try {
+      const worker = new Worker(address, { type: "module" });
+      worker.onmessage = () => resolve("ran");
+      worker.onerror = () => resolve("refused");
+    } catch {
+      resolve("refused");
+    }
+  }))), new URL("/worker.js", SHARE_PAGE).href);
+  expect(ran).toEqual(["refused", "refused", "refused"]);
+  errors.length = 0;
 });
 
 test("a lost connection does not stop the reply, Stop does", async ({ page }) => {

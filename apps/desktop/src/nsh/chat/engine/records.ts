@@ -51,6 +51,8 @@ function messagesByChat(records: readonly ChatRecord[], summaries = false) {
 }
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : []);
 
+export type Records = ReturnType<typeof createRecords>;
+
 export function createRecords({ storage, account, find, update, onUnsaved, onStored, shown }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */

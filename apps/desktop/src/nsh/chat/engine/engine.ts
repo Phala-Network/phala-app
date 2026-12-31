@@ -1,44 +1,31 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
-import { dateFits, deleteDate } from "./auto-delete";
-import { isUsable, nextToCover, shortened } from "./compaction";
-import { uuidv7 } from "./ids";
-import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
+import { dateFits } from "./auto-delete";
+import { type AskingOptions, createAsking } from "./asking";
+import { isUsable } from "./compaction";
+import { createProof } from "./proof";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
-import { applyEvent, beginRun, changeReply, cleanTitle, cutTitle, endReply, noteResponse, receiptsToCheck, weakest } from "./reply";
-import { BIN, type ChatStorage, type HeadChange, type KeyValues } from "./storage";
+import { cutTitle } from "./reply";
+import { createRuns, type RunsOptions } from "./runs";
+import { createState, type NewChat } from "./state";
+import { BIN, type ChatStorage, type HeadChange } from "./storage";
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing } from "./tree";
 import {
-  CHANNEL_CHECKS, ChatError, type AssistantMessage, type Attachment, type ChannelProof, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
-  type ChatSettings, type FilePart, type Memory, type Message, type MessagePart, type Project, type ProjectFile, type WholeProject, type ReplyEvent, type RunEvent, type Turn, type UserMessage, type Verification,
+  ChatError, type Attachment, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
+  type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "thinking"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
   account: string;
-  /** Kept on this device: the ids of runs the user stopped and the service has not confirmed. */
-  device: KeyValues;
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
-  /** Tokens a model reads, when the catalog says so. Without it a chat is not summarised. */
-  contextLength?: (model: string) => number | undefined;
   /** Called once a message the user sent is stored in its chat. */
   onStored?: (messageId: string) => void;
-  /** Called when a reply ends and the user did not stop it. `whole`: nothing of it is missing. */
-  onReply?: (id: string, whole: boolean) => void;
-  /**
-   * Runs the callback later to apply the text that arrived meanwhile, so a fast
-   * stream renders once per frame. Without it every event applies at once.
-   */
-  schedule?: (apply: () => void) => void;
   /** The pause before a lost stream is opened again, after this many attempts in a row. */
   retryDelay?: (attempts: number) => number;
-  /** Whether this model can search the web now. Without it none can. */
-  searches?: (model: string) => boolean;
-  /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
-  thinking?: (model: string, conversation: Conversation) => string | undefined;
   /** How long the service may say nothing at all before its stream counts as lost. */
   silence?: number;
   now?: () => number;
@@ -55,41 +42,11 @@ export interface Draft {
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
 export const STOPS = "chat.stop.";
 
-/** A run whose events this engine reads. Closing it stops nothing at the service. */
-interface Follower {
-  abort: AbortController;
-  conversationId: string;
-  replyId: string;
-  /** The last event received, applied or not. */
-  cursor: number;
-  /** Events in the order they arrived, not applied yet. */
-  pending: RunEvent[];
-  scheduled: boolean;
-  /** Ends the pause before the next attempt. */
-  wake: () => void;
-}
-
 /** The service writes at least every 15 seconds: this is three times in a row that nothing came. */
 const SILENCE = 45_000;
-/** Failures that say nothing about a run that has started: its events are asked for again. */
-const PASSING: ReadonlySet<ChatErrorKind> = new Set(["network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
-
-type End = Extract<ReplyEvent, { type: "end" }>;
-
-/** What a new chat is besides an ordinary one. */
-type NewChat = Pick<Conversation, "temporary" | "project">;
 
 /** The text of a file is there only when it is new. */
 export type ProjectDraft = Pick<Project, "name" | "instructions"> & { files: readonly (ProjectFile & { text?: string })[] };
-
-/** A run to start, and its reply as it was before. */
-interface Start {
-  turn: Turn;
-  before: AssistantMessage;
-}
-
-/** A reply to write again: the messages down to it, and what should be different. */
-type Again = Required<Pick<Turn, "messages" | "wish">>;
 
 export type ChatEngine = ReturnType<typeof createChatEngine>;
 
@@ -97,51 +54,18 @@ export function createChatEngine(options: EngineOptions) {
   const { transport, storage } = options;
   const now = options.now ?? Date.now;
   const newId = options.newId ?? (() => crypto.randomUUID());
-  const empty = (kind: NewChat = {}): Conversation => ({
-    id: newId(), title: "", ...kind, createdAt: now(), updatedAt: now(), messages: [], chosen: {},
-  });
   const retryDelay = options.retryDelay ?? ((attempts: number) => Math.min(10_000, 1000 * 2 ** attempts));
   /** Fails like a lost connection when no answer comes. A connection can die without a word, as after sleep. */
   const answered = <T>(task: Promise<T>) => new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new ChatError("network", "The service did not answer.")), options.silence ?? SILENCE);
     task.then(resolve, reject).finally(() => clearTimeout(timer));
   });
-  /** By reply. */
-  const followers = new Map<string, Follower>();
-  /** Runs to stop, and how to try again now. */
-  const cancelling = new Map<string, () => void>();
   const stopKey = `${STOPS}${options.account}.`;
-  /** How replies were asked for that are written in place of another. */
-  const wishes = new Map<string, Again>();
-  /** Replies that a model refused as too long, by the compaction that makes room for them. */
-  const waiting = new Map<string, string>();
-  /** Runs whose receipts are being checked. */
-  const checking = new Set<string>();
-  const lifetime = new AbortController();
   /** Chats whose messages are being read. */
   const reading = new Map<string, Promise<void>>();
-  /** Texts of the projects' files, by file. */
-  const texts = new Map<string, Promise<string>>();
 
-  const first = empty();
-  let latest: ChatState = {
-    conversations: [first], projects: [], selectedId: first.id, channel: { state: "verifying" },
-    settings: { instructions: "" }, reconnecting: [], history: { state: "loading", unreadable: 0 },
-  };
-  const state = () => latest;
-  let check: AbortController | undefined;
-
-  const publish = (next: ChatState) => {
-    latest = next;
-    if (!lifetime.signal.aborted) options.onChange(latest);
-  };
-  const find = (id: string) => state().conversations.find((conversation) => conversation.id === id);
-  const change = (id: string, update: (conversation: Conversation) => Conversation) => publish({
-    ...state(),
-    conversations: state().conversations.map((conversation) => conversation.id === id ? update(conversation) : conversation),
-  });
-  const updateReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) =>
-    change(id, (conversation) => changeReply(conversation, replyId, update));
+  const chats = createState({ onChange: options.onChange, now, newId });
+  const { lifetime, state, publish, find, change, replyOf, messageOf, open, streaming, empty } = chats;
 
   const records = createRecords({
     storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state().selectedId,
@@ -150,6 +74,22 @@ export function createChatEngine(options: EngineOptions) {
     },
   });
   const { save } = records;
+  const proof = createProof({ transport, chats, records, answered, reconnect: () => runs.reconnect() });
+  const { verify, prove } = proof;
+  const runs = createRuns({
+    transport, chats, records, proof, stopKey, now, answered, retryDelay,
+    device: options.device, onReply: options.onReply, schedule: options.schedule,
+    filesFor: (conversation) => asking.filesFor(conversation),
+    remember: (id, replyId) => asking.remember(id, replyId),
+    goOn: (id, compaction) => asking.goOn(id, compaction),
+    makeRoom: (id, reply) => asking.makeRoom(id, reply),
+  });
+  const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
+  const asking = createAsking({
+    transport, chats, records, now, newId, answered, follow, reconnect,
+    contextLength: options.contextLength, searches: options.searches, thinking: options.thinking,
+  });
+  const { wishes, setMemory, answer, run, free } = asking;
 
   const load = async () => {
     publish({ ...state(), history: { ...state().history, state: "loading", unreadable: 0 } });
@@ -217,20 +157,6 @@ export function createChatEngine(options: EngineOptions) {
     if (reply?.role === "assistant" && reply.run.state === "over") noteEnd(id, reply.id);
   };
 
-  const projectOf = ({ project }: Conversation) => state().projects.find(({ id }) => id === project);
-  /** The documents every reply of this chat reads. */
-  const filesFor = (conversation: Conversation | undefined): Promise<FilePart[]> | undefined => {
-    const project = conversation && projectOf(conversation);
-    return project?.files.length ? Promise.all(project.files.map(async ({ textSize: _, ...file }) => {
-      const text = texts.get(file.id) ?? records.projectFile(project.id, file.id);
-      texts.set(file.id, text);
-      text.catch(() => texts.delete(file.id));
-      return { ...file, type: "file" as const, text: await text };
-    })) : undefined;
-  };
-  const instructionsFor = (conversation: Conversation) =>
-    [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
-
   /** Reads the messages of chats, once, and goes on with the runs they still wait for. */
   const read = async (...ids: string[]): Promise<void> => {
     const unread = new Set(ids.filter((id) => find(id)?.body && !reading.has(id)));
@@ -257,455 +183,6 @@ export function createChatEngine(options: EngineOptions) {
     prove(id);
   };
 
-  /** Without `again` a proof counts that was just made, as at the start. */
-  const verify = async (again = true) => {
-    check?.abort();
-    const { signal } = (check = new AbortController());
-    let proof: ChannelProof | undefined;
-    publish({ ...state(), channel: { state: "verifying" } });
-    try {
-      await transport.verify(signal, (found) => {
-        if (!signal.aborted) publish({ ...state(), channel: { state: "verifying", proof: (proof = found) } });
-      }, again);
-      if (signal.aborted) return;
-      // A transport that forgets a check must not open the channel.
-      const { checks } = proof ?? { checks: [] };
-      if (!CHANNEL_CHECKS.every((id) => checks.some((made) => made.id === id)) || checks.some(({ passed }) => !passed)) {
-        throw new ChatError("verification", "Not every check was made.");
-      }
-      publish({ ...state(), channel: { state: "verified", proof } });
-      reconnect();
-      for (const { id } of state().conversations) prove(id);
-    } catch (error) {
-      if (signal.aborted) return;
-      if (error instanceof ChatError && error.kind === "network") {
-        publish({ ...state(), channel: { state: "unreachable", detail: error.message, proof } });
-      } else fail(error instanceof ChatError ? error.message : "The secure hardware could not be verified.", proof);
-    }
-  };
-  /** Without a proof, what was checked earlier counts no more. */
-  const fail = (detail: string, proof?: ChannelProof) => publish({ ...state(), channel: { state: "failed", detail, proof } });
-
-  const setReconnecting = (replyId: string, value: boolean) => {
-    if (state().reconnecting.includes(replyId) === value) return;
-    publish({ ...state(), reconnecting: value ? [...state().reconnecting, replyId] : state().reconnecting.filter((id) => id !== replyId) });
-  };
-
-  /** Checks the receipts of the replies read so far. A reply that goes on meanwhile is checked again at its end. */
-  const prove = (id: string) => {
-    if (!open()) return;
-    const { messages = [], compactions = [] } = find(id) ?? {};
-    for (const message of [...messages, ...compactions]) if (message.role === "assistant") void proveReply(id, message);
-  };
-  const proveReply = async (id: string, reply: AssistantMessage) => {
-    const { id: replyId, model, run, responses } = reply;
-    const receipts = receiptsToCheck(reply);
-    if (!receipts.length || checking.has(run.id)) return;
-    checking.add(run.id);
-    if (receipts.length === responses.length) updateReply(id, replyId, (current) => ({ ...current, verification: { state: "verifying" } }));
-    const found = await Promise.all(receipts.map((receipt) => answered(transport.check(receipt, model, lifetime.signal)).catch((error): Verification =>
-      ({ state: "unreachable", detail: error instanceof ChatError ? error.message : undefined }))));
-    checking.delete(run.id);
-    if (lifetime.signal.aborted || replyOf(id, replyId)?.run.id !== run.id) return;
-    updateReply(id, replyId, (current) => ({ ...current, verification: weakest(responses, found) }));
-    save(id);
-  };
-
-  /** Applies what has arrived. */
-  const flush = (run: Follower) => {
-    const { conversationId, replyId, pending } = run;
-    run.pending = [];
-    updateReply(conversationId, replyId, (reply) => pending.reduce(applyEvent, reply));
-    suggestTitle(conversationId, replyId);
-  };
-  /** The title the service wrote into a reply, unless the user chose one. */
-  const suggestTitle = (id: string, replyId: string) => {
-    const title = cleanTitle(replyOf(id, replyId)?.title ?? "");
-    if (title && !find(id)!.renamed && find(id)!.title !== title) change(id, (conversation) => ({ ...conversation, title }));
-  };
-
-  const receive = (run: Follower, item: RunEvent) => {
-    if (item.cursor <= run.cursor) return;
-    run.cursor = item.cursor;
-    run.pending.push(item);
-    const { type } = item.event;
-    if (!options.schedule || (type !== "text" && type !== "reasoning")) flush(run);
-    else if (!run.scheduled) {
-      run.scheduled = true;
-      options.schedule(() => {
-        run.scheduled = false;
-        if (run.pending.length) flush(run);
-      });
-    }
-  };
-
-  /** Stops reading. What arrived is kept, and nothing that comes later reaches the conversation. */
-  const close = (run: Follower) => {
-    if (run.pending.length) flush(run);
-    followers.delete(run.replyId);
-    run.abort.abort();
-    run.wake();
-    setReconnecting(run.replyId, false);
-  };
-
-  /** The reply as it is stored. A temporary chat has none. */
-  const recall = async (id: string, replyId: string): Promise<AssistantMessage | undefined> => {
-    if (find(id)?.temporary) return undefined;
-    const stored = await records.message(id, replyId);
-    return stored?.role === "assistant" ? stored : undefined;
-  };
-
-  /**
-   * A reply whose run is over. The stored one counts, as it also holds what this
-   * device missed. Of what was known here, only a failed proof still matters.
-   */
-  const ended = (reply: AssistantMessage, stored: AssistantMessage | undefined, end: End): AssistantMessage => {
-    let over = stored;
-    if (!stored || (stored.run.id === reply.run.id && stored.run.state !== "over")) {
-      // After an interruption the service has only what it saved last, and this device may have read more.
-      const last = stored && stored.run.cursor > reply.run.cursor ? stored : reply;
-      // Once the model finished, the text is whole. Before that, an `end` alone means that some of it is lost.
-      over = endReply({ ...(end.usage ? noteResponse(last, { usage: end.usage }) : last), error: end.error }, end.state === "failed" ? "error" : last.status === "done" ? "done" : end.state === "done" ? "interrupted" : end.state);
-    }
-    return { ...over!, verification: stored?.verification ?? (reply.verification?.state === "failed" ? reply.verification : undefined) };
-  };
-
-  /** Nothing more comes from this run. A reply that ends while another conversation is open leaves a mark. */
-  const settle = (run: Follower, update: (reply: AssistantMessage) => AssistantMessage) => {
-    const { conversationId, replyId } = run;
-    close(run);
-    finishReply(conversationId, replyId, update);
-    const reply = replyOf(conversationId, replyId);
-    if (reply?.compaction) return goOn(conversationId, reply);
-    noteEnd(conversationId, replyId);
-    if (reply) makeRoom(conversationId, reply);
-  };
-  const noteEnd = (id: string, replyId: string) => {
-    suggestTitle(id, replyId);
-    const status = replyOf(id, replyId)?.status;
-    if (status && status !== "stopped") {
-      if (id !== state().selectedId) change(id, (conversation) => ({ ...conversation, unread: true }));
-      options.onReply?.(id, status === "done");
-    }
-    save(id);
-  };
-  const finishReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) => {
-    updateReply(id, replyId, update);
-    suggestTitle(id, replyId);
-    save(id);
-    prove(id);
-    // Another device may have let it go on already.
-    void follow(id, replyId);
-  };
-
-  const pause = (run: Follower, ms?: number) => new Promise<void>((resolve) => {
-    const timer = ms === undefined ? undefined : setTimeout(resolve, ms);
-    run.wake = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-  });
-
-  /**
-   * Reads a reply's run to its end, however often the stream is lost. `begin`
-   * starts the run first. When it is unknown whether it started, the run is
-   * looked for before the same id is started again, so there is never a second.
-   */
-  const follow = async (id: string, replyId: string, begin?: Start) => {
-    const progress = replyOf(id, replyId)?.run;
-    if (progress?.state !== "open" || followers.has(replyId)) return;
-    const run: Follower = {
-      abort: new AbortController(), conversationId: id, replyId, cursor: progress.cursor, pending: [], scheduled: false, wake: () => {},
-    };
-    followers.set(replyId, run);
-    const { signal } = run.abort;
-    const finish = async (end: End) => {
-      const stored = await answered(recall(id, replyId));
-      if (signal.aborted) return;
-      settle(run, (reply) => ended(reply, stored, end));
-      if (begin && !begin.turn.resume && end.state === "done") void remember(id, replyId);
-    };
-    /** Set until the service has confirmed the start. */
-    let unconfirmed = begin;
-    let start = Boolean(begin);
-    let conflict = false;
-    /** The service has forgotten the run. Its reply may still be stored. */
-    let gone = false;
-    let attempts = 0;
-    let wait = 0;
-    while (!signal.aborted) {
-      if (!open()) {
-        await pause(run);
-        continue;
-      }
-      // Closes this attempt's connection, whichever way it ends.
-      const attempt = new AbortController();
-      const abandon = () => attempt.abort();
-      signal.addEventListener("abort", abandon);
-      let starting = start;
-      try {
-        if (gone) return await finish({ type: "end", state: "interrupted" });
-        if (start && unconfirmed) {
-          const { before } = unconfirmed;
-          if (conflict) {
-            const stored = await answered(recall(id, replyId));
-            if (signal.aborted) return;
-            // Another device let this reply go on: its run is the one to follow.
-            if (stored && stored.run.id !== before.run.id) return settle(run, () => stored);
-          }
-          start = false;
-          const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
-          const turn = files ? { ...unconfirmed.turn, files: await answered(files) } : unconfirmed.turn;
-          if (signal.aborted) return;
-          const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : turn.compaction ? records.compact(id, before, turn.messages, async (store) => {
-            attempt.signal.throwIfAborted();
-            return transport.start({ ...turn, store }, attempt.signal);
-          }) : records.start(id, replyId, async (store) => {
-            attempt.signal.throwIfAborted();
-            const deleteAt = deleteDate(find(id)!, state().settings.autoDeleteDays, now());
-            const result = await transport.start({ ...turn, store: { ...store, deleteAt } }, attempt.signal);
-            change(id, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
-            return result;
-          }));
-          if (signal.aborted) return;
-          starting = false;
-          unconfirmed = undefined;
-          updateReply(id, replyId, (reply) => ({ ...reply, run: { ...reply.run, at: startedAt } }));
-        }
-        const events = transport.follow(progress.id, run.cursor, attempt.signal)[Symbol.asyncIterator]();
-        for (;;) {
-          const { done, value: item } = await answered(events.next());
-          if (signal.aborted) return;
-          if (done) break;
-          unconfirmed = undefined;
-          attempts = 0;
-          setReconnecting(replyId, false);
-          if (item === "alive") continue;
-          if (item.event.type === "end") return await finish(item.event);
-          receive(run, item);
-        }
-      } catch (thrown) {
-        if (signal.aborted) return;
-        const error = thrown instanceof ChatError ? thrown : new ChatError("invalidRequest", "The service could not answer. Try again.");
-        const { kind, message } = error;
-        wait = error.retryAfter ?? 0;
-        // A channel that lost its proof takes no more messages until it passes again.
-        if (kind === "verification") fail(message);
-        if (starting && unconfirmed) {
-          if (kind === "conflict" && !conflict) {
-            conflict = start = true;
-            continue;
-          }
-          const { turn, before } = unconfirmed;
-          if (kind !== "network" && kind !== "interrupted") {
-            // Nothing was started. A reply that was to go on is as it was.
-            return settle(run, () => turn.resume ? { ...before, error: { kind, message } } : { ...endReply(before, "error"), error: { kind, message } });
-          }
-        } else if (kind === "notFound" && unconfirmed) start = true;
-        else if (kind === "notFound") {
-          gone = true;
-          continue;
-        } else if (kind !== "verification" && !PASSING.has(kind)) {
-          // The run may go on without this device, so its reply is not over and stays the service's to write.
-          close(run);
-          return updateReply(id, replyId, (reply) => ({
-            ...reply, verification: undefined, ...(reply.status === "streaming" && { status: "error", error: { kind, message } }),
-          }));
-        }
-      } finally {
-        signal.removeEventListener("abort", abandon);
-        abandon();
-      }
-      setReconnecting(replyId, true);
-      if (open()) await pause(run, Math.max(wait, retryDelay(attempts++)));
-      wait = 0;
-    }
-  };
-
-  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">) => {
-    publish({ ...state(), settings: { ...state().settings, ...change } });
-    records.saveSettings(change, ({ memories }) => { if (change.memories && change.memories === state().settings.memories) publish({ ...state(), settings: { ...state().settings, memories } }); });
-  };
-
-  /** Asks what to keep of the question, once for each. Nobody waits for it, and a failure keeps nothing. */
-  const remember = async (id: string, replyId: string) => {
-    const conversation = find(id);
-    const reply = replyOf(id, replyId);
-    const question = conversation?.messages.find((message) => message.id === reply?.parentId);
-    if (!conversation || !reply || reply.compaction || conversation.temporary || !state().settings.remember || question?.role !== "user" || versionsOf(conversation, reply).length > 1) return;
-    const text = ownWords(textOf(question));
-    if (!text) return;
-    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(state().settings.memories ?? []), messages: [{ ...question, parts: [{ type: "text", text }] }] };
-    let answer = "";
-    try {
-      await answered(transport.start(turn, lifetime.signal));
-      for await (const item of transport.follow(turn.id, 0, lifetime.signal)) {
-        if (item === "alive") continue;
-        const { event } = item;
-        if (event.type === "snapshot") answer = textOf(event);
-        else if (event.type === "text") answer += event.text;
-        else if (event.type === "end" && event.state !== "done") return;
-      }
-    } catch {
-      return;
-    }
-    const { remember: on, memories = [] } = state().settings;
-    const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }));
-    if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
-  };
-
-  /** Tries lost streams and unconfirmed stops again now, as when the connection is back. */
-  const reconnect = () => {
-    for (const run of followers.values()) run.wake();
-    for (const wake of cancelling.values()) wake();
-  };
-
-  /** Where a run writes, once its chat is read. */
-  const placeOf = (runId: string) => {
-    for (const { id, messages } of state().conversations) {
-      const reply = messages.find((message) => message.role === "assistant" && message.run.id === runId);
-      if (reply) return { id, replyId: reply.id };
-    }
-    return undefined;
-  };
-
-  /**
-   * Asks the service to end a run until it confirms, after a restart too, then
-   * takes over the reply it stored. Until then the run costs the user.
-   */
-  const cancel = async (runId: string) => {
-    if (cancelling.has(runId)) return;
-    let wake = () => {};
-    cancelling.set(runId, () => wake());
-    const noted = options.device.setItem(stopKey + runId, "").catch(() => {});
-    for (let attempts = 0; !lifetime.signal.aborted;) {
-      if (open()) {
-        try {
-          // One too old to be known cannot be running.
-          await answered(transport.cancel(runId)).catch((error) => { if (!(error instanceof ChatError && error.kind === "notFound")) throw error; });
-          const place = placeOf(runId);
-          const stored = place && await answered(recall(place.id, place.replyId));
-          cancelling.delete(runId);
-          await noted;
-          void options.device.removeItem(stopKey + runId).catch(() => {});
-          if (place && replyOf(place.id, place.replyId)?.run.id === runId) {
-            finishReply(place.id, place.replyId, (reply) => ended(reply, stored, { type: "end", state: "stopped" }));
-          }
-          return;
-        } catch {
-          // Asked again below.
-        }
-      }
-      await new Promise<void>((resolve) => {
-        const timer = open() ? setTimeout(resolve, retryDelay(attempts++)) : undefined;
-        wake = () => { clearTimeout(timer); resolve(); };
-      });
-    }
-  };
-
-  /** What arrived stays. The reply is stopped once the service says so. */
-  const stopping = (reply: AssistantMessage): AssistantMessage => ({
-    ...reply, run: { ...reply.run, state: "cancelling" }, verification: reply.verification?.state === "failed" ? reply.verification : undefined,
-  });
-
-  /** Stops the replies being written, here and at the service. */
-  const stop = (id: string) => {
-    for (const message of find(id)?.messages ?? []) {
-      if (message.role !== "assistant" || message.status !== "streaming" || message.run.state !== "open") continue;
-      const run = followers.get(message.id);
-      if (run) close(run);
-      updateReply(id, message.id, stopping);
-      void cancel(message.run.id);
-    }
-  };
-  /** Ends all that goes on in a conversation about to be dropped. */
-  const discard = (id: string) => {
-    stop(id);
-    for (const { status, run } of find(id)?.compactions ?? []) if (status === "streaming") void cancel(run.id);
-    for (const run of followers.values()) if (run.conversationId === id) close(run);
-  };
-
-  /** Starts a run that writes a reply already in the conversation. */
-  const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
-    const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
-    updateReply(id, before.id, () => ({ ...begun, verification: before.verification?.state === "failed" ? before.verification : { state: "verifying" } }));
-    const conversation = find(id)!;
-    const path = activePath(conversation);
-    const { temporary } = conversation;
-    const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
-    void follow(id, before.id, { before, turn: {
-      id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
-      messages, summary: compaction && textOf(compaction), wish: again?.wish,
-      search: (conversation.search && options.searches?.(before.model)) || undefined,
-      thinking: options.thinking?.(before.model, conversation) || undefined,
-      title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
-    } });
-  };
-
-  /** Has the earlier messages summarised when the chat gets long, so that the next question does not have to wait, or once a model refused it. */
-  const makeRoom = (id: string, { id: replyId, model, error }: AssistantMessage) => {
-    const conversation = find(id);
-    const refused = error?.kind === "contextTooLong";
-    if (!conversation || conversation.binnedUntil || activePath(conversation).at(-1)?.id !== replyId) return;
-    let compaction = conversation.compactions?.find(({ status }) => status === "streaming");
-    if (!compaction) {
-      const parentId = nextToCover(conversation, options.contextLength?.(model), refused);
-      if (!parentId) return;
-      const path = activePath(conversation);
-      const { messages, compaction: earlier } = shortened(conversation, path.slice(0, path.findIndex((message) => message.id === parentId) + 1));
-      const before: AssistantMessage = {
-        role: "assistant", compaction: true, id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
-        run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
-      };
-      compaction = beginRun(before, { id: before.run.id, startedAt: now() });
-      change(id, (current) => ({ ...current, compactions: [...current.compactions ?? [], compaction!] }));
-      void follow(id, compaction.id, { before: compaction, turn: {
-        id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: instructionsFor(conversation),
-      } });
-    }
-    if (refused) waiting.set(compaction.id, replyId);
-  };
-
-  /** Asks again for the reply that waited for this compaction, unless the user went on meanwhile. */
-  const goOn = (id: string, compaction: AssistantMessage) => {
-    const reply = replyOf(id, waiting.get(compaction.id) ?? "");
-    waiting.delete(compaction.id);
-    if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
-    run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
-  };
-
-  /** Asks for a reply to the message shown last. */
-  const answer = (id: string, parentId: string, model: string, again?: Again) => {
-    const reply: AssistantMessage = {
-      role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
-      run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
-    };
-    // Kept with the chat, so that it goes on in the same way later and on other devices.
-    const level = options.thinking?.(model, find(id)!);
-    if (level !== undefined && find(id)!.thinking?.[model] === undefined) change(id, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
-    change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
-    if (again) wishes.set(reply.id, again);
-    run(id, reply, { again });
-  };
-
-  /** A reply, or a compaction. */
-  const replyOf = (id: string, replyId: string) => {
-    const conversation = find(id);
-    return conversation?.messages.find((message): message is AssistantMessage => message.id === replyId && message.role === "assistant")
-      ?? conversation?.compactions?.find((compaction) => compaction.id === replyId);
-  };
-  /** The one gate before a request: nothing leaves without a proven channel. */
-  const open = () => state().channel.state === "verified";
-  const streaming = (id: string) => Boolean(find(id)?.messages.some((message) => message.role === "assistant" && message.status === "streaming"));
-  /** Whether a new run may start here. While one is still open, its stream is tried again instead. */
-  const free = (id: string) => {
-    if (find(id)?.binnedUntil) return false;
-    if (streaming(id)) {
-      reconnect();
-      return false;
-    }
-    return open();
-  };
   /** Shows a conversation. Leaving a temporary one, or one never written in, drops it. */
   const show = (conversations: readonly Conversation[], selectedId: string) => {
     for (const { id, temporary } of conversations) if (temporary && id !== selectedId) discard(id);
@@ -734,7 +211,6 @@ export function createChatEngine(options: EngineOptions) {
     const next = ids.includes(state().selectedId) ? empty() : undefined;
     publish({ ...state(), conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state().selectedId });
   };
-  const messageOf = (id: string, messageId: string) => find(id)?.messages.find((message) => message.id === messageId);
 
   return {
     state,
@@ -1117,7 +593,7 @@ export function createChatEngine(options: EngineOptions) {
     /** Closes the streams. The runs go on, and `load` follows them again. */
     dispose() {
       lifetime.abort();
-      check?.abort();
+      proof.abandon();
       for (const { abort, wake } of followers.values()) {
         abort.abort();
         wake();

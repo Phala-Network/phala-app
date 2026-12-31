@@ -16,17 +16,19 @@ export function savedChat(store: ChatStore) {
   return !temporary && (messages.length || body) ? id : undefined;
 }
 
-/** For a client that is the whole page. `wanted` is the chat to open first. */
-export function followAddress(store: ChatStore, wanted?: string) {
+/** For a client that is the whole page. `asked` is the chat that an address named at the start. */
+export function followAddress(store: ChatStore, asked?: string) {
   if (platform.os !== "web") return;
   const find = (id: string) => store.engine.state().conversations.find((chat) => chat.id === id);
   const loaded = signal(false);
   void store.loaded.then(() => loaded.set(true));
   const ready = computed(() => loaded() && store.history().state === "ready");
   /** Where to go once the chats are read. Without an id to a new chat. */
-  const going = signal<{ id?: string } | undefined>(wanted ? { id: wanted } : undefined);
+  const going = signal<{ id?: string } | undefined>(asked ? { id: asked } : undefined);
   /** The chat that was open when it was deleted or put away. Its step can still be there, below a sheet. */
   let left: string | undefined;
+  /** The chat of the step that the browser is at. */
+  let shown: string | undefined;
 
   const go = (id?: string) => {
     if (id && find(id) && id !== left) return store.engine.select(id);
@@ -41,6 +43,8 @@ export function followAddress(store: ChatStore, wanted?: string) {
     untracked(() => {
       // What was written before the chats were read stays in view.
       if (started || !(store.messages().length || store.unsent.written())) go(to.id);
+      // The browser went there, so it is no new step.
+      shown = store.selected().id;
       going.set(undefined);
     });
   });
@@ -51,7 +55,6 @@ export function followAddress(store: ChatStore, wanted?: string) {
 
   const open = computed(() => store.selected().id);
   const saved = computed(() => savedChat(store));
-  let shown: string | undefined;
   effect(() => {
     const [id, next] = [open(), saved()];
     if (!ready() || going() || hasHistoryStep()) return;
@@ -59,10 +62,11 @@ export function followAddress(store: ChatStore, wanted?: string) {
       const before = namedChat();
       const chat = before && find(before);
       const gone = !next && before && (!chat || chat.archived || chat.binnedUntil);
+      const restored = !before && next === left;
       if (gone) left = before;
       else if (next === left) left = undefined;
       // A new chat gets its address with the first message, and that is no step.
-      const push = started && id !== shown && !gone;
+      const push = started && id !== shown && !gone && !restored;
       UrlScheme.setUrl(next ? `/#${next}` : "/", { history: push ? "push" : "replace" });
       shown = id;
       started = true;

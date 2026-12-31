@@ -114,6 +114,18 @@ test("back and forward go between the chats, and the address names a chat by its
   await said(page, "Second");
   await expect(page).toHaveURL(second);
 
+  // Undo takes back the step too.
+  const open = page.getByRole("region").getByRole("button", { name: /^Options for/ });
+  await open.click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await expect(page).toHaveURL("/");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page).toHaveURL(second);
+  await page.goBack();
+  await said(page, "First");
+  await page.goForward();
+  await said(page, "Second");
+
   // A sheet goes first.
   await page.getByRole("button", { name: /^Account: / }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
@@ -139,6 +151,37 @@ test("back and forward go between the chats, and the address names a chat by its
   await page.goForward();
   await expect(composer(page)).toBeVisible();
   await expect(page.getByText("You said:")).toHaveCount(0);
+});
+
+test("back to a chat that is gone gives a new one, and forward still goes on", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "First");
+  await page.getByRole("button", { name: "New chat" }).click();
+  const second = await startChat(page, "Second");
+  const rows = page.getByRole("navigation").getByRole("button", { name: /^Options for/ });
+  await expect(rows).toHaveCount(2);
+  const tops = await rows.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  await rows.nth(tops.indexOf(Math.max(...tops))).click();
+  await page.getByRole("menuitem", { name: "Move to the bin" }).click();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Open", exact: true }).last().click();
+  await page.getByRole("button", { name: /^Delete .* for good$/ }).click();
+  await page.getByRole("button", { name: "Delete now" }).click();
+  await expect(page.getByRole("button", { name: /^Delete .* for good$/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Settings" }).last()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(second);
+
+  await page.goBack();
+  await expect(page.getByText(NOT_HERE).last()).toBeVisible();
+  await expect(page).toHaveURL("/");
+  await page.goForward();
+  await said(page, "Second");
+  await expect(page).toHaveURL(second);
 });
 
 test("on a phone a chat chosen or put away in the side menu changes the address too", async ({ page }) => {
@@ -196,6 +239,16 @@ test("an address opens its chat after signing in, and in another account none", 
   expect(new URL((await back).url()).searchParams.has("code")).toBe(true);
   await said(device, "First");
   await expect(device).toHaveURL(address);
+  // Another account did not ask for the chat that was open.
+  await device.getByRole("button", { name: `Account: ${user}` }).click();
+  await device.getByText("Switch account").click();
+  await device.getByRole("button", { name: "Continue with RedPill" }).click();
+  await agree(device, newUser());
+  await firstChats(device);
+  await expect(device).toHaveURL("/");
+  // It would come once the chats are read.
+  await device.waitForTimeout(1_500);
+  await expect(device.getByText(NOT_HERE)).toHaveCount(0);
   await device.context().close();
 
   const stranger = await newDevice(browser);

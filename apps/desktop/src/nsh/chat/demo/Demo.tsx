@@ -9,7 +9,7 @@ import { ChatPage } from "../ChatPage";
 import { t } from "../i18n";
 import type { AppearanceSetting } from "../SettingsSheet";
 import { type ChatHost, createChatStore } from "../store";
-import { lastSelected, rememberSelected } from "../tab";
+import { askedChat, lastSelected, rememberSelected } from "../tab";
 import { VaultPage } from "../VaultPage";
 import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleShares, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
@@ -74,21 +74,21 @@ function Chat(props: {
     state: () => props.state, storage: Storage, chats: storage,
     models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
   });
-  const selected = lastSelected();
+  const asked = askedChat();
   const store = createChatStore({
     account: props.account.id,
     device: Storage,
     transport,
     storage,
     shares: sampleShares(),
-    selected,
+    selected: lastSelected(),
     model: props.model,
     onModelChange: props.onModel,
     online: () => props.state !== "offline",
     host: props.host,
   });
   rememberSelected(store);
-  if (!props.active) followAddress(store, selected);
+  if (!props.active) followAddress(store, asked);
   const vault = sampleVault({ vault: props.account.id, transport, storage });
   const open = () => {
     const state = vault.state();

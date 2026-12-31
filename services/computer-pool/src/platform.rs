@@ -110,12 +110,9 @@ impl Platform {
     }
 
     /// Makes one more machine of the app, like those it has.
-    pub async fn make(&self, name: &str, release: &str, node: Option<&str>) -> Result<(), Failure> {
+    pub async fn make(&self, name: &str, release: &str) -> Result<(), Failure> {
         let request = self.request(Method::POST, &format!("/apps/{}/instances", self.app));
-        let mut wish = json!({ "name": name, "compose_hash": release });
-        if let Some(node) = node {
-            wish["node"] = node.into();
-        }
+        let wish = json!({ "name": name, "compose_hash": release });
         answered(request.json(&wish)).await?;
         Ok(())
     }

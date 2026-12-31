@@ -30,7 +30,7 @@ pub const STEPS: usize = 30;
 /// Computers that a step tries. If more are no good, the fault may be here.
 const TRIES: usize = 3;
 /// Files that a run gives.
-pub const FILES: usize = 10;
+const FILES: usize = 10;
 const NAME_LENGTH: usize = 255;
 /// What the model may write in one step, such as a script.
 pub const ARGUMENTS_LENGTH: usize = 64 * 1024;
@@ -491,7 +491,10 @@ impl Job {
         let work = async {
             let work = async {
                 match action {
-                    Some(action) => self.carry_out(workspace, action).await,
+                    Some(action) => {
+                        let done = self.carry_out(workspace, action).await;
+                        done.unwrap_or_else(Done::from)
+                    }
                     None => ToolError::Invalid.into(),
                 }
             };
@@ -528,14 +531,11 @@ impl Job {
         Ok(wish.answered(&name, &arguments, told))
     }
 
-    async fn carry_out(&self, workspace: &mut Workspace, action: Action) -> Done {
-        match self.try_out(workspace, action).await {
-            Ok(done) => done,
-            Err(error) => error.into(),
-        }
-    }
-
-    async fn try_out(&self, workspace: &mut Workspace, action: Action) -> Result<Done, ToolError> {
+    async fn carry_out(
+        &self,
+        workspace: &mut Workspace,
+        action: Action,
+    ) -> Result<Done, ToolError> {
         if workspace.machine.is_none() {
             let machine = self.computer(workspace).await?;
             workspace.machine = Some(machine);

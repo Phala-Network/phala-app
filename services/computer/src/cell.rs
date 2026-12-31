@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use rustix::fs::statvfs;
 use rustix::mount::{MountFlags, mount_remount};
 use serde_json::{Value, json};
 use tokio::fs;
@@ -99,20 +98,6 @@ impl Cell {
         };
         cell.reached = cell.count_limits().await?;
         Ok(cell)
-    }
-
-    pub fn idle(&self) -> Duration {
-        self.config.idle
-    }
-
-    pub fn blank(&self) -> Duration {
-        self.config.blank
-    }
-
-    /// Bytes that the files take.
-    pub fn used(&self) -> io::Result<u64> {
-        let disk = statvfs(&self.config.workspace)?;
-        Ok((disk.f_blocks - disk.f_bfree) * disk.f_frsize)
     }
 
     pub async fn is_empty(&self) -> io::Result<bool> {

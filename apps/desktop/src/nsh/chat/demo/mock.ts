@@ -15,7 +15,6 @@ import { type Sample, samples } from "./samples";
 export type DemoState =
   | "normal" | "checking" | "checkFailed" | "unreachable" | "offline"
   | "outOfCredit" | "summarised" | "tooLong" | "modelGone" | "unverified" | "cutOff" | "lost"
-  | "computerBusy" | "computerLost" | "filesUnsaved"
   | "loading" | "empty" | "long" | "unread" | "unsaved";
 
 const GLM = "z-ai/glm-5.3";

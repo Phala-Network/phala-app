@@ -380,7 +380,7 @@ async fn a_box_reaches_nothing_but_its_files() {
     for path in ["link", "new", "../run/planted", "dir/planted"] {
         assert_eq!(owner.write(path, b"box".to_vec()).await, 422, "{path}");
     }
-    let archive = Command::new(
+    let archive = python(
         r#"import io,sys,tarfile
 t=tarfile.open(fileobj=sys.stdout.buffer,mode="w:gz")
 def add(name,**k):
@@ -397,22 +397,17 @@ t.close()"#,
 }
 
 /// Runs Python here, in the computer's own system folder, and returns its output.
-struct Command;
-
-impl Command {
-    #[allow(clippy::new_ret_no_self)]
-    fn new(script: &str) -> Vec<u8> {
-        let output = std::process::Command::new("chroot")
-            .args(["/opt/box", "python3", "-c", script])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output.stdout
-    }
+fn python(script: &str) -> Vec<u8> {
+    let output = std::process::Command::new("chroot")
+        .args(["/opt/box", "python3", "-c", script])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
 }
 
 #[tokio::test]
@@ -441,10 +436,6 @@ async fn a_command_that_takes_too_much_ends_alone() {
     let (output, last) = owner.run_for("head -c 1100M /dev/zero > big", 30).await;
     assert_eq!(last["exit"], 1, "{output} {last}");
     assert!(output.contains("No space left"), "{output}");
-    assert!(
-        last["used_bytes"].as_u64().unwrap() > 1_000_000_000,
-        "{last}"
-    );
     assert_eq!(owner.write("more", vec![1; 1000]).await, 422);
     assert_eq!(owner.run("rm big; cat file").await, "kept\n");
 }

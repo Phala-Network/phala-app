@@ -527,7 +527,7 @@ export interface Features {
   /** `provider`: who gets the queries, by the name to show. */
   search?: { provider: string; perDay: number };
   /** A computer that the user's models may use. `maxFileBytes`: of a file for it. */
-  computer?: { maxFiles: number; maxFileBytes: number };
+  computer?: { maxFileBytes: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
   /** Copies of chats for whoever has their link. `page`: the origin that shows them. */
   shares?: { page: string; maxBytes: number; maxDays: number };

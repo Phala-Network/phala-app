@@ -46,7 +46,7 @@ use crate::store::{
     NewVault, RECORD_LIMIT, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
-use crate::workspace::{FILE_LIMIT, FILES};
+use crate::workspace::FILE_LIMIT;
 use crate::{App, now_ms, sizes};
 
 /// The largest request: a run with images.
@@ -435,7 +435,7 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
         features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
     }
     if app.computers.is_some() {
-        features["computer"] = json!({ "maxFiles": FILES, "maxFileBytes": FILE_LIMIT });
+        features["computer"] = json!({ "maxFileBytes": FILE_LIMIT });
     }
     if let Some(model) = &app.transcription_model {
         features["transcription"] = json!({

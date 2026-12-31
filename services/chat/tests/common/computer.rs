@@ -251,7 +251,7 @@ async fn command(State(computer): State<Computer>, Json(asked): Json<Value>) -> 
     computer.inside.lock().unwrap().heard.push(command.clone());
     let line = |value: Value| Ok::<_, io::Error>(Bytes::from(format!("{value}\n")));
     let output = move |text: &str| line(json!({ "output": text }));
-    let exit = move |code: i32| line(json!({ "exit": code, "used_bytes": 0 }));
+    let exit = move |code: i32| line(json!({ "exit": code }));
     let lines: Lines = Box::pin(async_stream::stream! {
         let mut watch = Watch(computer.inside.clone(), false);
         let mut words = command.splitn(3, ' ');
@@ -283,7 +283,7 @@ async fn command(State(computer): State<Computer>, Json(asked): Json<Value>) -> 
             },
             "burn" => {
                 watch.1 = true;
-                yield line(json!({ "killed": "memory", "used_bytes": 0 }));
+                yield line(json!({ "killed": "memory" }));
                 return;
             }
             "cut" => {

@@ -359,9 +359,8 @@ paths:
                   computer:
                     type: object
                     description: A computer in a run (`RunStart.computer`).
-                    required: [maxFiles, maxFileBytes]
+                    required: [maxFileBytes]
                     properties:
-                      maxFiles: {type: integer, description: "Files that a run gives the user."}
                       maxFileBytes: {type: integer, description: "Of one of them, and of one that the user attaches."}
                   transcription:
                     type: object

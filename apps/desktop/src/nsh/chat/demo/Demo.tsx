@@ -23,7 +23,7 @@ const LONG = "sample-house";
 
 const STATES: readonly DemoState[] = [
   "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "summarised", "tooLong",
-  "modelGone", "unverified", "cutOff", "lost", "computerBusy", "computerLost", "filesUnsaved", "loading", "empty", "long", "unread", "unsaved",
+  "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long", "unread", "unsaved",
 ];
 
 const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked", "failed", "tampered", "stopped"];
@@ -73,13 +73,7 @@ function Chat(props: {
   const stored = sampleStorage(props.account, props.state, Storage, Date.now());
   /** Fails while the state says so, else does what it should. */
   const kept = <A extends unknown[], R>(write: (...args: A) => Promise<R>) => (...args: A): Promise<R> => props.state === "unsaved" ? failing() : write(...args);
-  /** Whether what was deleted last waits for a connection. */
-  let waits: "kept" | undefined;
-  const storage = {
-    ...stored, write: kept(stored.write), writeBlob: kept(stored.writeBlob),
-    remove: async (...what: Parameters<typeof stored.remove>) => { await stored.remove(...what); waits = props.state === "offline" ? "kept" : undefined; },
-    removing: async () => waits = props.state === "offline" ? waits : undefined,
-  };
+  const storage = { ...stored, write: kept(stored.write), writeBlob: kept(stored.writeBlob) };
   const saveFile = props.host.saveFile ?? downloadFile;
   const transport = sampleService({
     state: () => props.state, storage: Storage, chats: storage,

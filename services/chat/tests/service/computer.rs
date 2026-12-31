@@ -128,7 +128,7 @@ async fn a_model_works_while_nobody_listens(pool: PgPool) {
     let logged = logged();
     let (upstream, _home, device, files) = setup(&pool).await;
     let features = device.get("/v1/features").await.json().await;
-    assert_eq!(features["computer"]["maxFiles"], 10);
+    assert_eq!(features["computer"]["maxFileBytes"], 10 << 20);
     let first = add(&pool, Fault::None).await;
     files.attach(&device, 1, "an", b"planted upload").await;
 

@@ -112,8 +112,8 @@ pub struct Computer {
 
 impl Computer {
     pub async fn start(config: Config, chip: Chip) -> Result<Self, StartError> {
+        let (idle, blank) = (config.idle, config.blank);
         let cell = Cell::new(config).await?;
-        let (idle, blank) = (cell.idle(), cell.blank());
         // Nobody checks the certificate: the proof names its key.
         let made = rcgen::generate_simple_self_signed(["computer".to_owned()])?;
         let key = made.signing_key;

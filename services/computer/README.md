@@ -17,7 +17,7 @@ HTTPS on port 8443. All but the claim need `Authorization: Bearer <secret>`. One
 | Request | Answer |
 | --- | --- |
 | `POST /v1/claim` `{owner, nonce}`, both 64 lowercase hex digits | `{keyset, attestation, app_compose}`; 409 `claimed` for another owner. The proof binds the digest of `keyset` and the nonce as an ACI report does |
-| `POST /v1/commands` `{command, timeout_seconds}`, 1 to 600 | Lines of JSON: `{"output"}` as it comes, then `{"exit", "used_bytes"}` or `{"killed", "used_bytes"}` with `time`, `memory`, `processes` or `output`. An empty line every 10 s means that it still runs. Without a last line the outcome is unknown. Closing the connection kills it |
+| `POST /v1/commands` `{command, timeout_seconds}`, 1 to 600 | Lines of JSON: `{"output"}` as it comes, then `{"exit"}` or `{"killed"}` with `time`, `memory`, `processes` or `output`. An empty line every 10 s means that it still runs. Without a last line the outcome is unknown. Closing the connection kills it |
 | `GET`, `PUT /v1/files?path=` | A file, from `/workspace` on |
 | `POST /v1/files?path=` | Puts a file beside what is there. If another one has its name, it gets a free one, as `a (2).csv`, and so does its folder if that is a link, a file or closed. `{path}` says which |
 | `GET /v1/workspace` | All files as `tar.gz`. If it breaks off, it is not complete |

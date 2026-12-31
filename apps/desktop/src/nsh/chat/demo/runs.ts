@@ -36,8 +36,7 @@ interface SampleRun {
   pace: number;
   title?: string;
   search?: { query: string; sources: readonly Source[] };
-  /** What goes wrong on the computer, if a run uses it. */
-  computer?: { problem?: "busy" | "lost" | "unsaved" };
+  computer?: boolean;
   reasoning: string;
   text: string;
   truncated: boolean;
@@ -124,7 +123,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, computer: { maxFiles: 10, maxFileBytes: 10 * 1024 * 1024 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, computer: { maxFileBytes: 10 * 1024 * 1024 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -215,7 +214,7 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
     usage: { inputTokens: state === "summarised" ? 250_000 : 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
     search: turn.search && !turn.resume ? searchSample.search : undefined,
-    computer: turn.computer && !turn.resume ? { problem: state === "computerBusy" ? "busy" : state === "computerLost" ? "lost" : state === "filesUnsaved" ? "unsaved" : undefined } : undefined,
+    computer: Boolean(turn.computer && !turn.resume),
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };
@@ -243,26 +242,16 @@ function timeline({ id, startedAt, pace, title, search, computer, reasoning, tex
     add({ type: "sources", sources: search.sources }, 55);
     at += 20 * pace;
   }
-  const problem = computer?.problem;
   for (const { name, input, printed = [], output, error } of computer ? computerSample.steps : []) {
     add({ type: "tool", call_id: String(events.length), name, input, usage: { inputTokens: 300, outputTokens: 40 } }, 10);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
-    if (problem === "busy") {
-      add({ type: "tool_result", error: "busy" }, 5);
-      break;
-    }
     for (const text of printed) add({ type: "tool_output", text }, 15);
-    if (problem === "lost" && printed.length) {
-      add({ type: "tool_result", error: "lost" }, 20);
-      break;
-    }
     add({ type: "tool_result", error, ...output, ...(output?.file && { file: { ...output.file, blob: given(id) } }) }, 15);
   }
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
   add({ type: "finish", truncated }, 0);
   add({ type: "receipt", receipt: { valid: verified } }, 5);
   if (computer) at += 60 * pace;
-  if (problem === "unsaved") add({ type: "unsaved", reason: "tooLarge" }, 5);
   if (title) add({ type: "title", title }, 10);
   add({ type: "end", state: "done", usage }, 0);
   return events;

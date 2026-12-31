@@ -16,7 +16,6 @@ fn settings() -> Settings {
         template: TEMPLATE.into(),
         release: RELEASE.into(),
         name: "computer".into(),
-        node: None,
         ready: 1,
         max: 3,
         dollars_per_day: 5.0,
@@ -365,7 +364,6 @@ async fn an_answer_that_is_lost_leaves_nothing_behind(pool: PgPool) {
 #[sqlx::test(migrations = "../chat/migrations")]
 async fn it_may_end_at_any_point(pool: PgPool) {
     let cloud = Cloud::start().await;
-    let mut ended = 0;
     for step in 0..60 {
         let mut keeper = loop {
             // The database frees the lock when it sees that the connection is gone.
@@ -382,7 +380,6 @@ async fn it_may_end_at_any_point(pool: PgPool) {
         });
         let _ = round.await;
         drop(keeper);
-        ended += 1;
         // Meanwhile people take and finish.
         if step % 6 == 5 && computers(&pool).await.iter().any(|(_, taken)| !taken) {
             let address = take(&pool).await;
@@ -391,7 +388,6 @@ async fn it_may_end_at_any_point(pool: PgPool) {
         }
         assert!(cloud.names().len() <= 3);
     }
-    assert_eq!(ended, 60);
     sleep(timing().noted_for).await;
     let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
     for _ in 0..4 {

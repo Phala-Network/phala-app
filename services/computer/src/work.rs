@@ -83,7 +83,7 @@ pub fn run_command(app: App, command: String, seconds: u64) -> Body {
             () = app.end.cancelled() => Ok(Ended::Left),
         };
         let limit = app.end_box(&mut cell).await;
-        let mut last = match (ended, limit) {
+        let last = match (ended, limit) {
             (Ok(Ended::Left), _) => return,
             (Err(error), None) => {
                 // The reader sees that the answer is not complete.
@@ -99,7 +99,6 @@ pub fn run_command(app: App, command: String, seconds: u64) -> Body {
             (_, Some(Limit::Processes)) => json!({ "killed": "processes" }),
             (Ok(Ended::Exit(code)), None) => json!({ "exit": code }),
         };
-        last["used_bytes"] = json!(cell.used().unwrap_or_default());
         drop(cell);
         let _ = sender.send(Ok(line(&last))).await;
     });

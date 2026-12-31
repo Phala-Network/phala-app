@@ -37,8 +37,6 @@ pub struct Settings {
     pub release: String,
     /// The machines are named `<name>-<number>`. No other is ever deleted.
     pub name: String,
-    /// The node to make them on, if not the template's.
-    pub node: Option<String>,
     /// How many blank ones wait. None, unless set.
     #[serde(default)]
     pub ready: usize,
@@ -497,8 +495,7 @@ impl Pool {
             .bind(name)
             .execute(&mut self.database)
             .await?;
-        let Settings { release, node, .. } = &self.settings;
-        match self.platform.make(name, release, node.as_deref()).await {
+        match self.platform.make(name, &self.settings.release).await {
             Ok(()) => tracing::info!(name, "makes a machine"),
             Err(failure) => {
                 tracing::warn!(name, %failure, "no machine was made");

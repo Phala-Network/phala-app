@@ -65,7 +65,7 @@ It works from the list and counts what is on its way, as the warm pool of [agent
 }
 ```
 
-`node` picks another node than the template's. For a new release, add it to the app, change `release` here and the chat service's settings: blank ones are replaced, those in use finish. To switch everything off, set `ready` to 0; delete the template by hand.
+For a new release, add it to the app, change `release` here and the chat service's settings: blank ones are replaced, those in use finish. To switch everything off, set `ready` to 0; delete the template by hand.
 
 ## If something is stolen
 

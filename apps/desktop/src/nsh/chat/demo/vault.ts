@@ -1,7 +1,6 @@
 // The key to the sample chats: every step answers as the service would, and nothing is made or sent.
 import { batch, platform, signal } from "nsh";
 import type { ChatSession, ChatSet, VaultState, VaultStore, VaultTrouble } from "../vault-store";
-import { t } from "../i18n";
 import { hasCodeForm } from "../service/recovery";
 import { wait } from "./runs";
 
@@ -12,7 +11,7 @@ const SETS: readonly ChatSet[] = [
   { id: "sample-old", createdOn: day(-400), usedOn: day(-120), current: false },
 ];
 
-export type SampleVaultState = "new" | "locked" | "failed" | "tampered" | "stopped";
+export type SampleVaultState = "new" | "locked";
 
 /** `CODE` and the passkey both open the first set. */
 export function sampleVault(session: ChatSession): VaultStore & { show(state: SampleVaultState): void } {
@@ -20,7 +19,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
   const busy = signal(false);
   let sets = SETS;
   const locked = (): VaultState => sets.length ? { state: "locked", vaults: sets, hasCopy: false } : { state: "new" };
-  const open = (id: string, extra: { canAddPasskey: boolean; codeMissing?: boolean; deletionStopped?: boolean }): VaultState =>
+  const open = (id: string, extra: { canAddPasskey: boolean; codeMissing?: boolean }): VaultState =>
     ({ state: "open", session, vaults: sets.map((set) => ({ ...set, current: set.id === id })), codeMissing: false, ...extra });
   const state = signal<VaultState>(open("sample-new", { canAddPasskey: false }));
   const act = async (task: () => VaultTrouble | void) => {
@@ -47,9 +46,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
   return {
     show(next) {
       sets = next === "new" ? [] : SETS;
-      state.set(next === "stopped" ? open("sample-new", { canAddPasskey: false, deletionStopped: true })
-        : next === "failed" ? { state: "failed", check: "release", detail: t("demo.badRelease") }
-        : next === "tampered" ? { state: "tampered" } : locked());
+      state.set(locked());
     },
     state, error, busy, canPasskey: signal(true),
     sharing: () => true,

@@ -3,7 +3,7 @@ import { cleanup, effect, signal, untracked } from "nsh";
 import { ChatError, type ChatErrorKind, type Receipt, type Recording, type Transcript, type Verification } from "./engine/types";
 
 /** Why there is no recording. `denied`: the user or the system does not allow the microphone. `unavailable`: there is none. */
-export type MicrophoneTrouble = "denied" | "unavailable" | "failed";
+type MicrophoneTrouble = "denied" | "unavailable" | "failed";
 
 /** For hosts whose errors carry only a message, which then is a `MicrophoneTrouble`. */
 export const microphoneError = (error: unknown): never => { throw Object.assign(new Error("There is no recording."), { code: (error as Error).message }); };
@@ -39,7 +39,7 @@ export const LONGEST = 300;
 /** The time that one level stands for, in milliseconds. */
 export const LEVEL_TIME = 100;
 
-export type DictationState =
+type DictationState =
   | { step: "starting" | "writing" }
   /** `levels` holds one for each `LEVEL_TIME` since `began`. */
   | { step: "recording"; began: number; levels: readonly number[] }

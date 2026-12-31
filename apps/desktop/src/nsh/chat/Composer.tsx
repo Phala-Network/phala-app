@@ -17,6 +17,7 @@ import { binDate, restore } from "./dialogs";
 import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
+import { Trouble } from "./Trouble";
 import { turnSearchOn } from "./WebSearch";
 import { EDIT_LAST_KEYS, REGENERATE_KEYS } from "./shortcuts";
 import type { ComposerDraft, Reading } from "./unsent";
@@ -449,10 +450,10 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
   const unread = (): Reason => ({ tone: "warning", icon: icons.triangleAlert, text: t("list.failed"), retry: t("common.tryAgain"), act: () => void store.engine.load() });
   /** Without the bar above, a failed check is named before what else is wrong. */
   const unnamed = () => isTiny() && store.channel().state === "failed" && !reason()?.mark;
-  const reasons = () => [...unnamed() ? [failed(store.channel().clock)] : [], ...props.unread ? [unread()] : [], reason()].filter((shown) => shown !== undefined);
+  const reasons = () => [...unnamed() ? [failed(store.channel().clock)] : [], reason()].filter((shown) => shown !== undefined);
   if (props.brief) {
     // A failed check is never left out, whatever else is wrong. Its words stand here when the bar above is gone.
-    const first = () => store.channel().state === "failed" ? failed(store.channel().clock) : reasons().find(({ tone }) => tone !== "neutral");
+    const first = () => store.channel().state === "failed" ? failed(store.channel().clock) : [...props.unread ? [unread()] : [], ...reasons()].find(({ tone }) => tone !== "neutral");
     return (
       <If when={first()}>
         {(current) => (
@@ -467,15 +468,18 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     );
   }
   return (
-    <Each of={reasons()} key={({ text }) => text}>
-      {(current) => (
-        <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) border px-3 py-2"
-          classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning", "border-border bg-card": current().tone === "neutral" }}>
-          <Icon source={current().icon} color={toneColor(current().tone)} />
-          <Text class="min-w-0 flex-1 basis-48 text-sm leading-5 text-foreground">{current().text}</Text>
-          <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => { if (current().act) current().act!(); else void store.connect(); props.onDone(); }} />}</If>
-        </View>
-      )}
-    </Each>
+    <>
+      <If when={props.unread}><View class="px-3 py-1"><Trouble text={t("list.failed")} onAgain={() => { void store.engine.load(); props.onDone(); }} /></View></If>
+      <Each of={reasons()} key={({ text }) => text}>
+        {(current) => (
+          <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) border px-3 py-2"
+            classList={{ "border-destructive/30 bg-destructive/10": current().tone === "danger", "border-warning/30 bg-warning/10": current().tone === "warning", "border-border bg-card": current().tone === "neutral" }}>
+            <Icon source={current().icon} color={toneColor(current().tone)} />
+            <Text class="min-w-0 flex-1 basis-48 text-sm leading-5 text-foreground">{current().text}</Text>
+            <If when={current().retry}>{(label) => <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => { if (current().act) current().act!(); else void store.connect(); props.onDone(); }} />}</If>
+          </View>
+        )}
+      </Each>
+    </>
   );
 }

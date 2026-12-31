@@ -1,7 +1,7 @@
 import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox, Toolbar } from "nsh/base";
 import { inLanguage } from "../../shared/lib/intl";
-import { ActionArea, ActionMenu, Button, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
+import { ActionArea, ActionMenu, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
@@ -9,6 +9,7 @@ import type { Conversation, Project } from "./engine/types";
 import { countText, t } from "./i18n";
 import { projectActions } from "./Projects";
 import type { ChatStore } from "./store";
+import { Trouble } from "./Trouble";
 
 /** A row's menu, where the pointer shows it. */
 const REVEALED = "opacity-0 focus:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100";
@@ -139,10 +140,7 @@ export function ConversationList(props: {
         </If>
         <If when={history().state === "loading"}><Skeleton /></If>
         <If when={history().state === "failed" && !props.toldFailed}>
-          <View class="items-start gap-2 px-3 py-2">
-            <Muted text={t("list.failed")} />
-            <Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void store.engine.load()} />
-          </View>
+          <View class="px-3 py-2"><Trouble text={t("list.failed")} onAgain={() => void store.engine.load()} /></View>
         </If>
         <View class="gap-3">
           <Group title={t("list.pinned")} chats={groups().pinned} />
@@ -180,7 +178,7 @@ export function ConversationList(props: {
         </If>
       </Scroll>
       <If when={history().unsaved}>
-        <View role="alert" class="px-5 py-2"><Text class="text-sm text-destructive">{t("list.unsaved")}</Text></View>
+        <View class="px-5 py-2"><Trouble text={t("list.unsaved")} /></View>
       </If>
     </View>
   );

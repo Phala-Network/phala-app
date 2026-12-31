@@ -451,6 +451,16 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return next;
     });
     deliverSoon(chat);
+    // It would be forgotten with the page, so it only counts once the service has it.
+    if (to !== "restore" && copy.unkept?.(WAITING + chat)) {
+      await writing;
+      await delivered(chat);
+      if (await stillWaits(chat, waiting, copy) && !(await waitingOf(copy, chat))?.done) {
+        // The chat goes back to the list. One deleted for good is tried again as long as the page is open.
+        if (to === "bin") await step(async (now) => { touched.add(chat); await now.removeItem(WAITING + chat); });
+        throw failure ?? new Unanswered();
+      }
+    }
     return waiting;
   };
   /** Whether what waits for a chat is still the same: the user may have changed their mind meanwhile. */

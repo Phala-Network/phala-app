@@ -203,6 +203,7 @@
   "bin.emptyAbout": "Every chat in the bin is deleted for good.",
   "bin.gone": "This chat was already deleted for good.",
   "bin.failed": "The chat could not be restored. Try again.",
+  "bin.notMoved": "What is still in the list could not be moved to the bin. Check your connection and try again.",
   "bin.movedMany": "%{count} chats are in the bin.",
   "archive.title": "Archived chats",
   "archive.move": "Archive",

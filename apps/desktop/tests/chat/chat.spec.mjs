@@ -1279,6 +1279,14 @@ test("without room on the device chats go on, are told not to stay here, and are
   await page.reload();
   await said(page, "A new one");
   await expect(chatRow(page, "Early")).toBeVisible();
+  // Without a connection a deletion could not even be noted, so nothing says that it is done.
+  await expect(encrypted(page)).toBeVisible();
+  const connect = await cutOff(page);
+  await inMenu(page, "Early", "Move to the bin");
+  await expect(page.getByRole("alert", { name: /could not be moved to the bin/ })).toBeVisible();
+  await expect(page.getByText(/is in the bin\./)).toHaveCount(0);
+  await expect(chatRow(page, "Early")).toBeVisible();
+  connect();
   await room(true);
   await page.reload();
   await chatRow(page, "Early").click({ force: true });

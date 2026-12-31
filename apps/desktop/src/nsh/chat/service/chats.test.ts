@@ -427,6 +427,26 @@ test("what is deleted without a connection is gone here at once and after a rest
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
 });
 
+test("without room to note a deletion it only counts once the service has it", async () => {
+  const { tab, rows, connection } = await devices([10, 20, 30]);
+  const values = memoryValues();
+  let full = false;
+  const write = async (changes: Parameters<ManyValues["write"]>[0]) => { if (full) throw new DOMException("No room.", "QuotaExceededError"); await values.write(changes); };
+  const here = tab(roomy(unshared({ ...values, write }), () => {}));
+  await here.heads();
+  full = true;
+  await here.bin(id(30));
+  expect(Boolean(rows.get(id(30))!.binned_until)).toBe(true);
+  connection.up = false;
+  await expect(here.bin(id(10))).rejects.toThrow();
+  await expect(here.remove(id(20))).rejects.toThrow();
+  connection.up = true;
+  await here.changes!();
+  await pause();
+  // The one stays in the list, and the other was still meant.
+  expect([Boolean(rows.get(id(10))!.binned_until), rows.get(id(20))!.deleted, await shown(here)]).toEqual([false, true, ["10", "30 in the bin"]]);
+});
+
 test("the last thing a person did to a chat here is done, whether the answer to the one before came, is late or is lost", async () => {
   const presses = ["bin", "restore", "remove"] as const;
   const wrong: unknown[] = [];

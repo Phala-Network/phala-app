@@ -140,6 +140,8 @@ export interface SharedValues extends ManyValues {
   together<T>(work: (values: ManyValues) => Promise<T>): Promise<T>;
   /** Does `work`, which may take long, while no other tab does the like with the same chat. */
   alone(chat: string, work: () => Promise<void>): Promise<void>;
+  /** Whether what was written there is lost when the page closes, for want of room. */
+  unkept?(key: string): boolean;
 }
 
 /** What was changed, each key where it was changed last. `null` removed it. */
@@ -220,7 +222,7 @@ export function roomy(values: SharedValues, onFull: () => void): SharedValues {
   };
   const read = <T>(work: (values: ManyValues) => Promise<T>) => rest ? layered(values, new Map(rest), work) : work(values);
   return {
-    together, alone: values.alone,
+    together, alone: values.alone, unkept: (key) => Boolean(rest?.has(key)),
     getItem: (key) => read((now) => now.getItem(key)),
     getItems: (keys) => read((now) => now.getItems(keys)),
     keys: () => read((now) => now.keys()),
